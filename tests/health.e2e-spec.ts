@@ -1,0 +1,82 @@
+import { ServiceUnavailableException } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import { FastifyAdapter, NestFastifyApplication } from '@nestjs/platform-fastify';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { AppModule } from '../src/app.module';
+import { AllExceptionsFilter } from '../src/common/filters/all-exceptions.filter';
+import { DatabaseService } from '../src/infrastructure/db/database.service';
+
+describe('GET /health', () => {
+  let app: NestFastifyApplication;
+
+  const databaseService = {
+    ping: vi.fn(),
+  };
+
+  beforeEach(async () => {
+    process.env.DB_HOST = process.env.DB_HOST ?? '127.0.0.1';
+    process.env.DB_NAME = process.env.DB_NAME ?? 'onedb';
+    process.env.DB_USER = process.env.DB_USER ?? 'onedb';
+
+    const moduleRef = await Test.createTestingModule({
+      imports: [AppModule],
+    })
+      .overrideProvider(DatabaseService)
+      .useValue(databaseService)
+      .compile();
+
+    app = moduleRef.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
+    app.useGlobalFilters(new AllExceptionsFilter());
+
+    await app.init();
+    await app.getHttpAdapter().getInstance().ready();
+  });
+
+  afterEach(async () => {
+    await app.close();
+    vi.resetAllMocks();
+  });
+
+  it('returns application and database status', async () => {
+    databaseService.ping.mockResolvedValue({
+      status: 'ok',
+      latencyMs: 4,
+    });
+
+    const response = await app.inject({
+      method: 'GET',
+      url: '/health',
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({
+      status: 'ok',
+      service: 'onedb-epd-api',
+      database: {
+        status: 'ok',
+        latencyMs: 4,
+      },
+    });
+  });
+
+  it('returns 503 when the database is unavailable', async () => {
+    databaseService.ping.mockRejectedValue(
+      new ServiceUnavailableException('Database is unavailable'),
+    );
+
+    const response = await app.inject({
+      method: 'GET',
+      url: '/health',
+    });
+
+    expect(response.statusCode).toBe(503);
+    expect(response.json()).toMatchObject({
+      statusCode: 503,
+      message: 'Database is unavailable',
+      method: 'GET',
+      path: '/health',
+    });
+  });
+});
+

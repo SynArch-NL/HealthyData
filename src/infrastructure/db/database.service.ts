@@ -1,4 +1,5 @@
 import {
+  HttpException,
   Inject,
   Injectable,
   InternalServerErrorException,
@@ -6,7 +7,7 @@ import {
   OnModuleDestroy,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import type { QueryResult, QueryResultRow } from 'pg';
+import type { PoolClient, QueryResult, QueryResultRow } from 'pg';
 import { Pool } from 'pg';
 
 import type { AppConfig } from '../../validation/env.schema';
@@ -18,8 +19,15 @@ export interface DatabasePingStatus {
   latencyMs: number;
 }
 
+export interface QueryExecutor {
+  query<T extends QueryResultRow>(
+    sql: string,
+    params?: readonly unknown[],
+  ): Promise<QueryResult<T>>;
+}
+
 @Injectable()
-export class DatabaseService implements OnModuleDestroy {
+export class DatabaseService implements OnModuleDestroy, QueryExecutor {
   private readonly logger = new Logger(DatabaseService.name);
   private readonly pool: Pool;
 
@@ -44,17 +52,43 @@ export class DatabaseService implements OnModuleDestroy {
     sql: string,
     params: readonly unknown[] = [],
   ): Promise<QueryResult<T>> {
+    return this.executeQuery<T>(this.pool, sql, params);
+  }
+
+  async transaction<T>(callback: (executor: QueryExecutor) => Promise<T>): Promise<T> {
+    const client = await this.pool.connect();
+    const executor: QueryExecutor = {
+      query: <T extends QueryResultRow>(
+        sql: string,
+        params: readonly unknown[] = [],
+      ): Promise<QueryResult<T>> => this.executeQuery<T>(client, sql, params),
+    };
+
     try {
-      return await this.pool.query<T>(sql, [...params]);
+      await client.query('BEGIN');
+
+      const result = await callback(executor);
+
+      await client.query('COMMIT');
+
+      return result;
     } catch (error: unknown) {
+      await this.rollbackQuietly(client);
+
+      if (error instanceof HttpException) {
+        throw error;
+      }
+
       const sqlState = extractSqlState(error);
 
       this.logger.error(
-        `PostgreSQL query failed${sqlState ? ` (SQLSTATE ${sqlState})` : ''}: ${sql}`,
+        `PostgreSQL transaction failed${sqlState ? ` (SQLSTATE ${sqlState})` : ''}`,
         error instanceof Error ? error.stack : undefined,
       );
 
-      throw new InternalServerErrorException('Database query failed');
+      throw new InternalServerErrorException('Database transaction failed');
+    } finally {
+      client.release();
     }
   }
 
@@ -83,5 +117,36 @@ export class DatabaseService implements OnModuleDestroy {
   async onModuleDestroy(): Promise<void> {
     await this.pool.end();
   }
-}
 
+  private async executeQuery<T extends QueryResultRow>(
+    executor: Pool | PoolClient,
+    sql: string,
+    params: readonly unknown[] = [],
+  ): Promise<QueryResult<T>> {
+    try {
+      return await executor.query<T>(sql, [...params]);
+    } catch (error: unknown) {
+      const sqlState = extractSqlState(error);
+
+      this.logger.error(
+        `PostgreSQL query failed${sqlState ? ` (SQLSTATE ${sqlState})` : ''}: ${sql}`,
+        error instanceof Error ? error.stack : undefined,
+      );
+
+      throw new InternalServerErrorException('Database query failed');
+    }
+  }
+
+  private async rollbackQuietly(client: PoolClient): Promise<void> {
+    try {
+      await client.query('ROLLBACK');
+    } catch (rollbackError: unknown) {
+      const sqlState = extractSqlState(rollbackError);
+
+      this.logger.error(
+        `PostgreSQL rollback failed${sqlState ? ` (SQLSTATE ${sqlState})` : ''}`,
+        rollbackError instanceof Error ? rollbackError.stack : undefined,
+      );
+    }
+  }
+}

@@ -47,7 +47,7 @@ De MVP bevat bewust alleen:
 Nog niet aanwezig:
 
 - EPD-domeinendpoints
-- write-flows op `Triples`, `valueList` of `dt*` tabellen
+- Triple-write-flows op `Triples`
 - migraties die het OneDB-opslagmodel uitbreiden
 
 ## OneDB-uitgangspunt
@@ -60,6 +60,105 @@ Het bestaande schema in [`sql/OneDB Postgres.sql`](./sql/OneDB%20Postgres.sql) b
 - de verschillende `dt*` waarde-tabellen
 
 Deze repository voegt geen extra opslagtabellen toe.
+
+## Typed values in OneDB
+
+De backend bevat nu een kleine infrastructuurlaag die typed values opslaat en leest zonder dat callers direct de onderliggende `dt*`-tabel hoeven te kennen.
+
+Gebruikte schema-objecten in deze iteratie:
+
+- `dataTypes`
+- `valueList`
+- `dtTinyInt`
+- `dtSmallInt`
+- `dtInt`
+- `dtBigInt`
+- `dtNumeric`
+- `dtChar`
+- `dtVarChar`
+- `dtNChar`
+- `dtNVarChar`
+- `dtNVarCharMax`
+- `dtBit`
+
+`Triples` blijft ongewijzigd in het schema en wordt in volgende iteraties gebruikt om subject-predicate-object relaties te leggen naar de `valueList`-records die deze laag oplevert.
+
+### Datatype-mapping
+
+De mapping is expliciet in code vastgelegd en volgt rechtstreeks uit [`sql/OneDB Postgres.sql`](./sql/OneDB%20Postgres.sql):
+
+| Semantische input | OneDB `dataTypeId` | Tabel | Keuze |
+| --- | ---: | --- | --- |
+| `integer` `0..255` | `1` | `dtTinyInt` | voor de kleinst passende niet-negatieve integer |
+| `integer` `-32768..32767` buiten `dtTinyInt` | `2` | `dtSmallInt` | voor kleinere signed integers |
+| `integer` `-2147483648..2147483647` buiten `dtSmallInt` | `3` | `dtInt` | voor reguliere 32-bit integers |
+| `integer` binnen PostgreSQL `bigint` buiten `dtInt` | `4` | `dtBigInt` | voor grotere whole numbers |
+| expliciete `numeric` input binnen `numeric(18,0)` | `6` | `dtNumeric` | enige ondersteunde numeric-opslag in de backend |
+| ASCII `string` met exact `10` chars | `12` | `dtChar` | voor best-fit vaste ASCII tekstlengte |
+| ASCII `string` met `<= 256` chars buiten `dtChar` | `13` | `dtVarChar` | voor variabele ASCII tekst |
+| Unicode `string` met exact `10` chars | `14` | `dtNChar` | voor best-fit vaste Unicode tekstlengte |
+| Unicode `string` met `<= 256` chars buiten `dtNChar` | `15` | `dtNVarChar` | voor variabele Unicode tekst |
+| `string` `> 256` chars | `16` | `dtNVarCharMax` | voor langere tekst; dit schema bevat geen aparte `dtVarCharMax` |
+| `uri` | `13` | `dtVarChar` | URIs worden als tekst opgeslagen, maar API valideert wel op absolute URI-vorm |
+| `boolean` | `17` | `dtBit` | voor `true` / `false` |
+
+Voor integers kiest de write-laag dus niet meer standaard `dtInt`, maar altijd de kleinst passende OneDB integer-tabel op basis van de concrete waarde.
+
+Voor tekst kiest de write-laag nu ook de best passende OneDB teksttabel binnen de bestaande char/varchar/nchar/nvarchar-familie. Alleen voor strings langer dan `256` tekens is in dit schema maar één passende opslagoptie aanwezig: `dtNVarCharMax`.
+
+Voor de numeric-family ondersteunt de backend alleen `dtNumeric`. De backend gaat er daarmee vanuit dat de oude alternatieve numeric-opslag niet meer gebruikt wordt en later uit het schema kan verdwijnen zonder resterende applicatieafhankelijkheden.
+
+Omdat het schema `numeric(18,0)` gebruikt, accepteert deze infrastructuur voor `numeric` alleen hele getallen met maximaal 18 cijfers. Fractionele waarden zoals `12.34` worden bewust afgewezen, omdat ze niet in het huidige OneDB PostgreSQL-schema passen.
+
+Belangrijk: de read-laag rapporteert de OneDB-opslagsoort terug (`dtTinyInt`, `dtSmallInt`, `dtInt`, `dtBigInt`, `dtChar`, `dtVarChar`, `dtNChar`, `dtNVarChar`, `dtNVarCharMax`, enzovoort), niet een afgeleide domeinsemantiek. Daardoor blijft `openEHR:value` generiek en blijft contextuele typing hogerop in mapping/SHACL-achtige validatie.
+
+### Services
+
+- `ValueStorageService`
+  - ontvangt een primitieve waarde met datatype-informatie
+  - kiest de juiste `dt*`-tabel
+  - schrijft eerst naar de gekozen `dt*`-tabel
+  - schrijft daarna naar `valueList`
+  - retourneert `valueList.id`
+- `ValueReadService`
+  - leest op basis van `valueList.id` eerst `dataTypeId` en `valueId`
+  - bepaalt daarna de juiste `dt*`-tabel via de centrale mapping
+  - retourneert een uniform resultaat `{ valueListId, dataTypeId, dataType, rawValue }`
+
+Het write-pad gebruikt een expliciete PostgreSQL-transactie in de NestJS infrastructuurlaag.
+
+### Voorbeeldgebruik
+
+```ts
+const valueListId = await valueStorageService.storeValue({
+  type: 'uri',
+  value: 'https://example.org/fhir/Patient/42',
+});
+
+const storedValue = await valueReadService.readValue(valueListId);
+
+// {
+//   valueListId: '123',
+//   dataTypeId: 13,
+//   dataType: 'dtVarChar',
+//   rawValue: 'https://example.org/fhir/Patient/42'
+// }
+```
+
+Voor expliciete numeric-opslag:
+
+```ts
+await valueStorageService.storeValue({
+  type: 'numeric',
+  value: '987654',
+});
+```
+
+Voorbeeldtests staan in:
+
+- [`tests/onedb-values/value-storage.service.spec.ts`](./tests/onedb-values/value-storage.service.spec.ts)
+- [`tests/onedb-values/value-read.service.spec.ts`](./tests/onedb-values/value-read.service.spec.ts)
+- [`tests/onedb-values.e2e-spec.ts`](./tests/onedb-values.e2e-spec.ts)
 
 ## Configuratie
 

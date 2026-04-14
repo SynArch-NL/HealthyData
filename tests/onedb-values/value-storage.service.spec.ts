@@ -1,0 +1,100 @@
+import { describe, expect, it, vi } from 'vitest';
+
+import { ValueStorageService } from '../../src/infrastructure/onedb-values/value-storage.service';
+import type { DatabaseService, QueryExecutor } from '../../src/infrastructure/db/database.service';
+import type { OneDbValueRepository } from '../../src/infrastructure/onedb-values/one-db-value.repository';
+
+describe('ValueStorageService', () => {
+  it('stores integer values through the smallest fitting integer dt-table inside a transaction', async () => {
+    const executor = {} as QueryExecutor;
+    const databaseService = {
+      transaction: vi.fn(async (callback: (queryExecutor: QueryExecutor) => Promise<string>) =>
+        callback(executor),
+      ),
+    } as unknown as DatabaseService;
+    const valueRepository = {
+      insertTypedValue: vi.fn().mockResolvedValue('103'),
+      insertValueList: vi.fn().mockResolvedValue('7001'),
+    } as unknown as OneDbValueRepository;
+
+    const service = new ValueStorageService(databaseService, valueRepository);
+
+    await expect(service.storeValue({ type: 'integer', value: 42 })).resolves.toBe('7001');
+    expect(valueRepository.insertTypedValue).toHaveBeenCalledWith(
+      executor,
+      expect.objectContaining({ dataTypeId: 1, tableName: 'dtTinyInt' }),
+      42,
+    );
+    expect(valueRepository.insertValueList).toHaveBeenCalledWith(executor, 1, '103');
+  });
+
+  it('stores larger integers in dtBigInt when they do not fit in dtInt', async () => {
+    const executor = {} as QueryExecutor;
+    const databaseService = {
+      transaction: vi.fn(async (callback: (queryExecutor: QueryExecutor) => Promise<string>) =>
+        callback(executor),
+      ),
+    } as unknown as DatabaseService;
+    const valueRepository = {
+      insertTypedValue: vi.fn().mockResolvedValue('104'),
+      insertValueList: vi.fn().mockResolvedValue('7002'),
+    } as unknown as OneDbValueRepository;
+
+    const service = new ValueStorageService(databaseService, valueRepository);
+
+    await expect(service.storeValue({ type: 'integer', value: 3000000000n })).resolves.toBe('7002');
+    expect(valueRepository.insertTypedValue).toHaveBeenCalledWith(
+      executor,
+      expect.objectContaining({ dataTypeId: 4, tableName: 'dtBigInt' }),
+      '3000000000',
+    );
+    expect(valueRepository.insertValueList).toHaveBeenCalledWith(executor, 4, '104');
+  });
+
+  it('stores explicit numeric inputs in dtNumeric', async () => {
+    const executor = {} as QueryExecutor;
+    const databaseService = {
+      transaction: vi.fn(async (callback: (queryExecutor: QueryExecutor) => Promise<string>) =>
+        callback(executor),
+      ),
+    } as unknown as DatabaseService;
+    const valueRepository = {
+      insertTypedValue: vi.fn().mockResolvedValueOnce('106'),
+      insertValueList: vi.fn().mockResolvedValueOnce('7004'),
+    } as unknown as OneDbValueRepository;
+
+    const service = new ValueStorageService(databaseService, valueRepository);
+
+    await expect(service.storeValue({ type: 'numeric', value: '67890' })).resolves.toBe('7004');
+
+    expect(valueRepository.insertTypedValue).toHaveBeenNthCalledWith(
+      1,
+      executor,
+      expect.objectContaining({ dataTypeId: 6, tableName: 'dtNumeric' }),
+      '67890',
+    );
+    expect(valueRepository.insertValueList).toHaveBeenNthCalledWith(1, executor, 6, '106');
+  });
+
+  it('stores long text in dtNVarCharMax without exposing dt-table choice to callers', async () => {
+    const databaseService = {
+      transaction: vi.fn(async (callback: (queryExecutor: QueryExecutor) => Promise<string>) =>
+        callback({} as QueryExecutor),
+      ),
+    } as unknown as DatabaseService;
+    const valueRepository = {
+      insertTypedValue: vi.fn().mockResolvedValue('116'),
+      insertValueList: vi.fn().mockResolvedValue('8001'),
+    } as unknown as OneDbValueRepository;
+
+    const service = new ValueStorageService(databaseService, valueRepository);
+
+    await service.storeValue({ type: 'string', value: 'x'.repeat(400) });
+
+    expect(valueRepository.insertTypedValue).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ dataTypeId: 16, tableName: 'dtNVarCharMax' }),
+      'x'.repeat(400),
+    );
+  });
+});

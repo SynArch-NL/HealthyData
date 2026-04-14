@@ -1,0 +1,210 @@
+import { BadRequestException } from '@nestjs/common';
+import { describe, expect, it, vi } from 'vitest';
+
+import type { DatabaseService, QueryExecutor } from '../../src/infrastructure/db/database.service';
+import type { TripleRepository } from '../../src/infrastructure/onedb-triples/triple.repository';
+import { TripleService } from '../../src/infrastructure/onedb-triples/triple.service';
+import type { ValueReadService } from '../../src/infrastructure/onedb-values/value-read.service';
+import type { ValueStorageService } from '../../src/infrastructure/onedb-values/value-storage.service';
+
+describe('TripleService', () => {
+  it('creates a triple from raw values and returns expanded OneDB values', async () => {
+    const executor = {} as QueryExecutor;
+    const databaseService = {
+      transaction: vi.fn(async (callback: (queryExecutor: QueryExecutor) => Promise<string>) =>
+        callback(executor),
+      ),
+    } as unknown as DatabaseService;
+    const tripleRepository = {
+      insertTriple: vi.fn().mockResolvedValue('401'),
+      findTripleById: vi.fn().mockResolvedValue({
+        id: '401',
+        subjectValueListId: '101',
+        predicateValueListId: '102',
+        objectValueListId: '103',
+      }),
+    } as unknown as TripleRepository;
+    const valueStorageService = {
+      storeValueInTransaction: vi
+        .fn()
+        .mockResolvedValueOnce('101')
+        .mockResolvedValueOnce('102')
+        .mockResolvedValueOnce('103'),
+    } as unknown as ValueStorageService;
+    const valueReadService = {
+      readValue: vi
+        .fn()
+        .mockResolvedValueOnce({
+          valueListId: '101',
+          dataTypeId: 13,
+          dataType: 'dtVarChar',
+          rawValue: 'https://example.org/Patient/1',
+        })
+        .mockResolvedValueOnce({
+          valueListId: '102',
+          dataTypeId: 13,
+          dataType: 'dtVarChar',
+          rawValue: 'https://example.org/hasName',
+        })
+        .mockResolvedValueOnce({
+          valueListId: '103',
+          dataTypeId: 17,
+          dataType: 'dtBit',
+          rawValue: true,
+        }),
+    } as unknown as ValueReadService;
+
+    const service = new TripleService(
+      databaseService,
+      tripleRepository,
+      valueStorageService,
+      valueReadService,
+    );
+
+    await expect(
+      service.createTripleFromRawValues(
+        'https://example.org/Patient/1',
+        'https://example.org/hasName',
+        true,
+        {
+          subject: 'uri',
+          predicate: 'uri',
+          object: 'boolean',
+        },
+      ),
+    ).resolves.toEqual({
+      tripleId: '401',
+      subjectValueListId: '101',
+      predicateValueListId: '102',
+      objectValueListId: '103',
+      subject: {
+        valueListId: '101',
+        dataTypeId: 13,
+        dataType: 'dtVarChar',
+        rawValue: 'https://example.org/Patient/1',
+      },
+      predicate: {
+        valueListId: '102',
+        dataTypeId: 13,
+        dataType: 'dtVarChar',
+        rawValue: 'https://example.org/hasName',
+      },
+      object: {
+        valueListId: '103',
+        dataTypeId: 17,
+        dataType: 'dtBit',
+        rawValue: true,
+      },
+    });
+
+    expect(valueStorageService.storeValueInTransaction).toHaveBeenNthCalledWith(
+      1,
+      executor,
+      { type: 'uri', value: 'https://example.org/Patient/1' },
+    );
+    expect(valueStorageService.storeValueInTransaction).toHaveBeenNthCalledWith(
+      2,
+      executor,
+      { type: 'uri', value: 'https://example.org/hasName' },
+    );
+    expect(valueStorageService.storeValueInTransaction).toHaveBeenNthCalledWith(
+      3,
+      executor,
+      { type: 'boolean', value: true },
+    );
+    expect(tripleRepository.insertTriple).toHaveBeenCalledWith('101', '102', '103', executor);
+  });
+
+  it('expands triples by subject and predicate with readable valueList payloads', async () => {
+    const tripleRepository = {
+      findBySubjectAndPredicate: vi.fn().mockResolvedValue([
+        {
+          id: '501',
+          subjectValueListId: '201',
+          predicateValueListId: '202',
+          objectValueListId: '203',
+        },
+      ]),
+    } as unknown as TripleRepository;
+    const valueReadService = {
+      readValue: vi
+        .fn()
+        .mockResolvedValueOnce({
+          valueListId: '201',
+          dataTypeId: 13,
+          dataType: 'dtVarChar',
+          rawValue: 'https://example.org/Observation/1',
+        })
+        .mockResolvedValueOnce({
+          valueListId: '202',
+          dataTypeId: 13,
+          dataType: 'dtVarChar',
+          rawValue: 'https://example.org/hasValue',
+        })
+        .mockResolvedValueOnce({
+          valueListId: '203',
+          dataTypeId: 1,
+          dataType: 'dtTinyInt',
+          rawValue: 42,
+        }),
+    } as unknown as ValueReadService;
+
+    const service = new TripleService(
+      {} as DatabaseService,
+      tripleRepository,
+      {} as ValueStorageService,
+      valueReadService,
+    );
+
+    await expect(service.getExpandedTriplesBySubjectAndPredicate('201', '202')).resolves.toEqual([
+      {
+        tripleId: '501',
+        subjectValueListId: '201',
+        predicateValueListId: '202',
+        objectValueListId: '203',
+        subject: {
+          valueListId: '201',
+          dataTypeId: 13,
+          dataType: 'dtVarChar',
+          rawValue: 'https://example.org/Observation/1',
+        },
+        predicate: {
+          valueListId: '202',
+          dataTypeId: 13,
+          dataType: 'dtVarChar',
+          rawValue: 'https://example.org/hasValue',
+        },
+        object: {
+          valueListId: '203',
+          dataTypeId: 1,
+          dataType: 'dtTinyInt',
+          rawValue: 42,
+        },
+      },
+    ]);
+  });
+
+  it('rejects mismatched raw values before they reach OneDB storage', async () => {
+    const executor = {} as QueryExecutor;
+    const service = new TripleService(
+      {
+        transaction: vi.fn(async (callback: (queryExecutor: QueryExecutor) => Promise<string>) =>
+          callback(executor),
+        ),
+      } as unknown as DatabaseService,
+      {} as TripleRepository,
+      {
+        storeValueInTransaction: vi.fn().mockResolvedValue('value-list-id'),
+      } as unknown as ValueStorageService,
+      {} as ValueReadService,
+    );
+
+    await expect(
+      service.createTripleFromRawValues('subject', 'predicate', 'not-a-boolean', {
+        subject: 'string',
+        predicate: 'string',
+        object: 'boolean',
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+});

@@ -1,10 +1,22 @@
-export type OneDbDataTypeName = 'dtInt' | 'dtVarChar' | 'dtNVarCharMax' | 'dtBit';
+export type OneDbDataTypeName =
+  | 'dtTinyInt'
+  | 'dtSmallInt'
+  | 'dtInt'
+  | 'dtBigInt'
+  | 'dtNumeric'
+  | 'dtChar'
+  | 'dtVarChar'
+  | 'dtNChar'
+  | 'dtNVarChar'
+  | 'dtNVarCharMax'
+  | 'dtBit';
 
 export type SupportedPrimitiveValue = boolean | number | string;
 
 export type ValueStorageInput =
   | { type: 'boolean'; value: boolean }
-  | { type: 'integer'; value: number }
+  | { type: 'integer'; value: number | bigint }
+  | { type: 'numeric'; value: string | number | bigint }
   | { type: 'string'; value: string }
   | { type: 'uri'; value: string };
 
@@ -25,8 +37,16 @@ export function isBooleanValueInput(input: ValueStorageInput): input is { type: 
   return input.type === 'boolean';
 }
 
-export function isIntegerValueInput(input: ValueStorageInput): input is { type: 'integer'; value: number } {
+export function isIntegerValueInput(
+  input: ValueStorageInput,
+): input is { type: 'integer'; value: number | bigint } {
   return input.type === 'integer';
+}
+
+export function isNumericValueInput(
+  input: ValueStorageInput,
+): input is { type: 'numeric'; value: string | number | bigint } {
+  return input.type === 'numeric';
 }
 
 export function isStringValueInput(input: ValueStorageInput): input is { type: 'string'; value: string } {

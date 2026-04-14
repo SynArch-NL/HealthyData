@@ -69,8 +69,15 @@ Gebruikte schema-objecten in deze iteratie:
 
 - `dataTypes`
 - `valueList`
+- `dtTinyInt`
+- `dtSmallInt`
 - `dtInt`
+- `dtBigInt`
+- `dtNumeric`
+- `dtChar`
 - `dtVarChar`
+- `dtNChar`
+- `dtNVarChar`
 - `dtNVarCharMax`
 - `dtBit`
 
@@ -82,13 +89,28 @@ De mapping is expliciet in code vastgelegd en volgt rechtstreeks uit [`sql/OneDB
 
 | Semantische input | OneDB `dataTypeId` | Tabel | Keuze |
 | --- | ---: | --- | --- |
-| `integer` | `3` | `dtInt` | voor PostgreSQL `integer` / OneDB `dtInt` |
-| `string` `<= 256` chars | `13` | `dtVarChar` | voor korte tekst |
-| `string` `> 256` chars | `16` | `dtNVarCharMax` | voor langere tekst |
+| `integer` `0..255` | `1` | `dtTinyInt` | voor de kleinst passende niet-negatieve integer |
+| `integer` `-32768..32767` buiten `dtTinyInt` | `2` | `dtSmallInt` | voor kleinere signed integers |
+| `integer` `-2147483648..2147483647` buiten `dtSmallInt` | `3` | `dtInt` | voor reguliere 32-bit integers |
+| `integer` binnen PostgreSQL `bigint` buiten `dtInt` | `4` | `dtBigInt` | voor grotere whole numbers |
+| expliciete `numeric` input binnen `numeric(18,0)` | `6` | `dtNumeric` | enige ondersteunde numeric-opslag in de backend |
+| ASCII `string` met exact `10` chars | `12` | `dtChar` | voor best-fit vaste ASCII tekstlengte |
+| ASCII `string` met `<= 256` chars buiten `dtChar` | `13` | `dtVarChar` | voor variabele ASCII tekst |
+| Unicode `string` met exact `10` chars | `14` | `dtNChar` | voor best-fit vaste Unicode tekstlengte |
+| Unicode `string` met `<= 256` chars buiten `dtNChar` | `15` | `dtNVarChar` | voor variabele Unicode tekst |
+| `string` `> 256` chars | `16` | `dtNVarCharMax` | voor langere tekst; dit schema bevat geen aparte `dtVarCharMax` |
 | `uri` | `13` | `dtVarChar` | URIs worden als tekst opgeslagen, maar API valideert wel op absolute URI-vorm |
 | `boolean` | `17` | `dtBit` | voor `true` / `false` |
 
-Belangrijk: de read-laag rapporteert de OneDB-opslagsoort terug (`dtVarChar`, `dtInt`, enzovoort), niet een afgeleide domeinsemantiek. Daardoor blijft `openEHR:value` generiek en blijft contextuele typing hogerop in mapping/SHACL-achtige validatie.
+Voor integers kiest de write-laag dus niet meer standaard `dtInt`, maar altijd de kleinst passende OneDB integer-tabel op basis van de concrete waarde.
+
+Voor tekst kiest de write-laag nu ook de best passende OneDB teksttabel binnen de bestaande char/varchar/nchar/nvarchar-familie. Alleen voor strings langer dan `256` tekens is in dit schema maar één passende opslagoptie aanwezig: `dtNVarCharMax`.
+
+Voor de numeric-family ondersteunt de backend alleen `dtNumeric`. De backend gaat er daarmee vanuit dat de oude alternatieve numeric-opslag niet meer gebruikt wordt en later uit het schema kan verdwijnen zonder resterende applicatieafhankelijkheden.
+
+Omdat het schema `numeric(18,0)` gebruikt, accepteert deze infrastructuur voor `numeric` alleen hele getallen met maximaal 18 cijfers. Fractionele waarden zoals `12.34` worden bewust afgewezen, omdat ze niet in het huidige OneDB PostgreSQL-schema passen.
+
+Belangrijk: de read-laag rapporteert de OneDB-opslagsoort terug (`dtTinyInt`, `dtSmallInt`, `dtInt`, `dtBigInt`, `dtChar`, `dtVarChar`, `dtNChar`, `dtNVarChar`, `dtNVarCharMax`, enzovoort), niet een afgeleide domeinsemantiek. Daardoor blijft `openEHR:value` generiek en blijft contextuele typing hogerop in mapping/SHACL-achtige validatie.
 
 ### Services
 
@@ -121,6 +143,15 @@ const storedValue = await valueReadService.readValue(valueListId);
 //   dataType: 'dtVarChar',
 //   rawValue: 'https://example.org/fhir/Patient/42'
 // }
+```
+
+Voor expliciete numeric-opslag:
+
+```ts
+await valueStorageService.storeValue({
+  type: 'numeric',
+  value: '987654',
+});
 ```
 
 Voorbeeldtests staan in:

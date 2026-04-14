@@ -3,6 +3,7 @@ import { BadRequestException } from '@nestjs/common';
 import {
   isBooleanValueInput,
   isIntegerValueInput,
+  isNumericValueInput,
   isStringValueInput,
   isUriValueInput,
   type OneDbValueMapping,
@@ -11,12 +12,27 @@ import {
 } from './one-db-value.types';
 
 const SHORT_TEXT_LIMIT = 256;
-const POSTGRES_INT_MIN = -2147483648;
-const POSTGRES_INT_MAX = 2147483647;
+const FIXED_TEXT_LENGTH = 10;
+const NUMERIC_PRECISION = 18;
+const TINYINT_MIN = 0n;
+const TINYINT_MAX = 255n;
+const SMALLINT_MIN = -32768n;
+const SMALLINT_MAX = 32767n;
+const INT_MIN = -2147483648n;
+const INT_MAX = 2147483647n;
+const BIGINT_MIN = -9223372036854775808n;
+const BIGINT_MAX = 9223372036854775807n;
 
 export const ONE_DB_VALUE_MAPPINGS = Object.freeze([
+  { dataTypeId: 1, dataType: 'dtTinyInt', tableName: 'dtTinyInt' },
+  { dataTypeId: 2, dataType: 'dtSmallInt', tableName: 'dtSmallInt' },
   { dataTypeId: 3, dataType: 'dtInt', tableName: 'dtInt' },
+  { dataTypeId: 4, dataType: 'dtBigInt', tableName: 'dtBigInt' },
+  { dataTypeId: 6, dataType: 'dtNumeric', tableName: 'dtNumeric' },
+  { dataTypeId: 12, dataType: 'dtChar', tableName: 'dtChar' },
   { dataTypeId: 13, dataType: 'dtVarChar', tableName: 'dtVarChar' },
+  { dataTypeId: 14, dataType: 'dtNChar', tableName: 'dtNChar' },
+  { dataTypeId: 15, dataType: 'dtNVarChar', tableName: 'dtNVarChar' },
   { dataTypeId: 16, dataType: 'dtNVarCharMax', tableName: 'dtNVarCharMax' },
   { dataTypeId: 17, dataType: 'dtBit', tableName: 'dtBit' },
 ] satisfies readonly OneDbValueMapping[]);
@@ -41,11 +57,18 @@ export function resolveOneDbWriteMapping(input: ValueStorageInput): ResolvedValu
   }
 
   if (isIntegerValueInput(input)) {
-    validateInteger(input.value);
+    const integerValue = normalizeIntegerValue(input.value);
 
     return {
-      mapping: requireMapping(3),
-      rawValue: input.value,
+      mapping: resolveIntegerMapping(integerValue),
+      rawValue: normalizeIntegerWriteValue(integerValue),
+    };
+  }
+
+  if (isNumericValueInput(input)) {
+    return {
+      mapping: requireMapping(6),
+      rawValue: normalizeFixedPrecisionNumericValue(input.value),
     };
   }
 
@@ -60,7 +83,7 @@ export function resolveOneDbWriteMapping(input: ValueStorageInput): ResolvedValu
 
   if (isStringValueInput(input)) {
     return {
-      mapping: input.value.length <= SHORT_TEXT_LIMIT ? requireMapping(13) : requireMapping(16),
+      mapping: resolveStringMapping(input.value),
       rawValue: input.value,
     };
   }
@@ -78,14 +101,122 @@ function requireMapping(dataTypeId: number): OneDbValueMapping {
   return mapping;
 }
 
-function validateInteger(value: number): void {
-  if (!Number.isInteger(value)) {
-    throw new BadRequestException('Integer values must be whole numbers');
+function normalizeIntegerValue(value: number | bigint): bigint {
+  if (typeof value === 'bigint') {
+    validateIntegerRange(value);
+
+    return value;
   }
 
-  if (value < POSTGRES_INT_MIN || value > POSTGRES_INT_MAX) {
-    throw new BadRequestException('Integer values must fit in OneDB dtInt / PostgreSQL integer');
+  if (!Number.isSafeInteger(value)) {
+    throw new BadRequestException(
+      'Integer number inputs must be safe integers; use bigint input for larger whole numbers',
+    );
   }
+
+  const normalizedValue = BigInt(value);
+
+  validateIntegerRange(normalizedValue);
+
+  return normalizedValue;
+}
+
+function resolveIntegerMapping(value: bigint): OneDbValueMapping {
+  if (value >= TINYINT_MIN && value <= TINYINT_MAX) {
+    return requireMapping(1);
+  }
+
+  if (value >= SMALLINT_MIN && value <= SMALLINT_MAX) {
+    return requireMapping(2);
+  }
+
+  if (value >= INT_MIN && value <= INT_MAX) {
+    return requireMapping(3);
+  }
+
+  return requireMapping(4);
+}
+
+function normalizeIntegerWriteValue(value: bigint): string | number {
+  if (value >= SMALLINT_MIN && value <= INT_MAX) {
+    return Number(value);
+  }
+
+  return value.toString();
+}
+
+function validateIntegerRange(value: bigint): void {
+  if (value < BIGINT_MIN || value > BIGINT_MAX) {
+    throw new BadRequestException('Integer values must fit in OneDB dtBigInt / PostgreSQL bigint');
+  }
+}
+
+function normalizeFixedPrecisionNumericValue(
+  value: string | number | bigint,
+): string {
+  let normalizedValue: string;
+
+  if (typeof value === 'bigint') {
+    normalizedValue = value.toString();
+  } else if (typeof value === 'number') {
+    if (!Number.isSafeInteger(value)) {
+      throw new BadRequestException(
+        'dtNumeric number inputs must be safe whole numbers; use string or bigint for larger values',
+      );
+    }
+
+    normalizedValue = String(value);
+  } else {
+    normalizedValue = value.trim();
+  }
+
+  validateFixedPrecisionNumericValue(normalizedValue);
+
+  return normalizedValue;
+}
+
+function validateFixedPrecisionNumericValue(value: string): void {
+  if (value.length === 0) {
+    throw new BadRequestException('dtNumeric values must not be empty');
+  }
+
+  if (!/^-?\d+$/.test(value)) {
+    throw new BadRequestException(
+      'dtNumeric values must fit the current OneDB schema: numeric(18,0) whole numbers only',
+    );
+  }
+
+  const digitsOnly = value.startsWith('-') ? value.slice(1) : value;
+
+  if (digitsOnly.length > NUMERIC_PRECISION) {
+    throw new BadRequestException(
+      'dtNumeric values must fit the current OneDB schema precision: at most 18 digits',
+    );
+  }
+}
+
+function resolveStringMapping(value: string): OneDbValueMapping {
+  if (value.length > SHORT_TEXT_LIMIT) {
+    return requireMapping(16);
+  }
+
+  const isAscii = isAsciiText(value);
+
+  if (value.length === FIXED_TEXT_LENGTH) {
+    return isAscii ? requireMapping(12) : requireMapping(14);
+  }
+
+  return isAscii ? requireMapping(13) : requireMapping(15);
+}
+
+function isAsciiText(value: string): boolean {
+  for (const character of value) {
+    if (character.charCodeAt(0) > 0x7f) {
+      return false;
+    }
+  }
+
+  return true;
 }
 
 function validateUri(value: string): void {

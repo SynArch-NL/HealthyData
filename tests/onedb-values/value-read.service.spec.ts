@@ -34,7 +34,7 @@ describe('ValueReadService', () => {
 
   it('throws when valueList points to an unsupported dataTypeId', async () => {
     const valueRepository = {
-      findValueListById: vi.fn().mockResolvedValue({ dataTypeId: 99, valueId: '199' }),
+      findValueListById: vi.fn().mockResolvedValue({ dataTypeId: 5, valueId: '199' }),
       findStoredValueById: vi.fn(),
     } as unknown as OneDbValueRepository;
 

@@ -119,16 +119,66 @@ describe('OneDB typed values integration', () => {
 
   it.each([
     {
+      input: { type: 'string', value: 'abcdefghij' } as const,
+      expected: { dataTypeId: 12, dataType: 'dtChar', rawValue: 'abcdefghij' },
+    },
+    {
+      input: { type: 'string', value: 'patiënt' } as const,
+      expected: { dataTypeId: 15, dataType: 'dtNVarChar', rawValue: 'patiënt' },
+    },
+    {
+      input: { type: 'string', value: 'übernachtß' } as const,
+      expected: { dataTypeId: 14, dataType: 'dtNChar', rawValue: 'übernachtß' },
+    },
+  ])('chooses the best fitting text table for $input.value', async ({ input, expected }) => {
+    const valueListId = await valueStorageService.storeValue(input);
+
+    createdValueListIds.push(valueListId);
+
+    await expect(valueReadService.readValue(valueListId)).resolves.toEqual({
+      valueListId,
+      dataTypeId: expected.dataTypeId,
+      dataType: expected.dataType,
+      rawValue: expected.rawValue,
+    });
+  });
+
+  it.each([
+    {
       input: { type: 'boolean', value: true } as const,
       expected: { dataTypeId: 17, dataType: 'dtBit', rawValue: true },
     },
     {
+      input: { type: 'integer', value: 200 } as const,
+      expected: { dataTypeId: 1, dataType: 'dtTinyInt', rawValue: 200 },
+    },
+    {
+      input: { type: 'integer', value: -200 } as const,
+      expected: { dataTypeId: 2, dataType: 'dtSmallInt', rawValue: -200 },
+    },
+    {
       input: { type: 'integer', value: 2026 } as const,
-      expected: { dataTypeId: 3, dataType: 'dtInt', rawValue: 2026 },
+      expected: { dataTypeId: 2, dataType: 'dtSmallInt', rawValue: 2026 },
+    },
+    {
+      input: { type: 'integer', value: 100000 } as const,
+      expected: { dataTypeId: 3, dataType: 'dtInt', rawValue: 100000 },
+    },
+    {
+      input: { type: 'integer', value: 3000000000n } as const,
+      expected: { dataTypeId: 4, dataType: 'dtBigInt', rawValue: '3000000000' },
+    },
+    {
+      input: { type: 'numeric', value: '9876543210' } as const,
+      expected: { dataTypeId: 6, dataType: 'dtNumeric', rawValue: '9876543210' },
     },
     {
       input: { type: 'uri', value: 'https://example.org/fhir/Patient/42' } as const,
       expected: { dataTypeId: 13, dataType: 'dtVarChar', rawValue: 'https://example.org/fhir/Patient/42' },
+    },
+    {
+      input: { type: 'string', value: 'plain ascii' } as const,
+      expected: { dataTypeId: 13, dataType: 'dtVarChar', rawValue: 'plain ascii' },
     },
     {
       input: { type: 'string', value: 'x'.repeat(300) } as const,

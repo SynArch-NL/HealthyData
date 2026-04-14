@@ -47,7 +47,7 @@ De MVP bevat bewust alleen:
 Nog niet aanwezig:
 
 - EPD-domeinendpoints
-- write-flows op `Triples`, `valueList` of `dt*` tabellen
+- Triple-write-flows op `Triples`
 - migraties die het OneDB-opslagmodel uitbreiden
 
 ## OneDB-uitgangspunt
@@ -60,6 +60,74 @@ Het bestaande schema in [`sql/OneDB Postgres.sql`](./sql/OneDB%20Postgres.sql) b
 - de verschillende `dt*` waarde-tabellen
 
 Deze repository voegt geen extra opslagtabellen toe.
+
+## Typed values in OneDB
+
+De backend bevat nu een kleine infrastructuurlaag die typed values opslaat en leest zonder dat callers direct de onderliggende `dt*`-tabel hoeven te kennen.
+
+Gebruikte schema-objecten in deze iteratie:
+
+- `dataTypes`
+- `valueList`
+- `dtInt`
+- `dtVarChar`
+- `dtNVarCharMax`
+- `dtBit`
+
+`Triples` blijft ongewijzigd in het schema en wordt in volgende iteraties gebruikt om subject-predicate-object relaties te leggen naar de `valueList`-records die deze laag oplevert.
+
+### Datatype-mapping
+
+De mapping is expliciet in code vastgelegd en volgt rechtstreeks uit [`sql/OneDB Postgres.sql`](./sql/OneDB%20Postgres.sql):
+
+| Semantische input | OneDB `dataTypeId` | Tabel | Keuze |
+| --- | ---: | --- | --- |
+| `integer` | `3` | `dtInt` | voor PostgreSQL `integer` / OneDB `dtInt` |
+| `string` `<= 256` chars | `13` | `dtVarChar` | voor korte tekst |
+| `string` `> 256` chars | `16` | `dtNVarCharMax` | voor langere tekst |
+| `uri` | `13` | `dtVarChar` | URIs worden als tekst opgeslagen, maar API valideert wel op absolute URI-vorm |
+| `boolean` | `17` | `dtBit` | voor `true` / `false` |
+
+Belangrijk: de read-laag rapporteert de OneDB-opslagsoort terug (`dtVarChar`, `dtInt`, enzovoort), niet een afgeleide domeinsemantiek. Daardoor blijft `openEHR:value` generiek en blijft contextuele typing hogerop in mapping/SHACL-achtige validatie.
+
+### Services
+
+- `ValueStorageService`
+  - ontvangt een primitieve waarde met datatype-informatie
+  - kiest de juiste `dt*`-tabel
+  - schrijft eerst naar de gekozen `dt*`-tabel
+  - schrijft daarna naar `valueList`
+  - retourneert `valueList.id`
+- `ValueReadService`
+  - leest op basis van `valueList.id` eerst `dataTypeId` en `valueId`
+  - bepaalt daarna de juiste `dt*`-tabel via de centrale mapping
+  - retourneert een uniform resultaat `{ valueListId, dataTypeId, dataType, rawValue }`
+
+Het write-pad gebruikt een expliciete PostgreSQL-transactie in de NestJS infrastructuurlaag.
+
+### Voorbeeldgebruik
+
+```ts
+const valueListId = await valueStorageService.storeValue({
+  type: 'uri',
+  value: 'https://example.org/fhir/Patient/42',
+});
+
+const storedValue = await valueReadService.readValue(valueListId);
+
+// {
+//   valueListId: '123',
+//   dataTypeId: 13,
+//   dataType: 'dtVarChar',
+//   rawValue: 'https://example.org/fhir/Patient/42'
+// }
+```
+
+Voorbeeldtests staan in:
+
+- [`tests/onedb-values/value-storage.service.spec.ts`](./tests/onedb-values/value-storage.service.spec.ts)
+- [`tests/onedb-values/value-read.service.spec.ts`](./tests/onedb-values/value-read.service.spec.ts)
+- [`tests/onedb-values.e2e-spec.ts`](./tests/onedb-values.e2e-spec.ts)
 
 ## Configuratie
 

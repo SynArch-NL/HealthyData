@@ -2,7 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 
 import { DatabaseService, type QueryExecutor } from '../db/database.service';
 import { normalizeOneDbId } from '../onedb-values/one-db-value.db.util';
-import type { TripleRecord } from './triple.types';
+import type { TripleRecord, TripleRepositoryFilterInput } from './triple.types';
 
 interface TripleRow {
   id: string | number | bigint;
@@ -97,11 +97,56 @@ export class TripleRepository {
     );
   }
 
+  async findByFilters(filters: TripleRepositoryFilterInput): Promise<TripleRecord[]> {
+    const whereClauses: string[] = [];
+    const params: string[] = [];
+
+    if (filters.tripleId) {
+      params.push(normalizeOneDbId(filters.tripleId, 'Triples.id'));
+      whereClauses.push(`"id" = $${params.length}`);
+    }
+
+    appendIdListFilter(whereClauses, params, 'subjectId', filters.subjectValueListIds);
+    appendIdListFilter(whereClauses, params, 'predicateId', filters.predicateValueListIds);
+    appendIdListFilter(whereClauses, params, 'objectId', filters.objectValueListIds);
+
+    params.push(String(filters.limit));
+    const limitParamIndex = params.length;
+    params.push(String(filters.offset));
+    const offsetParamIndex = params.length;
+
+    const whereSql = whereClauses.length > 0 ? ` WHERE ${whereClauses.join(' AND ')}` : '';
+    const sql =
+      'SELECT "id", "subjectId", "predicateId", "objectId" FROM "Triples"' +
+      `${whereSql} ORDER BY "id" ASC LIMIT $${limitParamIndex} OFFSET $${offsetParamIndex}`;
+
+    return this.findMany(sql, params);
+  }
+
   private async findMany(sql: string, params: readonly unknown[]): Promise<TripleRecord[]> {
     const result = await this.databaseService.query<TripleRow>(sql, params);
 
     return result.rows.map((row) => mapRequiredTripleRow(row));
   }
+}
+
+function appendIdListFilter(
+  whereClauses: string[],
+  params: string[],
+  columnName: 'subjectId' | 'predicateId' | 'objectId',
+  ids: string[] | undefined,
+): void {
+  if (!ids || ids.length === 0) {
+    return;
+  }
+
+  const placeholders = ids.map((id) => {
+    params.push(normalizeOneDbId(id, `Triples.${columnName}`));
+
+    return `$${params.length}`;
+  });
+
+  whereClauses.push(`"${columnName}" IN (${placeholders.join(', ')})`);
 }
 
 function mapTripleRow(row: TripleRow | undefined): TripleRecord | null {

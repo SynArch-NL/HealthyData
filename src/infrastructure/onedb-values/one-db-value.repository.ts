@@ -74,4 +74,21 @@ export class OneDbValueRepository {
 
     return result.rows[0]?.value ?? null;
   }
+
+  async findValueListIdsByExactValue(
+    dataTypeId: number,
+    tableName: string,
+    rawValue: SupportedPrimitiveValue,
+  ): Promise<string[]> {
+    const result = await this.databaseService.query<{ id: string | number | bigint }>(
+      `SELECT "valueList"."id"
+       FROM "valueList"
+       INNER JOIN "${tableName}" ON "${tableName}"."id" = "valueList"."valueId"
+       WHERE "valueList"."dataTypeId" = $1 AND "${tableName}"."value" = $2
+       ORDER BY "valueList"."id" ASC`,
+      [dataTypeId, rawValue],
+    );
+
+    return result.rows.map((row) => normalizeOneDbId(row.id, 'valueList.id'));
+  }
 }

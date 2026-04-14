@@ -39,15 +39,16 @@ tests/                    e2e tests
 De MVP bevat bewust alleen:
 
 - een werkend `GET /health` endpoint
+- generieke `POST /triples`, `GET /triples` en `GET /triples/:tripleId` endpoints
 - PostgreSQL-configuratie via environment variables
 - een basis `DatabaseService` voor expliciete SQL-query's
 - nette foutafhandeling met uniforme JSON-fouten
-- testbasis voor de health-check
+- OpenAPI/Swagger-contracten op `/docs` en `/docs/openapi.json`
+- tests voor health, typed values en generieke triples
 
 Nog niet aanwezig:
 
 - EPD-domeinendpoints
-- publieke triple-API-endpoints met Swagger-contracten
 - migraties die het OneDB-opslagmodel uitbreiden
 
 ## OneDB-uitgangspunt
@@ -89,14 +90,81 @@ De triple-opslag blijft bewust generiek:
 - zowel specificatie-triples als data-triples kunnen worden opgeslagen
 - `object` wordt niet geforceerd naar literal of resource; beide lopen via dezelfde `valueList` + `dt*` route
 
+### Generieke triple-API
+
+De kern-API exposeert triples bewust alleen via generieke routes:
+
+- `POST /triples`
+- `GET /triples`
+- `GET /triples/:tripleId`
+
+Deze routes gebruiken uitsluitend de bestaande schema-objecten:
+
+- `Triples`
+- `valueList`
+- `dataTypes`
+- `dtTinyInt`
+- `dtSmallInt`
+- `dtInt`
+- `dtBigInt`
+- `dtNumeric`
+- `dtChar`
+- `dtVarChar`
+- `dtNChar`
+- `dtNVarChar`
+- `dtNVarCharMax`
+- `dtBit`
+
+Waarom er bewust geen `/specification`, `/mapping` of `/data` routes zijn:
+
+- dezelfde OneDB-triples kunnen in verschillende contexten als specificatie, mapping of data worden gelezen
+- de kern-API moet semantisch neutraal blijven en geen interpretatie in routenamen hard coderen
+- `openEHR:value` blijft generiek; contextuele typing hoort in SHACL of shape-achtige validatie bovenop deze API
+- use-case- of schermgerichte composities horen in een aparte compositie-API of applicatielaag
+
+`GET /triples` ondersteunt optionele generieke filters zonder aparte endpointfamilies:
+
+- exacte selectie op `tripleId`
+- exacte selectie op `subjectId`, `predicateId`, `objectId` (`valueList.id`)
+- semantisch neutrale selectie op `subjectType` + `subjectValue`
+- semantisch neutrale selectie op `predicateType` + `predicateValue`
+- semantisch neutrale selectie op `objectType` + `objectValue`
+- paginering via `limit` en `offset`
+
+Voorbeeld create-request:
+
+```json
+{
+  "subject": {
+    "type": "uri",
+    "value": "https://example.org/Patient/55"
+  },
+  "predicate": {
+    "type": "uri",
+    "value": "https://example.org/openEHR/value"
+  },
+  "object": {
+    "type": "boolean",
+    "value": true
+  }
+}
+```
+
+Voorbeeld query:
+
+```text
+GET /triples?subjectType=uri&subjectValue=https://example.org/Observation/77&predicateType=uri&predicateValue=https://example.org/hasStatus
+```
+
 ### Triple services
 
 - `TripleRepository`
   - schrijft en leest rechtstreeks tegen `Triples`
-  - ondersteunt `insertTriple`, `findTripleById`, `findBySubject`, `findByPredicate`, `findByObject` en `findBySubjectAndPredicate`
+  - ondersteunt `insertTriple`, `findTripleById`, `findBySubject`, `findByPredicate`, `findByObject`, `findBySubjectAndPredicate` en generieke filterreads
 - `TripleService`
   - gebruikt `ValueStorageService` om ruwe subject/predicate/object-waarden eerst op te slaan in `valueList` en de relevante `dt*`-tabel
   - gebruikt daarna `Triples` om de verwijzingen vast te leggen
+  - gebruikt `ValueLookupService` om semantische filters neutraal naar bestaande `valueList`/`dt*` records te resolven
   - levert expanded triples terug met zowel de triple-id's als opgeloste `valueList`-payloads
 
 Expanded output heeft deze vorm:
@@ -304,3 +372,18 @@ Daarna:
 ```bash
 curl http://localhost:3000/health
 ```
+
+Swagger staat daarna op:
+
+```text
+http://localhost:3000/docs
+```
+
+## Linux-compatibiliteit
+
+De applicatieruntime blijft Linux-compatibel:
+
+- productiecode gebruikt alleen Node.js, NestJS, Fastify en PostgreSQL
+- persistente opslag gebruikt alleen bestaand OneDB-schema in PostgreSQL
+- er zijn geen Windows-specifieke runtime-paden of shellscripts in de applicatiecode
+- HTTP-, SQL- en Swagger-configuratie zijn platformneutraal

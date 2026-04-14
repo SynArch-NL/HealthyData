@@ -48,4 +48,36 @@ describe('TripleRepository', () => {
       ['11', '12'],
     );
   });
+
+  it('builds generic filter SQL for triple and valueList selectors', async () => {
+    const databaseService = {
+      query: vi.fn().mockResolvedValue({
+        rows: [{ id: 2001, subjectId: 11, predicateId: 12, objectId: 13 }],
+      }),
+    } as unknown as DatabaseService;
+    const repository = new TripleRepository(databaseService);
+
+    await expect(
+      repository.findByFilters({
+        tripleId: '2001',
+        subjectValueListIds: ['11', '21'],
+        predicateValueListIds: ['12'],
+        objectValueListIds: ['13'],
+        limit: 10,
+        offset: 5,
+      }),
+    ).resolves.toEqual([
+      {
+        id: '2001',
+        subjectValueListId: '11',
+        predicateValueListId: '12',
+        objectValueListId: '13',
+      },
+    ]);
+
+    expect(databaseService.query).toHaveBeenCalledWith(
+      'SELECT "id", "subjectId", "predicateId", "objectId" FROM "Triples" WHERE "id" = $1 AND "subjectId" IN ($2, $3) AND "predicateId" IN ($4) AND "objectId" IN ($5) ORDER BY "id" ASC LIMIT $6 OFFSET $7',
+      ['2001', '11', '21', '12', '13', '10', '5'],
+    );
+  });
 });

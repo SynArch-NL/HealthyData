@@ -47,7 +47,7 @@ De MVP bevat bewust alleen:
 Nog niet aanwezig:
 
 - EPD-domeinendpoints
-- Triple-write-flows op `Triples`
+- publieke triple-API-endpoints met Swagger-contracten
 - migraties die het OneDB-opslagmodel uitbreiden
 
 ## OneDB-uitgangspunt
@@ -60,6 +60,93 @@ Het bestaande schema in [`sql/OneDB Postgres.sql`](./sql/OneDB%20Postgres.sql) b
 - de verschillende `dt*` waarde-tabellen
 
 Deze repository voegt geen extra opslagtabellen toe.
+
+## OneDB triples infrastructuur
+
+De backend bevat nu ook een generieke triple-laag bovenop het bestaande OneDB-schema.
+
+Gebruikte schema-objecten in deze iteratie:
+
+- `Triples`
+- `valueList`
+- `dataTypes`
+- `dtTinyInt`
+- `dtSmallInt`
+- `dtInt`
+- `dtBigInt`
+- `dtNumeric`
+- `dtChar`
+- `dtVarChar`
+- `dtNChar`
+- `dtNVarChar`
+- `dtNVarCharMax`
+- `dtBit`
+
+De triple-opslag blijft bewust generiek:
+
+- `subjectId`, `predicateId` en `objectId` verwijzen altijd naar `valueList.id`
+- de opslaglaag weet niets van openEHR behalve datatype- en URI-conventies
+- zowel specificatie-triples als data-triples kunnen worden opgeslagen
+- `object` wordt niet geforceerd naar literal of resource; beide lopen via dezelfde `valueList` + `dt*` route
+
+### Triple services
+
+- `TripleRepository`
+  - schrijft en leest rechtstreeks tegen `Triples`
+  - ondersteunt `insertTriple`, `findTripleById`, `findBySubject`, `findByPredicate`, `findByObject` en `findBySubjectAndPredicate`
+- `TripleService`
+  - gebruikt `ValueStorageService` om ruwe subject/predicate/object-waarden eerst op te slaan in `valueList` en de relevante `dt*`-tabel
+  - gebruikt daarna `Triples` om de verwijzingen vast te leggen
+  - levert expanded triples terug met zowel de triple-id's als opgeloste `valueList`-payloads
+
+Expanded output heeft deze vorm:
+
+```ts
+{
+  tripleId: '44',
+  subjectValueListId: '101',
+  predicateValueListId: '102',
+  objectValueListId: '103',
+  subject: { valueListId: '101', dataTypeId: 13, dataType: 'dtVarChar', rawValue: 'https://example.org/fhir/Patient/42' },
+  predicate: { valueListId: '102', dataTypeId: 13, dataType: 'dtVarChar', rawValue: 'https://example.org/openEHR/value' },
+  object: { valueListId: '103', dataTypeId: 17, dataType: 'dtBit', rawValue: true }
+}
+```
+
+Voorbeeldgebruik:
+
+```ts
+const createdTriple = await tripleService.createTripleFromRawValues(
+  'https://example.org/fhir/Patient/42',
+  'https://example.org/openEHR/value',
+  true,
+  {
+    subject: 'uri',
+    predicate: 'uri',
+    object: 'boolean',
+  },
+);
+
+const triplesForSubject = await tripleService.getExpandedTriplesBySubject(
+  createdTriple.subjectValueListId,
+);
+```
+
+### Index-advies
+
+Het schema maakt nu al de volgende PostgreSQL-indexen aan:
+
+- `Triples(subjectId)`
+- `Triples(predicateId)`
+- `Triples(objectId)`
+
+Voor productie-readpaden van deze triple-service zijn daarnaast vooral de volgende samengestelde indexen logisch om te overwegen:
+
+- `Triples(subjectId, predicateId)` voor `findBySubjectAndPredicate(...)`
+- `Triples(predicateId, objectId)` voor toekomstige predicate-object filters
+- eventueel `Triples(subjectId, objectId)` als workload vaak subject-object combinaties leest
+
+Deze iteratie voegt die samengestelde indexen niet automatisch toe, zodat het bestaande OneDB-opslagmodel en deploymentbeheer leidend blijven.
 
 ## Typed values in OneDB
 

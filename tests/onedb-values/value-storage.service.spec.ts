@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ValueStorageService } from '../../src/infrastructure/onedb-values/value-storage.service';
 import type { DatabaseService, QueryExecutor } from '../../src/infrastructure/db/database.service';
 import type { OneDbValueRepository } from '../../src/infrastructure/onedb-values/one-db-value.repository';
+import type { ValueLookupService } from '../../src/infrastructure/onedb-values/value-lookup.service';
 
 describe('ValueStorageService', () => {
   it('stores integer values through the smallest fitting integer dt-table inside a transaction', async () => {
@@ -16,8 +17,11 @@ describe('ValueStorageService', () => {
       insertTypedValue: vi.fn().mockResolvedValue('103'),
       insertValueList: vi.fn().mockResolvedValue('7001'),
     } as unknown as OneDbValueRepository;
+    const valueLookupService = {
+      findReusableValueListId: vi.fn().mockResolvedValue(null),
+    } as unknown as ValueLookupService;
 
-    const service = new ValueStorageService(databaseService, valueRepository);
+    const service = new ValueStorageService(databaseService, valueRepository, valueLookupService);
 
     await expect(service.storeValue({ type: 'integer', value: 42 })).resolves.toBe('7001');
     expect(valueRepository.insertTypedValue).toHaveBeenCalledWith(
@@ -39,8 +43,11 @@ describe('ValueStorageService', () => {
       insertTypedValue: vi.fn().mockResolvedValue('104'),
       insertValueList: vi.fn().mockResolvedValue('7002'),
     } as unknown as OneDbValueRepository;
+    const valueLookupService = {
+      findReusableValueListId: vi.fn().mockResolvedValue(null),
+    } as unknown as ValueLookupService;
 
-    const service = new ValueStorageService(databaseService, valueRepository);
+    const service = new ValueStorageService(databaseService, valueRepository, valueLookupService);
 
     await expect(service.storeValue({ type: 'integer', value: 3000000000n })).resolves.toBe('7002');
     expect(valueRepository.insertTypedValue).toHaveBeenCalledWith(
@@ -62,8 +69,11 @@ describe('ValueStorageService', () => {
       insertTypedValue: vi.fn().mockResolvedValueOnce('106'),
       insertValueList: vi.fn().mockResolvedValueOnce('7004'),
     } as unknown as OneDbValueRepository;
+    const valueLookupService = {
+      findReusableValueListId: vi.fn().mockResolvedValue(null),
+    } as unknown as ValueLookupService;
 
-    const service = new ValueStorageService(databaseService, valueRepository);
+    const service = new ValueStorageService(databaseService, valueRepository, valueLookupService);
 
     await expect(service.storeValue({ type: 'numeric', value: '67890' })).resolves.toBe('7004');
 
@@ -86,8 +96,11 @@ describe('ValueStorageService', () => {
       insertTypedValue: vi.fn().mockResolvedValue('116'),
       insertValueList: vi.fn().mockResolvedValue('8001'),
     } as unknown as OneDbValueRepository;
+    const valueLookupService = {
+      findReusableValueListId: vi.fn().mockResolvedValue(null),
+    } as unknown as ValueLookupService;
 
-    const service = new ValueStorageService(databaseService, valueRepository);
+    const service = new ValueStorageService(databaseService, valueRepository, valueLookupService);
 
     await service.storeValue({ type: 'string', value: 'x'.repeat(400) });
 
@@ -95,6 +108,66 @@ describe('ValueStorageService', () => {
       expect.anything(),
       expect.objectContaining({ dataTypeId: 16, tableName: 'dtNVarCharMax' }),
       'x'.repeat(400),
+    );
+  });
+
+  it('reuses an existing valueList id before attempting new storage', async () => {
+    const executor = {} as QueryExecutor;
+    const databaseService = {
+      transaction: vi.fn(async (callback: (queryExecutor: QueryExecutor) => Promise<string>) =>
+        callback(executor),
+      ),
+    } as unknown as DatabaseService;
+    const valueRepository = {
+      insertTypedValue: vi.fn(),
+      insertValueList: vi.fn(),
+    } as unknown as OneDbValueRepository;
+    const valueLookupService = {
+      findReusableValueListId: vi.fn().mockResolvedValue('existing-value-list-id'),
+    } as unknown as ValueLookupService;
+
+    const service = new ValueStorageService(databaseService, valueRepository, valueLookupService);
+
+    await expect(service.storeValue({ type: 'uri', value: 'https://example.org/reused' })).resolves.toBe(
+      'existing-value-list-id',
+    );
+    expect(valueRepository.insertTypedValue).not.toHaveBeenCalled();
+    expect(valueRepository.insertValueList).not.toHaveBeenCalled();
+  });
+
+  it('falls back to lookup when concurrent inserts hit unique constraints', async () => {
+    const executor = {} as QueryExecutor;
+    const databaseService = {
+      transaction: vi.fn(async (callback: (queryExecutor: QueryExecutor) => Promise<string>) =>
+        callback(executor),
+      ),
+    } as unknown as DatabaseService;
+    const uniqueTypedValueError = Object.assign(new Error('duplicate typed value'), {
+      code: '23505',
+      constraint: 'uq_dtvarchar_value',
+    });
+    const uniqueValueListError = Object.assign(new Error('duplicate valueList'), {
+      code: '23505',
+      constraint: 'uq_valuelist_datatype_valueid',
+    });
+    const valueRepository = {
+      insertTypedValue: vi.fn().mockRejectedValue(uniqueTypedValueError),
+      findTypedValueIdByExactValue: vi.fn().mockResolvedValue('typed-value-id'),
+      insertValueList: vi.fn().mockRejectedValue(uniqueValueListError),
+      findValueListByDataTypeAndValueId: vi.fn().mockResolvedValue({
+        id: 'value-list-id',
+        dataTypeId: 13,
+        valueId: 'typed-value-id',
+      }),
+    } as unknown as OneDbValueRepository;
+    const valueLookupService = {
+      findReusableValueListId: vi.fn().mockResolvedValue(null),
+    } as unknown as ValueLookupService;
+
+    const service = new ValueStorageService(databaseService, valueRepository, valueLookupService);
+
+    await expect(service.storeValue({ type: 'uri', value: 'https://example.org/race' })).resolves.toBe(
+      'value-list-id',
     );
   });
 });

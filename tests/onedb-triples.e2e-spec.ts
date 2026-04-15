@@ -1,6 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-
 import type { TestingModule } from '@nestjs/testing';
 import { Test } from '@nestjs/testing';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -14,9 +11,13 @@ import { normalizeOneDbDataTypeId, normalizeOneDbId } from '../src/infrastructur
 import { getOneDbValueMappingByDataTypeId } from '../src/infrastructure/onedb-values/one-db-value.mapping';
 import { OneDbTypedValuesModule } from '../src/infrastructure/onedb-values/onedb-typed-values.module';
 import { ValueStorageService } from '../src/infrastructure/onedb-values/value-storage.service';
+import {
+  configureOneDbTestEnv,
+  ensureOneDbTestSchema,
+  resetOneDbTestData,
+} from './onedb-test-db';
 
 describe('OneDB triples integration', () => {
-  const schemaSetupLockId = 20260414;
   let moduleRef: TestingModule;
   let databaseService: DatabaseService;
   let valueStorageService: ValueStorageService;
@@ -26,10 +27,7 @@ describe('OneDB triples integration', () => {
   const createdValueListIds: string[] = [];
 
   beforeAll(async () => {
-    process.env.DB_HOST = process.env.DB_HOST ?? '127.0.0.1';
-    process.env.DB_NAME = process.env.DB_NAME ?? 'onedb_schema_test_codex';
-    process.env.DB_USER = process.env.DB_USER ?? 'postgres';
-    process.env.DB_PASSWORD = process.env.DB_PASSWORD ?? 'postgres';
+    configureOneDbTestEnv();
 
     moduleRef = await Test.createTestingModule({
       imports: [DatabaseModule, OneDbTypedValuesModule, OneDbTriplesModule],
@@ -40,15 +38,8 @@ describe('OneDB triples integration', () => {
     tripleRepository = moduleRef.get(TripleRepository);
     tripleService = moduleRef.get(TripleService);
 
-    const schemaSql = readFileSync(join(process.cwd(), 'sql', 'OneDB Postgres.sql'), 'utf8');
-
-    await databaseService.query('SELECT pg_advisory_lock($1)', [schemaSetupLockId]);
-
-    try {
-      await databaseService.query(schemaSql);
-    } finally {
-      await databaseService.query('SELECT pg_advisory_unlock($1)', [schemaSetupLockId]);
-    }
+    await ensureOneDbTestSchema(databaseService);
+    await resetOneDbTestData(databaseService);
   });
 
   afterEach(async () => {
@@ -269,5 +260,51 @@ describe('OneDB triples integration', () => {
         rawValue: 'https://example.org/fhir/Observation/900',
       },
     ]);
+  });
+
+  it('reuses existing RDF-term records and avoids duplicate triples on repeated create', async () => {
+    const firstTriple = await tripleService.createTripleFromRawValues(
+      'https://example.org/fhir/Patient/dedup',
+      'https://example.org/openEHR/value',
+      true,
+      {
+        subject: 'uri',
+        predicate: 'uri',
+        object: 'boolean',
+      },
+    );
+    const secondTriple = await tripleService.createTripleFromRawValues(
+      'https://example.org/fhir/Patient/dedup',
+      'https://example.org/openEHR/value',
+      true,
+      {
+        subject: 'uri',
+        predicate: 'uri',
+        object: 'boolean',
+      },
+    );
+
+    createdTripleIds.push(firstTriple.tripleId, secondTriple.tripleId);
+    createdValueListIds.push(
+      firstTriple.subjectValueListId,
+      firstTriple.predicateValueListId,
+      firstTriple.objectValueListId,
+      secondTriple.subjectValueListId,
+      secondTriple.predicateValueListId,
+      secondTriple.objectValueListId,
+    );
+
+    expect(secondTriple).toEqual(firstTriple);
+
+    const tripleCount = await databaseService.query<{ count: string }>(
+      'SELECT COUNT(*)::text AS "count" FROM "Triples" WHERE "subjectId" = $1 AND "predicateId" = $2 AND "objectId" = $3',
+      [
+        firstTriple.subjectValueListId,
+        firstTriple.predicateValueListId,
+        firstTriple.objectValueListId,
+      ],
+    );
+
+    expect(tripleCount.rows[0]?.count).toBe('1');
   });
 });

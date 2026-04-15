@@ -198,6 +198,69 @@ INSERT INTO "dataTypes" ("id", "value") VALUES
 (19, 'dtVarBinary')
 ON CONFLICT ("id") DO NOTHING;
 
+-- Unique constraints support RDF-term reuse and minimize duplicate storage.
+-- On databases that already contain duplicate rows, run the separate cleanup script
+-- before applying this schema update so these constraints can be added safely.
+DO $$
+DECLARE
+  dt_table_name text;
+  dt_constraint_name text;
+BEGIN
+  FOREACH dt_table_name IN ARRAY ARRAY[
+    'dtTinyInt',
+    'dtSmallInt',
+    'dtInt',
+    'dtBigInt',
+    'dtNumeric',
+    'dtFloat',
+    'dtReal',
+    'dtDate',
+    'dtDateTime',
+    'dtDateTime2',
+    'dtChar',
+    'dtVarChar',
+    'dtNChar',
+    'dtNVarChar',
+    'dtNVarCharMax',
+    'dtBit',
+    'dtBinary',
+    'dtVarBinary'
+  ]
+  LOOP
+    dt_constraint_name := 'uq_' || lower(dt_table_name) || '_value';
+
+    IF NOT EXISTS (
+      SELECT 1
+      FROM pg_constraint
+      WHERE conname = dt_constraint_name
+    ) THEN
+      EXECUTE format(
+        'ALTER TABLE %I ADD CONSTRAINT %I UNIQUE ("value")',
+        dt_table_name,
+        dt_constraint_name
+      );
+    END IF;
+  END LOOP;
+
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conname = 'uq_valuelist_datatype_valueid'
+  ) THEN
+    ALTER TABLE "valueList"
+      ADD CONSTRAINT uq_valuelist_datatype_valueid UNIQUE ("dataTypeId", "valueId");
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conname = 'uq_triples_subject_predicate_object'
+  ) THEN
+    ALTER TABLE "Triples"
+      ADD CONSTRAINT uq_triples_subject_predicate_object UNIQUE ("subjectId", "predicateId", "objectId");
+  END IF;
+END $$;
+
 -- Helpful indexes for triple lookups
 CREATE INDEX IF NOT EXISTS idx_triples_subjectid ON "Triples" ("subjectId");
 CREATE INDEX IF NOT EXISTS idx_triples_predicateid ON "Triples" ("predicateId");

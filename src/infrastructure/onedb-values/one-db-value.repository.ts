@@ -5,6 +5,7 @@ import { normalizeOneDbDataTypeId, normalizeOneDbId } from './one-db-value.db.ut
 import type { OneDbValueMapping, SupportedPrimitiveValue } from './one-db-value.types';
 
 interface ValueListRow {
+  id?: string;
   dataTypeId: number;
   valueId: string;
 }
@@ -22,7 +23,10 @@ export class OneDbValueRepository {
     rawValue: SupportedPrimitiveValue,
   ): Promise<string> {
     const result = await executor.query<{ id: string | number | bigint }>(
-      `INSERT INTO "${mapping.tableName}" ("value") VALUES ($1) RETURNING "id"`,
+      `INSERT INTO "${mapping.tableName}" ("value")
+       VALUES ($1)
+       ON CONFLICT ("value") DO UPDATE SET "value" = EXCLUDED."value"
+       RETURNING "id"`,
       [rawValue],
     );
 
@@ -35,7 +39,11 @@ export class OneDbValueRepository {
     valueId: string,
   ): Promise<string> {
     const result = await executor.query<{ id: string | number | bigint }>(
-      'INSERT INTO "valueList" ("dataTypeId", "valueId") VALUES ($1, $2) RETURNING "id"',
+      `INSERT INTO "valueList" ("dataTypeId", "valueId")
+       VALUES ($1, $2)
+       ON CONFLICT ("dataTypeId", "valueId") DO UPDATE
+       SET "dataTypeId" = EXCLUDED."dataTypeId"
+       RETURNING "id"`,
       [dataTypeId, valueId],
     );
 
@@ -44,23 +52,29 @@ export class OneDbValueRepository {
 
   async findValueListById(valueListId: string): Promise<ValueListRow | null> {
     const result = await this.databaseService.query<{
+      id: string | number | bigint;
+      dataTypeId: string | number | bigint;
+      valueId: string | number | bigint;
+    }>('SELECT "id", "dataTypeId", "valueId" FROM "valueList" WHERE "id" = $1', [valueListId]);
+
+    return mapValueListRow(result.rows[0]);
+  }
+
+  async findValueListByDataTypeAndValueId(
+    dataTypeId: number,
+    valueId: string,
+    executor: QueryExecutor = this.databaseService,
+  ): Promise<ValueListRow | null> {
+    const result = await executor.query<{
+      id: string | number | bigint;
       dataTypeId: string | number | bigint;
       valueId: string | number | bigint;
     }>(
-      'SELECT "dataTypeId", "valueId" FROM "valueList" WHERE "id" = $1',
-      [valueListId],
+      'SELECT "id", "dataTypeId", "valueId" FROM "valueList" WHERE "dataTypeId" = $1 AND "valueId" = $2 ORDER BY "id" ASC LIMIT 1',
+      [dataTypeId, valueId],
     );
 
-    const row = result.rows[0];
-
-    if (!row) {
-      return null;
-    }
-
-    return {
-      dataTypeId: normalizeOneDbDataTypeId(row.dataTypeId, 'valueList.dataTypeId'),
-      valueId: normalizeOneDbId(row.valueId, 'valueList.valueId'),
-    };
+    return mapValueListRow(result.rows[0]);
   }
 
   async findStoredValueById(
@@ -79,8 +93,9 @@ export class OneDbValueRepository {
     dataTypeId: number,
     tableName: string,
     rawValue: SupportedPrimitiveValue,
+    executor: QueryExecutor = this.databaseService,
   ): Promise<string[]> {
-    const result = await this.databaseService.query<{ id: string | number | bigint }>(
+    const result = await executor.query<{ id: string | number | bigint }>(
       `SELECT "valueList"."id"
        FROM "valueList"
        INNER JOIN "${tableName}" ON "${tableName}"."id" = "valueList"."valueId"
@@ -91,4 +106,53 @@ export class OneDbValueRepository {
 
     return result.rows.map((row) => normalizeOneDbId(row.id, 'valueList.id'));
   }
+
+  async findStoredValueIdsByExactValue(
+    dataTypeId: number,
+    tableName: string,
+    rawValue: SupportedPrimitiveValue,
+    executor: QueryExecutor = this.databaseService,
+  ): Promise<string[]> {
+    const result = await executor.query<{ id: string | number | bigint }>(
+      `SELECT "id" FROM "${tableName}" WHERE "value" = $1 ORDER BY "id" ASC`,
+      [rawValue],
+    );
+
+    return result.rows.map((row) => normalizeOneDbId(row.id, `${tableName}.id`));
+  }
+
+  async findTypedValueIdByExactValue(
+    executor: QueryExecutor,
+    mapping: OneDbValueMapping,
+    rawValue: SupportedPrimitiveValue,
+  ): Promise<string | null> {
+    const result = await executor.query<{ id: string | number | bigint }>(
+      `SELECT "id" FROM "${mapping.tableName}" WHERE "value" = $1 ORDER BY "id" ASC LIMIT 1`,
+      [rawValue],
+    );
+
+    return result.rows[0]
+      ? normalizeOneDbId(result.rows[0].id, `${mapping.tableName}.id`)
+      : null;
+  }
+}
+
+function mapValueListRow(
+  row:
+    | {
+        id?: string | number | bigint;
+        dataTypeId: string | number | bigint;
+        valueId: string | number | bigint;
+      }
+    | undefined,
+): ValueListRow | null {
+  if (!row) {
+    return null;
+  }
+
+  return {
+    ...(row.id !== undefined ? { id: normalizeOneDbId(row.id, 'valueList.id') } : {}),
+    dataTypeId: normalizeOneDbDataTypeId(row.dataTypeId, 'valueList.dataTypeId'),
+    valueId: normalizeOneDbId(row.valueId, 'valueList.valueId'),
+  };
 }

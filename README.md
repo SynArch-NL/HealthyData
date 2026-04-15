@@ -89,6 +89,7 @@ De triple-opslag blijft bewust generiek:
 - de opslaglaag weet niets van openEHR behalve datatype- en URI-conventies
 - zowel specificatie-triples als data-triples kunnen worden opgeslagen
 - `object` wordt niet geforceerd naar literal of resource; beide lopen via dezelfde `valueList` + `dt*` route
+- bestaande RDF-termen en bestaande triples worden hergebruikt zodra dezelfde opslagrepresentatie al aanwezig is
 
 ### Generieke triple-API
 
@@ -161,6 +162,7 @@ GET /triples?subjectType=uri&subjectValue=https://example.org/Observation/77&pre
 - `TripleRepository`
   - schrijft en leest rechtstreeks tegen `Triples`
   - ondersteunt `insertTriple`, `findTripleById`, `findBySubject`, `findByPredicate`, `findByObject`, `findBySubjectAndPredicate` en generieke filterreads
+  - voorkomt dubbele triple-rows via een unieke combinatie van `subjectId`, `predicateId` en `objectId`
 - `TripleService`
   - gebruikt `ValueStorageService` om ruwe subject/predicate/object-waarden eerst op te slaan in `valueList` en de relevante `dt*`-tabel
   - gebruikt daarna `Triples` om de verwijzingen vast te leggen
@@ -271,16 +273,33 @@ Belangrijk: de read-laag rapporteert de OneDB-opslagsoort terug (`dtTinyInt`, `d
 
 - `ValueStorageService`
   - ontvangt een primitieve waarde met datatype-informatie
-  - kiest de juiste `dt*`-tabel
-  - schrijft eerst naar de gekozen `dt*`-tabel
-  - schrijft daarna naar `valueList`
-  - retourneert `valueList.id`
+  - zoekt eerst naar een bestaand herbruikbaar `valueList`-record voor dezelfde RDF-term
+  - kiest alleen als fallback de juiste `dt*`-tabel
+  - vangt unieke constraint-fouten af en valt dan terug op lookup, zodat gelijktijdige inserts dezelfde term blijven hergebruiken
+  - retourneert het hergebruikte of nieuw aangemaakte `valueList.id`
 - `ValueReadService`
   - leest op basis van `valueList.id` eerst `dataTypeId` en `valueId`
   - bepaalt daarna de juiste `dt*`-tabel via de centrale mapping
   - retourneert een uniform resultaat `{ valueListId, dataTypeId, dataType, rawValue }`
 
 Het write-pad gebruikt een expliciete PostgreSQL-transactie in de NestJS infrastructuurlaag.
+
+### Deduplicatiegaranties
+
+Het schema bevat nu unieke constraints voor:
+
+- elke gebruikte `dt*`-tabel op kolom `value`
+- `valueList("dataTypeId", "valueId")`
+- `Triples("subjectId", "predicateId", "objectId")`
+
+Daardoor kan de applicatielaag bestaande RDF-termen en bestaande triples hergebruiken en bij gelijktijdige writes veilig terugvallen op een lookup wanneer PostgreSQL meldt dat de waarde of triple al bestaat.
+
+De schemadefinitie en onderhoudsscripts zijn bewust gescheiden:
+
+- [`sql/OneDB Postgres.sql`](./sql/OneDB%20Postgres.sql) bevat alleen schema-opbouw, constraints en indexen
+- [`sql/OneDB Deduplicate Existing Values.sql`](./sql/OneDB%20Deduplicate%20Existing%20Values.sql) is een los onderhoudsscript voor bestaande databases met al aanwezige dubbelen
+
+Voor een lege of nieuwe database is alleen het basisschema nodig. Voor een bestaande database met historische dubbelen moet eerst het deduplicatiescript worden uitgevoerd en daarna het basisschema of de schema-update met unieke constraints.
 
 ### Voorbeeldgebruik
 

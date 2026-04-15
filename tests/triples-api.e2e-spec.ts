@@ -1,6 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-
 import { Test } from '@nestjs/testing';
 import { FastifyAdapter, NestFastifyApplication } from '@nestjs/platform-fastify';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -10,19 +7,20 @@ import { configureHttpApp } from '../src/app.setup';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
 import { getOneDbValueMappingByDataTypeId } from '../src/infrastructure/onedb-values/one-db-value.mapping';
 import { normalizeOneDbDataTypeId, normalizeOneDbId } from '../src/infrastructure/onedb-values/one-db-value.db.util';
+import {
+  configureOneDbTestEnv,
+  ensureOneDbTestSchema,
+  resetOneDbTestData,
+} from './onedb-test-db';
 
 describe('Triples API', () => {
-  const schemaSetupLockId = 20260414;
   let app: NestFastifyApplication;
   let databaseService: DatabaseService;
   const createdTripleIds: string[] = [];
   const createdValueListIds: string[] = [];
 
   beforeAll(async () => {
-    process.env.DB_HOST = process.env.DB_HOST ?? '127.0.0.1';
-    process.env.DB_NAME = process.env.DB_NAME ?? 'onedb_schema_test_codex';
-    process.env.DB_USER = process.env.DB_USER ?? 'postgres';
-    process.env.DB_PASSWORD = process.env.DB_PASSWORD ?? 'postgres';
+    configureOneDbTestEnv();
 
     const testingModule = await Test.createTestingModule({
       imports: [AppModule],
@@ -36,15 +34,8 @@ describe('Triples API', () => {
 
     databaseService = testingModule.get(DatabaseService);
 
-    const schemaSql = readFileSync(join(process.cwd(), 'sql', 'OneDB Postgres.sql'), 'utf8');
-
-    await databaseService.query('SELECT pg_advisory_lock($1)', [schemaSetupLockId]);
-
-    try {
-      await databaseService.query(schemaSql);
-    } finally {
-      await databaseService.query('SELECT pg_advisory_unlock($1)', [schemaSetupLockId]);
-    }
+    await ensureOneDbTestSchema(databaseService);
+    await resetOneDbTestData(databaseService);
   });
 
   afterEach(async () => {
@@ -223,5 +214,62 @@ describe('Triples API', () => {
       path: '/triples',
       method: 'POST',
     });
+  });
+
+  it('reuses existing RDF-terms and the existing triple on repeated POST /triples', async () => {
+    const firstResponse = await app.inject({
+      method: 'POST',
+      url: '/triples',
+      payload: {
+        subject: {
+          type: 'uri',
+          value: 'https://example.org/Patient/reuse-api',
+        },
+        predicate: {
+          type: 'uri',
+          value: 'https://example.org/openEHR/value',
+        },
+        object: {
+          type: 'boolean',
+          value: false,
+        },
+      },
+    });
+    const secondResponse = await app.inject({
+      method: 'POST',
+      url: '/triples',
+      payload: {
+        subject: {
+          type: 'uri',
+          value: 'https://example.org/Patient/reuse-api',
+        },
+        predicate: {
+          type: 'uri',
+          value: 'https://example.org/openEHR/value',
+        },
+        object: {
+          type: 'boolean',
+          value: false,
+        },
+      },
+    });
+
+    expect(firstResponse.statusCode).toBe(201);
+    expect(secondResponse.statusCode).toBe(201);
+
+    const firstTriple = firstResponse.json();
+    const secondTriple = secondResponse.json();
+
+    createdTripleIds.push(firstTriple.tripleId, secondTriple.tripleId);
+    createdValueListIds.push(
+      firstTriple.subjectValueListId,
+      firstTriple.predicateValueListId,
+      firstTriple.objectValueListId,
+      secondTriple.subjectValueListId,
+      secondTriple.predicateValueListId,
+      secondTriple.objectValueListId,
+    );
+
+    expect(secondTriple).toEqual(firstTriple);
   });
 });

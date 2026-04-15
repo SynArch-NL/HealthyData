@@ -12,9 +12,22 @@ describe('TripleRepository', () => {
 
     await expect(repository.insertTriple('11', '12', '13', executor)).resolves.toBe('901');
     expect(executor.query).toHaveBeenCalledWith(
-      'INSERT INTO "Triples" ("subjectId", "predicateId", "objectId") VALUES ($1, $2, $3) RETURNING "id"',
+      `INSERT INTO "Triples" ("subjectId", "predicateId", "objectId")
+       VALUES ($1, $2, $3)
+       ON CONFLICT ("subjectId", "predicateId", "objectId") DO UPDATE
+       SET "subjectId" = EXCLUDED."subjectId"
+       RETURNING "id"`,
       ['11', '12', '13'],
     );
+  });
+
+  it('reuses an existing triple id through ON CONFLICT upsert semantics', async () => {
+    const executor = {
+      query: vi.fn().mockResolvedValue({ rows: [{ id: 902 }] }),
+    } as unknown as QueryExecutor;
+    const repository = new TripleRepository({} as DatabaseService);
+
+    await expect(repository.insertTriple('11', '12', '13', executor)).resolves.toBe('902');
   });
 
   it('finds triples by subject and predicate through explicit SQL reads', async () => {

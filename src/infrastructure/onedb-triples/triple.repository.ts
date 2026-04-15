@@ -32,7 +32,11 @@ export class TripleRepository {
     const objectValueListId = normalizeOneDbId(objectValueListIdInput, 'Triples.objectId');
 
     const result = await executor.query<{ id: string | number | bigint }>(
-      'INSERT INTO "Triples" ("subjectId", "predicateId", "objectId") VALUES ($1, $2, $3) RETURNING "id"',
+      `INSERT INTO "Triples" ("subjectId", "predicateId", "objectId")
+       VALUES ($1, $2, $3)
+       ON CONFLICT ("subjectId", "predicateId", "objectId") DO UPDATE
+       SET "subjectId" = EXCLUDED."subjectId"
+       RETURNING "id"`,
       [subjectValueListId, predicateValueListId, objectValueListId],
     );
 

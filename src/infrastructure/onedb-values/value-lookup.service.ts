@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 
+import type { QueryExecutor } from '../db/database.service';
 import {
   getOneDbValueMappingByDataTypeId,
   resolveOneDbWriteMapping,
@@ -14,7 +15,10 @@ export class ValueLookupService {
     private readonly valueRepository: OneDbValueRepository,
   ) {}
 
-  async findMatchingValueListIds(input: ValueStorageInput): Promise<string[]> {
+  async findMatchingValueListIds(
+    input: ValueStorageInput,
+    executor?: QueryExecutor,
+  ): Promise<string[]> {
     const lookups = resolveLookupMappings(input);
     const collectedIds = new Set<string>();
 
@@ -23,6 +27,7 @@ export class ValueLookupService {
         lookup.dataTypeId,
         lookup.tableName,
         lookup.rawValue,
+        executor,
       );
 
       for (const valueListId of matchingIds) {
@@ -31,6 +36,47 @@ export class ValueLookupService {
     }
 
     return [...collectedIds].sort(compareNumericIds);
+  }
+
+  async findReusableValueListId(
+    input: ValueStorageInput,
+    executor: QueryExecutor,
+  ): Promise<string | null> {
+    const lookups = resolveLookupMappings(input);
+
+    for (const lookup of lookups) {
+      const matchingValueListIds = await this.valueRepository.findValueListIdsByExactValue(
+        lookup.dataTypeId,
+        lookup.tableName,
+        lookup.rawValue,
+        executor,
+      );
+
+      if (matchingValueListIds.length > 0) {
+        return matchingValueListIds[0] ?? null;
+      }
+
+      const matchingTypedValueIds = await this.valueRepository.findStoredValueIdsByExactValue(
+        lookup.dataTypeId,
+        lookup.tableName,
+        lookup.rawValue,
+        executor,
+      );
+
+      for (const typedValueId of matchingTypedValueIds) {
+        const valueList = await this.valueRepository.findValueListByDataTypeAndValueId(
+          lookup.dataTypeId,
+          typedValueId,
+          executor,
+        );
+
+        if (valueList?.id) {
+          return valueList.id;
+        }
+      }
+    }
+
+    return null;
   }
 }
 
@@ -54,7 +100,7 @@ function resolveLookupMappings(input: ValueStorageInput): LookupMapping[] {
         },
       ];
     case 'integer':
-      return [1, 2, 3, 4]
+      return resolveIntegerLookupTypeIds(input.value)
         .map((dataTypeId) => getOneDbValueMappingByDataTypeId(dataTypeId))
         .filter(isDefined)
         .map((mapping) => ({
@@ -64,7 +110,7 @@ function resolveLookupMappings(input: ValueStorageInput): LookupMapping[] {
         }));
     case 'string':
     case 'uri':
-      return [12, 13, 14, 15, 16]
+      return resolveTextLookupTypeIds(input.value)
         .map((dataTypeId) => getOneDbValueMappingByDataTypeId(dataTypeId))
         .filter(isDefined)
         .map((mapping) => ({
@@ -92,4 +138,60 @@ function compareNumericIds(left: string, right: string): number {
 
 function isDefined<T>(value: T | undefined): value is T {
   return value !== undefined;
+}
+
+function resolveIntegerLookupTypeIds(value: number | bigint): number[] {
+  const normalizedValue = typeof value === 'bigint' ? value : BigInt(value);
+  const lookupIds: number[] = [];
+
+  if (normalizedValue >= 0n && normalizedValue <= 255n) {
+    lookupIds.push(1);
+  }
+
+  if (normalizedValue >= -32768n && normalizedValue <= 32767n) {
+    lookupIds.push(2);
+  }
+
+  if (normalizedValue >= -2147483648n && normalizedValue <= 2147483647n) {
+    lookupIds.push(3);
+  }
+
+  lookupIds.push(4);
+
+  return lookupIds;
+}
+
+function resolveTextLookupTypeIds(value: string): number[] {
+  const lookupIds: number[] = [];
+  const isAscii = isAsciiText(value);
+
+  if (value.length === 10) {
+    if (isAscii) {
+      lookupIds.push(12);
+    }
+
+    lookupIds.push(14);
+  }
+
+  if (value.length <= 256) {
+    if (isAscii) {
+      lookupIds.push(13);
+    }
+
+    lookupIds.push(15);
+  }
+
+  lookupIds.push(16);
+
+  return [...new Set(lookupIds)];
+}
+
+function isAsciiText(value: string): boolean {
+  for (const character of value) {
+    if (character.charCodeAt(0) > 0x7f) {
+      return false;
+    }
+  }
+
+  return true;
 }

@@ -1,6 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-
 import type { TestingModule } from '@nestjs/testing';
 import { Test } from '@nestjs/testing';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -17,9 +14,14 @@ import {
 import { OneDbTypedValuesModule } from '../src/infrastructure/onedb-values/onedb-typed-values.module';
 import { ValueReadService } from '../src/infrastructure/onedb-values/value-read.service';
 import { ValueStorageService } from '../src/infrastructure/onedb-values/value-storage.service';
+import {
+  configureOneDbTestEnv,
+  ensureOneDbTestDatabase,
+  ensureOneDbTestSchema,
+  resetOneDbTestData,
+} from './onedb-test-db';
 
 describe('OneDB typed values integration', () => {
-  const schemaSetupLockId = 20260414;
   let moduleRef: TestingModule;
   let databaseService: DatabaseService;
   let valueStorageService: ValueStorageService;
@@ -27,10 +29,8 @@ describe('OneDB typed values integration', () => {
   const createdValueListIds: string[] = [];
 
   beforeAll(async () => {
-    process.env.DB_HOST = process.env.DB_HOST ?? '127.0.0.1';
-    process.env.DB_NAME = process.env.DB_NAME ?? 'onedb_schema_test_codex';
-    process.env.DB_USER = process.env.DB_USER ?? 'postgres';
-    process.env.DB_PASSWORD = process.env.DB_PASSWORD ?? 'postgres';
+    configureOneDbTestEnv();
+    await ensureOneDbTestDatabase();
 
     moduleRef = await Test.createTestingModule({
       imports: [DatabaseModule, OneDbTypedValuesModule],
@@ -40,15 +40,8 @@ describe('OneDB typed values integration', () => {
     valueStorageService = moduleRef.get(ValueStorageService);
     valueReadService = moduleRef.get(ValueReadService);
 
-    const schemaSql = readFileSync(join(process.cwd(), 'sql', 'OneDB Postgres.sql'), 'utf8');
-
-    await databaseService.query('SELECT pg_advisory_lock($1)', [schemaSetupLockId]);
-
-    try {
-      await databaseService.query(schemaSql);
-    } finally {
-      await databaseService.query('SELECT pg_advisory_unlock($1)', [schemaSetupLockId]);
-    }
+    await ensureOneDbTestSchema(databaseService);
+    await resetOneDbTestData(databaseService);
   });
 
   afterEach(async () => {
@@ -173,6 +166,22 @@ describe('OneDB typed values integration', () => {
       expected: { dataTypeId: 6, dataType: 'dtNumeric', rawValue: '9876543210' },
     },
     {
+      input: { type: 'double', value: '12.5' } as const,
+      expected: { dataTypeId: 7, dataType: 'dtFloat', rawValue: 12.5 },
+    },
+    {
+      input: { type: 'float', value: '12.5' } as const,
+      expected: { dataTypeId: 8, dataType: 'dtReal', rawValue: Math.fround(12.5) },
+    },
+    {
+      input: { type: 'date', value: '2026-04-15' } as const,
+      expected: { dataTypeId: 9, dataType: 'dtDate', rawValue: '2026-04-15' },
+    },
+    {
+      input: { type: 'dateTime', value: '2026-04-15T15:45:00+02:00' } as const,
+      expected: { dataTypeId: 10, dataType: 'dtDateTime', rawValue: '2026-04-15T13:45:00.000Z' },
+    },
+    {
       input: { type: 'uri', value: 'https://example.org/fhir/Patient/42' } as const,
       expected: { dataTypeId: 13, dataType: 'dtVarChar', rawValue: 'https://example.org/fhir/Patient/42' },
     },
@@ -183,6 +192,10 @@ describe('OneDB typed values integration', () => {
     {
       input: { type: 'string', value: 'x'.repeat(300) } as const,
       expected: { dataTypeId: 16, dataType: 'dtNVarCharMax', rawValue: 'x'.repeat(300) },
+    },
+    {
+      input: { type: 'hexBinary', value: '0A0B' } as const,
+      expected: { dataTypeId: 18, dataType: 'dtBinary', rawValue: '0A0B' },
     },
   ])('round-trips $input.type values through the mapped dt-table', async ({ input, expected }) => {
     const valueListId = await valueStorageService.storeValue(input);
@@ -195,5 +208,32 @@ describe('OneDB typed values integration', () => {
       dataType: expected.dataType,
       rawValue: expected.rawValue,
     });
+  });
+
+  it('reuses an existing valueList record when the same RDF-term is stored twice', async () => {
+    const firstValueListId = await valueStorageService.storeValue({
+      type: 'uri',
+      value: 'https://example.org/fhir/Patient/reused',
+    });
+    const secondValueListId = await valueStorageService.storeValue({
+      type: 'uri',
+      value: 'https://example.org/fhir/Patient/reused',
+    });
+
+    createdValueListIds.push(firstValueListId, secondValueListId);
+
+    expect(secondValueListId).toBe(firstValueListId);
+
+    const valueListCount = await databaseService.query<{ count: string }>(
+      'SELECT COUNT(*)::text AS "count" FROM "valueList" WHERE "id" = $1',
+      [firstValueListId],
+    );
+    const typedValueCount = await databaseService.query<{ count: string }>(
+      'SELECT COUNT(*)::text AS "count" FROM "dtVarChar" WHERE "value" = $1',
+      ['https://example.org/fhir/Patient/reused'],
+    );
+
+    expect(valueListCount.rows[0]?.count).toBe('1');
+    expect(typedValueCount.rows[0]?.count).toBe('1');
   });
 });

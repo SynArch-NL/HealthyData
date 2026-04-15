@@ -21,6 +21,54 @@ describe('ValueReadService', () => {
     });
   });
 
+  it('normalizes dtDateTime values back to canonical UTC ISO strings', async () => {
+    const valueRepository = {
+      findValueListById: vi.fn().mockResolvedValue({ dataTypeId: 10, valueId: '210' }),
+      findStoredValueById: vi.fn().mockResolvedValue('2026-04-15 13:45:00.000'),
+    } as unknown as OneDbValueRepository;
+
+    const service = new ValueReadService(valueRepository);
+
+    await expect(service.readValue('510')).resolves.toEqual({
+      valueListId: '510',
+      dataTypeId: 10,
+      dataType: 'dtDateTime',
+      rawValue: '2026-04-15T13:45:00.000Z',
+    });
+  });
+
+  it('normalizes dtDate values back to YYYY-MM-DD strings', async () => {
+    const valueRepository = {
+      findValueListById: vi.fn().mockResolvedValue({ dataTypeId: 9, valueId: '209' }),
+      findStoredValueById: vi.fn().mockResolvedValue('2026-04-15'),
+    } as unknown as OneDbValueRepository;
+
+    const service = new ValueReadService(valueRepository);
+
+    await expect(service.readValue('509')).resolves.toEqual({
+      valueListId: '509',
+      dataTypeId: 9,
+      dataType: 'dtDate',
+      rawValue: '2026-04-15',
+    });
+  });
+
+  it('normalizes dtBinary values back to uppercase hex strings', async () => {
+    const valueRepository = {
+      findValueListById: vi.fn().mockResolvedValue({ dataTypeId: 18, valueId: '218' }),
+      findStoredValueById: vi.fn().mockResolvedValue(Buffer.from('0a0b', 'hex')),
+    } as unknown as OneDbValueRepository;
+
+    const service = new ValueReadService(valueRepository);
+
+    await expect(service.readValue('518')).resolves.toEqual({
+      valueListId: '518',
+      dataTypeId: 18,
+      dataType: 'dtBinary',
+      rawValue: '0A0B',
+    });
+  });
+
   it('throws not found when the valueList row does not exist', async () => {
     const valueRepository = {
       findValueListById: vi.fn().mockResolvedValue(null),

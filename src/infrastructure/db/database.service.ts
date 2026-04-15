@@ -127,13 +127,28 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
       return await executor.query<T>(sql, [...params]);
     } catch (error: unknown) {
       const sqlState = extractSqlState(error);
+      const constraint =
+        typeof error === 'object' && error !== null && 'constraint' in error
+          ? (error as { constraint?: unknown }).constraint
+          : undefined;
 
       this.logger.error(
         `PostgreSQL query failed${sqlState ? ` (SQLSTATE ${sqlState})` : ''}: ${sql}`,
         error instanceof Error ? error.stack : undefined,
       );
 
-      throw new InternalServerErrorException('Database query failed');
+      const wrappedError = new InternalServerErrorException('Database query failed');
+      (wrappedError as { cause?: unknown }).cause = error;
+
+      if (sqlState) {
+        (wrappedError as { code?: string }).code = sqlState;
+      }
+
+      if (typeof constraint === 'string') {
+        (wrappedError as { constraint?: string }).constraint = constraint;
+      }
+
+      throw wrappedError;
     }
   }
 

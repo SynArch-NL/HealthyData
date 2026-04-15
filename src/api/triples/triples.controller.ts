@@ -1,0 +1,77 @@
+import { Body, Controller, Get, Inject, Param, Post, Query } from '@nestjs/common';
+import {
+  ApiBadRequestResponse,
+  ApiCreatedResponse,
+  ApiNotFoundResponse,
+  ApiOkResponse,
+  ApiOperation,
+  ApiParam,
+  ApiTags,
+} from '@nestjs/swagger';
+
+import { TripleService } from '../../infrastructure/onedb-triples/triple.service';
+import {
+  CreateTripleDto,
+  TripleCollectionResponseDto,
+  TripleQueryDto,
+  TripleResponseDto,
+  toTripleResponseDto,
+} from './triples.contracts';
+import { toCreateTripleInput, toTripleFilterInput } from './triples.request-mapper';
+
+@ApiTags('triples')
+@Controller('triples')
+export class TriplesController {
+  constructor(
+    @Inject(TripleService)
+    private readonly tripleService: TripleService,
+  ) {}
+
+  @Post()
+  @ApiOperation({
+    summary: 'Create a generic OneDB triple',
+    description:
+      'Slaat een triple generiek op via Triples, valueList en bestaande dt*-tabellen. De kern-API gebruikt bewust geen aparte /specification, /mapping of /data routes, omdat die interpretaties bovenop dezelfde triples horen.',
+  })
+  @ApiCreatedResponse({ type: TripleResponseDto })
+  @ApiBadRequestResponse({ description: 'Ongeldig datatype, ongeldige waarde of niet-toegestane extra velden.' })
+  async createTriple(@Body() body: CreateTripleDto): Promise<TripleResponseDto> {
+    const createdTriple = await this.tripleService.createTriple(toCreateTripleInput(body));
+
+    return toTripleResponseDto(createdTriple);
+  }
+
+  @Get(':tripleId')
+  @ApiOperation({
+    summary: 'Read one generic OneDB triple',
+    description:
+      'Leest een triple via Triples en resolveert subject, predicate en object terug naar valueList en de bijbehorende dt*-waarden.',
+  })
+  @ApiParam({ name: 'tripleId', description: 'Exact Triple.id record.' })
+  @ApiOkResponse({ type: TripleResponseDto })
+  @ApiNotFoundResponse({ description: 'Triple niet gevonden.' })
+  async getTripleById(@Param('tripleId') tripleId: string): Promise<TripleResponseDto> {
+    const triple = await this.tripleService.getExpandedTripleById(tripleId);
+
+    return toTripleResponseDto(triple);
+  }
+
+  @Get()
+  @ApiOperation({
+    summary: 'Query generic OneDB triples',
+    description:
+      'Filtert triples generiek via Triple.id, valueList.id of exacte semantische waardeparen zoals subjectType+subjectValue, zonder aparte endpointfamilies per interpretatie.',
+  })
+  @ApiOkResponse({ type: TripleCollectionResponseDto })
+  @ApiBadRequestResponse({ description: 'Ongeldige filtercombinatie of niet-parsebare filterwaarde.' })
+  async findTriples(@Query() query: TripleQueryDto): Promise<TripleCollectionResponseDto> {
+    const filters = toTripleFilterInput(query);
+    const items = await this.tripleService.findExpandedTriples(filters);
+
+    return {
+      items: items.map((item) => toTripleResponseDto(item)),
+      limit: filters.limit,
+      offset: filters.offset,
+    };
+  }
+}

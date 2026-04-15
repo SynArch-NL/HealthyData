@@ -6,7 +6,7 @@ import { NestFactory } from '@nestjs/core';
 import { FastifyAdapter, NestFastifyApplication } from '@nestjs/platform-fastify';
 
 import { AppModule } from './app.module';
-import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
+import { configureHttpApp } from './app.setup';
 import { createLogLevels } from './common/logging/log-levels';
 import { parseEnv } from './validation/env.schema';
 
@@ -20,8 +20,7 @@ async function bootstrap(): Promise<void> {
   );
 
   app.useLogger(createLogLevels(config.LOG_LEVEL));
-  app.useGlobalFilters(new AllExceptionsFilter());
-  app.enableShutdownHooks();
+  configureHttpApp(app);
 
   await app.listen(config.PORT, config.HOST);
 

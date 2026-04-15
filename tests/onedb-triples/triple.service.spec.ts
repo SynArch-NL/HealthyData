@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { DatabaseService, QueryExecutor } from '../../src/infrastructure/db/database.service';
 import type { TripleRepository } from '../../src/infrastructure/onedb-triples/triple.repository';
 import { TripleService } from '../../src/infrastructure/onedb-triples/triple.service';
+import type { ValueLookupService } from '../../src/infrastructure/onedb-values/value-lookup.service';
 import type { ValueReadService } from '../../src/infrastructure/onedb-values/value-read.service';
 import type { ValueStorageService } from '../../src/infrastructure/onedb-values/value-storage.service';
 
@@ -53,11 +54,15 @@ describe('TripleService', () => {
           rawValue: true,
         }),
     } as unknown as ValueReadService;
+    const valueLookupService = {
+      findMatchingValueListIds: vi.fn().mockResolvedValue([]),
+    } as unknown as ValueLookupService;
 
     const service = new TripleService(
       databaseService,
       tripleRepository,
       valueStorageService,
+      valueLookupService,
       valueReadService,
     );
 
@@ -82,18 +87,25 @@ describe('TripleService', () => {
         dataTypeId: 13,
         dataType: 'dtVarChar',
         rawValue: 'https://example.org/Patient/1',
+        rdfTermType: 'iri',
+        rdfTerm: '<https://example.org/Patient/1>',
       },
       predicate: {
         valueListId: '102',
         dataTypeId: 13,
         dataType: 'dtVarChar',
         rawValue: 'https://example.org/hasName',
+        rdfTermType: 'iri',
+        rdfTerm: '<https://example.org/hasName>',
       },
       object: {
         valueListId: '103',
         dataTypeId: 17,
         dataType: 'dtBit',
         rawValue: true,
+        rdfTermType: 'literal',
+        rdfDatatype: 'xsd:boolean',
+        rdfTerm: 'true',
       },
     });
 
@@ -112,7 +124,7 @@ describe('TripleService', () => {
       executor,
       { type: 'boolean', value: true },
     );
-    expect(tripleRepository.insertTriple).toHaveBeenCalledWith('101', '102', '103', executor);
+    expect(tripleRepository.insertTriple).toHaveBeenNthCalledWith(1, '101', '102', '103', executor);
   });
 
   it('expands triples by subject and predicate with readable valueList payloads', async () => {
@@ -148,11 +160,15 @@ describe('TripleService', () => {
           rawValue: 42,
         }),
     } as unknown as ValueReadService;
+    const valueLookupService = {
+      findMatchingValueListIds: vi.fn().mockResolvedValue([]),
+    } as unknown as ValueLookupService;
 
     const service = new TripleService(
       {} as DatabaseService,
       tripleRepository,
       {} as ValueStorageService,
+      valueLookupService,
       valueReadService,
     );
 
@@ -167,18 +183,25 @@ describe('TripleService', () => {
           dataTypeId: 13,
           dataType: 'dtVarChar',
           rawValue: 'https://example.org/Observation/1',
+          rdfTermType: 'iri',
+          rdfTerm: '<https://example.org/Observation/1>',
         },
         predicate: {
           valueListId: '202',
           dataTypeId: 13,
           dataType: 'dtVarChar',
           rawValue: 'https://example.org/hasValue',
+          rdfTermType: 'iri',
+          rdfTerm: '<https://example.org/hasValue>',
         },
         object: {
           valueListId: '203',
           dataTypeId: 1,
           dataType: 'dtTinyInt',
           rawValue: 42,
+          rdfTermType: 'literal',
+          rdfDatatype: 'xsd:integer',
+          rdfTerm: '42',
         },
       },
     ]);
@@ -196,6 +219,9 @@ describe('TripleService', () => {
       {
         storeValueInTransaction: vi.fn().mockResolvedValue('value-list-id'),
       } as unknown as ValueStorageService,
+      {
+        findMatchingValueListIds: vi.fn().mockResolvedValue([]),
+      } as unknown as ValueLookupService,
       {} as ValueReadService,
     );
 
@@ -206,5 +232,106 @@ describe('TripleService', () => {
         object: 'boolean',
       }),
     ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('queries triples with semantic value filters without introducing dedicated endpoint families', async () => {
+    const tripleRepository = {
+      findByFilters: vi.fn().mockResolvedValue([
+        {
+          id: '701',
+          subjectValueListId: '301',
+          predicateValueListId: '302',
+          objectValueListId: '303',
+        },
+      ]),
+    } as unknown as TripleRepository;
+    const valueLookupService = {
+      findMatchingValueListIds: vi
+        .fn()
+        .mockResolvedValue([])
+        .mockResolvedValueOnce(['301'])
+        .mockResolvedValueOnce(['302'])
+        .mockResolvedValueOnce(['303']),
+    } as unknown as ValueLookupService;
+    const valueReadService = {
+      readValue: vi
+        .fn()
+        .mockResolvedValueOnce({
+          valueListId: '301',
+          dataTypeId: 13,
+          dataType: 'dtVarChar',
+          rawValue: 'https://example.org/Patient/7',
+        })
+        .mockResolvedValueOnce({
+          valueListId: '302',
+          dataTypeId: 13,
+          dataType: 'dtVarChar',
+          rawValue: 'https://example.org/hasFlag',
+        })
+        .mockResolvedValueOnce({
+          valueListId: '303',
+          dataTypeId: 17,
+          dataType: 'dtBit',
+          rawValue: false,
+        }),
+    } as unknown as ValueReadService;
+
+    const service = new TripleService(
+      {} as DatabaseService,
+      tripleRepository,
+      {} as ValueStorageService,
+      valueLookupService,
+      valueReadService,
+    );
+
+    await expect(
+      service.findExpandedTriples({
+        subject: { type: 'uri', value: 'https://example.org/Patient/7', rdfTermType: 'iri' },
+        predicate: { type: 'uri', value: 'https://example.org/hasFlag', rdfTermType: 'iri' },
+        object: { type: 'boolean', value: false, rdfTermType: 'literal', rdfDatatype: 'xsd:boolean' },
+        limit: 20,
+        offset: 0,
+      }),
+    ).resolves.toEqual([
+      {
+        tripleId: '701',
+        subjectValueListId: '301',
+        predicateValueListId: '302',
+        objectValueListId: '303',
+        subject: {
+          valueListId: '301',
+          dataTypeId: 13,
+          dataType: 'dtVarChar',
+          rawValue: 'https://example.org/Patient/7',
+          rdfTermType: 'iri',
+          rdfTerm: '<https://example.org/Patient/7>',
+        },
+        predicate: {
+          valueListId: '302',
+          dataTypeId: 13,
+          dataType: 'dtVarChar',
+          rawValue: 'https://example.org/hasFlag',
+          rdfTermType: 'iri',
+          rdfTerm: '<https://example.org/hasFlag>',
+        },
+        object: {
+          valueListId: '303',
+          dataTypeId: 17,
+          dataType: 'dtBit',
+          rawValue: false,
+          rdfTermType: 'literal',
+          rdfDatatype: 'xsd:boolean',
+          rdfTerm: 'false',
+        },
+      },
+    ]);
+
+    expect(tripleRepository.findByFilters).toHaveBeenCalledWith({
+      subjectValueListIds: ['301'],
+      predicateValueListIds: ['302'],
+      objectValueListIds: ['303'],
+      limit: 20,
+      offset: 0,
+    });
   });
 });

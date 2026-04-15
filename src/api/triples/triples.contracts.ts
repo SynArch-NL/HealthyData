@@ -1,0 +1,250 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
+import { IsIn, IsInt, IsNotEmpty, IsOptional, IsString, Max, Min, ValidateNested } from 'class-validator';
+
+import type { ExpandedTriple, TripleRawDatatype } from '../../infrastructure/onedb-triples/triple.types';
+import { TRIPLE_RAW_DATATYPES } from '../../infrastructure/onedb-triples/triple.types';
+import type { OneDbDataTypeName, SupportedPrimitiveValue } from '../../infrastructure/onedb-values/one-db-value.types';
+import { RDF_TERM_TYPES, SUPPORTED_RDF_LITERAL_DATATYPES, type RdfTermType } from './triple-rdf-term';
+
+export class TripleComponentDto {
+  @ApiPropertyOptional({
+    enum: TRIPLE_RAW_DATATYPES,
+    description:
+      'Legacy datatypeveld voor de bestaande API-vorm. Voor nieuwe clients heeft RDF-term invoer via term of termType de voorkeur.',
+  })
+  @IsOptional()
+  @IsIn(TRIPLE_RAW_DATATYPES)
+  type?: TripleRawDatatype;
+
+  @ApiPropertyOptional({
+    oneOf: [{ type: 'boolean' }, { type: 'number' }, { type: 'string' }],
+    description:
+      'Legacy waardeveld of gestructureerde RDF lexical form. Voor expliciete RDF-typed literals kan dit samen met termType="literal" en datatype worden gebruikt.',
+  })
+  @IsOptional()
+  value?: boolean | number | string;
+
+  @ApiPropertyOptional({
+    description:
+      'Turtle-achtige RDF-term. Voorbeelden: <https://example.org/Patient/1>, 2, true, "tekst", "2026-04-15T13:45:00Z"^^xsd:dateTime',
+  })
+  @IsOptional()
+  @IsString()
+  term?: string;
+
+  @ApiPropertyOptional({
+    enum: RDF_TERM_TYPES,
+    description: 'Gestructureerde RDF-vorm: iri of literal.',
+  })
+  @IsOptional()
+  @IsIn(RDF_TERM_TYPES)
+  termType?: RdfTermType;
+
+  @ApiPropertyOptional({
+    description:
+      `Optioneel RDF datatype voor gestructureerde literal-invoer. Ondersteunde prefixed namen: ${SUPPORTED_RDF_LITERAL_DATATYPES.join(', ')}. De volledige XSD datatype-IRI in <...>-vorm is ook toegestaan.`,
+  })
+  @IsOptional()
+  @IsString()
+  datatype?: string;
+}
+
+export class CreateTripleDto {
+  @ApiProperty({ type: TripleComponentDto })
+  @ValidateNested()
+  @Type(() => TripleComponentDto)
+  subject!: TripleComponentDto;
+
+  @ApiProperty({ type: TripleComponentDto })
+  @ValidateNested()
+  @Type(() => TripleComponentDto)
+  predicate!: TripleComponentDto;
+
+  @ApiProperty({ type: TripleComponentDto })
+  @ValidateNested()
+  @Type(() => TripleComponentDto)
+  object!: TripleComponentDto;
+}
+
+export class TripleQueryDto {
+  @ApiPropertyOptional({ description: 'Exact Triple.id filter.' })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  tripleId?: string;
+
+  @ApiPropertyOptional({ description: 'Exact valueList.id filter voor subject.' })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  subjectId?: string;
+
+  @ApiPropertyOptional({ description: 'Exact valueList.id filter voor predicate.' })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  predicateId?: string;
+
+  @ApiPropertyOptional({ description: 'Exact valueList.id filter voor object.' })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  objectId?: string;
+
+  @ApiPropertyOptional({
+    enum: TRIPLE_RAW_DATATYPES,
+    description:
+      'Optioneel semantisch datatype voor exacte subjectwaarde-filtering. Gebruik altijd samen met subjectValue.',
+  })
+  @IsOptional()
+  @IsIn(TRIPLE_RAW_DATATYPES)
+  subjectType?: TripleRawDatatype;
+
+  @ApiPropertyOptional({ description: 'Exacte ruwe subjectwaarde. Gebruik altijd samen met subjectType.' })
+  @IsOptional()
+  @IsString()
+  subjectValue?: string;
+
+  @ApiPropertyOptional({
+    enum: TRIPLE_RAW_DATATYPES,
+    description:
+      'Optioneel semantisch datatype voor exacte predicatewaarde-filtering. Gebruik altijd samen met predicateValue.',
+  })
+  @IsOptional()
+  @IsIn(TRIPLE_RAW_DATATYPES)
+  predicateType?: TripleRawDatatype;
+
+  @ApiPropertyOptional({ description: 'Exacte ruwe predicatewaarde. Gebruik altijd samen met predicateType.' })
+  @IsOptional()
+  @IsString()
+  predicateValue?: string;
+
+  @ApiPropertyOptional({
+    enum: TRIPLE_RAW_DATATYPES,
+    description:
+      'Optioneel semantisch datatype voor exacte objectwaarde-filtering. Gebruik altijd samen met objectValue.',
+  })
+  @IsOptional()
+  @IsIn(TRIPLE_RAW_DATATYPES)
+  objectType?: TripleRawDatatype;
+
+  @ApiPropertyOptional({ description: 'Exacte ruwe objectwaarde. Gebruik altijd samen met objectType.' })
+  @IsOptional()
+  @IsString()
+  objectValue?: string;
+
+  @ApiPropertyOptional({ default: 50, minimum: 1, maximum: 100 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit?: number;
+
+  @ApiPropertyOptional({ default: 0, minimum: 0 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  offset?: number;
+}
+
+export class TripleValueResponseDto {
+  @ApiProperty()
+  valueListId!: string;
+
+  @ApiProperty()
+  dataTypeId!: number;
+
+  @ApiProperty({
+    enum: [
+      'dtTinyInt',
+      'dtSmallInt',
+      'dtInt',
+      'dtBigInt',
+      'dtNumeric',
+      'dtFloat',
+      'dtReal',
+      'dtDate',
+      'dtDateTime',
+      'dtChar',
+      'dtVarChar',
+      'dtNChar',
+      'dtNVarChar',
+      'dtNVarCharMax',
+      'dtBit',
+      'dtBinary',
+    ],
+  })
+  dataType!: OneDbDataTypeName;
+
+  @ApiProperty({
+    oneOf: [{ type: 'boolean' }, { type: 'number' }, { type: 'string' }],
+  })
+  rawValue!: SupportedPrimitiveValue;
+
+  @ApiProperty({
+    enum: RDF_TERM_TYPES,
+    description:
+      'Expliciet geregistreerde RDF-termsoort. Deze wordt voor nieuwe writes als aparte metadata-triple vastgelegd binnen het bestaande OneDB-schema.',
+  })
+  rdfTermType!: RdfTermType;
+
+  @ApiPropertyOptional({
+    description:
+      `Optioneel RDF datatype voor literals. Voor nieuwe writes wordt dit als aparte metadata-triple vastgelegd wanneer relevant. Ondersteunde waarden: ${SUPPORTED_RDF_LITERAL_DATATYPES.join(', ')}.`,
+  })
+  rdfDatatype?: string;
+
+  @ApiProperty({
+    description: 'Canonieke RDF-termweergave van de component in Turtle-achtige notatie.',
+  })
+  rdfTerm!: string;
+}
+
+export class TripleResponseDto {
+  @ApiProperty()
+  tripleId!: string;
+
+  @ApiProperty()
+  subjectValueListId!: string;
+
+  @ApiProperty()
+  predicateValueListId!: string;
+
+  @ApiProperty()
+  objectValueListId!: string;
+
+  @ApiProperty({ type: TripleValueResponseDto })
+  subject!: TripleValueResponseDto;
+
+  @ApiProperty({ type: TripleValueResponseDto })
+  predicate!: TripleValueResponseDto;
+
+  @ApiProperty({ type: TripleValueResponseDto })
+  object!: TripleValueResponseDto;
+}
+
+export class TripleCollectionResponseDto {
+  @ApiProperty({ type: TripleResponseDto, isArray: true })
+  items!: TripleResponseDto[];
+
+  @ApiProperty()
+  limit!: number;
+
+  @ApiProperty()
+  offset!: number;
+}
+
+export function toTripleResponseDto(triple: ExpandedTriple): TripleResponseDto {
+  return {
+    tripleId: triple.tripleId,
+    subjectValueListId: triple.subjectValueListId,
+    predicateValueListId: triple.predicateValueListId,
+    objectValueListId: triple.objectValueListId,
+    subject: { ...triple.subject },
+    predicate: { ...triple.predicate },
+    object: { ...triple.object },
+  };
+}

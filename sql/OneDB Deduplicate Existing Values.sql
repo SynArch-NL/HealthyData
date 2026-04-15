@@ -17,7 +17,6 @@ DECLARE
     'dtReal',
     'dtDate',
     'dtDateTime',
-    'dtDateTime2',
     'dtChar',
     'dtVarChar',
     'dtNChar',
@@ -28,7 +27,7 @@ DECLARE
     'dtVarBinary'
   ];
   dt_data_type_ids integer[] := ARRAY[
-    1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19
+    1, 2, 3, 4, 6, 7, 8, 9, 10, 12, 13, 14, 15, 16, 17, 18, 19
   ];
   idx integer;
   dt_table_name text;

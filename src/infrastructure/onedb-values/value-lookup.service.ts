@@ -91,6 +91,7 @@ function resolveLookupMappings(input: ValueStorageInput): LookupMapping[] {
 
   switch (input.type) {
     case 'boolean':
+    case 'dateTime':
     case 'numeric':
       return [
         {

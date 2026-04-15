@@ -4,6 +4,7 @@ export type OneDbDataTypeName =
   | 'dtInt'
   | 'dtBigInt'
   | 'dtNumeric'
+  | 'dtDateTime'
   | 'dtChar'
   | 'dtVarChar'
   | 'dtNChar'
@@ -12,11 +13,13 @@ export type OneDbDataTypeName =
   | 'dtBit';
 
 export type SupportedPrimitiveValue = boolean | number | string;
+export type StoredPrimitiveValue = SupportedPrimitiveValue | Date;
 
 export type ValueStorageInput =
   | { type: 'boolean'; value: boolean }
   | { type: 'integer'; value: number | bigint }
   | { type: 'numeric'; value: string | number | bigint }
+  | { type: 'dateTime'; value: string }
   | { type: 'string'; value: string }
   | { type: 'uri'; value: string };
 
@@ -47,6 +50,10 @@ export function isNumericValueInput(
   input: ValueStorageInput,
 ): input is { type: 'numeric'; value: string | number | bigint } {
   return input.type === 'numeric';
+}
+
+export function isDateTimeValueInput(input: ValueStorageInput): input is { type: 'dateTime'; value: string } {
+  return input.type === 'dateTime';
 }
 
 export function isStringValueInput(input: ValueStorageInput): input is { type: 'string'; value: string } {

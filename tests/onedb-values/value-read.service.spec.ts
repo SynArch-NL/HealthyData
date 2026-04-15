@@ -21,6 +21,22 @@ describe('ValueReadService', () => {
     });
   });
 
+  it('normalizes dtDateTime values back to canonical UTC ISO strings', async () => {
+    const valueRepository = {
+      findValueListById: vi.fn().mockResolvedValue({ dataTypeId: 10, valueId: '210' }),
+      findStoredValueById: vi.fn().mockResolvedValue('2026-04-15 13:45:00.000'),
+    } as unknown as OneDbValueRepository;
+
+    const service = new ValueReadService(valueRepository);
+
+    await expect(service.readValue('510')).resolves.toEqual({
+      valueListId: '510',
+      dataTypeId: 10,
+      dataType: 'dtDateTime',
+      rawValue: '2026-04-15T13:45:00.000Z',
+    });
+  });
+
   it('throws not found when the valueList row does not exist', async () => {
     const valueRepository = {
       findValueListById: vi.fn().mockResolvedValue(null),

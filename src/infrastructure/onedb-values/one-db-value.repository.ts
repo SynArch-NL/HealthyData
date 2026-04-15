@@ -2,7 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 
 import { DatabaseService, type QueryExecutor } from '../db/database.service';
 import { normalizeOneDbDataTypeId, normalizeOneDbId } from './one-db-value.db.util';
-import type { OneDbValueMapping, SupportedPrimitiveValue } from './one-db-value.types';
+import type { OneDbValueMapping, StoredPrimitiveValue, SupportedPrimitiveValue } from './one-db-value.types';
 
 interface ValueListRow {
   id?: string;
@@ -80,8 +80,8 @@ export class OneDbValueRepository {
   async findStoredValueById(
     mapping: OneDbValueMapping,
     valueId: string,
-  ): Promise<SupportedPrimitiveValue | null> {
-    const result = await this.databaseService.query<{ value: SupportedPrimitiveValue }>(
+  ): Promise<StoredPrimitiveValue | null> {
+    const result = await this.databaseService.query<{ value: StoredPrimitiveValue }>(
       `SELECT "value" FROM "${mapping.tableName}" WHERE "id" = $1`,
       [valueId],
     );

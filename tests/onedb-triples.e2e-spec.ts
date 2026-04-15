@@ -7,8 +7,7 @@ import { DatabaseService } from '../src/infrastructure/db/database.service';
 import { OneDbTriplesModule } from '../src/infrastructure/onedb-triples/onedb-triples.module';
 import { TripleRepository } from '../src/infrastructure/onedb-triples/triple.repository';
 import { TripleService } from '../src/infrastructure/onedb-triples/triple.service';
-import { normalizeOneDbDataTypeId, normalizeOneDbId } from '../src/infrastructure/onedb-values/one-db-value.db.util';
-import { getOneDbValueMappingByDataTypeId } from '../src/infrastructure/onedb-values/one-db-value.mapping';
+import { normalizeOneDbId } from '../src/infrastructure/onedb-values/one-db-value.db.util';
 import { OneDbTypedValuesModule } from '../src/infrastructure/onedb-values/onedb-typed-values.module';
 import { ValueStorageService } from '../src/infrastructure/onedb-values/value-storage.service';
 import {
@@ -43,45 +42,9 @@ describe('OneDB triples integration', () => {
   });
 
   afterEach(async () => {
-    while (createdTripleIds.length > 0) {
-      const tripleId = createdTripleIds.pop();
-
-      if (!tripleId) {
-        continue;
-      }
-
-      await databaseService.query('DELETE FROM "Triples" WHERE "id" = $1', [tripleId]);
-    }
-
-    while (createdValueListIds.length > 0) {
-      const valueListId = createdValueListIds.pop();
-
-      if (!valueListId) {
-        continue;
-      }
-
-      const valueListRow = await databaseService.query<{
-        dataTypeId: string | number | bigint;
-        valueId: string | number | bigint;
-      }>('SELECT "dataTypeId", "valueId" FROM "valueList" WHERE "id" = $1', [valueListId]);
-      const row = valueListRow.rows[0];
-
-      if (!row) {
-        continue;
-      }
-
-      const dataTypeId = normalizeOneDbDataTypeId(row.dataTypeId, 'valueList.dataTypeId');
-      const valueId = normalizeOneDbId(row.valueId, 'valueList.valueId');
-      const mapping = getOneDbValueMappingByDataTypeId(dataTypeId);
-
-      await databaseService.transaction(async (executor) => {
-        await executor.query('DELETE FROM "valueList" WHERE "id" = $1', [valueListId]);
-
-        if (mapping) {
-          await executor.query(`DELETE FROM "${mapping.tableName}" WHERE "id" = $1`, [valueId]);
-        }
-      });
-    }
+    createdTripleIds.length = 0;
+    createdValueListIds.length = 0;
+    await resetOneDbTestData(databaseService);
   });
 
   afterAll(async () => {
@@ -185,18 +148,25 @@ describe('OneDB triples integration', () => {
       dataTypeId: 13,
       dataType: 'dtVarChar',
       rawValue: 'https://example.org/fhir/Patient/42',
+      rdfTermType: 'iri',
+      rdfTerm: '<https://example.org/fhir/Patient/42>',
     });
     expect(createdTriple.predicate).toEqual({
       valueListId: createdTriple.predicateValueListId,
       dataTypeId: 13,
       dataType: 'dtVarChar',
       rawValue: 'https://example.org/openEHR/value',
+      rdfTermType: 'iri',
+      rdfTerm: '<https://example.org/openEHR/value>',
     });
     expect(createdTriple.object).toEqual({
       valueListId: createdTriple.objectValueListId,
       dataTypeId: 17,
       dataType: 'dtBit',
       rawValue: true,
+      rdfTermType: 'literal',
+      rdfDatatype: 'xsd:boolean',
+      rdfTerm: 'true',
     });
   });
 
@@ -252,12 +222,17 @@ describe('OneDB triples integration', () => {
         dataTypeId: 17,
         dataType: 'dtBit',
         rawValue: false,
+        rdfTermType: 'literal',
+        rdfDatatype: 'xsd:boolean',
+        rdfTerm: 'false',
       },
       {
         valueListId: resourceObjectValueListId,
         dataTypeId: 13,
         dataType: 'dtVarChar',
         rawValue: 'https://example.org/fhir/Observation/900',
+        rdfTermType: 'iri',
+        rdfTerm: '<https://example.org/fhir/Observation/900>',
       },
     ]);
   });

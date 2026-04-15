@@ -15,6 +15,7 @@ describe('OneDB value mapping', () => {
       { dataTypeId: 3, dataType: 'dtInt', tableName: 'dtInt' },
       { dataTypeId: 4, dataType: 'dtBigInt', tableName: 'dtBigInt' },
       { dataTypeId: 6, dataType: 'dtNumeric', tableName: 'dtNumeric' },
+      { dataTypeId: 10, dataType: 'dtDateTime', tableName: 'dtDateTime' },
       { dataTypeId: 12, dataType: 'dtChar', tableName: 'dtChar' },
       { dataTypeId: 13, dataType: 'dtVarChar', tableName: 'dtVarChar' },
       { dataTypeId: 14, dataType: 'dtNChar', tableName: 'dtNChar' },
@@ -59,6 +60,16 @@ describe('OneDB value mapping', () => {
     expect(resolveOneDbWriteMapping({ type: 'numeric', value: '67890' }).mapping.dataTypeId).toBe(6);
   });
 
+  it('maps explicit dateTime inputs to dtDateTime and normalizes them to UTC storage format', () => {
+    const resolved = resolveOneDbWriteMapping({
+      type: 'dateTime',
+      value: '2026-04-15T15:45:00+02:00',
+    });
+
+    expect(resolved.mapping.dataTypeId).toBe(10);
+    expect(resolved.rawValue).toBe('2026-04-15 13:45:00.000');
+  });
+
   it('normalizes numeric writes as exact strings', () => {
     expect(resolveOneDbWriteMapping({ type: 'numeric', value: 67890 }).rawValue).toBe('67890');
   });
@@ -95,6 +106,9 @@ describe('OneDB value mapping', () => {
     expect(() => resolveOneDbWriteMapping({ type: 'numeric', value: '12.34' })).toThrow(
       BadRequestException,
     );
+    expect(() =>
+      resolveOneDbWriteMapping({ type: 'dateTime', value: '2026-04-15T13:45:00' }),
+    ).toThrow(BadRequestException);
   });
 
   it('returns undefined for unsupported storage ids at read time', () => {

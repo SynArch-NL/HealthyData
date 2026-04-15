@@ -5,8 +5,6 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { AppModule } from '../src/app.module';
 import { configureHttpApp } from '../src/app.setup';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
-import { getOneDbValueMappingByDataTypeId } from '../src/infrastructure/onedb-values/one-db-value.mapping';
-import { normalizeOneDbDataTypeId, normalizeOneDbId } from '../src/infrastructure/onedb-values/one-db-value.db.util';
 import {
   configureOneDbTestEnv,
   ensureOneDbTestSchema,
@@ -39,43 +37,9 @@ describe('Triples API', () => {
   });
 
   afterEach(async () => {
-    while (createdTripleIds.length > 0) {
-      const tripleId = createdTripleIds.pop();
-
-      if (tripleId) {
-        await databaseService.query('DELETE FROM "Triples" WHERE "id" = $1', [tripleId]);
-      }
-    }
-
-    while (createdValueListIds.length > 0) {
-      const valueListId = createdValueListIds.pop();
-
-      if (!valueListId) {
-        continue;
-      }
-
-      const valueListRow = await databaseService.query<{
-        dataTypeId: string | number | bigint;
-        valueId: string | number | bigint;
-      }>('SELECT "dataTypeId", "valueId" FROM "valueList" WHERE "id" = $1', [valueListId]);
-      const row = valueListRow.rows[0];
-
-      if (!row) {
-        continue;
-      }
-
-      const dataTypeId = normalizeOneDbDataTypeId(row.dataTypeId, 'valueList.dataTypeId');
-      const valueId = normalizeOneDbId(row.valueId, 'valueList.valueId');
-      const mapping = getOneDbValueMappingByDataTypeId(dataTypeId);
-
-      await databaseService.transaction(async (executor) => {
-        await executor.query('DELETE FROM "valueList" WHERE "id" = $1', [valueListId]);
-
-        if (mapping) {
-          await executor.query(`DELETE FROM "${mapping.tableName}" WHERE "id" = $1`, [valueId]);
-        }
-      });
-    }
+    createdTripleIds.length = 0;
+    createdValueListIds.length = 0;
+    await resetOneDbTestData(databaseService);
   });
 
   afterAll(async () => {
@@ -119,6 +83,126 @@ describe('Triples API', () => {
 
     expect(readResponse.statusCode).toBe(200);
     expect(readResponse.json()).toEqual(createdTriple);
+  });
+
+  it('accepts Turtle-like RDF terms and stores them via the existing OneDB schema objects', async () => {
+    const createResponse = await app.inject({
+      method: 'POST',
+      url: '/triples',
+      payload: {
+        subject: {
+          term: '<https://example.org/Patient/term-1>',
+        },
+        predicate: {
+          term: '<https://example.org/openEHR/value>',
+        },
+        object: {
+          term: '2',
+        },
+      },
+    });
+
+    expect(createResponse.statusCode).toBe(201);
+
+    const createdTriple = createResponse.json();
+    createdTripleIds.push(createdTriple.tripleId);
+    createdValueListIds.push(
+      createdTriple.subjectValueListId,
+      createdTriple.predicateValueListId,
+      createdTriple.objectValueListId,
+    );
+
+    expect(createdTriple.object).toMatchObject({
+      dataTypeId: 1,
+      dataType: 'dtTinyInt',
+      rawValue: 2,
+      rdfTermType: 'literal',
+      rdfDatatype: 'xsd:integer',
+      rdfTerm: '2',
+    });
+  });
+
+  it('accepts explicit xsd:dateTime literals and normalizes them to UTC through dtDateTime', async () => {
+    const createResponse = await app.inject({
+      method: 'POST',
+      url: '/triples',
+      payload: {
+        subject: {
+          term: '<https://example.org/Observation/recorded-at>',
+        },
+        predicate: {
+          term: '<https://example.org/openEHR/value>',
+        },
+        object: {
+          term: '"2026-04-15T15:45:00+02:00"^^xsd:dateTime',
+        },
+      },
+    });
+
+    expect(createResponse.statusCode).toBe(201);
+
+    const createdTriple = createResponse.json();
+    createdTripleIds.push(createdTriple.tripleId);
+    createdValueListIds.push(
+      createdTriple.subjectValueListId,
+      createdTriple.predicateValueListId,
+      createdTriple.objectValueListId,
+    );
+
+    expect(createdTriple.object).toMatchObject({
+      dataTypeId: 10,
+      dataType: 'dtDateTime',
+      rawValue: '2026-04-15T13:45:00.000Z',
+      rdfTermType: 'literal',
+      rdfDatatype: 'xsd:dateTime',
+      rdfTerm: '"2026-04-15T13:45:00.000Z"^^xsd:dateTime',
+    });
+  });
+
+  it('registers RDF term semantics as separate metadata triples for each component occurrence', async () => {
+    const createResponse = await app.inject({
+      method: 'POST',
+      url: '/triples',
+      payload: {
+        subject: {
+          term: '<https://example.org/Patient/meta-1>',
+        },
+        predicate: {
+          term: '<https://example.org/openEHR/value>',
+        },
+        object: {
+          term: '"https://example.org/not-an-iri-resource"^^xsd:anyURI',
+        },
+      },
+    });
+
+    expect(createResponse.statusCode).toBe(201);
+
+    const createdTriple = createResponse.json();
+
+    expect(createdTriple.subject).toMatchObject({
+      rdfTermType: 'iri',
+      rdfTerm: '<https://example.org/Patient/meta-1>',
+    });
+    expect(createdTriple.object).toMatchObject({
+      rdfTermType: 'literal',
+      rdfDatatype: 'xsd:anyURI',
+      rdfTerm: '"https://example.org/not-an-iri-resource"^^xsd:anyURI',
+    });
+
+    const metadataTriples = await databaseService.query<{ count: string }>(
+      `SELECT COUNT(*)::text AS "count"
+       FROM "Triples" t
+       INNER JOIN "valueList" sp ON sp."id" = t."predicateId"
+       INNER JOIN "dtVarChar" p ON p."id" = sp."valueId" AND sp."dataTypeId" = 13
+       WHERE p."value" IN ($1, $2)`,
+      [
+        'urn:healthydata:onedb:meta:rdf-term-kind',
+        'urn:healthydata:onedb:meta:rdf-datatype',
+      ],
+    );
+
+    expect(metadataTriples.rows[0]?.count).toBe('4');
   });
 
   it('supports semantically neutral query filters without /specification or /mapping routes', async () => {
@@ -211,6 +295,34 @@ describe('Triples API', () => {
     expect(response.statusCode).toBe(400);
     expect(response.json()).toMatchObject({
       statusCode: 400,
+      path: '/triples',
+      method: 'POST',
+    });
+  });
+
+  it('rejects ambiguous string literals when RDF datatype intent is unclear', async () => {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/triples',
+      payload: {
+        subject: {
+          term: '<https://example.org/Observation/ambiguous>',
+        },
+        predicate: {
+          term: '<https://example.org/openEHR/value>',
+        },
+        object: {
+          termType: 'literal',
+          value: '2',
+        },
+      },
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toMatchObject({
+      statusCode: 400,
+      message:
+        'object.value looks like an integer literal; use term "2", datatype "xsd:integer", or legacy type "integer" to make it explicit',
       path: '/triples',
       method: 'POST',
     });

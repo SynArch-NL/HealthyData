@@ -2,6 +2,7 @@ import { BadRequestException } from '@nestjs/common';
 
 import {
   isBooleanValueInput,
+  isDateTimeValueInput,
   isIntegerValueInput,
   isNumericValueInput,
   isStringValueInput,
@@ -29,6 +30,7 @@ export const ONE_DB_VALUE_MAPPINGS = Object.freeze([
   { dataTypeId: 3, dataType: 'dtInt', tableName: 'dtInt' },
   { dataTypeId: 4, dataType: 'dtBigInt', tableName: 'dtBigInt' },
   { dataTypeId: 6, dataType: 'dtNumeric', tableName: 'dtNumeric' },
+  { dataTypeId: 10, dataType: 'dtDateTime', tableName: 'dtDateTime' },
   { dataTypeId: 12, dataType: 'dtChar', tableName: 'dtChar' },
   { dataTypeId: 13, dataType: 'dtVarChar', tableName: 'dtVarChar' },
   { dataTypeId: 14, dataType: 'dtNChar', tableName: 'dtNChar' },
@@ -69,6 +71,13 @@ export function resolveOneDbWriteMapping(input: ValueStorageInput): ResolvedValu
     return {
       mapping: requireMapping(6),
       rawValue: normalizeFixedPrecisionNumericValue(input.value),
+    };
+  }
+
+  if (isDateTimeValueInput(input)) {
+    return {
+      mapping: requireMapping(10),
+      rawValue: normalizeDateTimeStorageValue(input.value),
     };
   }
 
@@ -195,6 +204,28 @@ function validateFixedPrecisionNumericValue(value: string): void {
   }
 }
 
+function normalizeDateTimeStorageValue(value: string): string {
+  const normalizedValue = value.trim();
+
+  if (normalizedValue.length === 0) {
+    throw new BadRequestException('xsd:dateTime values must not be empty');
+  }
+
+  if (!/(?:Z|[+\-]\d{2}:\d{2})$/i.test(normalizedValue)) {
+    throw new BadRequestException(
+      'xsd:dateTime values must include an explicit timezone offset or Z so they can be normalized safely',
+    );
+  }
+
+  const parsedDate = new Date(normalizedValue);
+
+  if (Number.isNaN(parsedDate.getTime())) {
+    throw new BadRequestException('xsd:dateTime values must be valid ISO 8601 date-time literals');
+  }
+
+  return formatUtcTimestampWithoutTimezone(parsedDate);
+}
+
 function resolveStringMapping(value: string): OneDbValueMapping {
   if (value.length > SHORT_TEXT_LIMIT) {
     return requireMapping(16);
@@ -234,4 +265,16 @@ function validateUri(value: string): void {
   } catch {
     throw new BadRequestException('URI values must be valid absolute URIs');
   }
+}
+
+function formatUtcTimestampWithoutTimezone(value: Date): string {
+  const year = String(value.getUTCFullYear()).padStart(4, '0');
+  const month = String(value.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(value.getUTCDate()).padStart(2, '0');
+  const hours = String(value.getUTCHours()).padStart(2, '0');
+  const minutes = String(value.getUTCMinutes()).padStart(2, '0');
+  const seconds = String(value.getUTCSeconds()).padStart(2, '0');
+  const milliseconds = String(value.getUTCMilliseconds()).padStart(3, '0');
+
+  return `${year}-${month}-${day} ${hours}:${minutes}:${seconds}.${milliseconds}`;
 }

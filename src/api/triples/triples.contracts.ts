@@ -1,26 +1,53 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsDefined, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, Max, Min, ValidateNested } from 'class-validator';
+import { IsIn, IsInt, IsNotEmpty, IsOptional, IsString, Max, Min, ValidateNested } from 'class-validator';
 
 import type { ExpandedTriple, TripleRawDatatype } from '../../infrastructure/onedb-triples/triple.types';
 import { TRIPLE_RAW_DATATYPES } from '../../infrastructure/onedb-triples/triple.types';
 import type { OneDbDataTypeName, SupportedPrimitiveValue } from '../../infrastructure/onedb-values/one-db-value.types';
+import { RDF_TERM_TYPES, SUPPORTED_RDF_LITERAL_DATATYPES, type RdfTermType } from './triple-rdf-term';
 
 export class TripleComponentDto {
-  @ApiProperty({
+  @ApiPropertyOptional({
     enum: TRIPLE_RAW_DATATYPES,
-    description: 'Semantisch neutraal datatype voor opslag via OneDB valueList en dt*-tabellen.',
+    description:
+      'Legacy datatypeveld voor de bestaande API-vorm. Voor nieuwe clients heeft RDF-term invoer via term of termType de voorkeur.',
   })
+  @IsOptional()
   @IsIn(TRIPLE_RAW_DATATYPES)
-  type!: TripleRawDatatype;
+  type?: TripleRawDatatype;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
     oneOf: [{ type: 'boolean' }, { type: 'number' }, { type: 'string' }],
     description:
-      'Ruwe primitieve waarde. Voor integer en numeric mag dit ook een stringrepresentatie zijn om precisie te behouden.',
+      'Legacy waardeveld of gestructureerde RDF lexical form. Voor expliciete RDF-typed literals kan dit samen met termType="literal" en datatype worden gebruikt.',
   })
-  @IsDefined()
-  value!: boolean | number | string;
+  @IsOptional()
+  value?: boolean | number | string;
+
+  @ApiPropertyOptional({
+    description:
+      'Turtle-achtige RDF-term. Voorbeelden: <https://example.org/Patient/1>, 2, true, "tekst", "2026-04-15T13:45:00Z"^^xsd:dateTime',
+  })
+  @IsOptional()
+  @IsString()
+  term?: string;
+
+  @ApiPropertyOptional({
+    enum: RDF_TERM_TYPES,
+    description: 'Gestructureerde RDF-vorm: iri of literal.',
+  })
+  @IsOptional()
+  @IsIn(RDF_TERM_TYPES)
+  termType?: RdfTermType;
+
+  @ApiPropertyOptional({
+    description:
+      `Optioneel RDF datatype voor gestructureerde literal-invoer. Ondersteunde prefixed namen: ${SUPPORTED_RDF_LITERAL_DATATYPES.join(', ')}. De volledige XSD datatype-IRI in <...>-vorm is ook toegestaan.`,
+  })
+  @IsOptional()
+  @IsString()
+  datatype?: string;
 }
 
 export class CreateTripleDto {
@@ -137,6 +164,7 @@ export class TripleValueResponseDto {
       'dtInt',
       'dtBigInt',
       'dtNumeric',
+      'dtDateTime',
       'dtChar',
       'dtVarChar',
       'dtNChar',
@@ -151,6 +179,24 @@ export class TripleValueResponseDto {
     oneOf: [{ type: 'boolean' }, { type: 'number' }, { type: 'string' }],
   })
   rawValue!: SupportedPrimitiveValue;
+
+  @ApiProperty({
+    enum: RDF_TERM_TYPES,
+    description:
+      'Expliciet geregistreerde RDF-termsoort. Deze wordt voor nieuwe writes als aparte metadata-triple vastgelegd binnen het bestaande OneDB-schema.',
+  })
+  rdfTermType!: RdfTermType;
+
+  @ApiPropertyOptional({
+    description:
+      `Optioneel RDF datatype voor literals. Voor nieuwe writes wordt dit als aparte metadata-triple vastgelegd wanneer relevant. Ondersteunde waarden: ${SUPPORTED_RDF_LITERAL_DATATYPES.join(', ')}.`,
+  })
+  rdfDatatype?: string;
+
+  @ApiProperty({
+    description: 'Canonieke RDF-termweergave van de component in Turtle-achtige notatie.',
+  })
+  rdfTerm!: string;
 }
 
 export class TripleResponseDto {

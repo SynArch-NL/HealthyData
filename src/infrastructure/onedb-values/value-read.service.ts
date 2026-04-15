@@ -3,7 +3,7 @@ import { Inject, Injectable, InternalServerErrorException, NotFoundException } f
 import { getOneDbValueMappingByDataTypeId } from './one-db-value.mapping';
 import { OneDbValueRepository } from './one-db-value.repository';
 import { normalizeOneDbId } from './one-db-value.db.util';
-import type { ValueReadResult } from './one-db-value.types';
+import type { StoredPrimitiveValue, SupportedPrimitiveValue, ValueReadResult } from './one-db-value.types';
 
 @Injectable()
 export class ValueReadService {
@@ -40,7 +40,51 @@ export class ValueReadService {
       valueListId,
       dataTypeId: mapping.dataTypeId,
       dataType: mapping.dataType,
-      rawValue,
+      rawValue: normalizeReadValue(mapping.dataType, rawValue),
     };
   }
+}
+
+function normalizeReadValue(
+  dataType: ValueReadResult['dataType'],
+  rawValue: StoredPrimitiveValue,
+): SupportedPrimitiveValue {
+  if (dataType !== 'dtDateTime') {
+    if (rawValue instanceof Date) {
+      return rawValue.toISOString();
+    }
+
+    return rawValue;
+  }
+
+  return normalizeDateTimeReadValue(rawValue);
+}
+
+function normalizeDateTimeReadValue(rawValue: StoredPrimitiveValue): string {
+  if (rawValue instanceof Date) {
+    return new Date(
+      Date.UTC(
+        rawValue.getFullYear(),
+        rawValue.getMonth(),
+        rawValue.getDate(),
+        rawValue.getHours(),
+        rawValue.getMinutes(),
+        rawValue.getSeconds(),
+        rawValue.getMilliseconds(),
+      ),
+    ).toISOString();
+  }
+
+  if (typeof rawValue !== 'string') {
+    throw new InternalServerErrorException('dtDateTime values must round-trip as string or Date');
+  }
+
+  const normalizedSource = rawValue.includes('T') ? rawValue : rawValue.replace(' ', 'T');
+  const parsed = new Date(`${normalizedSource}Z`);
+
+  if (Number.isNaN(parsed.getTime())) {
+    throw new InternalServerErrorException('dtDateTime values must be parseable as UTC date-time values');
+  }
+
+  return parsed.toISOString();
 }

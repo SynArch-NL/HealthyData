@@ -76,6 +76,7 @@ Gebruikte schema-objecten in deze iteratie:
 - `dtInt`
 - `dtBigInt`
 - `dtNumeric`
+- `dtDateTime`
 - `dtChar`
 - `dtVarChar`
 - `dtNChar`
@@ -90,6 +91,7 @@ De triple-opslag blijft bewust generiek:
 - zowel specificatie-triples als data-triples kunnen worden opgeslagen
 - `object` wordt niet geforceerd naar literal of resource; beide lopen via dezelfde `valueList` + `dt*` route
 - bestaande RDF-termen en bestaande triples worden hergebruikt zodra dezelfde opslagrepresentatie al aanwezig is
+- RDF-termsoort en literal-datatype worden voor nieuwe writes als aanvullende metadata-triples in `Triples` geregistreerd, zodat IRI en literal ook bovenop dezelfde tekst-opslag onderscheidbaar blijven
 
 ### Generieke triple-API
 
@@ -109,6 +111,7 @@ Deze routes gebruiken uitsluitend de bestaande schema-objecten:
 - `dtInt`
 - `dtBigInt`
 - `dtNumeric`
+- `dtDateTime`
 - `dtChar`
 - `dtVarChar`
 - `dtNChar`
@@ -132,7 +135,45 @@ Waarom er bewust geen `/specification`, `/mapping` of `/data` routes zijn:
 - semantisch neutrale selectie op `objectType` + `objectValue`
 - paginering via `limit` en `offset`
 
-Voorbeeld create-request:
+Voor create-input ondersteunt de API nu drie vormen:
+
+- legacy `type` + `value`
+- Turtle-achtige RDF-termen via `term`
+- gestructureerde RDF-termen via `termType`, `value` en optioneel `datatype`
+
+Voorbeeld create-request in Turtle-achtige vorm:
+
+```json
+{
+  "subject": {
+    "term": "<https://example.org/Patient/55>"
+  },
+  "predicate": {
+    "term": "<https://example.org/openEHR/value>"
+  },
+  "object": {
+    "term": "2"
+  }
+}
+```
+
+Voorbeeld create-request met expliciete RDF-datatype-aanduiding:
+
+```json
+{
+  "subject": {
+    "term": "<https://example.org/Observation/77>"
+  },
+  "predicate": {
+    "term": "<https://example.org/recordedAt>"
+  },
+  "object": {
+    "term": "\"2026-04-15T13:45:00Z\"^^xsd:dateTime"
+  }
+}
+```
+
+Legacy create-request blijft voorlopig ondersteund:
 
 ```json
 {
@@ -151,6 +192,20 @@ Voorbeeld create-request:
 }
 ```
 
+Bij gestructureerde literal-invoer zonder datatype inferreert de API alleen ondubbelzinnige JSON-typen:
+
+- JSON `true` / `false` -> RDF boolean
+- JSON integer `2` -> RDF integer
+
+Een string zoals `"2"` of `"2026-04-15T13:45:00Z"` wordt bewust afgewezen als die op een ander RDF-literaltype lijkt, zodat callers expliciet `term`, `datatype` of legacy `type` moeten gebruiken.
+
+Omdat `valueList` en de tekst-`dt*` tabellen lexicale opslag delen, registreert de API bij nieuwe writes extra metadata-triples per triple-component:
+
+- component-URI -> `urn:healthydata:onedb:meta:rdf-term-kind` -> `urn:healthydata:onedb:meta:rdf-term-kind:iri|literal`
+- component-URI -> `urn:healthydata:onedb:meta:rdf-datatype` -> datatype-IRI zoals `http://www.w3.org/2001/XMLSchema#dateTime`
+
+Die metadata wordt eveneens alleen via `Triples`, `valueList`, `dataTypes` en bestaande `dt*` tabellen opgeslagen; er komen geen extra opslagtabellen bij.
+
 Voorbeeld query:
 
 ```text
@@ -166,8 +221,9 @@ GET /triples?subjectType=uri&subjectValue=https://example.org/Observation/77&pre
 - `TripleService`
   - gebruikt `ValueStorageService` om ruwe subject/predicate/object-waarden eerst op te slaan in `valueList` en de relevante `dt*`-tabel
   - gebruikt daarna `Triples` om de verwijzingen vast te leggen
+  - registreert daarnaast per component aanvullende metadata-triples voor RDF-termsoort en, bij literals, datatype
   - gebruikt `ValueLookupService` om semantische filters neutraal naar bestaande `valueList`/`dt*` records te resolven
-  - levert expanded triples terug met zowel de triple-id's als opgeloste `valueList`-payloads
+  - levert expanded triples terug met zowel de triple-id's als opgeloste `valueList`-payloads en teruggelezen RDF-semantiek
 
 Expanded output heeft deze vorm:
 
@@ -177,9 +233,9 @@ Expanded output heeft deze vorm:
   subjectValueListId: '101',
   predicateValueListId: '102',
   objectValueListId: '103',
-  subject: { valueListId: '101', dataTypeId: 13, dataType: 'dtVarChar', rawValue: 'https://example.org/fhir/Patient/42' },
-  predicate: { valueListId: '102', dataTypeId: 13, dataType: 'dtVarChar', rawValue: 'https://example.org/openEHR/value' },
-  object: { valueListId: '103', dataTypeId: 17, dataType: 'dtBit', rawValue: true }
+  subject: { valueListId: '101', dataTypeId: 13, dataType: 'dtVarChar', rawValue: 'https://example.org/fhir/Patient/42', rdfTermType: 'iri', rdfTerm: '<https://example.org/fhir/Patient/42>' },
+  predicate: { valueListId: '102', dataTypeId: 13, dataType: 'dtVarChar', rawValue: 'https://example.org/openEHR/value', rdfTermType: 'iri', rdfTerm: '<https://example.org/openEHR/value>' },
+  object: { valueListId: '103', dataTypeId: 17, dataType: 'dtBit', rawValue: true, rdfTermType: 'literal', rdfDatatype: 'xsd:boolean', rdfTerm: 'true' }
 }
 ```
 
@@ -231,6 +287,7 @@ Gebruikte schema-objecten in deze iteratie:
 - `dtInt`
 - `dtBigInt`
 - `dtNumeric`
+- `dtDateTime`
 - `dtChar`
 - `dtVarChar`
 - `dtNChar`
@@ -251,6 +308,7 @@ De mapping is expliciet in code vastgelegd en volgt rechtstreeks uit [`sql/OneDB
 | `integer` `-2147483648..2147483647` buiten `dtSmallInt` | `3` | `dtInt` | voor reguliere 32-bit integers |
 | `integer` binnen PostgreSQL `bigint` buiten `dtInt` | `4` | `dtBigInt` | voor grotere whole numbers |
 | expliciete `numeric` input binnen `numeric(18,0)` | `6` | `dtNumeric` | enige ondersteunde numeric-opslag in de backend |
+| expliciete `xsd:dateTime` input met timezone | `10` | `dtDateTime` | wordt in code naar UTC genormaliseerd en zonder timezone in OneDB opgeslagen |
 | ASCII `string` met exact `10` chars | `12` | `dtChar` | voor best-fit vaste ASCII tekstlengte |
 | ASCII `string` met `<= 256` chars buiten `dtChar` | `13` | `dtVarChar` | voor variabele ASCII tekst |
 | Unicode `string` met exact `10` chars | `14` | `dtNChar` | voor best-fit vaste Unicode tekstlengte |
@@ -266,6 +324,8 @@ Voor tekst kiest de write-laag nu ook de best passende OneDB teksttabel binnen d
 Voor de numeric-family ondersteunt de backend alleen `dtNumeric`. De backend gaat er daarmee vanuit dat de oude alternatieve numeric-opslag niet meer gebruikt wordt en later uit het schema kan verdwijnen zonder resterende applicatieafhankelijkheden.
 
 Omdat het schema `numeric(18,0)` gebruikt, accepteert deze infrastructuur voor `numeric` alleen hele getallen met maximaal 18 cijfers. Fractionele waarden zoals `12.34` worden bewust afgewezen, omdat ze niet in het huidige OneDB PostgreSQL-schema passen.
+
+Voor `xsd:dateTime` gebruikt de backend `dtDateTime`. Omdat het OneDB PostgreSQL-schema `timestamp without time zone` gebruikt, eist de API dat callers een expliciete timezone of `Z` meesturen. De write-laag normaliseert vervolgens naar UTC voordat de waarde in `dtDateTime` wordt opgeslagen; de read-laag geeft weer een canonieke UTC ISO-string terug.
 
 Belangrijk: de read-laag rapporteert de OneDB-opslagsoort terug (`dtTinyInt`, `dtSmallInt`, `dtInt`, `dtBigInt`, `dtChar`, `dtVarChar`, `dtNChar`, `dtNVarChar`, `dtNVarCharMax`, enzovoort), niet een afgeleide domeinsemantiek. Daardoor blijft `openEHR:value` generiek en blijft contextuele typing hogerop in mapping/SHACL-achtige validatie.
 

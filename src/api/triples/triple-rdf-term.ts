@@ -1,0 +1,582 @@
+import { BadRequestException } from '@nestjs/common';
+
+import { RDF_TERM_TYPES, type RdfTermType, type TripleRawDatatype, type TripleValueInput } from '../../infrastructure/onedb-triples/triple.types';
+
+export { RDF_TERM_TYPES };
+export type { RdfTermType };
+
+const XSD_NAMESPACE = 'http://www.w3.org/2001/XMLSchema#';
+const RDF_NAMESPACE = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
+
+export const SUPPORTED_RDF_LITERAL_DATATYPES = [
+  'xsd:string',
+  'xsd:boolean',
+  'xsd:integer',
+  'xsd:decimal',
+  'xsd:anyURI',
+  'xsd:dateTime',
+] as const;
+
+export type SupportedRdfLiteralDatatype = (typeof SUPPORTED_RDF_LITERAL_DATATYPES)[number];
+
+interface TripleBodyComponentInput {
+  type?: TripleRawDatatype;
+  value?: boolean | number | string;
+  term?: string;
+  termType?: RdfTermType;
+  datatype?: string;
+}
+
+export function parseTripleBodyComponent(
+  component: TripleBodyComponentInput,
+  fieldName: 'subject' | 'predicate' | 'object',
+): TripleValueInput {
+  if (component.term !== undefined) {
+    if (
+      component.type !== undefined ||
+      component.value !== undefined ||
+      component.termType !== undefined ||
+      component.datatype !== undefined
+    ) {
+      throw new BadRequestException(
+        `${fieldName} term cannot be combined with legacy type/value or structured RDF literal fields`,
+      );
+    }
+
+    return parseTurtleLikeTerm(component.term, fieldName);
+  }
+
+  if (component.termType !== undefined || component.datatype !== undefined) {
+    if (component.type !== undefined) {
+      throw new BadRequestException(`${fieldName} cannot combine legacy type with RDF termType/datatype input`);
+    }
+
+    return parseStructuredRdfInput(component, fieldName);
+  }
+
+  if (component.type !== undefined || component.value !== undefined) {
+    if (component.type === undefined || component.value === undefined) {
+      throw new BadRequestException(`${fieldName} must provide both type and value in the legacy request form`);
+    }
+
+    const parsedValue = parsePrimitiveValue(component.type, component.value, fieldName, 'body');
+
+    return {
+      type: component.type,
+      value: parsedValue,
+      ...defaultRdfSemanticsForDatatype(component.type),
+    };
+  }
+
+  throw new BadRequestException(
+    `${fieldName} must provide either legacy type/value, a Turtle-like term, or structured RDF term input`,
+  );
+}
+
+export function parsePrimitiveValue(
+  type: TripleRawDatatype,
+  rawValue: boolean | number | string,
+  fieldName: string,
+  source: 'body' | 'query',
+): boolean | number | bigint | string {
+  switch (type) {
+    case 'boolean':
+      if (typeof rawValue === 'boolean') {
+        return rawValue;
+      }
+
+      if (typeof rawValue === 'string') {
+        const normalized = rawValue.trim().toLowerCase();
+
+        if (normalized === 'true') {
+          return true;
+        }
+
+        if (normalized === 'false') {
+          return false;
+        }
+      }
+
+      throw new BadRequestException(`${fieldName} must be a boolean-compatible value`);
+    case 'integer':
+      return parseIntegerValue(rawValue, fieldName, source);
+    case 'numeric':
+      return parseNumericValue(rawValue, fieldName);
+    case 'dateTime':
+      return parseDateTimeValue(rawValue, fieldName);
+    case 'string':
+    case 'uri':
+      if (typeof rawValue !== 'string') {
+        throw new BadRequestException(`${fieldName} must be a string for datatype ${type}`);
+      }
+
+      return rawValue;
+  }
+}
+
+function parseStructuredRdfInput(
+  component: TripleBodyComponentInput,
+  fieldName: 'subject' | 'predicate' | 'object',
+): TripleValueInput {
+  if (component.termType === undefined) {
+    throw new BadRequestException(`${fieldName} must provide termType when datatype is used`);
+  }
+
+  if (component.value === undefined) {
+    throw new BadRequestException(`${fieldName} must provide value together with termType`);
+  }
+
+  if (component.termType === 'iri') {
+    if (component.datatype !== undefined) {
+      throw new BadRequestException(`${fieldName} datatype is only allowed for literal RDF terms`);
+    }
+
+    return {
+      type: 'uri',
+      value: parsePrimitiveValue('uri', component.value, `${fieldName}.value`, 'body'),
+      rdfTermType: 'iri',
+    };
+  }
+
+  if (component.datatype !== undefined) {
+    if (typeof component.value !== 'string') {
+      throw new BadRequestException(
+        `${fieldName}.value must be a string lexical form when an RDF datatype is supplied`,
+      );
+    }
+
+    return parseExplicitDatatypeLiteral(component.datatype, component.value, fieldName);
+  }
+
+  return inferLiteralFromJsonValue(component.value, fieldName);
+}
+
+function inferLiteralFromJsonValue(
+  rawValue: boolean | number | string,
+  fieldName: 'subject' | 'predicate' | 'object',
+): TripleValueInput {
+  if (typeof rawValue === 'boolean') {
+    return {
+      type: 'boolean',
+      value: rawValue,
+      rdfTermType: 'literal',
+      rdfDatatype: 'xsd:boolean',
+    };
+  }
+
+  if (typeof rawValue === 'number') {
+    if (!Number.isFinite(rawValue)) {
+      throw new BadRequestException(`${fieldName}.value must be a finite JSON number`);
+    }
+
+    if (!Number.isInteger(rawValue)) {
+      throw new BadRequestException(
+        `${fieldName}.value looks like a non-integer numeric literal; use an explicit RDF datatype such as xsd:decimal if that is intended`,
+      );
+    }
+
+    return {
+      type: 'integer',
+      value: rawValue,
+      rdfTermType: 'literal',
+      rdfDatatype: 'xsd:integer',
+    };
+  }
+
+  const normalized = rawValue.trim();
+
+  if (looksLikeBooleanToken(normalized)) {
+    throw new BadRequestException(
+      `${fieldName}.value looks like a boolean literal; use term "true"/"false", datatype "xsd:boolean", or legacy type "boolean" to make it explicit`,
+    );
+  }
+
+  if (looksLikeIntegerToken(normalized)) {
+    throw new BadRequestException(
+      `${fieldName}.value looks like an integer literal; use term "2", datatype "xsd:integer", or legacy type "integer" to make it explicit`,
+    );
+  }
+
+  if (looksLikeDecimalToken(normalized)) {
+    throw new BadRequestException(
+      `${fieldName}.value looks like a decimal literal; use an explicit RDF datatype such as xsd:decimal or an explicit string datatype`,
+    );
+  }
+
+  if (looksLikeDateTimeLexicalForm(normalized)) {
+    throw new BadRequestException(
+      `${fieldName}.value looks like a dateTime literal; use term "\"2026-04-15T13:45:00Z\"^^xsd:dateTime" or datatype "xsd:dateTime" to make it explicit`,
+    );
+  }
+
+  if (looksLikeAbsoluteUri(normalized)) {
+    throw new BadRequestException(
+      `${fieldName}.value looks like an IRI/URI literal; use term "<...>", datatype "xsd:anyURI", or legacy type "uri" to make it explicit`,
+    );
+  }
+
+  return {
+    type: 'string',
+    value: rawValue,
+    rdfTermType: 'literal',
+    rdfDatatype: 'xsd:string',
+  };
+}
+
+function parseTurtleLikeTerm(
+  term: string,
+  fieldName: 'subject' | 'predicate' | 'object',
+): TripleValueInput {
+  const normalizedTerm = term.trim();
+
+  if (normalizedTerm.length === 0) {
+    throw new BadRequestException(`${fieldName}.term must not be empty`);
+  }
+
+  if (normalizedTerm.startsWith('<') && normalizedTerm.endsWith('>')) {
+    return {
+      type: 'uri',
+      value: parsePrimitiveValue('uri', normalizedTerm.slice(1, -1), `${fieldName}.term`, 'body'),
+      rdfTermType: 'iri',
+    };
+  }
+
+  if (normalizedTerm.startsWith('"')) {
+    return parseQuotedLiteralTerm(normalizedTerm, fieldName);
+  }
+
+  if (normalizedTerm === 'true' || normalizedTerm === 'false') {
+    return {
+      type: 'boolean',
+      value: normalizedTerm === 'true',
+      rdfTermType: 'literal',
+      rdfDatatype: 'xsd:boolean',
+    };
+  }
+
+  if (looksLikeIntegerToken(normalizedTerm)) {
+    return {
+      type: 'integer',
+      value: parseIntegerValue(normalizedTerm, `${fieldName}.term`, 'body'),
+      rdfTermType: 'literal',
+      rdfDatatype: 'xsd:integer',
+    };
+  }
+
+  if (looksLikeDecimalToken(normalizedTerm)) {
+    throw new BadRequestException(
+      `${fieldName}.term uses a decimal-style Turtle literal, but the current OneDB mapping only supports whole-number dtNumeric values`,
+    );
+  }
+
+  throw new BadRequestException(
+    `${fieldName}.term must be a supported Turtle-like IRI or literal token`,
+  );
+}
+
+function parseQuotedLiteralTerm(
+  term: string,
+  fieldName: 'subject' | 'predicate' | 'object',
+): TripleValueInput {
+  const closingQuoteIndex = findClosingQuoteIndex(term);
+
+  if (closingQuoteIndex === -1) {
+    throw new BadRequestException(`${fieldName}.term contains an unterminated quoted literal`);
+  }
+
+  const lexicalToken = term.slice(0, closingQuoteIndex + 1);
+  const lexicalForm = parseQuotedLexicalForm(lexicalToken, fieldName);
+  const remainder = term.slice(closingQuoteIndex + 1).trim();
+
+  if (remainder.length === 0) {
+    return {
+      type: 'string',
+      value: lexicalForm,
+      rdfTermType: 'literal',
+      rdfDatatype: 'xsd:string',
+    };
+  }
+
+  if (remainder.startsWith('^^')) {
+    return parseExplicitDatatypeLiteral(remainder.slice(2).trim(), lexicalForm, fieldName);
+  }
+
+  if (remainder.startsWith('@')) {
+    throw new BadRequestException(
+      `${fieldName}.term uses an RDF language-tagged literal, which is not supported by the current OneDB schema`,
+    );
+  }
+
+  throw new BadRequestException(`${fieldName}.term has unsupported Turtle literal syntax`);
+}
+
+function parseExplicitDatatypeLiteral(
+  datatypeToken: string,
+  lexicalForm: string,
+  fieldName: 'subject' | 'predicate' | 'object',
+): TripleValueInput {
+  const datatype = normalizeRdfDatatype(datatypeToken);
+
+  switch (datatype) {
+    case 'xsd:string':
+      return {
+        type: 'string',
+        value: lexicalForm,
+        rdfTermType: 'literal',
+        rdfDatatype: 'xsd:string',
+      };
+    case 'xsd:boolean':
+      return {
+        type: 'boolean',
+        value: parseBooleanLexicalForm(lexicalForm, fieldName),
+        rdfTermType: 'literal',
+        rdfDatatype: 'xsd:boolean',
+      };
+    case 'xsd:integer':
+      return {
+        type: 'integer',
+        value: parseIntegerValue(lexicalForm, `${fieldName}.value`, 'body'),
+        rdfTermType: 'literal',
+        rdfDatatype: 'xsd:integer',
+      };
+    case 'xsd:decimal':
+      return {
+        type: 'numeric',
+        value: parseNumericValue(lexicalForm, `${fieldName}.value`),
+        rdfTermType: 'literal',
+        rdfDatatype: 'xsd:decimal',
+      };
+    case 'xsd:anyURI':
+      return {
+        type: 'uri',
+        value: parsePrimitiveValue('uri', lexicalForm, `${fieldName}.value`, 'body'),
+        rdfTermType: 'literal',
+        rdfDatatype: 'xsd:anyURI',
+      };
+    case 'xsd:dateTime':
+      return {
+        type: 'dateTime',
+        value: parseDateTimeValue(lexicalForm, `${fieldName}.value`),
+        rdfTermType: 'literal',
+        rdfDatatype: 'xsd:dateTime',
+      };
+  }
+}
+
+function normalizeRdfDatatype(datatypeToken: string): SupportedRdfLiteralDatatype {
+  const normalizedToken = datatypeToken.trim();
+
+  if (normalizedToken.length === 0) {
+    throw new BadRequestException('RDF literal datatypes must not be empty');
+  }
+
+  if (normalizedToken === 'rdf:langString' || normalizedToken === `<${RDF_NAMESPACE}langString>`) {
+    throw new BadRequestException('rdf:langString literals are not supported by the current OneDB schema');
+  }
+
+  switch (normalizedToken) {
+    case 'xsd:string':
+    case `<${XSD_NAMESPACE}string>`:
+      return 'xsd:string';
+    case 'xsd:boolean':
+    case `<${XSD_NAMESPACE}boolean>`:
+      return 'xsd:boolean';
+    case 'xsd:integer':
+    case `<${XSD_NAMESPACE}integer>`:
+      return 'xsd:integer';
+    case 'xsd:decimal':
+    case `<${XSD_NAMESPACE}decimal>`:
+      return 'xsd:decimal';
+    case 'xsd:anyURI':
+    case `<${XSD_NAMESPACE}anyURI>`:
+      return 'xsd:anyURI';
+    case 'xsd:dateTime':
+    case `<${XSD_NAMESPACE}dateTime>`:
+      return 'xsd:dateTime';
+    default:
+      throw new BadRequestException(
+        `Unsupported RDF literal datatype ${normalizedToken}. Supported datatypes are ${SUPPORTED_RDF_LITERAL_DATATYPES.join(', ')}`,
+      );
+  }
+}
+
+function parseQuotedLexicalForm(token: string, fieldName: string): string {
+  try {
+    return JSON.parse(token) as string;
+  } catch {
+    throw new BadRequestException(`${fieldName}.term contains an invalid quoted lexical form`);
+  }
+}
+
+function findClosingQuoteIndex(value: string): number {
+  let escaped = false;
+
+  for (let index = 1; index < value.length; index += 1) {
+    const character = value[index];
+
+    if (character === '"' && !escaped) {
+      return index;
+    }
+
+    escaped = character === '\\' && !escaped;
+
+    if (character !== '\\') {
+      escaped = false;
+    }
+  }
+
+  return -1;
+}
+
+function parseBooleanLexicalForm(value: string, fieldName: string): boolean {
+  const normalizedValue = value.trim();
+
+  if (normalizedValue === 'true' || normalizedValue === '1') {
+    return true;
+  }
+
+  if (normalizedValue === 'false' || normalizedValue === '0') {
+    return false;
+  }
+
+  throw new BadRequestException(`${fieldName}.value must be a valid xsd:boolean lexical form`);
+}
+
+function parseDateTimeValue(rawValue: boolean | number | string, fieldName: string): string {
+  if (typeof rawValue !== 'string') {
+    throw new BadRequestException(`${fieldName} must be a string lexical form for datatype dateTime`);
+  }
+
+  const normalizedValue = rawValue.trim();
+
+  if (normalizedValue.length === 0) {
+    throw new BadRequestException(`${fieldName} must not be empty`);
+  }
+
+  return normalizedValue;
+}
+
+export function defaultRdfSemanticsForDatatype(datatype: TripleRawDatatype): {
+  rdfTermType: RdfTermType;
+  rdfDatatype?: SupportedRdfLiteralDatatype;
+} {
+  switch (datatype) {
+    case 'uri':
+      return { rdfTermType: 'iri' };
+    case 'boolean':
+      return { rdfTermType: 'literal', rdfDatatype: 'xsd:boolean' };
+    case 'integer':
+      return { rdfTermType: 'literal', rdfDatatype: 'xsd:integer' };
+    case 'numeric':
+      return { rdfTermType: 'literal', rdfDatatype: 'xsd:decimal' };
+    case 'dateTime':
+      return { rdfTermType: 'literal', rdfDatatype: 'xsd:dateTime' };
+    case 'string':
+      return { rdfTermType: 'literal', rdfDatatype: 'xsd:string' };
+  }
+}
+
+export function rdfDatatypeToIri(datatype: SupportedRdfLiteralDatatype): string {
+  return `${XSD_NAMESPACE}${datatype.slice('xsd:'.length)}`;
+}
+
+export function rdfDatatypeIriToPrefixed(iri: string): SupportedRdfLiteralDatatype | undefined {
+  if (!iri.startsWith(XSD_NAMESPACE)) {
+    return undefined;
+  }
+
+  const localName = iri.slice(XSD_NAMESPACE.length);
+  const prefixed = `xsd:${localName}`;
+
+  if (SUPPORTED_RDF_LITERAL_DATATYPES.includes(prefixed as SupportedRdfLiteralDatatype)) {
+    return prefixed as SupportedRdfLiteralDatatype;
+  }
+
+  return undefined;
+}
+
+function looksLikeBooleanToken(value: string): boolean {
+  return value === 'true' || value === 'false';
+}
+
+function looksLikeIntegerToken(value: string): boolean {
+  return /^[+-]?\d+$/.test(value);
+}
+
+function looksLikeDecimalToken(value: string): boolean {
+  return /^[+-]?(?:\d+\.\d+|\d+\.\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(value) || /^[+-]?\d+[eE][+-]?\d+$/.test(value);
+}
+
+function looksLikeDateTimeLexicalForm(value: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+\-]\d{2}:\d{2})$/.test(value);
+}
+
+function looksLikeAbsoluteUri(value: string): boolean {
+  try {
+    const parsedUrl = new URL(value);
+
+    return parsedUrl.protocol.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+function parseIntegerValue(
+  rawValue: boolean | number | string,
+  fieldName: string,
+  source: 'body' | 'query',
+): number | bigint {
+  if (typeof rawValue === 'number') {
+    if (!Number.isInteger(rawValue)) {
+      throw new BadRequestException(`${fieldName} must be an integer number`);
+    }
+
+    return rawValue;
+  }
+
+  if (typeof rawValue !== 'string') {
+    throw new BadRequestException(`${fieldName} must be an integer-compatible value`);
+  }
+
+  const normalized = rawValue.trim();
+
+  if (!looksLikeIntegerToken(normalized)) {
+    throw new BadRequestException(`${fieldName} must be a whole-number string`);
+  }
+
+  const asBigInt = BigInt(normalized);
+
+  if (source === 'query') {
+    return asBigInt;
+  }
+
+  const asNumber = Number(normalized);
+
+  if (Number.isSafeInteger(asNumber)) {
+    return asNumber;
+  }
+
+  return asBigInt;
+}
+
+function parseNumericValue(rawValue: boolean | number | string, fieldName: string): string | number {
+  if (typeof rawValue === 'number') {
+    if (!Number.isFinite(rawValue)) {
+      throw new BadRequestException(`${fieldName} must be a finite number`);
+    }
+
+    return rawValue;
+  }
+
+  if (typeof rawValue !== 'string') {
+    throw new BadRequestException(`${fieldName} must be a numeric-compatible value`);
+  }
+
+  const normalized = rawValue.trim();
+
+  if (normalized.length === 0) {
+    throw new BadRequestException(`${fieldName} must not be empty`);
+  }
+
+  return normalized;
+}

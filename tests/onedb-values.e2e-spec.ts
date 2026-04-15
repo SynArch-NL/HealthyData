@@ -164,6 +164,10 @@ describe('OneDB typed values integration', () => {
       expected: { dataTypeId: 6, dataType: 'dtNumeric', rawValue: '9876543210' },
     },
     {
+      input: { type: 'dateTime', value: '2026-04-15T15:45:00+02:00' } as const,
+      expected: { dataTypeId: 10, dataType: 'dtDateTime', rawValue: '2026-04-15T13:45:00.000Z' },
+    },
+    {
       input: { type: 'uri', value: 'https://example.org/fhir/Patient/42' } as const,
       expected: { dataTypeId: 13, dataType: 'dtVarChar', rawValue: 'https://example.org/fhir/Patient/42' },
     },

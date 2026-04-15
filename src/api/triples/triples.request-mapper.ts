@@ -7,13 +7,14 @@ import type {
   TripleValueInput,
 } from '../../infrastructure/onedb-triples/triple.types';
 import { TRIPLE_DEFAULT_LIMIT, TRIPLE_DEFAULT_OFFSET } from '../../infrastructure/onedb-triples/triple.types';
-import { CreateTripleDto, TripleQueryDto, type TripleComponentDto } from './triples.contracts';
+import { defaultRdfSemanticsForDatatype, parsePrimitiveValue, parseTripleBodyComponent } from './triple-rdf-term';
+import { CreateTripleDto, TripleQueryDto } from './triples.contracts';
 
 export function toCreateTripleInput(dto: CreateTripleDto): TripleCreateInput {
   return {
-    subject: toTripleValueInput(dto.subject, 'subject'),
-    predicate: toTripleValueInput(dto.predicate, 'predicate'),
-    object: toTripleValueInput(dto.object, 'object'),
+    subject: parseTripleBodyComponent(dto.subject, 'subject'),
+    predicate: parseTripleBodyComponent(dto.predicate, 'predicate'),
+    object: parseTripleBodyComponent(dto.object, 'object'),
   };
 }
 
@@ -53,114 +54,6 @@ function toOptionalQueryValueInput(
   return {
     type,
     value: parsePrimitiveValue(type, value, `${fieldName}Value`, 'query'),
+    ...defaultRdfSemanticsForDatatype(type),
   };
-}
-
-function toTripleValueInput(
-  dto: TripleComponentDto,
-  fieldName: 'subject' | 'predicate' | 'object',
-): TripleValueInput {
-  return {
-    type: dto.type,
-    value: parsePrimitiveValue(dto.type, dto.value, fieldName, 'body'),
-  };
-}
-
-function parsePrimitiveValue(
-  type: TripleRawDatatype,
-  rawValue: boolean | number | string,
-  fieldName: string,
-  source: 'body' | 'query',
-): boolean | number | bigint | string {
-  switch (type) {
-    case 'boolean':
-      if (typeof rawValue === 'boolean') {
-        return rawValue;
-      }
-
-      if (typeof rawValue === 'string') {
-        const normalized = rawValue.trim().toLowerCase();
-
-        if (normalized === 'true') {
-          return true;
-        }
-
-        if (normalized === 'false') {
-          return false;
-        }
-      }
-
-      throw new BadRequestException(`${fieldName} must be a boolean-compatible value`);
-    case 'integer':
-      return parseIntegerValue(rawValue, fieldName, source);
-    case 'numeric':
-      return parseNumericValue(rawValue, fieldName);
-    case 'string':
-    case 'uri':
-      if (typeof rawValue !== 'string') {
-        throw new BadRequestException(`${fieldName} must be a string for datatype ${type}`);
-      }
-
-      return rawValue;
-  }
-}
-
-function parseIntegerValue(
-  rawValue: boolean | number | string,
-  fieldName: string,
-  source: 'body' | 'query',
-): number | bigint {
-  if (typeof rawValue === 'number') {
-    if (!Number.isInteger(rawValue)) {
-      throw new BadRequestException(`${fieldName} must be an integer number`);
-    }
-
-    return rawValue;
-  }
-
-  if (typeof rawValue !== 'string') {
-    throw new BadRequestException(`${fieldName} must be an integer-compatible value`);
-  }
-
-  const normalized = rawValue.trim();
-
-  if (!/^-?\d+$/.test(normalized)) {
-    throw new BadRequestException(`${fieldName} must be a whole-number string`);
-  }
-
-  const asBigInt = BigInt(normalized);
-
-  if (source === 'query') {
-    return asBigInt;
-  }
-
-  const asNumber = Number(normalized);
-
-  if (Number.isSafeInteger(asNumber)) {
-    return asNumber;
-  }
-
-  return asBigInt;
-}
-
-function parseNumericValue(rawValue: boolean | number | string, fieldName: string): string | number {
-  if (typeof rawValue === 'number') {
-    if (!Number.isFinite(rawValue)) {
-      throw new BadRequestException(`${fieldName} must be a finite number`);
-    }
-
-    return rawValue;
-  }
-
-  if (typeof rawValue !== 'string') {
-    throw new BadRequestException(`${fieldName} must be a numeric-compatible value`);
-  }
-
-  const normalized = rawValue.trim();
-
-  if (normalized.length === 0) {
-    throw new BadRequestException(`${fieldName} must not be empty`);
-  }
-
-  return normalized;
 }

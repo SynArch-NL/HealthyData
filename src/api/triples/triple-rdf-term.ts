@@ -13,8 +13,12 @@ export const SUPPORTED_RDF_LITERAL_DATATYPES = [
   'xsd:boolean',
   'xsd:integer',
   'xsd:decimal',
+  'xsd:double',
+  'xsd:float',
+  'xsd:date',
   'xsd:anyURI',
   'xsd:dateTime',
+  'xsd:hexBinary',
 ] as const;
 
 export type SupportedRdfLiteralDatatype = (typeof SUPPORTED_RDF_LITERAL_DATATYPES)[number];
@@ -102,8 +106,16 @@ export function parsePrimitiveValue(
       return parseIntegerValue(rawValue, fieldName, source);
     case 'numeric':
       return parseNumericValue(rawValue, fieldName);
+    case 'double':
+      return parseDoubleValue(rawValue, fieldName);
+    case 'float':
+      return parseFloatValue(rawValue, fieldName);
+    case 'date':
+      return parseDateValue(rawValue, fieldName);
     case 'dateTime':
       return parseDateTimeValue(rawValue, fieldName);
+    case 'hexBinary':
+      return parseHexBinaryValue(rawValue, fieldName);
     case 'string':
     case 'uri':
       if (typeof rawValue !== 'string') {
@@ -171,7 +183,7 @@ function inferLiteralFromJsonValue(
 
     if (!Number.isInteger(rawValue)) {
       throw new BadRequestException(
-        `${fieldName}.value looks like a non-integer numeric literal; use an explicit RDF datatype such as xsd:decimal if that is intended`,
+        `${fieldName}.value looks like a non-integer numeric literal; use an explicit RDF datatype such as xsd:float or xsd:double to make it explicit`,
       );
     }
 
@@ -206,6 +218,12 @@ function inferLiteralFromJsonValue(
   if (looksLikeDateTimeLexicalForm(normalized)) {
     throw new BadRequestException(
       `${fieldName}.value looks like a dateTime literal; use term "\"2026-04-15T13:45:00Z\"^^xsd:dateTime" or datatype "xsd:dateTime" to make it explicit`,
+    );
+  }
+
+  if (looksLikeDateLexicalForm(normalized)) {
+    throw new BadRequestException(
+      `${fieldName}.value looks like a date literal; use term '"2026-04-15"^^xsd:date' or datatype "xsd:date" to make it explicit`,
     );
   }
 
@@ -265,7 +283,7 @@ function parseTurtleLikeTerm(
 
   if (looksLikeDecimalToken(normalizedTerm)) {
     throw new BadRequestException(
-      `${fieldName}.term uses a decimal-style Turtle literal, but the current OneDB mapping only supports whole-number dtNumeric values`,
+      `${fieldName}.term uses a non-integer numeric Turtle literal; use an explicit datatype such as xsd:float or xsd:double if that is intended`,
     );
   }
 
@@ -346,6 +364,27 @@ function parseExplicitDatatypeLiteral(
         rdfTermType: 'literal',
         rdfDatatype: 'xsd:decimal',
       };
+    case 'xsd:double':
+      return {
+        type: 'double',
+        value: parseDoubleValue(lexicalForm, `${fieldName}.value`),
+        rdfTermType: 'literal',
+        rdfDatatype: 'xsd:double',
+      };
+    case 'xsd:float':
+      return {
+        type: 'float',
+        value: parseFloatValue(lexicalForm, `${fieldName}.value`),
+        rdfTermType: 'literal',
+        rdfDatatype: 'xsd:float',
+      };
+    case 'xsd:date':
+      return {
+        type: 'date',
+        value: parseDateValue(lexicalForm, `${fieldName}.value`),
+        rdfTermType: 'literal',
+        rdfDatatype: 'xsd:date',
+      };
     case 'xsd:anyURI':
       return {
         type: 'uri',
@@ -359,6 +398,13 @@ function parseExplicitDatatypeLiteral(
         value: parseDateTimeValue(lexicalForm, `${fieldName}.value`),
         rdfTermType: 'literal',
         rdfDatatype: 'xsd:dateTime',
+      };
+    case 'xsd:hexBinary':
+      return {
+        type: 'hexBinary',
+        value: parseHexBinaryValue(lexicalForm, `${fieldName}.value`),
+        rdfTermType: 'literal',
+        rdfDatatype: 'xsd:hexBinary',
       };
   }
 }
@@ -387,12 +433,24 @@ function normalizeRdfDatatype(datatypeToken: string): SupportedRdfLiteralDatatyp
     case 'xsd:decimal':
     case `<${XSD_NAMESPACE}decimal>`:
       return 'xsd:decimal';
+    case 'xsd:double':
+    case `<${XSD_NAMESPACE}double>`:
+      return 'xsd:double';
+    case 'xsd:float':
+    case `<${XSD_NAMESPACE}float>`:
+      return 'xsd:float';
+    case 'xsd:date':
+    case `<${XSD_NAMESPACE}date>`:
+      return 'xsd:date';
     case 'xsd:anyURI':
     case `<${XSD_NAMESPACE}anyURI>`:
       return 'xsd:anyURI';
     case 'xsd:dateTime':
     case `<${XSD_NAMESPACE}dateTime>`:
       return 'xsd:dateTime';
+    case 'xsd:hexBinary':
+    case `<${XSD_NAMESPACE}hexBinary>`:
+      return 'xsd:hexBinary';
     default:
       throw new BadRequestException(
         `Unsupported RDF literal datatype ${normalizedToken}. Supported datatypes are ${SUPPORTED_RDF_LITERAL_DATATYPES.join(', ')}`,
@@ -469,8 +527,16 @@ export function defaultRdfSemanticsForDatatype(datatype: TripleRawDatatype): {
       return { rdfTermType: 'literal', rdfDatatype: 'xsd:integer' };
     case 'numeric':
       return { rdfTermType: 'literal', rdfDatatype: 'xsd:decimal' };
+    case 'double':
+      return { rdfTermType: 'literal', rdfDatatype: 'xsd:double' };
+    case 'float':
+      return { rdfTermType: 'literal', rdfDatatype: 'xsd:float' };
+    case 'date':
+      return { rdfTermType: 'literal', rdfDatatype: 'xsd:date' };
     case 'dateTime':
       return { rdfTermType: 'literal', rdfDatatype: 'xsd:dateTime' };
+    case 'hexBinary':
+      return { rdfTermType: 'literal', rdfDatatype: 'xsd:hexBinary' };
     case 'string':
       return { rdfTermType: 'literal', rdfDatatype: 'xsd:string' };
   }
@@ -509,6 +575,10 @@ function looksLikeDecimalToken(value: string): boolean {
 
 function looksLikeDateTimeLexicalForm(value: string): boolean {
   return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+\-]\d{2}:\d{2})$/.test(value);
+}
+
+function looksLikeDateLexicalForm(value: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value);
 }
 
 function looksLikeAbsoluteUri(value: string): boolean {
@@ -579,4 +649,89 @@ function parseNumericValue(rawValue: boolean | number | string, fieldName: strin
   }
 
   return normalized;
+}
+
+function parseDoubleValue(rawValue: boolean | number | string, fieldName: string): number {
+  return parseFiniteNumberValue(rawValue, fieldName, 'double');
+}
+
+function parseFloatValue(rawValue: boolean | number | string, fieldName: string): number {
+  return parseFiniteNumberValue(rawValue, fieldName, 'float');
+}
+
+function parseFiniteNumberValue(
+  rawValue: boolean | number | string,
+  fieldName: string,
+  datatype: 'float' | 'double',
+): number {
+  if (typeof rawValue === 'number') {
+    if (!Number.isFinite(rawValue)) {
+      throw new BadRequestException(`${fieldName} must be a finite ${datatype} value`);
+    }
+
+    return rawValue;
+  }
+
+  if (typeof rawValue !== 'string') {
+    throw new BadRequestException(`${fieldName} must be a ${datatype}-compatible value`);
+  }
+
+  const normalized = rawValue.trim();
+
+  if (normalized.length === 0) {
+    throw new BadRequestException(`${fieldName} must not be empty`);
+  }
+
+  const parsed = Number(normalized);
+
+  if (!Number.isFinite(parsed)) {
+    throw new BadRequestException(`${fieldName} must be a finite ${datatype} lexical form`);
+  }
+
+  return parsed;
+}
+
+function parseDateValue(rawValue: boolean | number | string, fieldName: string): string {
+  if (typeof rawValue !== 'string') {
+    throw new BadRequestException(`${fieldName} must be a string lexical form for datatype date`);
+  }
+
+  const normalizedValue = rawValue.trim();
+
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(normalizedValue)) {
+    throw new BadRequestException(`${fieldName} must use the lexical form YYYY-MM-DD`);
+  }
+
+  const [yearToken, monthToken, dayToken] = normalizedValue.split('-');
+  const year = Number.parseInt(yearToken ?? '', 10);
+  const month = Number.parseInt(monthToken ?? '', 10);
+  const day = Number.parseInt(dayToken ?? '', 10);
+  const parsedDate = new Date(Date.UTC(year, month - 1, day));
+
+  if (
+    Number.isNaN(parsedDate.getTime()) ||
+    parsedDate.getUTCFullYear() !== year ||
+    parsedDate.getUTCMonth() + 1 !== month ||
+    parsedDate.getUTCDate() !== day
+  ) {
+    throw new BadRequestException(`${fieldName} must be a valid xsd:date lexical form`);
+  }
+
+  return normalizedValue;
+}
+
+function parseHexBinaryValue(rawValue: boolean | number | string, fieldName: string): string {
+  if (typeof rawValue !== 'string') {
+    throw new BadRequestException(`${fieldName} must be a string lexical form for datatype hexBinary`);
+  }
+
+  const normalizedValue = rawValue.trim();
+
+  if (!/^(?:[0-9A-Fa-f]{2})*$/.test(normalizedValue)) {
+    throw new BadRequestException(
+      `${fieldName} must contain an even number of hexadecimal digits for datatype hexBinary`,
+    );
+  }
+
+  return normalizedValue.toUpperCase();
 }

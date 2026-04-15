@@ -161,6 +161,80 @@ describe('Triples API', () => {
     });
   });
 
+  it('accepts explicit xsd:date literals and stores them through dtDate', async () => {
+    const createResponse = await app.inject({
+      method: 'POST',
+      url: '/triples',
+      payload: {
+        subject: {
+          term: '<https://example.org/Observation/effective-date>',
+        },
+        predicate: {
+          term: '<https://example.org/openEHR/value>',
+        },
+        object: {
+          term: '"2026-04-15"^^xsd:date',
+        },
+      },
+    });
+
+    expect(createResponse.statusCode).toBe(201);
+
+    const createdTriple = createResponse.json();
+    createdTripleIds.push(createdTriple.tripleId);
+    createdValueListIds.push(
+      createdTriple.subjectValueListId,
+      createdTriple.predicateValueListId,
+      createdTriple.objectValueListId,
+    );
+
+    expect(createdTriple.object).toMatchObject({
+      dataTypeId: 9,
+      dataType: 'dtDate',
+      rawValue: '2026-04-15',
+      rdfTermType: 'literal',
+      rdfDatatype: 'xsd:date',
+      rdfTerm: '"2026-04-15"^^xsd:date',
+    });
+  });
+
+  it('accepts explicit xsd:hexBinary literals and stores them through dtBinary', async () => {
+    const createResponse = await app.inject({
+      method: 'POST',
+      url: '/triples',
+      payload: {
+        subject: {
+          term: '<https://example.org/Observation/blob-1>',
+        },
+        predicate: {
+          term: '<https://example.org/openEHR/value>',
+        },
+        object: {
+          term: '"0a0b"^^xsd:hexBinary',
+        },
+      },
+    });
+
+    expect(createResponse.statusCode).toBe(201);
+
+    const createdTriple = createResponse.json();
+    createdTripleIds.push(createdTriple.tripleId);
+    createdValueListIds.push(
+      createdTriple.subjectValueListId,
+      createdTriple.predicateValueListId,
+      createdTriple.objectValueListId,
+    );
+
+    expect(createdTriple.object).toMatchObject({
+      dataTypeId: 18,
+      dataType: 'dtBinary',
+      rawValue: '0A0B',
+      rdfTermType: 'literal',
+      rdfDatatype: 'xsd:hexBinary',
+      rdfTerm: '"0A0B"^^xsd:hexBinary',
+    });
+  });
+
   it('registers RDF term semantics as separate metadata triples for each component occurrence', async () => {
     const createResponse = await app.inject({
       method: 'POST',
@@ -325,6 +399,34 @@ describe('Triples API', () => {
       statusCode: 400,
       message:
         'object.value looks like an integer literal; use term "2", datatype "xsd:integer", or legacy type "integer" to make it explicit',
+      path: '/triples',
+      method: 'POST',
+    });
+  });
+
+  it('rejects date-like string literals when RDF datatype intent is unclear', async () => {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/triples',
+      payload: {
+        subject: {
+          term: '<https://example.org/Observation/ambiguous-date>',
+        },
+        predicate: {
+          term: '<https://example.org/openEHR/value>',
+        },
+        object: {
+          termType: 'literal',
+          value: '2026-04-15',
+        },
+      },
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toMatchObject({
+      statusCode: 400,
+      message:
+        `object.value looks like a date literal; use term '"2026-04-15"^^xsd:date' or datatype "xsd:date" to make it explicit`,
       path: '/triples',
       method: 'POST',
     });

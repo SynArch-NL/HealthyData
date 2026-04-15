@@ -353,8 +353,16 @@ function defaultRdfSemanticsForDatatype(
       return { rdfTermType: 'literal', rdfDatatype: 'xsd:integer' };
     case 'numeric':
       return { rdfTermType: 'literal', rdfDatatype: 'xsd:decimal' };
+    case 'double':
+      return { rdfTermType: 'literal', rdfDatatype: 'xsd:double' };
+    case 'float':
+      return { rdfTermType: 'literal', rdfDatatype: 'xsd:float' };
+    case 'date':
+      return { rdfTermType: 'literal', rdfDatatype: 'xsd:date' };
     case 'dateTime':
       return { rdfTermType: 'literal', rdfDatatype: 'xsd:dateTime' };
+    case 'hexBinary':
+      return { rdfTermType: 'literal', rdfDatatype: 'xsd:hexBinary' };
     case 'string':
       return { rdfTermType: 'literal', rdfDatatype: 'xsd:string' };
   }
@@ -391,8 +399,16 @@ function inferRdfSemanticsFromStoredValue(
       return { rdfTermType: 'literal', rdfDatatype: 'xsd:integer' };
     case 'dtNumeric':
       return { rdfTermType: 'literal', rdfDatatype: 'xsd:decimal' };
+    case 'dtFloat':
+      return { rdfTermType: 'literal', rdfDatatype: 'xsd:double' };
+    case 'dtReal':
+      return { rdfTermType: 'literal', rdfDatatype: 'xsd:float' };
+    case 'dtDate':
+      return { rdfTermType: 'literal', rdfDatatype: 'xsd:date' };
     case 'dtDateTime':
       return { rdfTermType: 'literal', rdfDatatype: 'xsd:dateTime' };
+    case 'dtBinary':
+      return { rdfTermType: 'literal', rdfDatatype: 'xsd:hexBinary' };
     case 'dtChar':
     case 'dtVarChar':
     case 'dtNChar':
@@ -461,12 +477,36 @@ function toValueStorageInput(
       }
 
       return { type: 'numeric', value };
+    case 'double':
+      if (typeof value !== 'string' && typeof value !== 'number') {
+        throw new BadRequestException(`${position} must be a string or number for datatype double`);
+      }
+
+      return { type: 'double', value };
+    case 'float':
+      if (typeof value !== 'string' && typeof value !== 'number') {
+        throw new BadRequestException(`${position} must be a string or number for datatype float`);
+      }
+
+      return { type: 'float', value };
+    case 'date':
+      if (typeof value !== 'string') {
+        throw new BadRequestException(`${position} must be a string for datatype date`);
+      }
+
+      return { type: 'date', value };
     case 'dateTime':
       if (typeof value !== 'string') {
         throw new BadRequestException(`${position} must be a string for datatype dateTime`);
       }
 
       return { type: 'dateTime', value };
+    case 'hexBinary':
+      if (typeof value !== 'string') {
+        throw new BadRequestException(`${position} must be a string for datatype hexBinary`);
+      }
+
+      return { type: 'hexBinary', value };
     case 'string':
       if (typeof value !== 'string') {
         throw new BadRequestException(`${position} must be a string for datatype string`);

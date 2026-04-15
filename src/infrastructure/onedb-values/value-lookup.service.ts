@@ -6,7 +6,7 @@ import {
   resolveOneDbWriteMapping,
 } from './one-db-value.mapping';
 import { OneDbValueRepository } from './one-db-value.repository';
-import type { ValueStorageInput } from './one-db-value.types';
+import type { OneDbWriteValue, ValueStorageInput } from './one-db-value.types';
 
 @Injectable()
 export class ValueLookupService {
@@ -83,7 +83,7 @@ export class ValueLookupService {
 interface LookupMapping {
   dataTypeId: number;
   tableName: string;
-  rawValue: string | number | boolean;
+  rawValue: OneDbWriteValue;
 }
 
 function resolveLookupMappings(input: ValueStorageInput): LookupMapping[] {
@@ -91,7 +91,11 @@ function resolveLookupMappings(input: ValueStorageInput): LookupMapping[] {
 
   switch (input.type) {
     case 'boolean':
+    case 'date':
     case 'dateTime':
+    case 'double':
+    case 'float':
+    case 'hexBinary':
     case 'numeric':
       return [
         {

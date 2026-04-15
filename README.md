@@ -111,6 +111,9 @@ Deze routes gebruiken uitsluitend de bestaande schema-objecten:
 - `dtInt`
 - `dtBigInt`
 - `dtNumeric`
+- `dtFloat`
+- `dtReal`
+- `dtDate`
 - `dtDateTime`
 - `dtChar`
 - `dtVarChar`
@@ -118,6 +121,7 @@ Deze routes gebruiken uitsluitend de bestaande schema-objecten:
 - `dtNVarChar`
 - `dtNVarCharMax`
 - `dtBit`
+- `dtBinary`
 
 Waarom er bewust geen `/specification`, `/mapping` of `/data` routes zijn:
 
@@ -287,6 +291,9 @@ Gebruikte schema-objecten in deze iteratie:
 - `dtInt`
 - `dtBigInt`
 - `dtNumeric`
+- `dtFloat`
+- `dtReal`
+- `dtDate`
 - `dtDateTime`
 - `dtChar`
 - `dtVarChar`
@@ -308,6 +315,9 @@ De mapping is expliciet in code vastgelegd en volgt rechtstreeks uit [`sql/OneDB
 | `integer` `-2147483648..2147483647` buiten `dtSmallInt` | `3` | `dtInt` | voor reguliere 32-bit integers |
 | `integer` binnen PostgreSQL `bigint` buiten `dtInt` | `4` | `dtBigInt` | voor grotere whole numbers |
 | expliciete `numeric` input binnen `numeric(18,0)` | `6` | `dtNumeric` | enige ondersteunde numeric-opslag in de backend |
+| expliciete `xsd:double` of legacy `double` input | `7` | `dtFloat` | PostgreSQL `double precision`; gebruikt voor expliciete double-literals |
+| expliciete `xsd:float` of legacy `float` input | `8` | `dtReal` | PostgreSQL `real`; write-laag normaliseert naar single-precision |
+| expliciete `xsd:date` of legacy `date` input | `9` | `dtDate` | kalenderdatum zonder tijd- of timezonecomponent |
 | expliciete `xsd:dateTime` input met timezone | `10` | `dtDateTime` | wordt in code naar UTC genormaliseerd en zonder timezone in OneDB opgeslagen |
 | ASCII `string` met exact `10` chars | `12` | `dtChar` | voor best-fit vaste ASCII tekstlengte |
 | ASCII `string` met `<= 256` chars buiten `dtChar` | `13` | `dtVarChar` | voor variabele ASCII tekst |
@@ -316,6 +326,7 @@ De mapping is expliciet in code vastgelegd en volgt rechtstreeks uit [`sql/OneDB
 | `string` `> 256` chars | `16` | `dtNVarCharMax` | voor langere tekst; dit schema bevat geen aparte `dtVarCharMax` |
 | `uri` | `13` | `dtVarChar` | URIs worden als tekst opgeslagen, maar API valideert wel op absolute URI-vorm |
 | `boolean` | `17` | `dtBit` | voor `true` / `false` |
+| expliciete `xsd:hexBinary` of legacy `hexBinary` input | `18` | `dtBinary` | binaire payload als `bytea`; `dtVarBinary` is verwijderd uit deze PostgreSQL-variant |
 
 Voor integers kiest de write-laag dus niet meer standaard `dtInt`, maar altijd de kleinst passende OneDB integer-tabel op basis van de concrete waarde.
 
@@ -325,7 +336,18 @@ Voor de numeric-family ondersteunt de backend alleen `dtNumeric`. De backend gaa
 
 Omdat het schema `numeric(18,0)` gebruikt, accepteert deze infrastructuur voor `numeric` alleen hele getallen met maximaal 18 cijfers. Fractionele waarden zoals `12.34` worden bewust afgewezen, omdat ze niet in het huidige OneDB PostgreSQL-schema passen.
 
+Voor expliciete floating-point literals gebruikt de backend:
+
+- `dtFloat` voor `xsd:double`
+- `dtReal` voor `xsd:float`
+
+Niet-integer numerieke literals worden bewust niet automatisch geïnfereerd uit losse JSON-getallen of losse strings. Callers moeten daarvoor expliciet `xsd:float` of `xsd:double` opgeven, zodat ambigue invoer een foutmelding geeft.
+
+Voor `xsd:date` gebruikt de backend `dtDate`. De invoer moet expliciet de lexicale vorm `YYYY-MM-DD` gebruiken. De read-laag levert kalenderdatums ook weer terug als pure datumstring, zonder tijd- of timezonecomponent.
+
 Voor `xsd:dateTime` gebruikt de backend `dtDateTime`. Omdat het OneDB PostgreSQL-schema `timestamp without time zone` gebruikt, eist de API dat callers een expliciete timezone of `Z` meesturen. De write-laag normaliseert vervolgens naar UTC voordat de waarde in `dtDateTime` wordt opgeslagen; de read-laag geeft weer een canonieke UTC ISO-string terug.
+
+Voor binaire literals ondersteunt de backend expliciet `xsd:hexBinary` via `dtBinary`. De payload wordt in PostgreSQL als `bytea` opgeslagen en bij reads weer als canonieke hex-string teruggegeven. Deze PostgreSQL-variant gebruikt geen aparte `dtVarBinary` meer.
 
 Belangrijk: de read-laag rapporteert de OneDB-opslagsoort terug (`dtTinyInt`, `dtSmallInt`, `dtInt`, `dtBigInt`, `dtChar`, `dtVarChar`, `dtNChar`, `dtNVarChar`, `dtNVarCharMax`, enzovoort), niet een afgeleide domeinsemantiek. Daardoor blijft `openEHR:value` generiek en blijft contextuele typing hogerop in mapping/SHACL-achtige validatie.
 
@@ -444,7 +466,6 @@ Gebruikte schema-objecten voor de testdatabase en schema-initialisatie:
 - `dtNVarCharMax`
 - `dtBit`
 - `dtBinary`
-- `dtVarBinary`
 
 De bootstrap doet bij iedere e2e-run:
 

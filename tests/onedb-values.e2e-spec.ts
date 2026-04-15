@@ -166,6 +166,18 @@ describe('OneDB typed values integration', () => {
       expected: { dataTypeId: 6, dataType: 'dtNumeric', rawValue: '9876543210' },
     },
     {
+      input: { type: 'double', value: '12.5' } as const,
+      expected: { dataTypeId: 7, dataType: 'dtFloat', rawValue: 12.5 },
+    },
+    {
+      input: { type: 'float', value: '12.5' } as const,
+      expected: { dataTypeId: 8, dataType: 'dtReal', rawValue: Math.fround(12.5) },
+    },
+    {
+      input: { type: 'date', value: '2026-04-15' } as const,
+      expected: { dataTypeId: 9, dataType: 'dtDate', rawValue: '2026-04-15' },
+    },
+    {
       input: { type: 'dateTime', value: '2026-04-15T15:45:00+02:00' } as const,
       expected: { dataTypeId: 10, dataType: 'dtDateTime', rawValue: '2026-04-15T13:45:00.000Z' },
     },
@@ -180,6 +192,10 @@ describe('OneDB typed values integration', () => {
     {
       input: { type: 'string', value: 'x'.repeat(300) } as const,
       expected: { dataTypeId: 16, dataType: 'dtNVarCharMax', rawValue: 'x'.repeat(300) },
+    },
+    {
+      input: { type: 'hexBinary', value: '0A0B' } as const,
+      expected: { dataTypeId: 18, dataType: 'dtBinary', rawValue: '0A0B' },
     },
   ])('round-trips $input.type values through the mapped dt-table', async ({ input, expected }) => {
     const valueListId = await valueStorageService.storeValue(input);

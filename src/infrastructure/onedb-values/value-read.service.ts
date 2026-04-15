@@ -49,15 +49,44 @@ function normalizeReadValue(
   dataType: ValueReadResult['dataType'],
   rawValue: StoredPrimitiveValue,
 ): SupportedPrimitiveValue {
-  if (dataType !== 'dtDateTime') {
-    if (rawValue instanceof Date) {
-      return rawValue.toISOString();
+  switch (dataType) {
+    case 'dtDate':
+      return normalizeDateReadValue(rawValue);
+    case 'dtDateTime':
+      return normalizeDateTimeReadValue(rawValue);
+    case 'dtBinary':
+      return normalizeBinaryReadValue(rawValue);
+    default:
+      if (rawValue instanceof Date) {
+        return rawValue.toISOString();
+      }
+
+      if (Buffer.isBuffer(rawValue)) {
+        throw new InternalServerErrorException(`Unexpected binary value returned for ${dataType}`);
+      }
+
+      return rawValue;
+  }
+}
+
+function normalizeDateReadValue(rawValue: StoredPrimitiveValue): string {
+  if (typeof rawValue === 'string') {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(rawValue)) {
+      throw new InternalServerErrorException('dtDate values must round-trip as YYYY-MM-DD strings');
     }
 
     return rawValue;
   }
 
-  return normalizeDateTimeReadValue(rawValue);
+  if (!(rawValue instanceof Date)) {
+    throw new InternalServerErrorException('dtDate values must round-trip as string or Date');
+  }
+
+  const year = String(rawValue.getFullYear()).padStart(4, '0');
+  const month = String(rawValue.getMonth() + 1).padStart(2, '0');
+  const day = String(rawValue.getDate()).padStart(2, '0');
+
+  return `${year}-${month}-${day}`;
 }
 
 function normalizeDateTimeReadValue(rawValue: StoredPrimitiveValue): string {
@@ -87,4 +116,16 @@ function normalizeDateTimeReadValue(rawValue: StoredPrimitiveValue): string {
   }
 
   return parsed.toISOString();
+}
+
+function normalizeBinaryReadValue(rawValue: StoredPrimitiveValue): string {
+  if (Buffer.isBuffer(rawValue)) {
+    return rawValue.toString('hex').toUpperCase();
+  }
+
+  if (typeof rawValue === 'string' && rawValue.startsWith('\\x')) {
+    return rawValue.slice(2).toUpperCase();
+  }
+
+  throw new InternalServerErrorException('dtBinary values must round-trip as Buffer or bytea text');
 }

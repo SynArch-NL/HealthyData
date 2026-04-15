@@ -4,7 +4,7 @@ import { DatabaseService, type QueryExecutor } from '../db/database.service';
 import { isUniqueViolation } from '../db/sql-state.util';
 import { resolveOneDbWriteMapping } from './one-db-value.mapping';
 import { OneDbValueRepository } from './one-db-value.repository';
-import type { ValueStorageInput } from './one-db-value.types';
+import type { OneDbWriteValue, ValueStorageInput } from './one-db-value.types';
 import { ValueLookupService } from './value-lookup.service';
 
 @Injectable()
@@ -50,7 +50,7 @@ export class ValueStorageService {
   private async insertTypedValueOrReuseExisting(
     executor: QueryExecutor,
     mapping: Parameters<OneDbValueRepository['insertTypedValue']>[1],
-    rawValue: Parameters<OneDbValueRepository['insertTypedValue']>[2],
+    rawValue: OneDbWriteValue,
   ): Promise<string> {
     try {
       return await this.valueRepository.insertTypedValue(executor, mapping, rawValue);

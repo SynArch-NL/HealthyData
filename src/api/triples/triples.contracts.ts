@@ -164,6 +164,9 @@ export class TripleValueResponseDto {
       'dtInt',
       'dtBigInt',
       'dtNumeric',
+      'dtFloat',
+      'dtReal',
+      'dtDate',
       'dtDateTime',
       'dtChar',
       'dtVarChar',
@@ -171,6 +174,7 @@ export class TripleValueResponseDto {
       'dtNVarChar',
       'dtNVarCharMax',
       'dtBit',
+      'dtBinary',
     ],
   })
   dataType!: OneDbDataTypeName;

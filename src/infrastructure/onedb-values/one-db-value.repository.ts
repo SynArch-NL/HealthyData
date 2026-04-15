@@ -2,7 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 
 import { DatabaseService, type QueryExecutor } from '../db/database.service';
 import { normalizeOneDbDataTypeId, normalizeOneDbId } from './one-db-value.db.util';
-import type { OneDbValueMapping, StoredPrimitiveValue, SupportedPrimitiveValue } from './one-db-value.types';
+import type { OneDbValueMapping, OneDbWriteValue, StoredPrimitiveValue } from './one-db-value.types';
 
 interface ValueListRow {
   id?: string;
@@ -20,7 +20,7 @@ export class OneDbValueRepository {
   async insertTypedValue(
     executor: QueryExecutor,
     mapping: OneDbValueMapping,
-    rawValue: SupportedPrimitiveValue,
+    rawValue: OneDbWriteValue,
   ): Promise<string> {
     const result = await executor.query<{ id: string | number | bigint }>(
       `INSERT INTO "${mapping.tableName}" ("value")
@@ -92,7 +92,7 @@ export class OneDbValueRepository {
   async findValueListIdsByExactValue(
     dataTypeId: number,
     tableName: string,
-    rawValue: SupportedPrimitiveValue,
+    rawValue: OneDbWriteValue,
     executor: QueryExecutor = this.databaseService,
   ): Promise<string[]> {
     const result = await executor.query<{ id: string | number | bigint }>(
@@ -110,7 +110,7 @@ export class OneDbValueRepository {
   async findStoredValueIdsByExactValue(
     dataTypeId: number,
     tableName: string,
-    rawValue: SupportedPrimitiveValue,
+    rawValue: OneDbWriteValue,
     executor: QueryExecutor = this.databaseService,
   ): Promise<string[]> {
     const result = await executor.query<{ id: string | number | bigint }>(
@@ -124,7 +124,7 @@ export class OneDbValueRepository {
   async findTypedValueIdByExactValue(
     executor: QueryExecutor,
     mapping: OneDbValueMapping,
-    rawValue: SupportedPrimitiveValue,
+    rawValue: OneDbWriteValue,
   ): Promise<string | null> {
     const result = await executor.query<{ id: string | number | bigint }>(
       `SELECT "id" FROM "${mapping.tableName}" WHERE "value" = $1 ORDER BY "id" ASC LIMIT 1`,

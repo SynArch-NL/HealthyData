@@ -1,6 +1,17 @@
 import type { ValueReadResult, ValueStorageInput } from '../onedb-values/one-db-value.types';
 
-export const TRIPLE_RAW_DATATYPES = ['boolean', 'integer', 'numeric', 'dateTime', 'string', 'uri'] as const;
+export const TRIPLE_RAW_DATATYPES = [
+  'boolean',
+  'integer',
+  'numeric',
+  'double',
+  'float',
+  'date',
+  'dateTime',
+  'hexBinary',
+  'string',
+  'uri',
+] as const;
 export const TRIPLE_DEFAULT_LIMIT = 50;
 export const TRIPLE_DEFAULT_OFFSET = 0;
 export const RDF_TERM_TYPES = ['iri', 'literal'] as const;

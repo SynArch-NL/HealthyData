@@ -2,12 +2,17 @@ import { BadRequestException } from '@nestjs/common';
 
 import {
   isBooleanValueInput,
+  isDateValueInput,
   isDateTimeValueInput,
+  isDoubleValueInput,
+  isFloatValueInput,
+  isHexBinaryValueInput,
   isIntegerValueInput,
   isNumericValueInput,
   isStringValueInput,
   isUriValueInput,
   type OneDbValueMapping,
+  type OneDbWriteValue,
   type SupportedPrimitiveValue,
   type ValueStorageInput,
 } from './one-db-value.types';
@@ -30,6 +35,9 @@ export const ONE_DB_VALUE_MAPPINGS = Object.freeze([
   { dataTypeId: 3, dataType: 'dtInt', tableName: 'dtInt' },
   { dataTypeId: 4, dataType: 'dtBigInt', tableName: 'dtBigInt' },
   { dataTypeId: 6, dataType: 'dtNumeric', tableName: 'dtNumeric' },
+  { dataTypeId: 7, dataType: 'dtFloat', tableName: 'dtFloat' },
+  { dataTypeId: 8, dataType: 'dtReal', tableName: 'dtReal' },
+  { dataTypeId: 9, dataType: 'dtDate', tableName: 'dtDate' },
   { dataTypeId: 10, dataType: 'dtDateTime', tableName: 'dtDateTime' },
   { dataTypeId: 12, dataType: 'dtChar', tableName: 'dtChar' },
   { dataTypeId: 13, dataType: 'dtVarChar', tableName: 'dtVarChar' },
@@ -37,13 +45,14 @@ export const ONE_DB_VALUE_MAPPINGS = Object.freeze([
   { dataTypeId: 15, dataType: 'dtNVarChar', tableName: 'dtNVarChar' },
   { dataTypeId: 16, dataType: 'dtNVarCharMax', tableName: 'dtNVarCharMax' },
   { dataTypeId: 17, dataType: 'dtBit', tableName: 'dtBit' },
+  { dataTypeId: 18, dataType: 'dtBinary', tableName: 'dtBinary' },
 ] satisfies readonly OneDbValueMapping[]);
 
 const mappingsById = new Map(ONE_DB_VALUE_MAPPINGS.map((mapping) => [mapping.dataTypeId, mapping]));
 
 export interface ResolvedValueWrite {
   mapping: OneDbValueMapping;
-  rawValue: SupportedPrimitiveValue;
+  rawValue: OneDbWriteValue;
 }
 
 export function getOneDbValueMappingByDataTypeId(dataTypeId: number): OneDbValueMapping | undefined {
@@ -74,10 +83,38 @@ export function resolveOneDbWriteMapping(input: ValueStorageInput): ResolvedValu
     };
   }
 
+  if (isDoubleValueInput(input)) {
+    return {
+      mapping: requireMapping(7),
+      rawValue: normalizeFloatingPointValue(input.value, 'xsd:double'),
+    };
+  }
+
+  if (isFloatValueInput(input)) {
+    return {
+      mapping: requireMapping(8),
+      rawValue: Math.fround(normalizeFloatingPointValue(input.value, 'xsd:float')),
+    };
+  }
+
+  if (isDateValueInput(input)) {
+    return {
+      mapping: requireMapping(9),
+      rawValue: normalizeDateStorageValue(input.value),
+    };
+  }
+
   if (isDateTimeValueInput(input)) {
     return {
       mapping: requireMapping(10),
       rawValue: normalizeDateTimeStorageValue(input.value),
+    };
+  }
+
+  if (isHexBinaryValueInput(input)) {
+    return {
+      mapping: requireMapping(18),
+      rawValue: normalizeHexBinaryStorageValue(input.value),
     };
   }
 
@@ -204,6 +241,53 @@ function validateFixedPrecisionNumericValue(value: string): void {
   }
 }
 
+function normalizeFloatingPointValue(value: string | number, datatype: 'xsd:double' | 'xsd:float'): number {
+  let normalizedValue: number;
+
+  if (typeof value === 'number') {
+    normalizedValue = value;
+  } else {
+    const trimmedValue = value.trim();
+
+    if (trimmedValue.length === 0) {
+      throw new BadRequestException(`${datatype} values must not be empty`);
+    }
+
+    normalizedValue = Number(trimmedValue);
+  }
+
+  if (!Number.isFinite(normalizedValue)) {
+    throw new BadRequestException(`${datatype} values must be finite numeric literals`);
+  }
+
+  return normalizedValue;
+}
+
+function normalizeDateStorageValue(value: string): string {
+  const normalizedValue = value.trim();
+
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(normalizedValue)) {
+    throw new BadRequestException('xsd:date values must use the lexical form YYYY-MM-DD');
+  }
+
+  const [yearToken, monthToken, dayToken] = normalizedValue.split('-');
+  const year = Number.parseInt(yearToken ?? '', 10);
+  const month = Number.parseInt(monthToken ?? '', 10);
+  const day = Number.parseInt(dayToken ?? '', 10);
+  const parsedDate = new Date(Date.UTC(year, month - 1, day));
+
+  if (
+    Number.isNaN(parsedDate.getTime()) ||
+    parsedDate.getUTCFullYear() !== year ||
+    parsedDate.getUTCMonth() + 1 !== month ||
+    parsedDate.getUTCDate() !== day
+  ) {
+    throw new BadRequestException('xsd:date values must be valid calendar dates');
+  }
+
+  return normalizedValue;
+}
+
 function normalizeDateTimeStorageValue(value: string): string {
   const normalizedValue = value.trim();
 
@@ -224,6 +308,18 @@ function normalizeDateTimeStorageValue(value: string): string {
   }
 
   return formatUtcTimestampWithoutTimezone(parsedDate);
+}
+
+function normalizeHexBinaryStorageValue(value: string): Buffer {
+  const normalizedValue = value.trim();
+
+  if (!/^(?:[0-9A-Fa-f]{2})*$/.test(normalizedValue)) {
+    throw new BadRequestException(
+      'xsd:hexBinary values must contain an even number of hexadecimal digits',
+    );
+  }
+
+  return Buffer.from(normalizedValue, 'hex');
 }
 
 function resolveStringMapping(value: string): OneDbValueMapping {

@@ -15,6 +15,9 @@ describe('OneDB value mapping', () => {
       { dataTypeId: 3, dataType: 'dtInt', tableName: 'dtInt' },
       { dataTypeId: 4, dataType: 'dtBigInt', tableName: 'dtBigInt' },
       { dataTypeId: 6, dataType: 'dtNumeric', tableName: 'dtNumeric' },
+      { dataTypeId: 7, dataType: 'dtFloat', tableName: 'dtFloat' },
+      { dataTypeId: 8, dataType: 'dtReal', tableName: 'dtReal' },
+      { dataTypeId: 9, dataType: 'dtDate', tableName: 'dtDate' },
       { dataTypeId: 10, dataType: 'dtDateTime', tableName: 'dtDateTime' },
       { dataTypeId: 12, dataType: 'dtChar', tableName: 'dtChar' },
       { dataTypeId: 13, dataType: 'dtVarChar', tableName: 'dtVarChar' },
@@ -22,6 +25,7 @@ describe('OneDB value mapping', () => {
       { dataTypeId: 15, dataType: 'dtNVarChar', tableName: 'dtNVarChar' },
       { dataTypeId: 16, dataType: 'dtNVarCharMax', tableName: 'dtNVarCharMax' },
       { dataTypeId: 17, dataType: 'dtBit', tableName: 'dtBit' },
+      { dataTypeId: 18, dataType: 'dtBinary', tableName: 'dtBinary' },
     ]);
   });
 
@@ -60,6 +64,23 @@ describe('OneDB value mapping', () => {
     expect(resolveOneDbWriteMapping({ type: 'numeric', value: '67890' }).mapping.dataTypeId).toBe(6);
   });
 
+  it('maps explicit double and float inputs to the active floating-point dt tables', () => {
+    expect(resolveOneDbWriteMapping({ type: 'double', value: '12.5' }).mapping.dataTypeId).toBe(7);
+    expect(resolveOneDbWriteMapping({ type: 'double', value: '12.5' }).rawValue).toBe(12.5);
+    expect(resolveOneDbWriteMapping({ type: 'float', value: '12.5' }).mapping.dataTypeId).toBe(8);
+    expect(resolveOneDbWriteMapping({ type: 'float', value: '12.5' }).rawValue).toBe(Math.fround(12.5));
+  });
+
+  it('maps explicit date inputs to dtDate', () => {
+    const resolved = resolveOneDbWriteMapping({
+      type: 'date',
+      value: '2026-04-15',
+    });
+
+    expect(resolved.mapping.dataTypeId).toBe(9);
+    expect(resolved.rawValue).toBe('2026-04-15');
+  });
+
   it('maps explicit dateTime inputs to dtDateTime and normalizes them to UTC storage format', () => {
     const resolved = resolveOneDbWriteMapping({
       type: 'dateTime',
@@ -72,6 +93,14 @@ describe('OneDB value mapping', () => {
 
   it('normalizes numeric writes as exact strings', () => {
     expect(resolveOneDbWriteMapping({ type: 'numeric', value: 67890 }).rawValue).toBe('67890');
+  });
+
+  it('maps explicit hexBinary inputs to dtBinary', () => {
+    const resolved = resolveOneDbWriteMapping({ type: 'hexBinary', value: '0a0B' });
+
+    expect(resolved.mapping.dataTypeId).toBe(18);
+    expect(Buffer.isBuffer(resolved.rawValue)).toBe(true);
+    expect((resolved.rawValue as Buffer).toString('hex')).toBe('0a0b');
   });
 
   it('maps integers to the smallest fitting OneDB integer table', () => {
@@ -106,9 +135,21 @@ describe('OneDB value mapping', () => {
     expect(() => resolveOneDbWriteMapping({ type: 'numeric', value: '12.34' })).toThrow(
       BadRequestException,
     );
+    expect(() => resolveOneDbWriteMapping({ type: 'double', value: 'NaN' })).toThrow(
+      BadRequestException,
+    );
+    expect(() => resolveOneDbWriteMapping({ type: 'float', value: Number.POSITIVE_INFINITY })).toThrow(
+      BadRequestException,
+    );
+    expect(() => resolveOneDbWriteMapping({ type: 'date', value: '2026-02-30' })).toThrow(
+      BadRequestException,
+    );
     expect(() =>
       resolveOneDbWriteMapping({ type: 'dateTime', value: '2026-04-15T13:45:00' }),
     ).toThrow(BadRequestException);
+    expect(() => resolveOneDbWriteMapping({ type: 'hexBinary', value: 'ABC' })).toThrow(
+      BadRequestException,
+    );
   });
 
   it('returns undefined for unsupported storage ids at read time', () => {

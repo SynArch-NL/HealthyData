@@ -41,6 +41,29 @@ describe('triples request mapper', () => {
     });
   });
 
+  it('parses additional explicit literal datatypes through the RDF request form', () => {
+    expect(
+      toCreateTripleInput({
+        subject: { term: '<https://example.org/Observation/77>' },
+        predicate: { term: '<https://example.org/effectiveDate>' },
+        object: {
+          termType: 'literal',
+          datatype: 'xsd:date',
+          value: '2026-04-15',
+        },
+      }),
+    ).toEqual({
+      subject: { type: 'uri', value: 'https://example.org/Observation/77', rdfTermType: 'iri' },
+      predicate: { type: 'uri', value: 'https://example.org/effectiveDate', rdfTermType: 'iri' },
+      object: {
+        type: 'date',
+        value: '2026-04-15',
+        rdfTermType: 'literal',
+        rdfDatatype: 'xsd:date',
+      },
+    });
+  });
+
   it('rejects ambiguous string literals without an explicit RDF datatype', () => {
     expect(() =>
       toCreateTripleInput({
@@ -49,6 +72,19 @@ describe('triples request mapper', () => {
         object: {
           termType: 'literal',
           value: '2',
+        },
+      }),
+    ).toThrow(BadRequestException);
+  });
+
+  it('rejects date-like string literals without an explicit RDF datatype', () => {
+    expect(() =>
+      toCreateTripleInput({
+        subject: { term: '<https://example.org/Observation/77>' },
+        predicate: { term: '<https://example.org/openEHR/value>' },
+        object: {
+          termType: 'literal',
+          value: '2026-04-15',
         },
       }),
     ).toThrow(BadRequestException);

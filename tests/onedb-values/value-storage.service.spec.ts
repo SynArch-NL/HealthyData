@@ -86,6 +86,34 @@ describe('ValueStorageService', () => {
     expect(valueRepository.insertValueList).toHaveBeenNthCalledWith(1, executor, 6, '106');
   });
 
+  it('stores explicit hexBinary inputs in dtBinary', async () => {
+    const executor = {} as QueryExecutor;
+    const databaseService = {
+      transaction: vi.fn(async (callback: (queryExecutor: QueryExecutor) => Promise<string>) =>
+        callback(executor),
+      ),
+    } as unknown as DatabaseService;
+    const valueRepository = {
+      insertTypedValue: vi.fn().mockResolvedValueOnce('118'),
+      insertValueList: vi.fn().mockResolvedValueOnce('7006'),
+    } as unknown as OneDbValueRepository;
+    const valueLookupService = {
+      findReusableValueListId: vi.fn().mockResolvedValue(null),
+    } as unknown as ValueLookupService;
+
+    const service = new ValueStorageService(databaseService, valueRepository, valueLookupService);
+
+    await expect(service.storeValue({ type: 'hexBinary', value: '0a0b' })).resolves.toBe('7006');
+
+    expect(valueRepository.insertTypedValue).toHaveBeenNthCalledWith(
+      1,
+      executor,
+      expect.objectContaining({ dataTypeId: 18, tableName: 'dtBinary' }),
+      expect.any(Buffer),
+    );
+    expect(valueRepository.insertValueList).toHaveBeenNthCalledWith(1, executor, 18, '118');
+  });
+
   it('stores long text in dtNVarCharMax without exposing dt-table choice to callers', async () => {
     const databaseService = {
       transaction: vi.fn(async (callback: (queryExecutor: QueryExecutor) => Promise<string>) =>

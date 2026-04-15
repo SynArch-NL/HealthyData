@@ -419,6 +419,43 @@ DB_SSL=false
 - `npm run test:e2e`: draai e2e tests
 - `npm run typecheck`: valideer TypeScript types
 
+## E2E Testbootstrap
+
+De e2e-tests gebruiken een herhaalbare bootstrap die Linux- en CI-vriendelijk blijft zonder het OneDB-opslagmodel uit te breiden.
+
+Gebruikte schema-objecten voor de testdatabase en schema-initialisatie:
+
+- `dataTypes`
+- `valueList`
+- `Triples`
+- `dtTinyInt`
+- `dtSmallInt`
+- `dtInt`
+- `dtBigInt`
+- `dtNumeric`
+- `dtFloat`
+- `dtReal`
+- `dtDate`
+- `dtDateTime`
+- `dtChar`
+- `dtVarChar`
+- `dtNChar`
+- `dtNVarChar`
+- `dtNVarCharMax`
+- `dtBit`
+- `dtBinary`
+- `dtVarBinary`
+
+De bootstrap doet bij iedere e2e-run:
+
+- de testomgeving configureren met PostgreSQL-variabelen
+- de testdatabase aanmaken als die nog niet bestaat
+- `sql/OneDB Postgres.sql` idempotent toepassen
+- controleren dat minimaal `dataTypes`, `valueList` en `Triples` aanwezig zijn
+- alleen de mutabele OneDB-tabellen resetten tussen tests, terwijl `dataTypes` als referentiedata behouden blijft
+
+Daardoor zijn herhaalde runs robuuster op Linux en in CI, ook wanneer de database vooraf nog leeg of nog niet aangemaakt is.
+
 ## Health endpoint
 
 `GET /health`

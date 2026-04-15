@@ -16,6 +16,7 @@ import { ValueReadService } from '../src/infrastructure/onedb-values/value-read.
 import { ValueStorageService } from '../src/infrastructure/onedb-values/value-storage.service';
 import {
   configureOneDbTestEnv,
+  ensureOneDbTestDatabase,
   ensureOneDbTestSchema,
   resetOneDbTestData,
 } from './onedb-test-db';
@@ -29,6 +30,7 @@ describe('OneDB typed values integration', () => {
 
   beforeAll(async () => {
     configureOneDbTestEnv();
+    await ensureOneDbTestDatabase();
 
     moduleRef = await Test.createTestingModule({
       imports: [DatabaseModule, OneDbTypedValuesModule],

@@ -12,6 +12,7 @@ import { OneDbTypedValuesModule } from '../src/infrastructure/onedb-values/onedb
 import { ValueStorageService } from '../src/infrastructure/onedb-values/value-storage.service';
 import {
   configureOneDbTestEnv,
+  ensureOneDbTestDatabase,
   ensureOneDbTestSchema,
   resetOneDbTestData,
 } from './onedb-test-db';
@@ -27,6 +28,7 @@ describe('OneDB triples integration', () => {
 
   beforeAll(async () => {
     configureOneDbTestEnv();
+    await ensureOneDbTestDatabase();
 
     moduleRef = await Test.createTestingModule({
       imports: [DatabaseModule, OneDbTypedValuesModule, OneDbTriplesModule],

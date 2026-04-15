@@ -7,6 +7,7 @@ import { configureHttpApp } from '../src/app.setup';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
 import {
   configureOneDbTestEnv,
+  ensureOneDbTestDatabase,
   ensureOneDbTestSchema,
   resetOneDbTestData,
 } from './onedb-test-db';
@@ -19,6 +20,7 @@ describe('Triples API', () => {
 
   beforeAll(async () => {
     configureOneDbTestEnv();
+    await ensureOneDbTestDatabase();
 
     const testingModule = await Test.createTestingModule({
       imports: [AppModule],

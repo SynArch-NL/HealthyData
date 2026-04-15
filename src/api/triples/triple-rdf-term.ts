@@ -1,21 +1,36 @@
 import { BadRequestException } from '@nestjs/common';
 
-import { RDF_TERM_TYPES, type RdfTermType, type TripleRawDatatype, type TripleValueInput } from '../../infrastructure/onedb-triples/triple.types';
+import {
+  RDF_TERM_TYPES,
+  type RdfTermType,
+  type TripleRawDatatype,
+  type TripleValueInput,
+} from '../../infrastructure/onedb-triples/triple.types';
 
 export { RDF_TERM_TYPES };
 export type { RdfTermType };
 
 const XSD_NAMESPACE = 'http://www.w3.org/2001/XMLSchema#';
 const RDF_NAMESPACE = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
+const SHORT_MIN = -32768n;
+const SHORT_MAX = 32767n;
+const INT_MIN = -2147483648n;
+const INT_MAX = 2147483647n;
+const LONG_MIN = -9223372036854775808n;
+const LONG_MAX = 9223372036854775807n;
 
 export const SUPPORTED_RDF_LITERAL_DATATYPES = [
   'xsd:string',
   'xsd:boolean',
+  'xsd:short',
+  'xsd:int',
+  'xsd:long',
   'xsd:integer',
   'xsd:decimal',
   'xsd:double',
   'xsd:float',
   'xsd:date',
+  'xsd:time',
   'xsd:anyURI',
   'xsd:dateTime',
   'xsd:hexBinary',
@@ -85,33 +100,26 @@ export function parsePrimitiveValue(
 ): boolean | number | bigint | string {
   switch (type) {
     case 'boolean':
-      if (typeof rawValue === 'boolean') {
-        return rawValue;
-      }
-
-      if (typeof rawValue === 'string') {
-        const normalized = rawValue.trim().toLowerCase();
-
-        if (normalized === 'true') {
-          return true;
-        }
-
-        if (normalized === 'false') {
-          return false;
-        }
-      }
-
-      throw new BadRequestException(`${fieldName} must be a boolean-compatible value`);
+      return parseBooleanValue(rawValue, fieldName);
+    case 'short':
+      return parseShortValue(rawValue, fieldName);
+    case 'int':
+      return parseIntValue(rawValue, fieldName);
+    case 'long':
+      return parseLongValue(rawValue, fieldName);
     case 'integer':
       return parseIntegerValue(rawValue, fieldName, source);
+    case 'decimal':
     case 'numeric':
-      return parseNumericValue(rawValue, fieldName);
+      return parseDecimalValue(rawValue, fieldName);
     case 'double':
       return parseDoubleValue(rawValue, fieldName);
     case 'float':
       return parseFloatValue(rawValue, fieldName);
     case 'date':
       return parseDateValue(rawValue, fieldName);
+    case 'time':
+      return parseTimeValue(rawValue, fieldName);
     case 'dateTime':
       return parseDateTimeValue(rawValue, fieldName);
     case 'hexBinary':
@@ -183,7 +191,7 @@ function inferLiteralFromJsonValue(
 
     if (!Number.isInteger(rawValue)) {
       throw new BadRequestException(
-        `${fieldName}.value looks like a non-integer numeric literal; use an explicit RDF datatype such as xsd:float or xsd:double to make it explicit`,
+        `${fieldName}.value looks like a non-integer numeric literal; use an explicit RDF datatype such as xsd:decimal, xsd:float or xsd:double to make it explicit`,
       );
     }
 
@@ -224,6 +232,12 @@ function inferLiteralFromJsonValue(
   if (looksLikeDateLexicalForm(normalized)) {
     throw new BadRequestException(
       `${fieldName}.value looks like a date literal; use term '"2026-04-15"^^xsd:date' or datatype "xsd:date" to make it explicit`,
+    );
+  }
+
+  if (looksLikeTimeLexicalForm(normalized)) {
+    throw new BadRequestException(
+      `${fieldName}.value looks like a time literal; use term '"13:45:00"^^xsd:time' or datatype "xsd:time" to make it explicit`,
     );
   }
 
@@ -283,7 +297,7 @@ function parseTurtleLikeTerm(
 
   if (looksLikeDecimalToken(normalizedTerm)) {
     throw new BadRequestException(
-      `${fieldName}.term uses a non-integer numeric Turtle literal; use an explicit datatype such as xsd:float or xsd:double if that is intended`,
+      `${fieldName}.term uses a non-integer numeric Turtle literal; use an explicit datatype such as xsd:decimal, xsd:float or xsd:double if that is intended`,
     );
   }
 
@@ -350,6 +364,27 @@ function parseExplicitDatatypeLiteral(
         rdfTermType: 'literal',
         rdfDatatype: 'xsd:boolean',
       };
+    case 'xsd:short':
+      return {
+        type: 'short',
+        value: parseShortValue(lexicalForm, `${fieldName}.value`),
+        rdfTermType: 'literal',
+        rdfDatatype: 'xsd:short',
+      };
+    case 'xsd:int':
+      return {
+        type: 'int',
+        value: parseIntValue(lexicalForm, `${fieldName}.value`),
+        rdfTermType: 'literal',
+        rdfDatatype: 'xsd:int',
+      };
+    case 'xsd:long':
+      return {
+        type: 'long',
+        value: parseLongValue(lexicalForm, `${fieldName}.value`),
+        rdfTermType: 'literal',
+        rdfDatatype: 'xsd:long',
+      };
     case 'xsd:integer':
       return {
         type: 'integer',
@@ -359,8 +394,8 @@ function parseExplicitDatatypeLiteral(
       };
     case 'xsd:decimal':
       return {
-        type: 'numeric',
-        value: parseNumericValue(lexicalForm, `${fieldName}.value`),
+        type: 'decimal',
+        value: parseDecimalValue(lexicalForm, `${fieldName}.value`),
         rdfTermType: 'literal',
         rdfDatatype: 'xsd:decimal',
       };
@@ -384,6 +419,13 @@ function parseExplicitDatatypeLiteral(
         value: parseDateValue(lexicalForm, `${fieldName}.value`),
         rdfTermType: 'literal',
         rdfDatatype: 'xsd:date',
+      };
+    case 'xsd:time':
+      return {
+        type: 'time',
+        value: parseTimeValue(lexicalForm, `${fieldName}.value`),
+        rdfTermType: 'literal',
+        rdfDatatype: 'xsd:time',
       };
     case 'xsd:anyURI':
       return {
@@ -427,6 +469,15 @@ function normalizeRdfDatatype(datatypeToken: string): SupportedRdfLiteralDatatyp
     case 'xsd:boolean':
     case `<${XSD_NAMESPACE}boolean>`:
       return 'xsd:boolean';
+    case 'xsd:short':
+    case `<${XSD_NAMESPACE}short>`:
+      return 'xsd:short';
+    case 'xsd:int':
+    case `<${XSD_NAMESPACE}int>`:
+      return 'xsd:int';
+    case 'xsd:long':
+    case `<${XSD_NAMESPACE}long>`:
+      return 'xsd:long';
     case 'xsd:integer':
     case `<${XSD_NAMESPACE}integer>`:
       return 'xsd:integer';
@@ -442,6 +493,9 @@ function normalizeRdfDatatype(datatypeToken: string): SupportedRdfLiteralDatatyp
     case 'xsd:date':
     case `<${XSD_NAMESPACE}date>`:
       return 'xsd:date';
+    case 'xsd:time':
+    case `<${XSD_NAMESPACE}time>`:
+      return 'xsd:time';
     case 'xsd:anyURI':
     case `<${XSD_NAMESPACE}anyURI>`:
       return 'xsd:anyURI';
@@ -486,122 +540,97 @@ function findClosingQuoteIndex(value: string): number {
   return -1;
 }
 
-function parseBooleanLexicalForm(value: string, fieldName: string): boolean {
-  const normalizedValue = value.trim();
-
-  if (normalizedValue === 'true' || normalizedValue === '1') {
-    return true;
+function parseBooleanValue(rawValue: boolean | number | string, fieldName: string): boolean {
+  if (typeof rawValue === 'boolean') {
+    return rawValue;
   }
 
-  if (normalizedValue === 'false' || normalizedValue === '0') {
-    return false;
+  if (typeof rawValue === 'string') {
+    const normalized = rawValue.trim().toLowerCase();
+
+    if (normalized === 'true') {
+      return true;
+    }
+
+    if (normalized === 'false') {
+      return false;
+    }
   }
 
-  throw new BadRequestException(`${fieldName}.value must be a valid xsd:boolean lexical form`);
+  throw new BadRequestException(`${fieldName} must be a boolean-compatible value`);
 }
 
-function parseDateTimeValue(rawValue: boolean | number | string, fieldName: string): string {
-  if (typeof rawValue !== 'string') {
-    throw new BadRequestException(`${fieldName} must be a string lexical form for datatype dateTime`);
+function parseShortValue(rawValue: boolean | number | string, fieldName: string): number {
+  return parseBoundedIntegerAsNumber(rawValue, fieldName, 'xsd:short', SHORT_MIN, SHORT_MAX);
+}
+
+function parseIntValue(rawValue: boolean | number | string, fieldName: string): number {
+  return parseBoundedIntegerAsNumber(rawValue, fieldName, 'xsd:int', INT_MIN, INT_MAX);
+}
+
+function parseLongValue(rawValue: boolean | number | string, fieldName: string): string | number {
+  const normalized = parseCanonicalIntegerString(rawValue, fieldName, 'xsd:long');
+  const asBigInt = BigInt(normalized);
+
+  if (asBigInt < LONG_MIN || asBigInt > LONG_MAX) {
+    throw new BadRequestException(`${fieldName} must fit the xsd:long lexical range`);
   }
 
-  const normalizedValue = rawValue.trim();
+  const asNumber = Number(normalized);
 
-  if (normalizedValue.length === 0) {
-    throw new BadRequestException(`${fieldName} must not be empty`);
+  if (Number.isSafeInteger(asNumber)) {
+    return asNumber;
   }
 
-  return normalizedValue;
-}
-
-export function defaultRdfSemanticsForDatatype(datatype: TripleRawDatatype): {
-  rdfTermType: RdfTermType;
-  rdfDatatype?: SupportedRdfLiteralDatatype;
-} {
-  switch (datatype) {
-    case 'uri':
-      return { rdfTermType: 'iri' };
-    case 'boolean':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:boolean' };
-    case 'integer':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:integer' };
-    case 'numeric':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:decimal' };
-    case 'double':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:double' };
-    case 'float':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:float' };
-    case 'date':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:date' };
-    case 'dateTime':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:dateTime' };
-    case 'hexBinary':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:hexBinary' };
-    case 'string':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:string' };
-  }
-}
-
-export function rdfDatatypeToIri(datatype: SupportedRdfLiteralDatatype): string {
-  return `${XSD_NAMESPACE}${datatype.slice('xsd:'.length)}`;
-}
-
-export function rdfDatatypeIriToPrefixed(iri: string): SupportedRdfLiteralDatatype | undefined {
-  if (!iri.startsWith(XSD_NAMESPACE)) {
-    return undefined;
-  }
-
-  const localName = iri.slice(XSD_NAMESPACE.length);
-  const prefixed = `xsd:${localName}`;
-
-  if (SUPPORTED_RDF_LITERAL_DATATYPES.includes(prefixed as SupportedRdfLiteralDatatype)) {
-    return prefixed as SupportedRdfLiteralDatatype;
-  }
-
-  return undefined;
-}
-
-function looksLikeBooleanToken(value: string): boolean {
-  return value === 'true' || value === 'false';
-}
-
-function looksLikeIntegerToken(value: string): boolean {
-  return /^[+-]?\d+$/.test(value);
-}
-
-function looksLikeDecimalToken(value: string): boolean {
-  return /^[+-]?(?:\d+\.\d+|\d+\.\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(value) || /^[+-]?\d+[eE][+-]?\d+$/.test(value);
-}
-
-function looksLikeDateTimeLexicalForm(value: string): boolean {
-  return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+\-]\d{2}:\d{2})$/.test(value);
-}
-
-function looksLikeDateLexicalForm(value: string): boolean {
-  return /^\d{4}-\d{2}-\d{2}$/.test(value);
-}
-
-function looksLikeAbsoluteUri(value: string): boolean {
-  try {
-    const parsedUrl = new URL(value);
-
-    return parsedUrl.protocol.length > 0;
-  } catch {
-    return false;
-  }
+  return normalized;
 }
 
 function parseIntegerValue(
   rawValue: boolean | number | string,
   fieldName: string,
   source: 'body' | 'query',
-): number | bigint {
+): number | bigint | string {
+  const normalized = parseCanonicalIntegerString(rawValue, fieldName, 'xsd:integer');
+  const asNumber = Number(normalized);
+
+  if (Number.isSafeInteger(asNumber)) {
+    return asNumber;
+  }
+
+  if (source === 'query') {
+    return normalized;
+  }
+
+  try {
+    const asBigInt = BigInt(normalized);
+
+    if (asBigInt >= LONG_MIN && asBigInt <= LONG_MAX) {
+      return asBigInt;
+    }
+  } catch {
+    // BigInt parsing already validated by parseCanonicalIntegerString; keep string fallback.
+  }
+
+  return normalized;
+}
+
+function parseCanonicalIntegerString(
+  rawValue: boolean | number | string,
+  fieldName: string,
+  datatype: string,
+): string {
   if (typeof rawValue === 'number') {
     if (!Number.isInteger(rawValue)) {
-      throw new BadRequestException(`${fieldName} must be an integer number`);
+      throw new BadRequestException(`${fieldName} must be an integer number for datatype ${datatype}`);
     }
 
-    return rawValue;
+    if (!Number.isSafeInteger(rawValue)) {
+      throw new BadRequestException(
+        `${fieldName} must use a string lexical form for ${datatype} values outside the safe integer range`,
+      );
+    }
+
+    return String(rawValue);
   }
 
   if (typeof rawValue !== 'string') {
@@ -614,22 +643,26 @@ function parseIntegerValue(
     throw new BadRequestException(`${fieldName} must be a whole-number string`);
   }
 
-  const asBigInt = BigInt(normalized);
-
-  if (source === 'query') {
-    return asBigInt;
-  }
-
-  const asNumber = Number(normalized);
-
-  if (Number.isSafeInteger(asNumber)) {
-    return asNumber;
-  }
-
-  return asBigInt;
+  return BigInt(normalized).toString();
 }
 
-function parseNumericValue(rawValue: boolean | number | string, fieldName: string): string | number {
+function parseBoundedIntegerAsNumber(
+  rawValue: boolean | number | string,
+  fieldName: string,
+  datatype: string,
+  min: bigint,
+  max: bigint,
+): number {
+  const normalized = BigInt(parseCanonicalIntegerString(rawValue, fieldName, datatype));
+
+  if (normalized < min || normalized > max) {
+    throw new BadRequestException(`${fieldName} must fit the ${datatype} lexical range`);
+  }
+
+  return Number(normalized);
+}
+
+function parseDecimalValue(rawValue: boolean | number | string, fieldName: string): string | number {
   if (typeof rawValue === 'number') {
     if (!Number.isFinite(rawValue)) {
       throw new BadRequestException(`${fieldName} must be a finite number`);
@@ -639,13 +672,13 @@ function parseNumericValue(rawValue: boolean | number | string, fieldName: strin
   }
 
   if (typeof rawValue !== 'string') {
-    throw new BadRequestException(`${fieldName} must be a numeric-compatible value`);
+    throw new BadRequestException(`${fieldName} must be a decimal-compatible value`);
   }
 
   const normalized = rawValue.trim();
 
-  if (normalized.length === 0) {
-    throw new BadRequestException(`${fieldName} must not be empty`);
+  if (!/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(normalized)) {
+    throw new BadRequestException(`${fieldName} must be a valid xsd:decimal lexical form`);
   }
 
   return normalized;
@@ -720,6 +753,44 @@ function parseDateValue(rawValue: boolean | number | string, fieldName: string):
   return normalizedValue;
 }
 
+function parseTimeValue(rawValue: boolean | number | string, fieldName: string): string {
+  if (typeof rawValue !== 'string') {
+    throw new BadRequestException(`${fieldName} must be a string lexical form for datatype time`);
+  }
+
+  const normalizedValue = rawValue.trim();
+
+  if (!/^\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?$/.test(normalizedValue)) {
+    throw new BadRequestException(`${fieldName} must use the lexical form HH:MM:SS or HH:MM:SS.ssssss`);
+  }
+
+  const [hoursToken, minutesToken, secondsToken] = normalizedValue.split(':');
+  const hours = Number.parseInt(hoursToken ?? '', 10);
+  const minutes = Number.parseInt(minutesToken ?? '', 10);
+  const [secondsPart] = (secondsToken ?? '').split('.');
+  const seconds = Number.parseInt(secondsPart ?? '', 10);
+
+  if (hours > 23 || minutes > 59 || seconds > 59) {
+    throw new BadRequestException(`${fieldName} must be a valid xsd:time lexical form`);
+  }
+
+  return normalizedValue;
+}
+
+function parseDateTimeValue(rawValue: boolean | number | string, fieldName: string): string {
+  if (typeof rawValue !== 'string') {
+    throw new BadRequestException(`${fieldName} must be a string lexical form for datatype dateTime`);
+  }
+
+  const normalizedValue = rawValue.trim();
+
+  if (normalizedValue.length === 0) {
+    throw new BadRequestException(`${fieldName} must not be empty`);
+  }
+
+  return normalizedValue;
+}
+
 function parseHexBinaryValue(rawValue: boolean | number | string, fieldName: string): string {
   if (typeof rawValue !== 'string') {
     throw new BadRequestException(`${fieldName} must be a string lexical form for datatype hexBinary`);
@@ -734,4 +805,108 @@ function parseHexBinaryValue(rawValue: boolean | number | string, fieldName: str
   }
 
   return normalizedValue.toUpperCase();
+}
+
+function parseBooleanLexicalForm(value: string, fieldName: string): boolean {
+  const normalizedValue = value.trim();
+
+  if (normalizedValue === 'true' || normalizedValue === '1') {
+    return true;
+  }
+
+  if (normalizedValue === 'false' || normalizedValue === '0') {
+    return false;
+  }
+
+  throw new BadRequestException(`${fieldName}.value must be a valid xsd:boolean lexical form`);
+}
+
+export function defaultRdfSemanticsForDatatype(datatype: TripleRawDatatype): {
+  rdfTermType: RdfTermType;
+  rdfDatatype?: SupportedRdfLiteralDatatype;
+} {
+  switch (datatype) {
+    case 'uri':
+      return { rdfTermType: 'iri' };
+    case 'boolean':
+      return { rdfTermType: 'literal', rdfDatatype: 'xsd:boolean' };
+    case 'short':
+      return { rdfTermType: 'literal', rdfDatatype: 'xsd:short' };
+    case 'int':
+      return { rdfTermType: 'literal', rdfDatatype: 'xsd:int' };
+    case 'long':
+      return { rdfTermType: 'literal', rdfDatatype: 'xsd:long' };
+    case 'integer':
+      return { rdfTermType: 'literal', rdfDatatype: 'xsd:integer' };
+    case 'decimal':
+    case 'numeric':
+      return { rdfTermType: 'literal', rdfDatatype: 'xsd:decimal' };
+    case 'double':
+      return { rdfTermType: 'literal', rdfDatatype: 'xsd:double' };
+    case 'float':
+      return { rdfTermType: 'literal', rdfDatatype: 'xsd:float' };
+    case 'date':
+      return { rdfTermType: 'literal', rdfDatatype: 'xsd:date' };
+    case 'time':
+      return { rdfTermType: 'literal', rdfDatatype: 'xsd:time' };
+    case 'dateTime':
+      return { rdfTermType: 'literal', rdfDatatype: 'xsd:dateTime' };
+    case 'hexBinary':
+      return { rdfTermType: 'literal', rdfDatatype: 'xsd:hexBinary' };
+    case 'string':
+      return { rdfTermType: 'literal', rdfDatatype: 'xsd:string' };
+  }
+}
+
+export function rdfDatatypeToIri(datatype: SupportedRdfLiteralDatatype): string {
+  return `${XSD_NAMESPACE}${datatype.slice('xsd:'.length)}`;
+}
+
+export function rdfDatatypeIriToPrefixed(iri: string): SupportedRdfLiteralDatatype | undefined {
+  if (!iri.startsWith(XSD_NAMESPACE)) {
+    return undefined;
+  }
+
+  const localName = iri.slice(XSD_NAMESPACE.length);
+  const prefixed = `xsd:${localName}`;
+
+  if (SUPPORTED_RDF_LITERAL_DATATYPES.includes(prefixed as SupportedRdfLiteralDatatype)) {
+    return prefixed as SupportedRdfLiteralDatatype;
+  }
+
+  return undefined;
+}
+
+function looksLikeBooleanToken(value: string): boolean {
+  return value === 'true' || value === 'false';
+}
+
+function looksLikeIntegerToken(value: string): boolean {
+  return /^[+-]?\d+$/.test(value);
+}
+
+function looksLikeDecimalToken(value: string): boolean {
+  return /^[+-]?(?:\d+\.\d+|\d+\.\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(value) || /^[+-]?\d+[eE][+-]?\d+$/.test(value);
+}
+
+function looksLikeDateTimeLexicalForm(value: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+\-]\d{2}:\d{2})$/.test(value);
+}
+
+function looksLikeDateLexicalForm(value: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value);
+}
+
+function looksLikeTimeLexicalForm(value: string): boolean {
+  return /^\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?$/.test(value);
+}
+
+function looksLikeAbsoluteUri(value: string): boolean {
+  try {
+    const parsedUrl = new URL(value);
+
+    return parsedUrl.protocol.length > 0;
+  } catch {
+    return false;
+  }
 }

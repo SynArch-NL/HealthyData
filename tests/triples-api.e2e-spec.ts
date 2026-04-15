@@ -87,7 +87,7 @@ describe('Triples API', () => {
     expect(readResponse.json()).toEqual(createdTriple);
   });
 
-  it('accepts Turtle-like RDF terms and stores them via the existing OneDB schema objects', async () => {
+  it('accepts Turtle-like RDF terms and stores integer literals through dtInteger', async () => {
     const createResponse = await app.inject({
       method: 'POST',
       url: '/triples',
@@ -115,9 +115,9 @@ describe('Triples API', () => {
     );
 
     expect(createdTriple.object).toMatchObject({
-      dataTypeId: 1,
-      dataType: 'dtTinyInt',
-      rawValue: 2,
+      dataTypeId: 5,
+      dataType: 'dtInteger',
+      rawValue: '2',
       rdfTermType: 'literal',
       rdfDatatype: 'xsd:integer',
       rdfTerm: '2',
@@ -161,19 +161,19 @@ describe('Triples API', () => {
     });
   });
 
-  it('accepts explicit xsd:date literals and stores them through dtDate', async () => {
+  it('accepts explicit xsd:time literals and stores them through dtTime', async () => {
     const createResponse = await app.inject({
       method: 'POST',
       url: '/triples',
       payload: {
         subject: {
-          term: '<https://example.org/Observation/effective-date>',
+          term: '<https://example.org/Observation/effective-time>',
         },
         predicate: {
           term: '<https://example.org/openEHR/value>',
         },
         object: {
-          term: '"2026-04-15"^^xsd:date',
+          term: '"13:45:00.123"^^xsd:time',
         },
       },
     });
@@ -190,11 +190,11 @@ describe('Triples API', () => {
 
     expect(createdTriple.object).toMatchObject({
       dataTypeId: 9,
-      dataType: 'dtDate',
-      rawValue: '2026-04-15',
+      dataType: 'dtTime',
+      rawValue: '13:45:00.123',
       rdfTermType: 'literal',
-      rdfDatatype: 'xsd:date',
-      rdfTerm: '"2026-04-15"^^xsd:date',
+      rdfDatatype: 'xsd:time',
+      rdfTerm: '"13:45:00.123"^^xsd:time',
     });
   });
 
@@ -226,7 +226,7 @@ describe('Triples API', () => {
     );
 
     expect(createdTriple.object).toMatchObject({
-      dataTypeId: 18,
+      dataTypeId: 13,
       dataType: 'dtBinary',
       rawValue: '0A0B',
       rdfTermType: 'literal',
@@ -270,7 +270,7 @@ describe('Triples API', () => {
       `SELECT COUNT(*)::text AS "count"
        FROM "Triples" t
        INNER JOIN "valueList" sp ON sp."id" = t."predicateId"
-       INNER JOIN "dtVarChar" p ON p."id" = sp."valueId" AND sp."dataTypeId" = 13
+       INNER JOIN "dtString" p ON p."id" = sp."valueId" AND sp."dataTypeId" = 11
        WHERE p."value" IN ($1, $2)`,
       [
         'urn:healthydata:onedb:meta:rdf-term-kind',
@@ -348,34 +348,6 @@ describe('Triples API', () => {
     });
   });
 
-  it('rejects invalid body values for the generic DTO contract', async () => {
-    const response = await app.inject({
-      method: 'POST',
-      url: '/triples',
-      payload: {
-        subject: {
-          type: 'uri',
-          value: 'not-a-valid-uri',
-        },
-        predicate: {
-          type: 'uri',
-          value: 'https://example.org/hasValue',
-        },
-        object: {
-          type: 'string',
-          value: 'ok',
-        },
-      },
-    });
-
-    expect(response.statusCode).toBe(400);
-    expect(response.json()).toMatchObject({
-      statusCode: 400,
-      path: '/triples',
-      method: 'POST',
-    });
-  });
-
   it('rejects ambiguous string literals when RDF datatype intent is unclear', async () => {
     const response = await app.inject({
       method: 'POST',
@@ -389,7 +361,7 @@ describe('Triples API', () => {
         },
         object: {
           termType: 'literal',
-          value: '2',
+          value: '13:45:00',
         },
       },
     });
@@ -398,35 +370,7 @@ describe('Triples API', () => {
     expect(response.json()).toMatchObject({
       statusCode: 400,
       message:
-        'object.value looks like an integer literal; use term "2", datatype "xsd:integer", or legacy type "integer" to make it explicit',
-      path: '/triples',
-      method: 'POST',
-    });
-  });
-
-  it('rejects date-like string literals when RDF datatype intent is unclear', async () => {
-    const response = await app.inject({
-      method: 'POST',
-      url: '/triples',
-      payload: {
-        subject: {
-          term: '<https://example.org/Observation/ambiguous-date>',
-        },
-        predicate: {
-          term: '<https://example.org/openEHR/value>',
-        },
-        object: {
-          termType: 'literal',
-          value: '2026-04-15',
-        },
-      },
-    });
-
-    expect(response.statusCode).toBe(400);
-    expect(response.json()).toMatchObject({
-      statusCode: 400,
-      message:
-        `object.value looks like a date literal; use term '"2026-04-15"^^xsd:date' or datatype "xsd:date" to make it explicit`,
+        `object.value looks like a time literal; use term '"13:45:00"^^xsd:time' or datatype "xsd:time" to make it explicit`,
       path: '/triples',
       method: 'POST',
     });

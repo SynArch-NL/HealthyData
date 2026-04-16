@@ -190,6 +190,86 @@ describe('TripleService', () => {
     ]);
   });
 
+  it('infers shared RDF semantics for dtDateTime values when metadata triples are absent', async () => {
+    const tripleRepository = {
+      findBySubjectAndPredicate: vi.fn().mockResolvedValue([
+        {
+          id: '601',
+          subjectValueListId: '211',
+          predicateValueListId: '212',
+          objectValueListId: '213',
+        },
+      ]),
+    } as unknown as TripleRepository;
+    const valueReadService = {
+      readValue: vi
+        .fn()
+        .mockResolvedValueOnce({
+          valueListId: '211',
+          dataTypeId: 11,
+          dataType: 'dtString',
+          rawValue: 'https://example.org/Observation/recordedAt',
+        })
+        .mockResolvedValueOnce({
+          valueListId: '212',
+          dataTypeId: 11,
+          dataType: 'dtString',
+          rawValue: 'https://example.org/hasRecordedAt',
+        })
+        .mockResolvedValueOnce({
+          valueListId: '213',
+          dataTypeId: 10,
+          dataType: 'dtDateTime',
+          rawValue: '2026-04-15T13:45:00.000Z',
+        }),
+    } as unknown as ValueReadService;
+    const valueLookupService = {
+      findMatchingValueListIds: vi.fn().mockResolvedValue([]),
+    } as unknown as ValueLookupService;
+
+    const service = new TripleService(
+      {} as DatabaseService,
+      tripleRepository,
+      {} as ValueStorageService,
+      valueLookupService,
+      valueReadService,
+    );
+
+    await expect(service.getExpandedTriplesBySubjectAndPredicate('211', '212')).resolves.toEqual([
+      {
+        tripleId: '601',
+        subjectValueListId: '211',
+        predicateValueListId: '212',
+        objectValueListId: '213',
+        subject: {
+          valueListId: '211',
+          dataTypeId: 11,
+          dataType: 'dtString',
+          rawValue: 'https://example.org/Observation/recordedAt',
+          rdfTermType: 'iri',
+          rdfTerm: '<https://example.org/Observation/recordedAt>',
+        },
+        predicate: {
+          valueListId: '212',
+          dataTypeId: 11,
+          dataType: 'dtString',
+          rawValue: 'https://example.org/hasRecordedAt',
+          rdfTermType: 'iri',
+          rdfTerm: '<https://example.org/hasRecordedAt>',
+        },
+        object: {
+          valueListId: '213',
+          dataTypeId: 10,
+          dataType: 'dtDateTime',
+          rawValue: '2026-04-15T13:45:00.000Z',
+          rdfTermType: 'literal',
+          rdfDatatype: 'xsd:dateTime',
+          rdfTerm: '"2026-04-15T13:45:00.000Z"^^xsd:dateTime',
+        },
+      },
+    ]);
+  });
+
   it('rejects mismatched raw values before they reach OneDB storage', async () => {
     const executor = {} as QueryExecutor;
     const service = new TripleService(

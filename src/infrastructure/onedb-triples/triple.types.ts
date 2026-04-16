@@ -1,3 +1,4 @@
+import type { SupportedRdfLiteralDatatype } from '../../domain/rdf/rdf-datatype-registry';
 import type { ValueReadResult, ValueStorageInput } from '../onedb-values/one-db-value.types';
 
 export const TRIPLE_RAW_DATATYPES = [
@@ -32,7 +33,7 @@ export type RdfTermType = (typeof RDF_TERM_TYPES)[number];
 
 export interface ExpandedTripleValue extends ValueReadResult {
   rdfTermType: RdfTermType;
-  rdfDatatype?: string;
+  rdfDatatype?: SupportedRdfLiteralDatatype;
   rdfTerm: string;
 }
 
@@ -54,7 +55,7 @@ export interface TripleValueInput {
   type: TripleRawDatatype;
   value: TripleRawValue;
   rdfTermType: RdfTermType;
-  rdfDatatype?: string;
+  rdfDatatype?: SupportedRdfLiteralDatatype;
 }
 
 export interface TripleCreateInput {

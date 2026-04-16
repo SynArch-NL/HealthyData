@@ -1,5 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 
+import { normalizeDateTimeForOneDbStorage } from '../../domain/lexical/date-time';
+import { normalizeAndValidateAbsoluteUri } from '../../domain/lexical/uri';
 import {
   isBooleanValueInput,
   isDateTimeValueInput,
@@ -129,7 +131,7 @@ export function resolveOneDbWriteMapping(input: ValueStorageInput): ResolvedValu
   if (isDateTimeValueInput(input)) {
     return {
       mapping: requireMapping(10),
-      rawValue: normalizeDateTimeStorageValue(input.value),
+      rawValue: normalizeDateTimeForOneDbStorage(input.value, 'xsd:dateTime values'),
     };
   }
 
@@ -141,11 +143,9 @@ export function resolveOneDbWriteMapping(input: ValueStorageInput): ResolvedValu
   }
 
   if (isUriValueInput(input)) {
-    validateUri(input.value);
-
     return {
       mapping: requireMapping(11),
-      rawValue: input.value,
+      rawValue: normalizeAndValidateAbsoluteUri(input.value, 'URI values'),
     };
   }
 
@@ -338,28 +338,6 @@ function normalizeTimeStorageValue(value: string): string {
   return normalizedValue;
 }
 
-function normalizeDateTimeStorageValue(value: string): string {
-  const normalizedValue = value.trim();
-
-  if (normalizedValue.length === 0) {
-    throw new BadRequestException('xsd:dateTime values must not be empty');
-  }
-
-  if (!/(?:Z|[+\-]\d{2}:\d{2})$/i.test(normalizedValue)) {
-    throw new BadRequestException(
-      'xsd:dateTime values must include an explicit timezone offset or Z so they can be normalized safely',
-    );
-  }
-
-  const parsedDate = new Date(normalizedValue);
-
-  if (Number.isNaN(parsedDate.getTime())) {
-    throw new BadRequestException('xsd:dateTime values must be valid ISO 8601 date-time literals');
-  }
-
-  return formatUtcTimestampWithoutTimezone(parsedDate);
-}
-
 function normalizeHexBinaryStorageValue(value: string): Buffer {
   const normalizedValue = value.trim();
 
@@ -370,28 +348,4 @@ function normalizeHexBinaryStorageValue(value: string): Buffer {
   }
 
   return Buffer.from(normalizedValue, 'hex');
-}
-
-function validateUri(value: string): void {
-  if (value.length === 0) {
-    throw new BadRequestException('URI values must not be empty');
-  }
-
-  try {
-    new URL(value);
-  } catch {
-    throw new BadRequestException('URI values must be valid absolute URIs');
-  }
-}
-
-function formatUtcTimestampWithoutTimezone(value: Date): string {
-  const year = String(value.getUTCFullYear()).padStart(4, '0');
-  const month = String(value.getUTCMonth() + 1).padStart(2, '0');
-  const day = String(value.getUTCDate()).padStart(2, '0');
-  const hours = String(value.getUTCHours()).padStart(2, '0');
-  const minutes = String(value.getUTCMinutes()).padStart(2, '0');
-  const seconds = String(value.getUTCSeconds()).padStart(2, '0');
-  const milliseconds = String(value.getUTCMilliseconds()).padStart(3, '0');
-
-  return `${year}-${month}-${day} ${hours}:${minutes}:${seconds}.${milliseconds}`;
 }

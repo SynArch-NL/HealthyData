@@ -6,6 +6,13 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 
+import { rdfDatatypeIriToPrefixed, rdfDatatypeToIri } from '../../domain/rdf/rdf-datatype-registry';
+import { buildRdfTerm } from '../../domain/rdf/rdf-term-renderer';
+import {
+  defaultRdfSemanticsForDatatype,
+  inferRdfSemanticsFromStoredValue,
+  type RdfTermSemantics,
+} from '../../domain/rdf/rdf-term-semantics';
 import { DatabaseService, type QueryExecutor } from '../db/database.service';
 import type { ValueStorageInput } from '../onedb-values/one-db-value.types';
 import { ValueLookupService } from '../onedb-values/value-lookup.service';
@@ -29,7 +36,6 @@ import type {
   TripleRawValue,
   TripleValueInput,
   TripleRecord,
-  RdfTermType,
 } from './triple.types';
 
 @Injectable()
@@ -254,7 +260,7 @@ export class TripleService {
     tripleId: string,
     component: 'subject' | 'predicate' | 'object',
     storedValue: ExpandedTripleValue | Awaited<ReturnType<ValueReadService['readValue']>>,
-  ): Promise<{ rdfTermType: RdfTermType; rdfDatatype?: string }> {
+  ): Promise<RdfTermSemantics> {
     const metadataSubjectUri = getTripleComponentMetadataSubjectUri(tripleId, component);
     const metadataSubjectIds = await this.valueLookupService.findMatchingValueListIds({
       type: 'uri',
@@ -339,127 +345,6 @@ function createDefaultTripleValueInput(datatype: TripleRawDatatype, value: Tripl
     rdfTermType: semantics.rdfTermType,
     ...(semantics.rdfDatatype ? { rdfDatatype: semantics.rdfDatatype } : {}),
   };
-}
-
-function defaultRdfSemanticsForDatatype(
-  datatype: TripleRawDatatype,
-): { rdfTermType: RdfTermType; rdfDatatype?: string } {
-  switch (datatype) {
-    case 'uri':
-      return { rdfTermType: 'iri' };
-    case 'boolean':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:boolean' };
-    case 'short':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:short' };
-    case 'int':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:int' };
-    case 'long':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:long' };
-    case 'integer':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:integer' };
-    case 'decimal':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:decimal' };
-    case 'numeric':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:decimal' };
-    case 'double':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:double' };
-    case 'float':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:float' };
-    case 'date':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:date' };
-    case 'time':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:time' };
-    case 'dateTime':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:dateTime' };
-    case 'hexBinary':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:hexBinary' };
-    case 'string':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:string' };
-  }
-}
-
-function rdfDatatypeToIri(datatype: string): string {
-  if (datatype.startsWith('xsd:')) {
-    return `http://www.w3.org/2001/XMLSchema#${datatype.slice('xsd:'.length)}`;
-  }
-
-  return datatype;
-}
-
-function rdfDatatypeIriToPrefixed(datatypeIri: string): string | undefined {
-  const prefix = 'http://www.w3.org/2001/XMLSchema#';
-
-  if (!datatypeIri.startsWith(prefix)) {
-    return undefined;
-  }
-
-  return `xsd:${datatypeIri.slice(prefix.length)}`;
-}
-
-function inferRdfSemanticsFromStoredValue(
-  storedValue: Awaited<ReturnType<ValueReadService['readValue']>>,
-): { rdfTermType: RdfTermType; rdfDatatype?: string } {
-  switch (storedValue.dataType) {
-    case 'dtBoolean':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:boolean' };
-    case 'dtShort':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:short' };
-    case 'dtInt':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:int' };
-    case 'dtLong':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:long' };
-    case 'dtInteger':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:integer' };
-    case 'dtDecimal':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:decimal' };
-    case 'dtFloat':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:float' };
-    case 'dtDouble':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:double' };
-    case 'dtDate':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:date' };
-    case 'dtTime':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:time' };
-    case 'dtDateTime':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:dateTime' };
-    case 'dtBinary':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:hexBinary' };
-    case 'dtString': {
-      if (typeof storedValue.rawValue === 'string' && looksLikeAbsoluteUri(storedValue.rawValue)) {
-        return { rdfTermType: 'iri' };
-      }
-
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:string' };
-    }
-  }
-}
-
-function buildRdfTerm(rawValue: TripleRawValue, rdfTermType: RdfTermType, rdfDatatype?: string): string {
-  if (rdfTermType === 'iri') {
-    return `<${String(rawValue)}>`;
-  }
-
-  switch (rdfDatatype) {
-    case 'xsd:boolean':
-      return rawValue ? 'true' : 'false';
-    case 'xsd:integer':
-      return String(rawValue);
-    case 'xsd:string':
-    case undefined:
-      return JSON.stringify(String(rawValue));
-    default:
-      return `${JSON.stringify(String(rawValue))}^^${rdfDatatype}`;
-  }
-}
-
-function looksLikeAbsoluteUri(value: string): boolean {
-  try {
-    const parsedUrl = new URL(value);
-
-    return parsedUrl.protocol.length > 0;
-  } catch {
-    return false;
-  }
 }
 
 function toValueStorageInput(

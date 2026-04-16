@@ -32,6 +32,9 @@ describe('OneDB value mapping', () => {
     expect(
       resolveOneDbWriteMapping({ type: 'uri', value: 'https://example.org/patient/123' }).mapping.dataTypeId,
     ).toBe(11);
+    expect(resolveOneDbWriteMapping({ type: 'uri', value: '  https://example.org/patient/trimmed  ' }).rawValue).toBe(
+      'https://example.org/patient/trimmed',
+    );
   });
 
   it('maps booleans to dtBoolean', () => {

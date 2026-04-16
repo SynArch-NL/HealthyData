@@ -356,45 +356,47 @@ describe('TripleService', () => {
         limit: 20,
         offset: 0,
       }),
-    ).resolves.toEqual([
-      {
-        tripleId: '701',
-        subjectValueListId: '301',
-        predicateValueListId: '302',
-        objectValueListId: '303',
-        subject: {
-          valueListId: '301',
-          dataTypeId: 11,
-          dataType: 'dtString',
-          rawValue: 'https://example.org/Patient/7',
-          rdfTermType: 'iri',
-          rdfTerm: '<https://example.org/Patient/7>',
+    ).resolves.toEqual({
+      items: [
+        {
+          tripleId: '701',
+          subjectValueListId: '301',
+          predicateValueListId: '302',
+          objectValueListId: '303',
+          subject: {
+            valueListId: '301',
+            dataTypeId: 11,
+            dataType: 'dtString',
+            rawValue: 'https://example.org/Patient/7',
+            rdfTermType: 'iri',
+            rdfTerm: '<https://example.org/Patient/7>',
+          },
+          predicate: {
+            valueListId: '302',
+            dataTypeId: 11,
+            dataType: 'dtString',
+            rawValue: 'https://example.org/hasFlag',
+            rdfTermType: 'iri',
+            rdfTerm: '<https://example.org/hasFlag>',
+          },
+          object: {
+            valueListId: '303',
+            dataTypeId: 12,
+            dataType: 'dtBoolean',
+            rawValue: false,
+            rdfTermType: 'literal',
+            rdfDatatype: 'xsd:boolean',
+            rdfTerm: 'false',
+          },
         },
-        predicate: {
-          valueListId: '302',
-          dataTypeId: 11,
-          dataType: 'dtString',
-          rawValue: 'https://example.org/hasFlag',
-          rdfTermType: 'iri',
-          rdfTerm: '<https://example.org/hasFlag>',
-        },
-        object: {
-          valueListId: '303',
-          dataTypeId: 12,
-          dataType: 'dtBoolean',
-          rawValue: false,
-          rdfTermType: 'literal',
-          rdfDatatype: 'xsd:boolean',
-          rdfTerm: 'false',
-        },
-      },
-    ]);
+      ],
+    });
 
     expect(tripleRepository.findByFilters).toHaveBeenCalledWith({
       subjectValueListIds: ['301'],
       predicateValueListIds: ['302'],
       objectValueListIds: ['303'],
-      limit: 20,
+      limit: 21,
       offset: 0,
     });
   });
@@ -450,33 +452,385 @@ describe('TripleService', () => {
         limit: 10,
         offset: 0,
       }),
-    ).resolves.toEqual([
-      {
-        tripleId: '801',
-        subjectValueListId: '401',
-        predicateValueListId: '402',
-        objectValueListId: '403',
-        subject: {
-          valueListId: '401',
+    ).resolves.toEqual({
+      items: [
+        {
+          tripleId: '801',
+          subjectValueListId: '401',
+          predicateValueListId: '402',
+          objectValueListId: '403',
+          subject: {
+            valueListId: '401',
+            dataTypeId: 11,
+            dataType: 'dtString',
+            rawValue: 'https://example.org/Patient/8',
+          },
+          predicate: {
+            valueListId: '402',
+            dataTypeId: 11,
+            dataType: 'dtString',
+            rawValue: 'https://example.org/hasStatus',
+          },
+          object: {
+            valueListId: '403',
+            dataTypeId: 11,
+            dataType: 'dtString',
+            rawValue: 'final',
+          },
+        },
+      ],
+    });
+
+    expect(valueLookupService.findMatchingValueListIds).not.toHaveBeenCalled();
+  });
+
+  it('returns nextCursor and trims the lookahead row for cursor-based pagination', async () => {
+    const tripleRepository = {
+      findByFilters: vi.fn().mockResolvedValue([
+        {
+          id: '901',
+          subjectValueListId: '501',
+          predicateValueListId: '502',
+          objectValueListId: '503',
+        },
+        {
+          id: '902',
+          subjectValueListId: '504',
+          predicateValueListId: '505',
+          objectValueListId: '506',
+        },
+        {
+          id: '903',
+          subjectValueListId: '507',
+          predicateValueListId: '508',
+          objectValueListId: '509',
+        },
+      ]),
+    } as unknown as TripleRepository;
+    const valueLookupService = {
+      findMatchingValueListIds: vi.fn(),
+    } as unknown as ValueLookupService;
+    const valueReadService = {
+      readValue: vi
+        .fn()
+        .mockResolvedValueOnce({
+          valueListId: '501',
           dataTypeId: 11,
           dataType: 'dtString',
-          rawValue: 'https://example.org/Patient/8',
-        },
-        predicate: {
-          valueListId: '402',
+          rawValue: 'https://example.org/Observation/cursor-1',
+        })
+        .mockResolvedValueOnce({
+          valueListId: '502',
           dataTypeId: 11,
           dataType: 'dtString',
           rawValue: 'https://example.org/hasStatus',
+        })
+        .mockResolvedValueOnce({
+          valueListId: '503',
+          dataTypeId: 11,
+          dataType: 'dtString',
+          rawValue: 'draft',
+        })
+        .mockResolvedValueOnce({
+          valueListId: '504',
+          dataTypeId: 11,
+          dataType: 'dtString',
+          rawValue: 'https://example.org/Observation/cursor-1',
+        })
+        .mockResolvedValueOnce({
+          valueListId: '505',
+          dataTypeId: 11,
+          dataType: 'dtString',
+          rawValue: 'https://example.org/hasStatus',
+        })
+        .mockResolvedValueOnce({
+          valueListId: '506',
+          dataTypeId: 11,
+          dataType: 'dtString',
+          rawValue: 'review',
+        }),
+    } as unknown as ValueReadService;
+
+    const service = new TripleService(
+      {} as DatabaseService,
+      tripleRepository,
+      {} as ValueStorageService,
+      valueLookupService,
+      valueReadService,
+    );
+
+    await expect(
+      service.findExpandedTriples({
+        includeMetadata: false,
+        cursor: '900',
+        limit: 2,
+        offset: 0,
+      }),
+    ).resolves.toEqual({
+      items: [
+        {
+          tripleId: '901',
+          subjectValueListId: '501',
+          predicateValueListId: '502',
+          objectValueListId: '503',
+          subject: {
+            valueListId: '501',
+            dataTypeId: 11,
+            dataType: 'dtString',
+            rawValue: 'https://example.org/Observation/cursor-1',
+          },
+          predicate: {
+            valueListId: '502',
+            dataTypeId: 11,
+            dataType: 'dtString',
+            rawValue: 'https://example.org/hasStatus',
+          },
+          object: {
+            valueListId: '503',
+            dataTypeId: 11,
+            dataType: 'dtString',
+            rawValue: 'draft',
+          },
         },
-        object: {
-          valueListId: '403',
+        {
+          tripleId: '902',
+          subjectValueListId: '504',
+          predicateValueListId: '505',
+          objectValueListId: '506',
+          subject: {
+            valueListId: '504',
+            dataTypeId: 11,
+            dataType: 'dtString',
+            rawValue: 'https://example.org/Observation/cursor-1',
+          },
+          predicate: {
+            valueListId: '505',
+            dataTypeId: 11,
+            dataType: 'dtString',
+            rawValue: 'https://example.org/hasStatus',
+          },
+          object: {
+            valueListId: '506',
+            dataTypeId: 11,
+            dataType: 'dtString',
+            rawValue: 'review',
+          },
+        },
+      ],
+      nextCursor: '902',
+    });
+
+    expect(tripleRepository.findByFilters).toHaveBeenCalledWith({
+      cursor: '900',
+      limit: 3,
+      offset: 0,
+    });
+    expect(valueReadService.readValue).toHaveBeenCalledTimes(6);
+  });
+
+  it('creates duplicate items atomically in all-or-nothing batches while reusing the same triple', async () => {
+    const executor = {} as QueryExecutor;
+    const databaseService = {
+      transaction: vi.fn(async (callback: (queryExecutor: QueryExecutor) => Promise<string[]>) =>
+        callback(executor),
+      ),
+    } as unknown as DatabaseService;
+    const tripleRepository = {
+      insertTriple: vi.fn().mockResolvedValue('1001'),
+      findByIds: vi.fn().mockResolvedValue([
+        {
+          id: '1001',
+          subjectValueListId: '601',
+          predicateValueListId: '602',
+          objectValueListId: '603',
+        },
+      ]),
+      findByFilters: vi.fn().mockResolvedValue([]),
+    } as unknown as TripleRepository;
+    const valueStorageService = {
+      storeValueInTransaction: vi
+        .fn()
+        .mockResolvedValue('601')
+        .mockResolvedValueOnce('601')
+        .mockResolvedValueOnce('602')
+        .mockResolvedValueOnce('603')
+        .mockResolvedValueOnce('604')
+        .mockResolvedValueOnce('605')
+        .mockResolvedValueOnce('606')
+        .mockResolvedValueOnce('601')
+        .mockResolvedValueOnce('602')
+        .mockResolvedValueOnce('603')
+        .mockResolvedValueOnce('604')
+        .mockResolvedValueOnce('605')
+        .mockResolvedValueOnce('606'),
+    } as unknown as ValueStorageService;
+    const valueLookupService = {
+      findMatchingValueListIds: vi.fn().mockResolvedValue([]),
+    } as unknown as ValueLookupService;
+    const valueReadService = {
+      readValue: vi
+        .fn()
+        .mockResolvedValueOnce({
+          valueListId: '601',
+          dataTypeId: 11,
+          dataType: 'dtString',
+          rawValue: 'https://example.org/Observation/batch-dedup',
+        })
+        .mockResolvedValueOnce({
+          valueListId: '602',
+          dataTypeId: 11,
+          dataType: 'dtString',
+          rawValue: 'https://example.org/hasStatus',
+        })
+        .mockResolvedValueOnce({
+          valueListId: '603',
           dataTypeId: 11,
           dataType: 'dtString',
           rawValue: 'final',
-        },
-      },
-    ]);
+        }),
+    } as unknown as ValueReadService;
 
-    expect(valueLookupService.findMatchingValueListIds).not.toHaveBeenCalled();
+    const service = new TripleService(
+      databaseService,
+      tripleRepository,
+      valueStorageService,
+      valueLookupService,
+      valueReadService,
+    );
+
+    await expect(
+      service.createTripleBatch({
+        mode: 'all-or-nothing',
+        items: [
+          {
+            input: {
+              subject: { type: 'uri', value: 'https://example.org/Observation/batch-dedup', rdfTermType: 'iri' },
+              predicate: { type: 'uri', value: 'https://example.org/hasStatus', rdfTermType: 'iri' },
+              object: { type: 'string', value: 'final', rdfTermType: 'literal', rdfDatatype: 'xsd:string' },
+            },
+          },
+          {
+            input: {
+              subject: { type: 'uri', value: 'https://example.org/Observation/batch-dedup', rdfTermType: 'iri' },
+              predicate: { type: 'uri', value: 'https://example.org/hasStatus', rdfTermType: 'iri' },
+              object: { type: 'string', value: 'final', rdfTermType: 'literal', rdfDatatype: 'xsd:string' },
+            },
+          },
+        ],
+      }),
+    ).resolves.toMatchObject({
+      mode: 'all-or-nothing',
+      total: 2,
+      succeeded: 2,
+      failed: 0,
+      items: [
+        { index: 0, success: true, triple: { tripleId: '1001' } },
+        { index: 1, success: true, triple: { tripleId: '1001' } },
+      ],
+    });
+
+    expect(databaseService.transaction).toHaveBeenCalledOnce();
+    expect(tripleRepository.findByIds).toHaveBeenCalledWith(['1001']);
+  });
+
+  it('returns per-item failures in best-effort batches without dropping successful triples', async () => {
+    const executor = {} as QueryExecutor;
+    const databaseService = {
+      transaction: vi.fn(async (callback: (queryExecutor: QueryExecutor) => Promise<string>) =>
+        callback(executor),
+      ),
+    } as unknown as DatabaseService;
+    const tripleRepository = {
+      insertTriple: vi.fn().mockResolvedValue('1101'),
+      findTripleById: vi.fn().mockResolvedValue({
+        id: '1101',
+        subjectValueListId: '701',
+        predicateValueListId: '702',
+        objectValueListId: '703',
+      }),
+      findByFilters: vi.fn().mockResolvedValue([]),
+    } as unknown as TripleRepository;
+    const valueStorageService = {
+      storeValueInTransaction: vi
+        .fn()
+        .mockResolvedValueOnce('701')
+        .mockResolvedValueOnce('702')
+        .mockResolvedValueOnce('703')
+        .mockResolvedValueOnce('704')
+        .mockResolvedValueOnce('705'),
+    } as unknown as ValueStorageService;
+    const valueLookupService = {
+      findMatchingValueListIds: vi.fn().mockResolvedValue([]),
+    } as unknown as ValueLookupService;
+    const valueReadService = {
+      readValue: vi
+        .fn()
+        .mockResolvedValueOnce({
+          valueListId: '701',
+          dataTypeId: 11,
+          dataType: 'dtString',
+          rawValue: 'https://example.org/Observation/batch-best-effort',
+        })
+        .mockResolvedValueOnce({
+          valueListId: '702',
+          dataTypeId: 11,
+          dataType: 'dtString',
+          rawValue: 'https://example.org/hasFlag',
+        })
+        .mockResolvedValueOnce({
+          valueListId: '703',
+          dataTypeId: 12,
+          dataType: 'dtBoolean',
+          rawValue: true,
+        }),
+    } as unknown as ValueReadService;
+
+    const service = new TripleService(
+      databaseService,
+      tripleRepository,
+      valueStorageService,
+      valueLookupService,
+      valueReadService,
+    );
+
+    await expect(
+      service.createTripleBatch({
+        mode: 'best-effort',
+        items: [
+          {
+            input: {
+              subject: { type: 'uri', value: 'https://example.org/Observation/batch-best-effort', rdfTermType: 'iri' },
+              predicate: { type: 'uri', value: 'https://example.org/hasFlag', rdfTermType: 'iri' },
+              object: { type: 'boolean', value: true, rdfTermType: 'literal', rdfDatatype: 'xsd:boolean' },
+            },
+          },
+          {
+            input: {
+              subject: { type: 'uri', value: 'https://example.org/Observation/batch-best-effort', rdfTermType: 'iri' },
+              predicate: { type: 'uri', value: 'https://example.org/hasFlag', rdfTermType: 'iri' },
+              object: { type: 'boolean', value: 'invalid' as never, rdfTermType: 'literal', rdfDatatype: 'xsd:boolean' },
+            },
+          },
+        ],
+      }),
+    ).resolves.toMatchObject({
+      mode: 'best-effort',
+      total: 2,
+      succeeded: 1,
+      failed: 1,
+      items: [
+        { index: 0, success: true, triple: { tripleId: '1101' } },
+        {
+          index: 1,
+          success: false,
+          error: {
+            statusCode: 400,
+            message: 'object must be a boolean for datatype boolean',
+          },
+        },
+      ],
+    });
+
+    expect(databaseService.transaction).toHaveBeenCalledTimes(2);
   });
 });

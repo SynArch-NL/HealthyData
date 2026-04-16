@@ -1,7 +1,11 @@
 import { BadRequestException } from '@nestjs/common';
 import { describe, expect, it } from 'vitest';
 
-import { toCreateTripleInput, toTripleFilterInput } from '../src/api/triples/triples.request-mapper';
+import {
+  toCreateTripleBatchInput,
+  toCreateTripleInput,
+  toTripleFilterInput,
+} from '../src/api/triples/triples.request-mapper';
 
 describe('triples request mapper', () => {
   it('parses Turtle-like RDF terms in the create payload', () => {
@@ -125,6 +129,44 @@ describe('triples request mapper', () => {
     });
   });
 
+  it('prepares batch items so best-effort mode can keep mapper failures per item', () => {
+    expect(
+      toCreateTripleBatchInput({
+        mode: 'best-effort',
+        items: [
+          {
+            subject: { term: '<https://example.org/Observation/batch-1>' },
+            predicate: { term: '<https://example.org/hasStatus>' },
+            object: { type: 'string', value: 'ok' },
+          },
+          {
+            subject: { term: '<https://example.org/Observation/batch-2>' },
+            predicate: { term: '<https://example.org/hasStatus>' },
+            object: { termType: 'literal', value: '13:45:00' },
+          },
+        ],
+      }),
+    ).toEqual({
+      mode: 'best-effort',
+      items: [
+        {
+          input: {
+            subject: { type: 'uri', value: 'https://example.org/Observation/batch-1', rdfTermType: 'iri' },
+            predicate: { type: 'uri', value: 'https://example.org/hasStatus', rdfTermType: 'iri' },
+            object: { type: 'string', value: 'ok', rdfTermType: 'literal', rdfDatatype: 'xsd:string' },
+          },
+        },
+        {
+          error: {
+            statusCode: 400,
+            message:
+              'object.value looks like a time literal; use term \'"13:45:00"^^xsd:time\' or datatype "xsd:time" to make it explicit',
+          },
+        },
+      ],
+    });
+  });
+
   it('applies the same absolute URI validation to legacy uri and xsd:anyURI inputs', () => {
     expect(
       toCreateTripleInput({
@@ -180,5 +222,28 @@ describe('triples request mapper', () => {
       limit: 50,
       offset: 0,
     });
+  });
+
+  it('maps cursor-based pagination without changing the default offset contract', () => {
+    expect(
+      toTripleFilterInput({
+        cursor: '701',
+        limit: '10' as never,
+      }),
+    ).toMatchObject({
+      cursor: '701',
+      includeMetadata: true,
+      limit: 10,
+      offset: 0,
+    });
+  });
+
+  it('rejects combining cursor-based paging with offset-based paging in the request mapper', () => {
+    expect(() =>
+      toTripleFilterInput({
+        cursor: '701',
+        offset: '2' as never,
+      }),
+    ).toThrow(BadRequestException);
   });
 });

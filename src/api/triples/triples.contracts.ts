@@ -1,10 +1,28 @@
 import { ApiHideProperty, ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
-import { IsBoolean, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, Max, Min, ValidateNested } from 'class-validator';
+import {
+  ArrayMinSize,
+  IsArray,
+  IsBoolean,
+  IsIn,
+  IsInt,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  Max,
+  Min,
+  ValidateNested,
+} from 'class-validator';
 
-import type { ExpandedTriple, TripleRawDatatype } from '../../infrastructure/onedb-triples/triple.types';
-import { TRIPLE_RAW_DATATYPES } from '../../infrastructure/onedb-triples/triple.types';
+import type {
+  ExpandedTriple,
+  TripleBatchCreateResult,
+  TripleBatchResultItem,
+  TripleRawDatatype,
+} from '../../infrastructure/onedb-triples/triple.types';
+import { TRIPLE_BATCH_MODES, TRIPLE_RAW_DATATYPES } from '../../infrastructure/onedb-triples/triple.types';
 import type { OneDbDataTypeName, SupportedPrimitiveValue } from '../../infrastructure/onedb-values/one-db-value.types';
+import { AreFieldsMutuallyExclusive } from '../../validation/mutually-exclusive-fields.validator';
 import { IsOptionalFieldPairComplete } from '../../validation/optional-field-pair.validator';
 import { RDF_TERM_TYPES, SUPPORTED_RDF_LITERAL_DATATYPES, type RdfTermType } from './triple-rdf-term';
 
@@ -66,6 +84,25 @@ export class CreateTripleDto {
   @ValidateNested()
   @Type(() => TripleComponentDto)
   object!: TripleComponentDto;
+}
+
+export class CreateTripleBatchDto {
+  @ApiPropertyOptional({
+    enum: TRIPLE_BATCH_MODES,
+    default: 'all-or-nothing',
+    description:
+      'Batchmodus. all-or-nothing rolt de hele batch terug bij de eerste fout; best-effort verwerkt elk item afzonderlijk en rapporteert fouten per item.',
+  })
+  @IsOptional()
+  @IsIn(TRIPLE_BATCH_MODES)
+  mode?: 'all-or-nothing' | 'best-effort';
+
+  @ApiProperty({ type: CreateTripleDto, isArray: true })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ValidateNested({ each: true })
+  @Type(() => CreateTripleDto)
+  items!: CreateTripleDto[];
 }
 
 export class TripleQueryDto {
@@ -151,6 +188,15 @@ export class TripleQueryDto {
   offset?: number;
 
   @ApiPropertyOptional({
+    description:
+      'Cursorvariant voor oplopende Triple.id paging. Geeft records terug met een hogere Triple.id dan de opgegeven cursor. Gebruik niet samen met offset.',
+  })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  cursor?: string;
+
+  @ApiPropertyOptional({
     default: true,
     description:
       'Wanneer false worden rdfTermType, rdfDatatype en rdfTerm niet meegeëxpandeerd in de collectie-respons, zodat de read path lichter blijft.',
@@ -195,6 +241,12 @@ export class TripleQueryDto {
     message: 'objectType and objectValue must be provided together for semantic filtering',
   })
   private readonly objectSemanticFilterPair?: undefined;
+
+  @ApiHideProperty()
+  @AreFieldsMutuallyExclusive('cursor', 'offset', {
+    message: 'cursor and offset cannot be used together; choose one pagination mode',
+  })
+  private readonly cursorOffsetMutualExclusion?: undefined;
 }
 
 export class TripleValueResponseDto {
@@ -279,6 +331,51 @@ export class TripleCollectionResponseDto {
 
   @ApiProperty()
   offset!: number;
+
+  @ApiPropertyOptional({
+    description:
+      'Cursor voor de volgende pagina wanneer cursor-based pagination is gebruikt en er meer records beschikbaar zijn.',
+  })
+  nextCursor?: string;
+}
+
+export class TripleBatchItemErrorResponseDto {
+  @ApiProperty()
+  statusCode!: number;
+
+  @ApiProperty()
+  message!: string;
+}
+
+export class TripleBatchItemResponseDto {
+  @ApiProperty()
+  index!: number;
+
+  @ApiProperty()
+  success!: boolean;
+
+  @ApiPropertyOptional({ type: TripleResponseDto })
+  triple?: TripleResponseDto;
+
+  @ApiPropertyOptional({ type: TripleBatchItemErrorResponseDto })
+  error?: TripleBatchItemErrorResponseDto;
+}
+
+export class TripleBatchResponseDto {
+  @ApiProperty({ enum: TRIPLE_BATCH_MODES })
+  mode!: 'all-or-nothing' | 'best-effort';
+
+  @ApiProperty()
+  total!: number;
+
+  @ApiProperty()
+  succeeded!: number;
+
+  @ApiProperty()
+  failed!: number;
+
+  @ApiProperty({ type: TripleBatchItemResponseDto, isArray: true })
+  items!: TripleBatchItemResponseDto[];
 }
 
 export function toTripleResponseDto(triple: ExpandedTriple): TripleResponseDto {
@@ -290,5 +387,31 @@ export function toTripleResponseDto(triple: ExpandedTriple): TripleResponseDto {
     subject: { ...triple.subject },
     predicate: { ...triple.predicate },
     object: { ...triple.object },
+  };
+}
+
+export function toTripleBatchResponseDto(batch: TripleBatchCreateResult): TripleBatchResponseDto {
+  return {
+    mode: batch.mode,
+    total: batch.total,
+    succeeded: batch.succeeded,
+    failed: batch.failed,
+    items: batch.items.map(toTripleBatchItemResponseDto),
+  };
+}
+
+function toTripleBatchItemResponseDto(item: TripleBatchResultItem): TripleBatchItemResponseDto {
+  if (item.success) {
+    return {
+      index: item.index,
+      success: true,
+      triple: toTripleResponseDto(item.triple),
+    };
+  }
+
+  return {
+    index: item.index,
+    success: false,
+    error: { ...item.error },
   };
 }

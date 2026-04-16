@@ -21,6 +21,7 @@ export const TRIPLE_RAW_DATATYPES = [
 export const TRIPLE_DEFAULT_LIMIT = 50;
 export const TRIPLE_DEFAULT_OFFSET = 0;
 export const RDF_TERM_TYPES = ['iri', 'literal'] as const;
+export const TRIPLE_BATCH_MODES = ['all-or-nothing', 'best-effort'] as const;
 
 export interface TripleRecord {
   id: string;
@@ -47,6 +48,13 @@ export interface ExpandedTriple {
   object: ExpandedTripleValue;
 }
 
+export interface ExpandedTripleCollection {
+  items: ExpandedTriple[];
+  nextCursor?: string;
+}
+
+export type TripleBatchMode = (typeof TRIPLE_BATCH_MODES)[number];
+
 export type TripleRawDatatype = ValueStorageInput['type'];
 
 export type TripleRawValue = boolean | number | bigint | string;
@@ -64,6 +72,50 @@ export interface TripleCreateInput {
   object: TripleValueInput;
 }
 
+export interface TripleBatchItemError {
+  statusCode: number;
+  message: string;
+}
+
+export interface TripleBatchPreparedSuccessItem {
+  input: TripleCreateInput;
+}
+
+export interface TripleBatchPreparedFailureItem {
+  error: TripleBatchItemError;
+}
+
+export type TripleBatchPreparedItem =
+  | TripleBatchPreparedSuccessItem
+  | TripleBatchPreparedFailureItem;
+
+export interface TripleBatchCreateRequest {
+  mode: TripleBatchMode;
+  items: TripleBatchPreparedItem[];
+}
+
+export interface TripleBatchResultSuccessItem {
+  index: number;
+  success: true;
+  triple: ExpandedTriple;
+}
+
+export interface TripleBatchResultFailureItem {
+  index: number;
+  success: false;
+  error: TripleBatchItemError;
+}
+
+export type TripleBatchResultItem = TripleBatchResultSuccessItem | TripleBatchResultFailureItem;
+
+export interface TripleBatchCreateResult {
+  mode: TripleBatchMode;
+  total: number;
+  succeeded: number;
+  failed: number;
+  items: TripleBatchResultItem[];
+}
+
 export interface TripleRawDatatypes {
   subject: TripleRawDatatype;
   predicate: TripleRawDatatype;
@@ -78,6 +130,7 @@ export interface TripleFilterInput {
   subject?: TripleValueInput;
   predicate?: TripleValueInput;
   object?: TripleValueInput;
+  cursor?: string;
   includeMetadata: boolean;
   limit: number;
   offset: number;
@@ -88,6 +141,7 @@ export interface TripleRepositoryFilterInput {
   subjectValueListIds?: string[];
   predicateValueListIds?: string[];
   objectValueListIds?: string[];
+  cursor?: string;
   limit: number;
   offset: number;
 }

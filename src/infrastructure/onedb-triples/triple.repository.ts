@@ -53,6 +53,20 @@ export class TripleRepository {
     return mapTripleRow(result.rows[0]);
   }
 
+  async findByIds(idsInput: readonly (string | number | bigint)[]): Promise<TripleRecord[]> {
+    if (idsInput.length === 0) {
+      return [];
+    }
+
+    const ids = idsInput.map((id) => normalizeOneDbId(id, 'Triples.id'));
+    const placeholders = ids.map((_, index) => `$${index + 1}`);
+
+    return this.findMany(
+      `SELECT "id", "subjectId", "predicateId", "objectId" FROM "Triples" WHERE "id" IN (${placeholders.join(', ')}) ORDER BY "id" ASC`,
+      ids,
+    );
+  }
+
   async findBySubject(subjectValueListIdInput: string | number | bigint): Promise<TripleRecord[]> {
     const subjectValueListId = normalizeOneDbId(subjectValueListIdInput, 'Triples.subjectId');
 
@@ -113,16 +127,16 @@ export class TripleRepository {
     appendIdListFilter(whereClauses, params, 'subjectId', filters.subjectValueListIds);
     appendIdListFilter(whereClauses, params, 'predicateId', filters.predicateValueListIds);
     appendIdListFilter(whereClauses, params, 'objectId', filters.objectValueListIds);
+    appendCursorFilter(whereClauses, params, filters.cursor);
 
     params.push(String(filters.limit));
     const limitParamIndex = params.length;
-    params.push(String(filters.offset));
-    const offsetParamIndex = params.length;
+    const offsetClause = filters.cursor ? '' : appendOffsetFilter(params, filters.offset);
 
     const whereSql = whereClauses.length > 0 ? ` WHERE ${whereClauses.join(' AND ')}` : '';
     const sql =
       'SELECT "id", "subjectId", "predicateId", "objectId" FROM "Triples"' +
-      `${whereSql} ORDER BY "id" ASC LIMIT $${limitParamIndex} OFFSET $${offsetParamIndex}`;
+      `${whereSql} ORDER BY "id" ASC LIMIT $${limitParamIndex}${offsetClause}`;
 
     return this.findMany(sql, params);
   }
@@ -151,6 +165,21 @@ function appendIdListFilter(
   });
 
   whereClauses.push(`"${columnName}" IN (${placeholders.join(', ')})`);
+}
+
+function appendCursorFilter(whereClauses: string[], params: string[], cursor: string | undefined): void {
+  if (!cursor) {
+    return;
+  }
+
+  params.push(normalizeOneDbId(cursor, 'Triples.id'));
+  whereClauses.push(`"id" > $${params.length}`);
+}
+
+function appendOffsetFilter(params: string[], offset: number): string {
+  params.push(String(offset));
+
+  return ` OFFSET $${params.length}`;
 }
 
 function mapTripleRow(row: TripleRow | undefined): TripleRecord | null {

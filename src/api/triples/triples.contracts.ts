@@ -1,10 +1,11 @@
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
-import { IsIn, IsInt, IsNotEmpty, IsOptional, IsString, Max, Min, ValidateNested } from 'class-validator';
+import { ApiHideProperty, ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Transform, Type } from 'class-transformer';
+import { IsBoolean, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, Max, Min, ValidateNested } from 'class-validator';
 
 import type { ExpandedTriple, TripleRawDatatype } from '../../infrastructure/onedb-triples/triple.types';
 import { TRIPLE_RAW_DATATYPES } from '../../infrastructure/onedb-triples/triple.types';
 import type { OneDbDataTypeName, SupportedPrimitiveValue } from '../../infrastructure/onedb-values/one-db-value.types';
+import { IsOptionalFieldPairComplete } from '../../validation/optional-field-pair.validator';
 import { RDF_TERM_TYPES, SUPPORTED_RDF_LITERAL_DATATYPES, type RdfTermType } from './triple-rdf-term';
 
 export class TripleComponentDto {
@@ -148,6 +149,52 @@ export class TripleQueryDto {
   @IsInt()
   @Min(0)
   offset?: number;
+
+  @ApiPropertyOptional({
+    default: true,
+    description:
+      'Wanneer false worden rdfTermType, rdfDatatype en rdfTerm niet meegeëxpandeerd in de collectie-respons, zodat de read path lichter blijft.',
+  })
+  @IsOptional()
+  @Transform(({ value }) => {
+    if (value === undefined || typeof value === 'boolean') {
+      return value;
+    }
+
+    if (typeof value === 'string') {
+      const normalizedValue = value.trim().toLowerCase();
+
+      if (normalizedValue === 'true') {
+        return true;
+      }
+
+      if (normalizedValue === 'false') {
+        return false;
+      }
+    }
+
+    return value;
+  })
+  @IsBoolean()
+  includeMetadata?: boolean;
+
+  @ApiHideProperty()
+  @IsOptionalFieldPairComplete('subjectType', 'subjectValue', {
+    message: 'subjectType and subjectValue must be provided together for semantic filtering',
+  })
+  private readonly subjectSemanticFilterPair?: undefined;
+
+  @ApiHideProperty()
+  @IsOptionalFieldPairComplete('predicateType', 'predicateValue', {
+    message: 'predicateType and predicateValue must be provided together for semantic filtering',
+  })
+  private readonly predicateSemanticFilterPair?: undefined;
+
+  @ApiHideProperty()
+  @IsOptionalFieldPairComplete('objectType', 'objectValue', {
+    message: 'objectType and objectValue must be provided together for semantic filtering',
+  })
+  private readonly objectSemanticFilterPair?: undefined;
 }
 
 export class TripleValueResponseDto {
@@ -181,12 +228,12 @@ export class TripleValueResponseDto {
   })
   rawValue!: SupportedPrimitiveValue;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
     enum: RDF_TERM_TYPES,
     description:
-      'Expliciet geregistreerde RDF-termsoort. Deze wordt voor nieuwe writes als aparte metadata-triple vastgelegd binnen het bestaande OneDB-schema.',
+      'Expliciet geregistreerde RDF-termsoort. Deze wordt voor nieuwe writes als aparte metadata-triple vastgelegd binnen het bestaande OneDB-schema. Kan ontbreken wanneer een collectie-read met includeMetadata=false is opgevraagd.',
   })
-  rdfTermType!: RdfTermType;
+  rdfTermType?: RdfTermType;
 
   @ApiPropertyOptional({
     description:
@@ -194,10 +241,10 @@ export class TripleValueResponseDto {
   })
   rdfDatatype?: string;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
     description: 'Canonieke RDF-termweergave van de component in Turtle-achtige notatie.',
   })
-  rdfTerm!: string;
+  rdfTerm?: string;
 }
 
 export class TripleResponseDto {

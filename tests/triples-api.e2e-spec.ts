@@ -6,21 +6,32 @@ import { AppModule } from '../src/app.module';
 import { configureHttpApp } from '../src/app.setup';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
 import {
+  getTripleComponentMetadataSubjectUri,
+  RDF_DATATYPE_PREDICATE_URI,
+  RDF_TERM_KIND_PREDICATE_URI,
+} from '../src/infrastructure/onedb-triples/triple-rdf-metadata';
+import {
   configureOneDbTestEnv,
-  ensureOneDbTestDatabase,
+  ensureOneDbTestDatabaseReadiness,
   ensureOneDbTestSchema,
   resetOneDbTestData,
 } from './onedb-test-db';
 
 describe('Triples API', () => {
-  let app: NestFastifyApplication;
-  let databaseService: DatabaseService;
+  let app!: NestFastifyApplication;
+  let databaseService!: DatabaseService;
   const createdTripleIds: string[] = [];
   const createdValueListIds: string[] = [];
+  let oneDbSuiteReady = false;
 
-  beforeAll(async () => {
+  beforeAll(async (context) => {
     configureOneDbTestEnv();
-    await ensureOneDbTestDatabase();
+    const readiness = await ensureOneDbTestDatabaseReadiness();
+
+    if (!readiness.available) {
+      ((context as unknown) as { skip: (note?: string) => void }).skip(readiness.reason);
+      return;
+    }
 
     const testingModule = await Test.createTestingModule({
       imports: [AppModule],
@@ -32,20 +43,28 @@ describe('Triples API', () => {
     await app.init();
     await app.getHttpAdapter().getInstance().ready();
 
-    databaseService = testingModule.get(DatabaseService);
+    const resolvedDatabaseService = testingModule.get(DatabaseService);
+    databaseService = resolvedDatabaseService;
 
-    await ensureOneDbTestSchema(databaseService);
-    await resetOneDbTestData(databaseService);
+    await ensureOneDbTestSchema(resolvedDatabaseService);
+    await resetOneDbTestData(resolvedDatabaseService);
+    oneDbSuiteReady = true;
   });
 
   afterEach(async () => {
+    if (!oneDbSuiteReady || !databaseService) {
+      return;
+    }
+
     createdTripleIds.length = 0;
     createdValueListIds.length = 0;
     await resetOneDbTestData(databaseService);
   });
 
   afterAll(async () => {
-    await app.close();
+    if (app) {
+      await app.close();
+    }
   });
 
   it('creates and reads triples through generic /triples endpoints', async () => {
@@ -348,6 +367,92 @@ describe('Triples API', () => {
     });
   });
 
+  it('rejects semantic query filters that provide a value without its datatype pair', async () => {
+    const response = await app!.inject({
+      method: 'GET',
+      url: '/triples',
+      query: {
+        objectValue: 'final',
+      },
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toMatchObject({
+      statusCode: 400,
+      message: 'objectType and objectValue must be provided together for semantic filtering',
+      path: '/triples?objectValue=final',
+      method: 'GET',
+    });
+  });
+
+  it('can return lighter collection results when includeMetadata=false is requested', async () => {
+    const createResponse = await app.inject({
+      method: 'POST',
+      url: '/triples',
+      payload: {
+        subject: {
+          type: 'uri',
+          value: 'https://example.org/Observation/lightweight-1',
+        },
+        predicate: {
+          type: 'uri',
+          value: 'https://example.org/hasStatus',
+        },
+        object: {
+          type: 'string',
+          value: 'final',
+        },
+      },
+    });
+
+    expect(createResponse.statusCode).toBe(201);
+
+    const createdTriple = createResponse.json();
+    createdTripleIds.push(createdTriple.tripleId);
+    createdValueListIds.push(
+      createdTriple.subjectValueListId,
+      createdTriple.predicateValueListId,
+      createdTriple.objectValueListId,
+    );
+
+    const response = await app.inject({
+      method: 'GET',
+      url: `/triples?subjectId=${createdTriple.subjectValueListId}&includeMetadata=false`,
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({
+      items: [
+        {
+          tripleId: createdTriple.tripleId,
+          subjectValueListId: createdTriple.subjectValueListId,
+          predicateValueListId: createdTriple.predicateValueListId,
+          objectValueListId: createdTriple.objectValueListId,
+          subject: {
+            valueListId: createdTriple.subjectValueListId,
+            dataTypeId: 11,
+            dataType: 'dtString',
+            rawValue: 'https://example.org/Observation/lightweight-1',
+          },
+          predicate: {
+            valueListId: createdTriple.predicateValueListId,
+            dataTypeId: 11,
+            dataType: 'dtString',
+            rawValue: 'https://example.org/hasStatus',
+          },
+          object: {
+            valueListId: createdTriple.objectValueListId,
+            dataTypeId: 11,
+            dataType: 'dtString',
+            rawValue: 'final',
+          },
+        },
+      ],
+      limit: 50,
+      offset: 0,
+    });
+  });
+
   it('rejects ambiguous string literals when RDF datatype intent is unclear', async () => {
     const response = await app.inject({
       method: 'POST',
@@ -431,5 +536,24 @@ describe('Triples API', () => {
     );
 
     expect(secondTriple).toEqual(firstTriple);
+
+    const metadataSubjectUris = [
+      getTripleComponentMetadataSubjectUri(firstTriple.tripleId, 'subject'),
+      getTripleComponentMetadataSubjectUri(firstTriple.tripleId, 'predicate'),
+      getTripleComponentMetadataSubjectUri(firstTriple.tripleId, 'object'),
+    ];
+    const metadataTripleCount = await databaseService.query<{ count: string }>(
+      `SELECT COUNT(*)::text AS "count"
+       FROM "Triples" t
+       INNER JOIN "valueList" sv ON sv."id" = t."subjectId"
+       INNER JOIN "dtString" s ON s."id" = sv."valueId" AND sv."dataTypeId" = 11
+       INNER JOIN "valueList" pv ON pv."id" = t."predicateId"
+       INNER JOIN "dtString" p ON p."id" = pv."valueId" AND pv."dataTypeId" = 11
+       WHERE s."value" = ANY($1::text[])
+         AND p."value" IN ($2, $3)`,
+      [metadataSubjectUris, RDF_TERM_KIND_PREDICATE_URI, RDF_DATATYPE_PREDICATE_URI],
+    );
+
+    expect(metadataTripleCount.rows[0]?.count).toBe('4');
   });
 });

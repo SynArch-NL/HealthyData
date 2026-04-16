@@ -134,14 +134,14 @@ export class TripleService {
       offset: filters.offset,
     });
 
-    return Promise.all(triples.map((triple) => this.expandTriple(triple)));
+    return Promise.all(triples.map((triple) => this.expandTriple(triple, filters.includeMetadata)));
   }
 
-  private async expandTriple(triple: TripleRecord): Promise<ExpandedTriple> {
+  private async expandTriple(triple: TripleRecord, includeMetadata = true): Promise<ExpandedTriple> {
     const [subject, predicate, object] = await Promise.all([
-      this.expandTripleValue(triple.id, 'subject', triple.subjectValueListId),
-      this.expandTripleValue(triple.id, 'predicate', triple.predicateValueListId),
-      this.expandTripleValue(triple.id, 'object', triple.objectValueListId),
+      this.expandTripleValue(triple.id, 'subject', triple.subjectValueListId, includeMetadata),
+      this.expandTripleValue(triple.id, 'predicate', triple.predicateValueListId, includeMetadata),
+      this.expandTripleValue(triple.id, 'object', triple.objectValueListId, includeMetadata),
     ]);
 
     return {
@@ -244,8 +244,16 @@ export class TripleService {
     tripleId: string,
     component: 'subject' | 'predicate' | 'object',
     valueListId: string,
+    includeMetadata: boolean,
   ): Promise<ExpandedTripleValue> {
     const storedValue = await this.valueReadService.readValue(valueListId);
+
+    if (!includeMetadata) {
+      return {
+        ...storedValue,
+      };
+    }
+
     const semantics = await this.readTripleComponentMetadata(tripleId, component, storedValue);
 
     return {

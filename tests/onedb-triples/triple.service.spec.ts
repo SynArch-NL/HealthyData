@@ -352,6 +352,7 @@ describe('TripleService', () => {
         subject: { type: 'uri', value: 'https://example.org/Patient/7', rdfTermType: 'iri' },
         predicate: { type: 'uri', value: 'https://example.org/hasFlag', rdfTermType: 'iri' },
         object: { type: 'boolean', value: false, rdfTermType: 'literal', rdfDatatype: 'xsd:boolean' },
+        includeMetadata: true,
         limit: 20,
         offset: 0,
       }),
@@ -396,5 +397,86 @@ describe('TripleService', () => {
       limit: 20,
       offset: 0,
     });
+  });
+
+  it('can return lighter query results without resolving RDF metadata', async () => {
+    const tripleRepository = {
+      findByFilters: vi.fn().mockResolvedValue([
+        {
+          id: '801',
+          subjectValueListId: '401',
+          predicateValueListId: '402',
+          objectValueListId: '403',
+        },
+      ]),
+    } as unknown as TripleRepository;
+    const valueLookupService = {
+      findMatchingValueListIds: vi.fn(),
+    } as unknown as ValueLookupService;
+    const valueReadService = {
+      readValue: vi
+        .fn()
+        .mockResolvedValueOnce({
+          valueListId: '401',
+          dataTypeId: 11,
+          dataType: 'dtString',
+          rawValue: 'https://example.org/Patient/8',
+        })
+        .mockResolvedValueOnce({
+          valueListId: '402',
+          dataTypeId: 11,
+          dataType: 'dtString',
+          rawValue: 'https://example.org/hasStatus',
+        })
+        .mockResolvedValueOnce({
+          valueListId: '403',
+          dataTypeId: 11,
+          dataType: 'dtString',
+          rawValue: 'final',
+        }),
+    } as unknown as ValueReadService;
+
+    const service = new TripleService(
+      {} as DatabaseService,
+      tripleRepository,
+      {} as ValueStorageService,
+      valueLookupService,
+      valueReadService,
+    );
+
+    await expect(
+      service.findExpandedTriples({
+        includeMetadata: false,
+        limit: 10,
+        offset: 0,
+      }),
+    ).resolves.toEqual([
+      {
+        tripleId: '801',
+        subjectValueListId: '401',
+        predicateValueListId: '402',
+        objectValueListId: '403',
+        subject: {
+          valueListId: '401',
+          dataTypeId: 11,
+          dataType: 'dtString',
+          rawValue: 'https://example.org/Patient/8',
+        },
+        predicate: {
+          valueListId: '402',
+          dataTypeId: 11,
+          dataType: 'dtString',
+          rawValue: 'https://example.org/hasStatus',
+        },
+        object: {
+          valueListId: '403',
+          dataTypeId: 11,
+          dataType: 'dtString',
+          rawValue: 'final',
+        },
+      },
+    ]);
+
+    expect(valueLookupService.findMatchingValueListIds).not.toHaveBeenCalled();
   });
 });

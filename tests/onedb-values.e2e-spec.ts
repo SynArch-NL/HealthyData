@@ -14,35 +14,47 @@ import { ValueReadService } from '../src/infrastructure/onedb-values/value-read.
 import { ValueStorageService } from '../src/infrastructure/onedb-values/value-storage.service';
 import {
   configureOneDbTestEnv,
-  ensureOneDbTestDatabase,
+  ensureOneDbTestDatabaseReadiness,
   ensureOneDbTestSchema,
   resetOneDbTestData,
 } from './onedb-test-db';
 
 describe('OneDB typed values integration', () => {
-  let moduleRef: TestingModule;
-  let databaseService: DatabaseService;
-  let valueStorageService: ValueStorageService;
-  let valueReadService: ValueReadService;
+  let moduleRef: TestingModule | undefined;
+  let databaseService: DatabaseService | undefined;
+  let valueStorageService: ValueStorageService | undefined;
+  let valueReadService: ValueReadService | undefined;
   const createdValueListIds: string[] = [];
+  let oneDbSuiteReady = false;
 
-  beforeAll(async () => {
+  beforeAll(async (context) => {
     configureOneDbTestEnv();
-    await ensureOneDbTestDatabase();
+    const readiness = await ensureOneDbTestDatabaseReadiness();
+
+    if (!readiness.available) {
+      ((context as unknown) as { skip: (note?: string) => void }).skip(readiness.reason);
+      return;
+    }
 
     moduleRef = await Test.createTestingModule({
       imports: [DatabaseModule, OneDbTypedValuesModule],
     }).compile();
 
-    databaseService = moduleRef.get(DatabaseService);
+    const resolvedDatabaseService = moduleRef.get(DatabaseService);
+    databaseService = resolvedDatabaseService;
     valueStorageService = moduleRef.get(ValueStorageService);
     valueReadService = moduleRef.get(ValueReadService);
 
-    await ensureOneDbTestSchema(databaseService);
-    await resetOneDbTestData(databaseService);
+    await ensureOneDbTestSchema(resolvedDatabaseService);
+    await resetOneDbTestData(resolvedDatabaseService);
+    oneDbSuiteReady = true;
   });
 
   afterEach(async () => {
+    if (!oneDbSuiteReady || !databaseService) {
+      return;
+    }
+
     while (createdValueListIds.length > 0) {
       const valueListId = createdValueListIds.pop();
 
@@ -75,18 +87,20 @@ describe('OneDB typed values integration', () => {
   });
 
   afterAll(async () => {
-    await moduleRef.close();
+    if (moduleRef) {
+      await moduleRef.close();
+    }
   });
 
   it('stores and reads strings through valueList and dtString', async () => {
-    const valueListId = await valueStorageService.storeValue({
+    const valueListId = await valueStorageService!.storeValue({
       type: 'string',
       value: 'openEHR value',
     });
 
     createdValueListIds.push(valueListId);
 
-    const valueListRow = await databaseService.query<{
+    const valueListRow = await databaseService!.query<{
       dataTypeId: string | number | bigint;
       valueId: string | number | bigint;
     }>('SELECT "dataTypeId", "valueId" FROM "valueList" WHERE "id" = $1', [valueListId]);
@@ -94,13 +108,13 @@ describe('OneDB typed values integration', () => {
 
     expect(normalizeOneDbDataTypeId(storedReference?.dataTypeId, 'valueList.dataTypeId')).toBe(11);
 
-    const rawValueRow = await databaseService.query<{ value: string }>(
+    const rawValueRow = await databaseService!.query<{ value: string }>(
       'SELECT "value" FROM "dtString" WHERE "id" = $1',
       [normalizeOneDbId(storedReference?.valueId, 'valueList.valueId')],
     );
 
     expect(rawValueRow.rows[0]?.value).toBe('openEHR value');
-    await expect(valueReadService.readValue(valueListId)).resolves.toEqual({
+    await expect(valueReadService!.readValue(valueListId)).resolves.toEqual({
       valueListId,
       dataTypeId: 11,
       dataType: 'dtString',
@@ -174,11 +188,11 @@ describe('OneDB typed values integration', () => {
       expected: { dataTypeId: 13, dataType: 'dtBinary', rawValue: '0A0B' },
     },
   ])('round-trips $input.type values through the mapped dt-table', async ({ input, expected }) => {
-    const valueListId = await valueStorageService.storeValue(input);
+    const valueListId = await valueStorageService!.storeValue(input);
 
     createdValueListIds.push(valueListId);
 
-    await expect(valueReadService.readValue(valueListId)).resolves.toEqual({
+    await expect(valueReadService!.readValue(valueListId)).resolves.toEqual({
       valueListId,
       dataTypeId: expected.dataTypeId,
       dataType: expected.dataType,
@@ -187,11 +201,11 @@ describe('OneDB typed values integration', () => {
   });
 
   it('reuses an existing valueList record when the same RDF-term is stored twice', async () => {
-    const firstValueListId = await valueStorageService.storeValue({
+    const firstValueListId = await valueStorageService!.storeValue({
       type: 'uri',
       value: 'https://example.org/fhir/Patient/reused',
     });
-    const secondValueListId = await valueStorageService.storeValue({
+    const secondValueListId = await valueStorageService!.storeValue({
       type: 'uri',
       value: 'https://example.org/fhir/Patient/reused',
     });
@@ -200,11 +214,11 @@ describe('OneDB typed values integration', () => {
 
     expect(secondValueListId).toBe(firstValueListId);
 
-    const valueListCount = await databaseService.query<{ count: string }>(
+    const valueListCount = await databaseService!.query<{ count: string }>(
       'SELECT COUNT(*)::text AS "count" FROM "valueList" WHERE "id" = $1',
       [firstValueListId],
     );
-    const typedValueCount = await databaseService.query<{ count: string }>(
+    const typedValueCount = await databaseService!.query<{ count: string }>(
       'SELECT COUNT(*)::text AS "count" FROM "dtString" WHERE "value" = $1',
       ['https://example.org/fhir/Patient/reused'],
     );

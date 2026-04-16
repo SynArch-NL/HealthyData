@@ -1,7 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import { describe, expect, it } from 'vitest';
 
-import { toCreateTripleInput } from '../src/api/triples/triples.request-mapper';
+import { toCreateTripleInput, toTripleFilterInput } from '../src/api/triples/triples.request-mapper';
 
 describe('triples request mapper', () => {
   it('parses Turtle-like RDF terms in the create payload', () => {
@@ -160,5 +160,25 @@ describe('triples request mapper', () => {
         },
       }),
     ).toThrow(BadRequestException);
+  });
+
+  it('defaults includeMetadata to true and accepts explicit false query values', () => {
+    expect(
+      toTripleFilterInput({}),
+    ).toMatchObject({
+      includeMetadata: true,
+      limit: 50,
+      offset: 0,
+    });
+
+    expect(
+      toTripleFilterInput({
+        includeMetadata: 'false' as never,
+      }),
+    ).toMatchObject({
+      includeMetadata: false,
+      limit: 50,
+      offset: 0,
+    });
   });
 });

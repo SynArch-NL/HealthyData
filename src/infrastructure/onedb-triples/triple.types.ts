@@ -32,9 +32,9 @@ export interface TripleRecord {
 export type RdfTermType = (typeof RDF_TERM_TYPES)[number];
 
 export interface ExpandedTripleValue extends ValueReadResult {
-  rdfTermType: RdfTermType;
+  rdfTermType?: RdfTermType;
   rdfDatatype?: SupportedRdfLiteralDatatype;
-  rdfTerm: string;
+  rdfTerm?: string;
 }
 
 export interface ExpandedTriple {
@@ -78,6 +78,7 @@ export interface TripleFilterInput {
   subject?: TripleValueInput;
   predicate?: TripleValueInput;
   object?: TripleValueInput;
+  includeMetadata: boolean;
   limit: number;
   offset: number;
 }

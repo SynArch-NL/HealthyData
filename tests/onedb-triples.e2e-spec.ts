@@ -5,6 +5,11 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { DatabaseModule } from '../src/infrastructure/db/database.module';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
 import { OneDbTriplesModule } from '../src/infrastructure/onedb-triples/onedb-triples.module';
+import {
+  getTripleComponentMetadataSubjectUri,
+  RDF_DATATYPE_PREDICATE_URI,
+  RDF_TERM_KIND_PREDICATE_URI,
+} from '../src/infrastructure/onedb-triples/triple-rdf-metadata';
 import { TripleRepository } from '../src/infrastructure/onedb-triples/triple.repository';
 import { TripleService } from '../src/infrastructure/onedb-triples/triple.service';
 import { normalizeOneDbId } from '../src/infrastructure/onedb-values/one-db-value.db.util';
@@ -12,64 +17,78 @@ import { OneDbTypedValuesModule } from '../src/infrastructure/onedb-values/onedb
 import { ValueStorageService } from '../src/infrastructure/onedb-values/value-storage.service';
 import {
   configureOneDbTestEnv,
-  ensureOneDbTestDatabase,
+  ensureOneDbTestDatabaseReadiness,
   ensureOneDbTestSchema,
   resetOneDbTestData,
 } from './onedb-test-db';
 
 describe('OneDB triples integration', () => {
-  let moduleRef: TestingModule;
-  let databaseService: DatabaseService;
-  let valueStorageService: ValueStorageService;
-  let tripleRepository: TripleRepository;
-  let tripleService: TripleService;
+  let moduleRef: TestingModule | undefined;
+  let databaseService: DatabaseService | undefined;
+  let valueStorageService: ValueStorageService | undefined;
+  let tripleRepository: TripleRepository | undefined;
+  let tripleService: TripleService | undefined;
   const createdTripleIds: string[] = [];
   const createdValueListIds: string[] = [];
+  let oneDbSuiteReady = false;
 
-  beforeAll(async () => {
+  beforeAll(async (context) => {
     configureOneDbTestEnv();
-    await ensureOneDbTestDatabase();
+    const readiness = await ensureOneDbTestDatabaseReadiness();
+
+    if (!readiness.available) {
+      ((context as unknown) as { skip: (note?: string) => void }).skip(readiness.reason);
+      return;
+    }
 
     moduleRef = await Test.createTestingModule({
       imports: [DatabaseModule, OneDbTypedValuesModule, OneDbTriplesModule],
     }).compile();
 
-    databaseService = moduleRef.get(DatabaseService);
+    const resolvedDatabaseService = moduleRef.get(DatabaseService);
+    databaseService = resolvedDatabaseService;
     valueStorageService = moduleRef.get(ValueStorageService);
     tripleRepository = moduleRef.get(TripleRepository);
     tripleService = moduleRef.get(TripleService);
 
-    await ensureOneDbTestSchema(databaseService);
-    await resetOneDbTestData(databaseService);
+    await ensureOneDbTestSchema(resolvedDatabaseService);
+    await resetOneDbTestData(resolvedDatabaseService);
+    oneDbSuiteReady = true;
   });
 
   afterEach(async () => {
+    if (!oneDbSuiteReady || !databaseService) {
+      return;
+    }
+
     createdTripleIds.length = 0;
     createdValueListIds.length = 0;
     await resetOneDbTestData(databaseService);
   });
 
   afterAll(async () => {
-    await moduleRef.close();
+    if (moduleRef) {
+      await moduleRef.close();
+    }
   });
 
   it('writes and reads triples through Triples with valueList references', async () => {
-    const subjectValueListId = await valueStorageService.storeValue({
+    const subjectValueListId = await valueStorageService!.storeValue({
       type: 'uri',
       value: 'https://example.org/spec/Observation/1',
     });
-    const predicateValueListId = await valueStorageService.storeValue({
+    const predicateValueListId = await valueStorageService!.storeValue({
       type: 'uri',
       value: 'https://example.org/spec/status',
     });
-    const objectValueListId = await valueStorageService.storeValue({
+    const objectValueListId = await valueStorageService!.storeValue({
       type: 'string',
       value: 'final',
     });
 
     createdValueListIds.push(subjectValueListId, predicateValueListId, objectValueListId);
 
-    const tripleId = await tripleRepository.insertTriple(
+    const tripleId = await tripleRepository!.insertTriple(
       subjectValueListId,
       predicateValueListId,
       objectValueListId,
@@ -77,7 +96,7 @@ describe('OneDB triples integration', () => {
 
     createdTripleIds.push(tripleId);
 
-    await expect(tripleRepository.findTripleById(tripleId)).resolves.toEqual({
+    await expect(tripleRepository!.findTripleById(tripleId)).resolves.toEqual({
       id: tripleId,
       subjectValueListId,
       predicateValueListId,
@@ -86,7 +105,7 @@ describe('OneDB triples integration', () => {
   });
 
   it('creates expanded triples from raw values without exposing dt-table details to callers', async () => {
-    const createdTriple = await tripleService.createTripleFromRawValues(
+    const createdTriple = await tripleService!.createTripleFromRawValues(
       'https://example.org/fhir/Patient/42',
       'https://example.org/openEHR/value',
       true,
@@ -104,7 +123,7 @@ describe('OneDB triples integration', () => {
       createdTriple.objectValueListId,
     );
 
-    const tripleRow = await databaseService.query<{
+    const tripleRow = await databaseService!.query<{
       subjectId: string | number | bigint;
       predicateId: string | number | bigint;
       objectId: string | number | bigint;
@@ -149,19 +168,19 @@ describe('OneDB triples integration', () => {
   });
 
   it('expands shared-subject triples for both literal and resource objects', async () => {
-    const subjectValueListId = await valueStorageService.storeValue({
+    const subjectValueListId = await valueStorageService!.storeValue({
       type: 'uri',
       value: 'https://example.org/fhir/Patient/99',
     });
-    const predicateValueListId = await valueStorageService.storeValue({
+    const predicateValueListId = await valueStorageService!.storeValue({
       type: 'uri',
       value: 'https://example.org/openEHR/value',
     });
-    const literalObjectValueListId = await valueStorageService.storeValue({
+    const literalObjectValueListId = await valueStorageService!.storeValue({
       type: 'boolean',
       value: false,
     });
-    const resourceObjectValueListId = await valueStorageService.storeValue({
+    const resourceObjectValueListId = await valueStorageService!.storeValue({
       type: 'uri',
       value: 'https://example.org/fhir/Observation/900',
     });
@@ -173,12 +192,12 @@ describe('OneDB triples integration', () => {
       resourceObjectValueListId,
     );
 
-    const tripleIdOne = await tripleRepository.insertTriple(
+    const tripleIdOne = await tripleRepository!.insertTriple(
       subjectValueListId,
       predicateValueListId,
       literalObjectValueListId,
     );
-    const tripleIdTwo = await tripleRepository.insertTriple(
+    const tripleIdTwo = await tripleRepository!.insertTriple(
       subjectValueListId,
       predicateValueListId,
       resourceObjectValueListId,
@@ -186,8 +205,8 @@ describe('OneDB triples integration', () => {
 
     createdTripleIds.push(tripleIdOne, tripleIdTwo);
 
-    const bySubject = await tripleService.getExpandedTriplesBySubject(subjectValueListId);
-    const bySubjectAndPredicate = await tripleService.getExpandedTriplesBySubjectAndPredicate(
+    const bySubject = await tripleService!.getExpandedTriplesBySubject(subjectValueListId);
+    const bySubjectAndPredicate = await tripleService!.getExpandedTriplesBySubjectAndPredicate(
       subjectValueListId,
       predicateValueListId,
     );
@@ -216,7 +235,7 @@ describe('OneDB triples integration', () => {
   });
 
   it('reuses existing RDF-term records and avoids duplicate triples on repeated create', async () => {
-    const firstTriple = await tripleService.createTripleFromRawValues(
+    const firstTriple = await tripleService!.createTripleFromRawValues(
       'https://example.org/fhir/Patient/dedup',
       'https://example.org/openEHR/value',
       true,
@@ -226,7 +245,7 @@ describe('OneDB triples integration', () => {
         object: 'boolean',
       },
     );
-    const secondTriple = await tripleService.createTripleFromRawValues(
+    const secondTriple = await tripleService!.createTripleFromRawValues(
       'https://example.org/fhir/Patient/dedup',
       'https://example.org/openEHR/value',
       true,
@@ -249,7 +268,7 @@ describe('OneDB triples integration', () => {
 
     expect(secondTriple).toEqual(firstTriple);
 
-    const tripleCount = await databaseService.query<{ count: string }>(
+    const tripleCount = await databaseService!.query<{ count: string }>(
       'SELECT COUNT(*)::text AS "count" FROM "Triples" WHERE "subjectId" = $1 AND "predicateId" = $2 AND "objectId" = $3',
       [
         firstTriple.subjectValueListId,
@@ -259,5 +278,24 @@ describe('OneDB triples integration', () => {
     );
 
     expect(tripleCount.rows[0]?.count).toBe('1');
+
+    const metadataSubjectUris = [
+      getTripleComponentMetadataSubjectUri(firstTriple.tripleId, 'subject'),
+      getTripleComponentMetadataSubjectUri(firstTriple.tripleId, 'predicate'),
+      getTripleComponentMetadataSubjectUri(firstTriple.tripleId, 'object'),
+    ];
+    const metadataTripleCount = await databaseService!.query<{ count: string }>(
+      `SELECT COUNT(*)::text AS "count"
+       FROM "Triples" t
+       INNER JOIN "valueList" sv ON sv."id" = t."subjectId"
+       INNER JOIN "dtString" s ON s."id" = sv."valueId" AND sv."dataTypeId" = 11
+       INNER JOIN "valueList" pv ON pv."id" = t."predicateId"
+       INNER JOIN "dtString" p ON p."id" = pv."valueId" AND pv."dataTypeId" = 11
+       WHERE s."value" = ANY($1::text[])
+         AND p."value" IN ($2, $3)`,
+      [metadataSubjectUris, RDF_TERM_KIND_PREDICATE_URI, RDF_DATATYPE_PREDICATE_URI],
+    );
+
+    expect(metadataTripleCount.rows[0]?.count).toBe('4');
   });
 });

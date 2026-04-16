@@ -31,9 +31,32 @@ export function toTripleFilterInput(dto: TripleQueryDto): TripleFilterInput {
     ...(subject ? { subject } : {}),
     ...(predicate ? { predicate } : {}),
     ...(object ? { object } : {}),
+    includeMetadata: resolveIncludeMetadata(dto.includeMetadata as boolean | string | undefined),
     limit: dto.limit ?? TRIPLE_DEFAULT_LIMIT,
     offset: dto.offset ?? TRIPLE_DEFAULT_OFFSET,
   };
+}
+
+function resolveIncludeMetadata(value: boolean | string | undefined): boolean {
+  if (value === undefined) {
+    return true;
+  }
+
+  if (typeof value === 'boolean') {
+    return value;
+  }
+
+  const normalizedValue = value.trim().toLowerCase();
+
+  if (normalizedValue === 'false') {
+    return false;
+  }
+
+  if (normalizedValue === 'true') {
+    return true;
+  }
+
+  return true;
 }
 
 function toOptionalQueryValueInput(

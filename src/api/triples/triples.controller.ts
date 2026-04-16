@@ -60,7 +60,7 @@ export class TriplesController {
   @ApiOperation({
     summary: 'Query generic OneDB triples',
     description:
-      'Filtert triples generiek via Triple.id, valueList.id of exacte semantische waardeparen zoals subjectType+subjectValue, zonder aparte endpointfamilies per interpretatie.',
+      'Filtert triples generiek via Triple.id, valueList.id of exacte semantische waardeparen zoals subjectType+subjectValue, zonder aparte endpointfamilies per interpretatie. Met includeMetadata=false blijft de collectie-respons lichter doordat RDF metadata niet wordt geëxpandeerd.',
   })
   @ApiOkResponse({ type: TripleCollectionResponseDto })
   @ApiBadRequestResponse({ description: 'Ongeldige filtercombinatie of niet-parsebare filterwaarde.' })

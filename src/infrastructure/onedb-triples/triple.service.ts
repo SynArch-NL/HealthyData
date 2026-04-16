@@ -349,8 +349,16 @@ function defaultRdfSemanticsForDatatype(
       return { rdfTermType: 'iri' };
     case 'boolean':
       return { rdfTermType: 'literal', rdfDatatype: 'xsd:boolean' };
+    case 'short':
+      return { rdfTermType: 'literal', rdfDatatype: 'xsd:short' };
+    case 'int':
+      return { rdfTermType: 'literal', rdfDatatype: 'xsd:int' };
+    case 'long':
+      return { rdfTermType: 'literal', rdfDatatype: 'xsd:long' };
     case 'integer':
       return { rdfTermType: 'literal', rdfDatatype: 'xsd:integer' };
+    case 'decimal':
+      return { rdfTermType: 'literal', rdfDatatype: 'xsd:decimal' };
     case 'numeric':
       return { rdfTermType: 'literal', rdfDatatype: 'xsd:decimal' };
     case 'double':
@@ -359,6 +367,8 @@ function defaultRdfSemanticsForDatatype(
       return { rdfTermType: 'literal', rdfDatatype: 'xsd:float' };
     case 'date':
       return { rdfTermType: 'literal', rdfDatatype: 'xsd:date' };
+    case 'time':
+      return { rdfTermType: 'literal', rdfDatatype: 'xsd:time' };
     case 'dateTime':
       return { rdfTermType: 'literal', rdfDatatype: 'xsd:dateTime' };
     case 'hexBinary':
@@ -390,30 +400,31 @@ function inferRdfSemanticsFromStoredValue(
   storedValue: Awaited<ReturnType<ValueReadService['readValue']>>,
 ): { rdfTermType: RdfTermType; rdfDatatype?: string } {
   switch (storedValue.dataType) {
-    case 'dtBit':
+    case 'dtBoolean':
       return { rdfTermType: 'literal', rdfDatatype: 'xsd:boolean' };
-    case 'dtTinyInt':
-    case 'dtSmallInt':
+    case 'dtShort':
+      return { rdfTermType: 'literal', rdfDatatype: 'xsd:short' };
     case 'dtInt':
-    case 'dtBigInt':
+      return { rdfTermType: 'literal', rdfDatatype: 'xsd:int' };
+    case 'dtLong':
+      return { rdfTermType: 'literal', rdfDatatype: 'xsd:long' };
+    case 'dtInteger':
       return { rdfTermType: 'literal', rdfDatatype: 'xsd:integer' };
-    case 'dtNumeric':
+    case 'dtDecimal':
       return { rdfTermType: 'literal', rdfDatatype: 'xsd:decimal' };
     case 'dtFloat':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:double' };
-    case 'dtReal':
       return { rdfTermType: 'literal', rdfDatatype: 'xsd:float' };
+    case 'dtDouble':
+      return { rdfTermType: 'literal', rdfDatatype: 'xsd:double' };
     case 'dtDate':
       return { rdfTermType: 'literal', rdfDatatype: 'xsd:date' };
+    case 'dtTime':
+      return { rdfTermType: 'literal', rdfDatatype: 'xsd:time' };
     case 'dtDateTime':
       return { rdfTermType: 'literal', rdfDatatype: 'xsd:dateTime' };
     case 'dtBinary':
       return { rdfTermType: 'literal', rdfDatatype: 'xsd:hexBinary' };
-    case 'dtChar':
-    case 'dtVarChar':
-    case 'dtNChar':
-    case 'dtNVarChar':
-    case 'dtNVarCharMax': {
+    case 'dtString': {
       if (typeof storedValue.rawValue === 'string' && looksLikeAbsoluteUri(storedValue.rawValue)) {
         return { rdfTermType: 'iri' };
       }
@@ -463,12 +474,38 @@ function toValueStorageInput(
       }
 
       return { type: 'boolean', value };
+    case 'short':
+      if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'bigint') {
+        throw new BadRequestException(`${position} must be a string, number or bigint for datatype short`);
+      }
+
+      return { type: 'short', value };
+    case 'int':
+      if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'bigint') {
+        throw new BadRequestException(`${position} must be a string, number or bigint for datatype int`);
+      }
+
+      return { type: 'int', value };
+    case 'long':
+      if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'bigint') {
+        throw new BadRequestException(`${position} must be a string, number or bigint for datatype long`);
+      }
+
+      return { type: 'long', value };
     case 'integer':
-      if (typeof value !== 'number' && typeof value !== 'bigint') {
-        throw new BadRequestException(`${position} must be a number or bigint for datatype integer`);
+      if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'bigint') {
+        throw new BadRequestException(`${position} must be a string, number or bigint for datatype integer`);
       }
 
       return { type: 'integer', value };
+    case 'decimal':
+      if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'bigint') {
+        throw new BadRequestException(
+          `${position} must be a string, number or bigint for datatype decimal`,
+        );
+      }
+
+      return { type: 'decimal', value };
     case 'numeric':
       if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'bigint') {
         throw new BadRequestException(
@@ -495,6 +532,12 @@ function toValueStorageInput(
       }
 
       return { type: 'date', value };
+    case 'time':
+      if (typeof value !== 'string') {
+        throw new BadRequestException(`${position} must be a string for datatype time`);
+      }
+
+      return { type: 'time', value };
     case 'dateTime':
       if (typeof value !== 'string') {
         throw new BadRequestException(`${position} must be a string for datatype dateTime`);

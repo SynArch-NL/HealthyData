@@ -1,8 +1,8 @@
 import { Inject, Injectable, InternalServerErrorException, NotFoundException } from '@nestjs/common';
 
+import { normalizeOneDbId } from './one-db-value.db.util';
 import { getOneDbValueMappingByDataTypeId } from './one-db-value.mapping';
 import { OneDbValueRepository } from './one-db-value.repository';
-import { normalizeOneDbId } from './one-db-value.db.util';
 import type { StoredPrimitiveValue, SupportedPrimitiveValue, ValueReadResult } from './one-db-value.types';
 
 @Injectable()
@@ -52,6 +52,8 @@ function normalizeReadValue(
   switch (dataType) {
     case 'dtDate':
       return normalizeDateReadValue(rawValue);
+    case 'dtTime':
+      return normalizeTimeReadValue(rawValue);
     case 'dtDateTime':
       return normalizeDateTimeReadValue(rawValue);
     case 'dtBinary':
@@ -87,6 +89,20 @@ function normalizeDateReadValue(rawValue: StoredPrimitiveValue): string {
   const day = String(rawValue.getDate()).padStart(2, '0');
 
   return `${year}-${month}-${day}`;
+}
+
+function normalizeTimeReadValue(rawValue: StoredPrimitiveValue): string {
+  if (typeof rawValue !== 'string') {
+    throw new InternalServerErrorException('dtTime values must round-trip as strings');
+  }
+
+  const normalizedValue = rawValue.trim();
+
+  if (!/^\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?$/.test(normalizedValue)) {
+    throw new InternalServerErrorException('dtTime values must round-trip as time strings');
+  }
+
+  return normalizedValue;
 }
 
 function normalizeDateTimeReadValue(rawValue: StoredPrimitiveValue): string {

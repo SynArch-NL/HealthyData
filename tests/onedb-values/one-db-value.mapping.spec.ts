@@ -10,129 +10,113 @@ import {
 describe('OneDB value mapping', () => {
   it('exposes the supported OneDB datatype ids used by the typed-value layer', () => {
     expect(ONE_DB_VALUE_MAPPINGS).toEqual([
-      { dataTypeId: 1, dataType: 'dtTinyInt', tableName: 'dtTinyInt' },
-      { dataTypeId: 2, dataType: 'dtSmallInt', tableName: 'dtSmallInt' },
-      { dataTypeId: 3, dataType: 'dtInt', tableName: 'dtInt' },
-      { dataTypeId: 4, dataType: 'dtBigInt', tableName: 'dtBigInt' },
-      { dataTypeId: 6, dataType: 'dtNumeric', tableName: 'dtNumeric' },
-      { dataTypeId: 7, dataType: 'dtFloat', tableName: 'dtFloat' },
-      { dataTypeId: 8, dataType: 'dtReal', tableName: 'dtReal' },
-      { dataTypeId: 9, dataType: 'dtDate', tableName: 'dtDate' },
+      { dataTypeId: 1, dataType: 'dtShort', tableName: 'dtShort' },
+      { dataTypeId: 2, dataType: 'dtInt', tableName: 'dtInt' },
+      { dataTypeId: 3, dataType: 'dtLong', tableName: 'dtLong' },
+      { dataTypeId: 4, dataType: 'dtDecimal', tableName: 'dtDecimal' },
+      { dataTypeId: 5, dataType: 'dtInteger', tableName: 'dtInteger' },
+      { dataTypeId: 6, dataType: 'dtFloat', tableName: 'dtFloat' },
+      { dataTypeId: 7, dataType: 'dtDouble', tableName: 'dtDouble' },
+      { dataTypeId: 8, dataType: 'dtDate', tableName: 'dtDate' },
+      { dataTypeId: 9, dataType: 'dtTime', tableName: 'dtTime' },
       { dataTypeId: 10, dataType: 'dtDateTime', tableName: 'dtDateTime' },
-      { dataTypeId: 12, dataType: 'dtChar', tableName: 'dtChar' },
-      { dataTypeId: 13, dataType: 'dtVarChar', tableName: 'dtVarChar' },
-      { dataTypeId: 14, dataType: 'dtNChar', tableName: 'dtNChar' },
-      { dataTypeId: 15, dataType: 'dtNVarChar', tableName: 'dtNVarChar' },
-      { dataTypeId: 16, dataType: 'dtNVarCharMax', tableName: 'dtNVarCharMax' },
-      { dataTypeId: 17, dataType: 'dtBit', tableName: 'dtBit' },
-      { dataTypeId: 18, dataType: 'dtBinary', tableName: 'dtBinary' },
+      { dataTypeId: 11, dataType: 'dtString', tableName: 'dtString' },
+      { dataTypeId: 12, dataType: 'dtBoolean', tableName: 'dtBoolean' },
+      { dataTypeId: 13, dataType: 'dtBinary', tableName: 'dtBinary' },
     ]);
   });
 
-  it('maps ascii strings and uris to varchar-family tables', () => {
-    expect(resolveOneDbWriteMapping({ type: 'string', value: 'abc' }).mapping.dataTypeId).toBe(13);
-    expect(resolveOneDbWriteMapping({ type: 'string', value: 'abcdefghij' }).mapping.dataTypeId).toBe(
-      12,
-    );
+  it('maps strings and uris to dtString', () => {
+    expect(resolveOneDbWriteMapping({ type: 'string', value: 'abc' }).mapping.dataTypeId).toBe(11);
+    expect(resolveOneDbWriteMapping({ type: 'string', value: 'übernachtß' }).mapping.dataTypeId).toBe(11);
     expect(
-      resolveOneDbWriteMapping({ type: 'uri', value: 'https://example.org/patient/123' }).mapping
-        .dataTypeId,
-    ).toBe(13);
+      resolveOneDbWriteMapping({ type: 'uri', value: 'https://example.org/patient/123' }).mapping.dataTypeId,
+    ).toBe(11);
   });
 
-  it('maps unicode strings to nchar/nvarchar-family tables', () => {
-    expect(resolveOneDbWriteMapping({ type: 'string', value: 'zorgpad' }).mapping.dataTypeId).toBe(13);
-    expect(resolveOneDbWriteMapping({ type: 'string', value: 'patiënt' }).mapping.dataTypeId).toBe(
-      15,
-    );
-    expect(resolveOneDbWriteMapping({ type: 'string', value: 'übernachtß' }).mapping.dataTypeId).toBe(
-      14,
-    );
+  it('maps booleans to dtBoolean', () => {
+    expect(resolveOneDbWriteMapping({ type: 'boolean', value: true }).mapping.dataTypeId).toBe(12);
   });
 
-  it('maps long strings to dtNVarCharMax', () => {
-    const longText = 'x'.repeat(257);
-
-    expect(resolveOneDbWriteMapping({ type: 'string', value: longText }).mapping.dataTypeId).toBe(16);
+  it('maps explicit short, int, long and integer inputs to their XSD-aligned tables', () => {
+    expect(resolveOneDbWriteMapping({ type: 'short', value: '42' })).toMatchObject({
+      mapping: { dataTypeId: 1, tableName: 'dtShort' },
+      rawValue: 42,
+    });
+    expect(resolveOneDbWriteMapping({ type: 'int', value: 2026 })).toMatchObject({
+      mapping: { dataTypeId: 2, tableName: 'dtInt' },
+      rawValue: 2026,
+    });
+    expect(resolveOneDbWriteMapping({ type: 'long', value: '3000000000' })).toMatchObject({
+      mapping: { dataTypeId: 3, tableName: 'dtLong' },
+      rawValue: '3000000000',
+    });
+    expect(resolveOneDbWriteMapping({ type: 'integer', value: '9223372036854775808' })).toMatchObject({
+      mapping: { dataTypeId: 5, tableName: 'dtInteger' },
+      rawValue: '9223372036854775808',
+    });
   });
 
-  it('maps booleans to dtBit', () => {
-    expect(resolveOneDbWriteMapping({ type: 'boolean', value: true }).mapping.dataTypeId).toBe(17);
-  });
-
-  it('maps explicit numeric inputs to dtNumeric', () => {
-    expect(resolveOneDbWriteMapping({ type: 'numeric', value: '67890' }).mapping.dataTypeId).toBe(6);
+  it('maps explicit decimal and numeric inputs to dtDecimal', () => {
+    expect(resolveOneDbWriteMapping({ type: 'decimal', value: '67890.500' })).toMatchObject({
+      mapping: { dataTypeId: 4, tableName: 'dtDecimal' },
+      rawValue: '67890.5',
+    });
+    expect(resolveOneDbWriteMapping({ type: 'numeric', value: 12.5 })).toMatchObject({
+      mapping: { dataTypeId: 4, tableName: 'dtDecimal' },
+      rawValue: '12.5',
+    });
   });
 
   it('maps explicit double and float inputs to the active floating-point dt tables', () => {
     expect(resolveOneDbWriteMapping({ type: 'double', value: '12.5' }).mapping.dataTypeId).toBe(7);
     expect(resolveOneDbWriteMapping({ type: 'double', value: '12.5' }).rawValue).toBe(12.5);
-    expect(resolveOneDbWriteMapping({ type: 'float', value: '12.5' }).mapping.dataTypeId).toBe(8);
+    expect(resolveOneDbWriteMapping({ type: 'float', value: '12.5' }).mapping.dataTypeId).toBe(6);
     expect(resolveOneDbWriteMapping({ type: 'float', value: '12.5' }).rawValue).toBe(Math.fround(12.5));
   });
 
-  it('maps explicit date inputs to dtDate', () => {
-    const resolved = resolveOneDbWriteMapping({
-      type: 'date',
-      value: '2026-04-15',
+  it('maps explicit date, time and dateTime inputs to their dt tables', () => {
+    expect(resolveOneDbWriteMapping({ type: 'date', value: '2026-04-15' })).toMatchObject({
+      mapping: { dataTypeId: 8, tableName: 'dtDate' },
+      rawValue: '2026-04-15',
     });
-
-    expect(resolved.mapping.dataTypeId).toBe(9);
-    expect(resolved.rawValue).toBe('2026-04-15');
-  });
-
-  it('maps explicit dateTime inputs to dtDateTime and normalizes them to UTC storage format', () => {
-    const resolved = resolveOneDbWriteMapping({
-      type: 'dateTime',
-      value: '2026-04-15T15:45:00+02:00',
+    expect(resolveOneDbWriteMapping({ type: 'time', value: '13:45:00.123' })).toMatchObject({
+      mapping: { dataTypeId: 9, tableName: 'dtTime' },
+      rawValue: '13:45:00.123',
     });
-
-    expect(resolved.mapping.dataTypeId).toBe(10);
-    expect(resolved.rawValue).toBe('2026-04-15 13:45:00.000');
-  });
-
-  it('normalizes numeric writes as exact strings', () => {
-    expect(resolveOneDbWriteMapping({ type: 'numeric', value: 67890 }).rawValue).toBe('67890');
+    expect(
+      resolveOneDbWriteMapping({
+        type: 'dateTime',
+        value: '2026-04-15T15:45:00+02:00',
+      }),
+    ).toMatchObject({
+      mapping: { dataTypeId: 10, tableName: 'dtDateTime' },
+      rawValue: '2026-04-15 13:45:00.000',
+    });
   });
 
   it('maps explicit hexBinary inputs to dtBinary', () => {
     const resolved = resolveOneDbWriteMapping({ type: 'hexBinary', value: '0a0B' });
 
-    expect(resolved.mapping.dataTypeId).toBe(18);
+    expect(resolved.mapping.dataTypeId).toBe(13);
     expect(Buffer.isBuffer(resolved.rawValue)).toBe(true);
     expect((resolved.rawValue as Buffer).toString('hex')).toBe('0a0b');
   });
 
-  it('maps integers to the smallest fitting OneDB integer table', () => {
-    expect(resolveOneDbWriteMapping({ type: 'integer', value: 42 }).mapping.dataTypeId).toBe(1);
-    expect(resolveOneDbWriteMapping({ type: 'integer', value: 255 }).mapping.dataTypeId).toBe(1);
-    expect(resolveOneDbWriteMapping({ type: 'integer', value: 256 }).mapping.dataTypeId).toBe(2);
-    expect(resolveOneDbWriteMapping({ type: 'integer', value: -1 }).mapping.dataTypeId).toBe(2);
-    expect(resolveOneDbWriteMapping({ type: 'integer', value: 32768 }).mapping.dataTypeId).toBe(3);
-    expect(resolveOneDbWriteMapping({ type: 'integer', value: 2147483648 }).mapping.dataTypeId).toBe(4);
-    expect(resolveOneDbWriteMapping({ type: 'integer', value: 9223372036854775807n }).mapping.dataTypeId).toBe(4);
-  });
-
-  it('normalizes bigint integer writes so dtBigInt can be used safely', () => {
-    expect(resolveOneDbWriteMapping({ type: 'integer', value: 3000000000n }).rawValue).toBe(
-      '3000000000',
-    );
-  });
-
-  it('rejects invalid uri and integer values', () => {
+  it('rejects invalid uri and numeric values', () => {
     expect(() => resolveOneDbWriteMapping({ type: 'uri', value: 'relative/path' })).toThrow(
       BadRequestException,
     );
-    expect(() => resolveOneDbWriteMapping({ type: 'integer', value: 1.25 })).toThrow(
+    expect(() => resolveOneDbWriteMapping({ type: 'short', value: 40000 })).toThrow(
       BadRequestException,
     );
-    expect(() =>
-      resolveOneDbWriteMapping({ type: 'integer', value: 9223372036854775808n }),
-    ).toThrow(BadRequestException);
-    expect(() =>
-      resolveOneDbWriteMapping({ type: 'numeric', value: '1234567890123456789' }),
-    ).toThrow(BadRequestException);
-    expect(() => resolveOneDbWriteMapping({ type: 'numeric', value: '12.34' })).toThrow(
+    expect(() => resolveOneDbWriteMapping({ type: 'int', value: '999999999999' })).toThrow(
+      BadRequestException,
+    );
+    expect(() => resolveOneDbWriteMapping({ type: 'long', value: '9223372036854775808' })).toThrow(
+      BadRequestException,
+    );
+    expect(() => resolveOneDbWriteMapping({ type: 'decimal', value: '12.3.4' })).toThrow(
       BadRequestException,
     );
     expect(() => resolveOneDbWriteMapping({ type: 'double', value: 'NaN' })).toThrow(
@@ -144,6 +128,9 @@ describe('OneDB value mapping', () => {
     expect(() => resolveOneDbWriteMapping({ type: 'date', value: '2026-02-30' })).toThrow(
       BadRequestException,
     );
+    expect(() => resolveOneDbWriteMapping({ type: 'time', value: '25:00:00' })).toThrow(
+      BadRequestException,
+    );
     expect(() =>
       resolveOneDbWriteMapping({ type: 'dateTime', value: '2026-04-15T13:45:00' }),
     ).toThrow(BadRequestException);
@@ -153,7 +140,7 @@ describe('OneDB value mapping', () => {
   });
 
   it('returns undefined for unsupported storage ids at read time', () => {
-    expect(getOneDbValueMappingByDataTypeId(5)).toBeUndefined();
+    expect(getOneDbValueMappingByDataTypeId(14)).toBeUndefined();
     expect(getOneDbValueMappingByDataTypeId(999)).toBeUndefined();
   });
 });

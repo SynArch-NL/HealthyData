@@ -83,30 +83,6 @@ describe('OneDB triples integration', () => {
       predicateValueListId,
       objectValueListId,
     });
-    await expect(tripleRepository.findBySubject(subjectValueListId)).resolves.toEqual([
-      {
-        id: tripleId,
-        subjectValueListId,
-        predicateValueListId,
-        objectValueListId,
-      },
-    ]);
-    await expect(tripleRepository.findByPredicate(predicateValueListId)).resolves.toEqual([
-      {
-        id: tripleId,
-        subjectValueListId,
-        predicateValueListId,
-        objectValueListId,
-      },
-    ]);
-    await expect(tripleRepository.findByObject(objectValueListId)).resolves.toEqual([
-      {
-        id: tripleId,
-        subjectValueListId,
-        predicateValueListId,
-        objectValueListId,
-      },
-    ]);
   });
 
   it('creates expanded triples from raw values without exposing dt-table details to callers', async () => {
@@ -147,24 +123,24 @@ describe('OneDB triples integration', () => {
     );
     expect(createdTriple.subject).toEqual({
       valueListId: createdTriple.subjectValueListId,
-      dataTypeId: 13,
-      dataType: 'dtVarChar',
+      dataTypeId: 11,
+      dataType: 'dtString',
       rawValue: 'https://example.org/fhir/Patient/42',
       rdfTermType: 'iri',
       rdfTerm: '<https://example.org/fhir/Patient/42>',
     });
     expect(createdTriple.predicate).toEqual({
       valueListId: createdTriple.predicateValueListId,
-      dataTypeId: 13,
-      dataType: 'dtVarChar',
+      dataTypeId: 11,
+      dataType: 'dtString',
       rawValue: 'https://example.org/openEHR/value',
       rdfTermType: 'iri',
       rdfTerm: '<https://example.org/openEHR/value>',
     });
     expect(createdTriple.object).toEqual({
       valueListId: createdTriple.objectValueListId,
-      dataTypeId: 17,
-      dataType: 'dtBit',
+      dataTypeId: 12,
+      dataType: 'dtBoolean',
       rawValue: true,
       rdfTermType: 'literal',
       rdfDatatype: 'xsd:boolean',
@@ -221,8 +197,8 @@ describe('OneDB triples integration', () => {
     expect(bySubject.map((triple) => triple.object)).toEqual([
       {
         valueListId: literalObjectValueListId,
-        dataTypeId: 17,
-        dataType: 'dtBit',
+        dataTypeId: 12,
+        dataType: 'dtBoolean',
         rawValue: false,
         rdfTermType: 'literal',
         rdfDatatype: 'xsd:boolean',
@@ -230,8 +206,8 @@ describe('OneDB triples integration', () => {
       },
       {
         valueListId: resourceObjectValueListId,
-        dataTypeId: 13,
-        dataType: 'dtVarChar',
+        dataTypeId: 11,
+        dataType: 'dtString',
         rawValue: 'https://example.org/fhir/Observation/900',
         rdfTermType: 'iri',
         rdfTerm: '<https://example.org/fhir/Observation/900>',

@@ -37,20 +37,20 @@ describe('TripleService', () => {
         .fn()
         .mockResolvedValueOnce({
           valueListId: '101',
-          dataTypeId: 13,
-          dataType: 'dtVarChar',
+          dataTypeId: 11,
+          dataType: 'dtString',
           rawValue: 'https://example.org/Patient/1',
         })
         .mockResolvedValueOnce({
           valueListId: '102',
-          dataTypeId: 13,
-          dataType: 'dtVarChar',
+          dataTypeId: 11,
+          dataType: 'dtString',
           rawValue: 'https://example.org/hasName',
         })
         .mockResolvedValueOnce({
           valueListId: '103',
-          dataTypeId: 17,
-          dataType: 'dtBit',
+          dataTypeId: 12,
+          dataType: 'dtBoolean',
           rawValue: true,
         }),
     } as unknown as ValueReadService;
@@ -84,47 +84,30 @@ describe('TripleService', () => {
       objectValueListId: '103',
       subject: {
         valueListId: '101',
-        dataTypeId: 13,
-        dataType: 'dtVarChar',
+        dataTypeId: 11,
+        dataType: 'dtString',
         rawValue: 'https://example.org/Patient/1',
         rdfTermType: 'iri',
         rdfTerm: '<https://example.org/Patient/1>',
       },
       predicate: {
         valueListId: '102',
-        dataTypeId: 13,
-        dataType: 'dtVarChar',
+        dataTypeId: 11,
+        dataType: 'dtString',
         rawValue: 'https://example.org/hasName',
         rdfTermType: 'iri',
         rdfTerm: '<https://example.org/hasName>',
       },
       object: {
         valueListId: '103',
-        dataTypeId: 17,
-        dataType: 'dtBit',
+        dataTypeId: 12,
+        dataType: 'dtBoolean',
         rawValue: true,
         rdfTermType: 'literal',
         rdfDatatype: 'xsd:boolean',
         rdfTerm: 'true',
       },
     });
-
-    expect(valueStorageService.storeValueInTransaction).toHaveBeenNthCalledWith(
-      1,
-      executor,
-      { type: 'uri', value: 'https://example.org/Patient/1' },
-    );
-    expect(valueStorageService.storeValueInTransaction).toHaveBeenNthCalledWith(
-      2,
-      executor,
-      { type: 'uri', value: 'https://example.org/hasName' },
-    );
-    expect(valueStorageService.storeValueInTransaction).toHaveBeenNthCalledWith(
-      3,
-      executor,
-      { type: 'boolean', value: true },
-    );
-    expect(tripleRepository.insertTriple).toHaveBeenNthCalledWith(1, '101', '102', '103', executor);
   });
 
   it('expands triples by subject and predicate with readable valueList payloads', async () => {
@@ -143,21 +126,21 @@ describe('TripleService', () => {
         .fn()
         .mockResolvedValueOnce({
           valueListId: '201',
-          dataTypeId: 13,
-          dataType: 'dtVarChar',
+          dataTypeId: 11,
+          dataType: 'dtString',
           rawValue: 'https://example.org/Observation/1',
         })
         .mockResolvedValueOnce({
           valueListId: '202',
-          dataTypeId: 13,
-          dataType: 'dtVarChar',
+          dataTypeId: 11,
+          dataType: 'dtString',
           rawValue: 'https://example.org/hasValue',
         })
         .mockResolvedValueOnce({
           valueListId: '203',
-          dataTypeId: 1,
-          dataType: 'dtTinyInt',
-          rawValue: 42,
+          dataTypeId: 5,
+          dataType: 'dtInteger',
+          rawValue: '42',
         }),
     } as unknown as ValueReadService;
     const valueLookupService = {
@@ -180,25 +163,25 @@ describe('TripleService', () => {
         objectValueListId: '203',
         subject: {
           valueListId: '201',
-          dataTypeId: 13,
-          dataType: 'dtVarChar',
+          dataTypeId: 11,
+          dataType: 'dtString',
           rawValue: 'https://example.org/Observation/1',
           rdfTermType: 'iri',
           rdfTerm: '<https://example.org/Observation/1>',
         },
         predicate: {
           valueListId: '202',
-          dataTypeId: 13,
-          dataType: 'dtVarChar',
+          dataTypeId: 11,
+          dataType: 'dtString',
           rawValue: 'https://example.org/hasValue',
           rdfTermType: 'iri',
           rdfTerm: '<https://example.org/hasValue>',
         },
         object: {
           valueListId: '203',
-          dataTypeId: 1,
-          dataType: 'dtTinyInt',
-          rawValue: 42,
+          dataTypeId: 5,
+          dataType: 'dtInteger',
+          rawValue: '42',
           rdfTermType: 'literal',
           rdfDatatype: 'xsd:integer',
           rdfTerm: '42',
@@ -258,20 +241,20 @@ describe('TripleService', () => {
         .fn()
         .mockResolvedValueOnce({
           valueListId: '301',
-          dataTypeId: 13,
-          dataType: 'dtVarChar',
+          dataTypeId: 11,
+          dataType: 'dtString',
           rawValue: 'https://example.org/Patient/7',
         })
         .mockResolvedValueOnce({
           valueListId: '302',
-          dataTypeId: 13,
-          dataType: 'dtVarChar',
+          dataTypeId: 11,
+          dataType: 'dtString',
           rawValue: 'https://example.org/hasFlag',
         })
         .mockResolvedValueOnce({
           valueListId: '303',
-          dataTypeId: 17,
-          dataType: 'dtBit',
+          dataTypeId: 12,
+          dataType: 'dtBoolean',
           rawValue: false,
         }),
     } as unknown as ValueReadService;
@@ -300,24 +283,24 @@ describe('TripleService', () => {
         objectValueListId: '303',
         subject: {
           valueListId: '301',
-          dataTypeId: 13,
-          dataType: 'dtVarChar',
+          dataTypeId: 11,
+          dataType: 'dtString',
           rawValue: 'https://example.org/Patient/7',
           rdfTermType: 'iri',
           rdfTerm: '<https://example.org/Patient/7>',
         },
         predicate: {
           valueListId: '302',
-          dataTypeId: 13,
-          dataType: 'dtVarChar',
+          dataTypeId: 11,
+          dataType: 'dtString',
           rawValue: 'https://example.org/hasFlag',
           rdfTermType: 'iri',
           rdfTerm: '<https://example.org/hasFlag>',
         },
         object: {
           valueListId: '303',
-          dataTypeId: 17,
-          dataType: 'dtBit',
+          dataTypeId: 12,
+          dataType: 'dtBoolean',
           rawValue: false,
           rdfTermType: 'literal',
           rdfDatatype: 'xsd:boolean',

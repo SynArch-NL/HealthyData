@@ -2,50 +2,46 @@ import { BadRequestException } from '@nestjs/common';
 
 import {
   isBooleanValueInput,
-  isDateValueInput,
   isDateTimeValueInput,
+  isDateValueInput,
+  isDecimalValueInput,
   isDoubleValueInput,
   isFloatValueInput,
   isHexBinaryValueInput,
   isIntegerValueInput,
+  isIntValueInput,
+  isLongValueInput,
   isNumericValueInput,
+  isShortValueInput,
   isStringValueInput,
+  isTimeValueInput,
   isUriValueInput,
   type OneDbValueMapping,
   type OneDbWriteValue,
-  type SupportedPrimitiveValue,
   type ValueStorageInput,
 } from './one-db-value.types';
 
-const SHORT_TEXT_LIMIT = 256;
-const FIXED_TEXT_LENGTH = 10;
-const NUMERIC_PRECISION = 18;
-const TINYINT_MIN = 0n;
-const TINYINT_MAX = 255n;
-const SMALLINT_MIN = -32768n;
-const SMALLINT_MAX = 32767n;
+const SHORT_MIN = -32768n;
+const SHORT_MAX = 32767n;
 const INT_MIN = -2147483648n;
 const INT_MAX = 2147483647n;
-const BIGINT_MIN = -9223372036854775808n;
-const BIGINT_MAX = 9223372036854775807n;
+const LONG_MIN = -9223372036854775808n;
+const LONG_MAX = 9223372036854775807n;
 
 export const ONE_DB_VALUE_MAPPINGS = Object.freeze([
-  { dataTypeId: 1, dataType: 'dtTinyInt', tableName: 'dtTinyInt' },
-  { dataTypeId: 2, dataType: 'dtSmallInt', tableName: 'dtSmallInt' },
-  { dataTypeId: 3, dataType: 'dtInt', tableName: 'dtInt' },
-  { dataTypeId: 4, dataType: 'dtBigInt', tableName: 'dtBigInt' },
-  { dataTypeId: 6, dataType: 'dtNumeric', tableName: 'dtNumeric' },
-  { dataTypeId: 7, dataType: 'dtFloat', tableName: 'dtFloat' },
-  { dataTypeId: 8, dataType: 'dtReal', tableName: 'dtReal' },
-  { dataTypeId: 9, dataType: 'dtDate', tableName: 'dtDate' },
+  { dataTypeId: 1, dataType: 'dtShort', tableName: 'dtShort' },
+  { dataTypeId: 2, dataType: 'dtInt', tableName: 'dtInt' },
+  { dataTypeId: 3, dataType: 'dtLong', tableName: 'dtLong' },
+  { dataTypeId: 4, dataType: 'dtDecimal', tableName: 'dtDecimal' },
+  { dataTypeId: 5, dataType: 'dtInteger', tableName: 'dtInteger' },
+  { dataTypeId: 6, dataType: 'dtFloat', tableName: 'dtFloat' },
+  { dataTypeId: 7, dataType: 'dtDouble', tableName: 'dtDouble' },
+  { dataTypeId: 8, dataType: 'dtDate', tableName: 'dtDate' },
+  { dataTypeId: 9, dataType: 'dtTime', tableName: 'dtTime' },
   { dataTypeId: 10, dataType: 'dtDateTime', tableName: 'dtDateTime' },
-  { dataTypeId: 12, dataType: 'dtChar', tableName: 'dtChar' },
-  { dataTypeId: 13, dataType: 'dtVarChar', tableName: 'dtVarChar' },
-  { dataTypeId: 14, dataType: 'dtNChar', tableName: 'dtNChar' },
-  { dataTypeId: 15, dataType: 'dtNVarChar', tableName: 'dtNVarChar' },
-  { dataTypeId: 16, dataType: 'dtNVarCharMax', tableName: 'dtNVarCharMax' },
-  { dataTypeId: 17, dataType: 'dtBit', tableName: 'dtBit' },
-  { dataTypeId: 18, dataType: 'dtBinary', tableName: 'dtBinary' },
+  { dataTypeId: 11, dataType: 'dtString', tableName: 'dtString' },
+  { dataTypeId: 12, dataType: 'dtBoolean', tableName: 'dtBoolean' },
+  { dataTypeId: 13, dataType: 'dtBinary', tableName: 'dtBinary' },
 ] satisfies readonly OneDbValueMapping[]);
 
 const mappingsById = new Map(ONE_DB_VALUE_MAPPINGS.map((mapping) => [mapping.dataTypeId, mapping]));
@@ -62,24 +58,43 @@ export function getOneDbValueMappingByDataTypeId(dataTypeId: number): OneDbValue
 export function resolveOneDbWriteMapping(input: ValueStorageInput): ResolvedValueWrite {
   if (isBooleanValueInput(input)) {
     return {
-      mapping: requireMapping(17),
+      mapping: requireMapping(12),
       rawValue: input.value,
     };
   }
 
-  if (isIntegerValueInput(input)) {
-    const integerValue = normalizeIntegerValue(input.value);
-
+  if (isShortValueInput(input)) {
     return {
-      mapping: resolveIntegerMapping(integerValue),
-      rawValue: normalizeIntegerWriteValue(integerValue),
+      mapping: requireMapping(1),
+      rawValue: normalizeBoundedIntegerNumber(input.value, SHORT_MIN, SHORT_MAX, 'xsd:short'),
     };
   }
 
-  if (isNumericValueInput(input)) {
+  if (isIntValueInput(input)) {
     return {
-      mapping: requireMapping(6),
-      rawValue: normalizeFixedPrecisionNumericValue(input.value),
+      mapping: requireMapping(2),
+      rawValue: normalizeBoundedIntegerNumber(input.value, INT_MIN, INT_MAX, 'xsd:int'),
+    };
+  }
+
+  if (isLongValueInput(input)) {
+    return {
+      mapping: requireMapping(3),
+      rawValue: normalizeBoundedIntegerString(input.value, LONG_MIN, LONG_MAX, 'xsd:long'),
+    };
+  }
+
+  if (isIntegerValueInput(input)) {
+    return {
+      mapping: requireMapping(5),
+      rawValue: normalizeCanonicalIntegerValue(input.value, 'xsd:integer'),
+    };
+  }
+
+  if (isDecimalValueInput(input) || isNumericValueInput(input)) {
+    return {
+      mapping: requireMapping(4),
+      rawValue: normalizeDecimalStorageValue(input.value),
     };
   }
 
@@ -92,15 +107,22 @@ export function resolveOneDbWriteMapping(input: ValueStorageInput): ResolvedValu
 
   if (isFloatValueInput(input)) {
     return {
-      mapping: requireMapping(8),
+      mapping: requireMapping(6),
       rawValue: Math.fround(normalizeFloatingPointValue(input.value, 'xsd:float')),
     };
   }
 
   if (isDateValueInput(input)) {
     return {
-      mapping: requireMapping(9),
+      mapping: requireMapping(8),
       rawValue: normalizeDateStorageValue(input.value),
+    };
+  }
+
+  if (isTimeValueInput(input)) {
+    return {
+      mapping: requireMapping(9),
+      rawValue: normalizeTimeStorageValue(input.value),
     };
   }
 
@@ -113,7 +135,7 @@ export function resolveOneDbWriteMapping(input: ValueStorageInput): ResolvedValu
 
   if (isHexBinaryValueInput(input)) {
     return {
-      mapping: requireMapping(18),
+      mapping: requireMapping(13),
       rawValue: normalizeHexBinaryStorageValue(input.value),
     };
   }
@@ -122,14 +144,14 @@ export function resolveOneDbWriteMapping(input: ValueStorageInput): ResolvedValu
     validateUri(input.value);
 
     return {
-      mapping: requireMapping(13),
+      mapping: requireMapping(11),
       rawValue: input.value,
     };
   }
 
   if (isStringValueInput(input)) {
     return {
-      mapping: resolveStringMapping(input.value),
+      mapping: requireMapping(11),
       rawValue: input.value,
     };
   }
@@ -147,68 +169,76 @@ function requireMapping(dataTypeId: number): OneDbValueMapping {
   return mapping;
 }
 
-function normalizeIntegerValue(value: number | bigint): bigint {
-  if (typeof value === 'bigint') {
-    validateIntegerRange(value);
+function normalizeCanonicalIntegerValue(value: string | number | bigint, datatype: string): string {
+  const normalized = normalizeIntegerToken(value, datatype);
 
-    return value;
-  }
-
-  if (!Number.isSafeInteger(value)) {
-    throw new BadRequestException(
-      'Integer number inputs must be safe integers; use bigint input for larger whole numbers',
-    );
-  }
-
-  const normalizedValue = BigInt(value);
-
-  validateIntegerRange(normalizedValue);
-
-  return normalizedValue;
+  return BigInt(normalized).toString();
 }
 
-function resolveIntegerMapping(value: bigint): OneDbValueMapping {
-  if (value >= TINYINT_MIN && value <= TINYINT_MAX) {
-    return requireMapping(1);
-  }
-
-  if (value >= SMALLINT_MIN && value <= SMALLINT_MAX) {
-    return requireMapping(2);
-  }
-
-  if (value >= INT_MIN && value <= INT_MAX) {
-    return requireMapping(3);
-  }
-
-  return requireMapping(4);
-}
-
-function normalizeIntegerWriteValue(value: bigint): string | number {
-  if (value >= SMALLINT_MIN && value <= INT_MAX) {
-    return Number(value);
-  }
-
-  return value.toString();
-}
-
-function validateIntegerRange(value: bigint): void {
-  if (value < BIGINT_MIN || value > BIGINT_MAX) {
-    throw new BadRequestException('Integer values must fit in OneDB dtBigInt / PostgreSQL bigint');
-  }
-}
-
-function normalizeFixedPrecisionNumericValue(
+function normalizeBoundedIntegerNumber(
   value: string | number | bigint,
+  min: bigint,
+  max: bigint,
+  datatype: string,
+): number {
+  const normalized = BigInt(normalizeIntegerToken(value, datatype));
+
+  validateBoundedIntegerRange(normalized, min, max, datatype);
+
+  return Number(normalized);
+}
+
+function normalizeBoundedIntegerString(
+  value: string | number | bigint,
+  min: bigint,
+  max: bigint,
+  datatype: string,
 ): string {
+  const normalized = BigInt(normalizeIntegerToken(value, datatype));
+
+  validateBoundedIntegerRange(normalized, min, max, datatype);
+
+  return normalized.toString();
+}
+
+function normalizeIntegerToken(value: string | number | bigint, datatype: string): string {
+  if (typeof value === 'bigint') {
+    return value.toString();
+  }
+
+  if (typeof value === 'number') {
+    if (!Number.isSafeInteger(value)) {
+      throw new BadRequestException(
+        `${datatype} number inputs must be safe integers; use a string lexical form for larger values`,
+      );
+    }
+
+    return String(value);
+  }
+
+  const normalized = value.trim();
+
+  if (!/^[+-]?\d+$/.test(normalized)) {
+    throw new BadRequestException(`${datatype} values must be whole-number lexical forms`);
+  }
+
+  return normalized;
+}
+
+function validateBoundedIntegerRange(value: bigint, min: bigint, max: bigint, datatype: string): void {
+  if (value < min || value > max) {
+    throw new BadRequestException(`${datatype} values must fit the current OneDB PostgreSQL column range`);
+  }
+}
+
+function normalizeDecimalStorageValue(value: string | number | bigint): string {
   let normalizedValue: string;
 
   if (typeof value === 'bigint') {
     normalizedValue = value.toString();
   } else if (typeof value === 'number') {
-    if (!Number.isSafeInteger(value)) {
-      throw new BadRequestException(
-        'dtNumeric number inputs must be safe whole numbers; use string or bigint for larger values',
-      );
+    if (!Number.isFinite(value)) {
+      throw new BadRequestException('xsd:decimal values must be finite numeric literals');
     }
 
     normalizedValue = String(value);
@@ -216,29 +246,29 @@ function normalizeFixedPrecisionNumericValue(
     normalizedValue = value.trim();
   }
 
-  validateFixedPrecisionNumericValue(normalizedValue);
+  if (!/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(normalizedValue)) {
+    throw new BadRequestException(
+      'xsd:decimal values must use a plain decimal lexical form without exponent notation',
+    );
+  }
 
-  return normalizedValue;
+  return canonicalizeDecimalString(normalizedValue);
 }
 
-function validateFixedPrecisionNumericValue(value: string): void {
-  if (value.length === 0) {
-    throw new BadRequestException('dtNumeric values must not be empty');
+function canonicalizeDecimalString(value: string): string {
+  const isNegative = value.startsWith('-');
+  const unsignedValue = value.startsWith('+') || value.startsWith('-') ? value.slice(1) : value;
+  const [integerPartRaw, fractionalPartRaw] = unsignedValue.split('.');
+  const integerPart = (integerPartRaw ?? '0').replace(/^0+(?=\d)/, '') || '0';
+  const fractionalPart = (fractionalPartRaw ?? '').replace(/0+$/, '');
+  const isZero = integerPart === '0' && fractionalPart.length === 0;
+  const sign = isNegative && !isZero ? '-' : '';
+
+  if (fractionalPart.length === 0) {
+    return `${sign}${integerPart}`;
   }
 
-  if (!/^-?\d+$/.test(value)) {
-    throw new BadRequestException(
-      'dtNumeric values must fit the current OneDB schema: numeric(18,0) whole numbers only',
-    );
-  }
-
-  const digitsOnly = value.startsWith('-') ? value.slice(1) : value;
-
-  if (digitsOnly.length > NUMERIC_PRECISION) {
-    throw new BadRequestException(
-      'dtNumeric values must fit the current OneDB schema precision: at most 18 digits',
-    );
-  }
+  return `${sign}${integerPart}.${fractionalPart}`;
 }
 
 function normalizeFloatingPointValue(value: string | number, datatype: 'xsd:double' | 'xsd:float'): number {
@@ -288,6 +318,26 @@ function normalizeDateStorageValue(value: string): string {
   return normalizedValue;
 }
 
+function normalizeTimeStorageValue(value: string): string {
+  const normalizedValue = value.trim();
+
+  if (!/^\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?$/.test(normalizedValue)) {
+    throw new BadRequestException('xsd:time values must use the lexical form HH:MM:SS or HH:MM:SS.ssssss');
+  }
+
+  const [hoursToken, minutesToken, secondsToken] = normalizedValue.split(':');
+  const hours = Number.parseInt(hoursToken ?? '', 10);
+  const minutes = Number.parseInt(minutesToken ?? '', 10);
+  const [secondsPart] = (secondsToken ?? '').split('.');
+  const seconds = Number.parseInt(secondsPart ?? '', 10);
+
+  if (hours > 23 || minutes > 59 || seconds > 59) {
+    throw new BadRequestException('xsd:time values must represent valid clock times without timezone');
+  }
+
+  return normalizedValue;
+}
+
 function normalizeDateTimeStorageValue(value: string): string {
   const normalizedValue = value.trim();
 
@@ -322,41 +372,12 @@ function normalizeHexBinaryStorageValue(value: string): Buffer {
   return Buffer.from(normalizedValue, 'hex');
 }
 
-function resolveStringMapping(value: string): OneDbValueMapping {
-  if (value.length > SHORT_TEXT_LIMIT) {
-    return requireMapping(16);
-  }
-
-  const isAscii = isAsciiText(value);
-
-  if (value.length === FIXED_TEXT_LENGTH) {
-    return isAscii ? requireMapping(12) : requireMapping(14);
-  }
-
-  return isAscii ? requireMapping(13) : requireMapping(15);
-}
-
-function isAsciiText(value: string): boolean {
-  for (const character of value) {
-    if (character.charCodeAt(0) > 0x7f) {
-      return false;
-    }
-  }
-
-  return true;
-}
-
 function validateUri(value: string): void {
   if (value.length === 0) {
     throw new BadRequestException('URI values must not be empty');
   }
 
-  if (value.length > SHORT_TEXT_LIMIT) {
-    throw new BadRequestException('URI values must fit in OneDB dtVarChar (max 256 chars)');
-  }
-
   try {
-    // URIs are stored as plain text in OneDB, but the API still validates shape here.
     new URL(value);
   } catch {
     throw new BadRequestException('URI values must be valid absolute URIs');

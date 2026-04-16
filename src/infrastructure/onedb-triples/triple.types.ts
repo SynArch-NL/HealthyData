@@ -2,11 +2,16 @@ import type { ValueReadResult, ValueStorageInput } from '../onedb-values/one-db-
 
 export const TRIPLE_RAW_DATATYPES = [
   'boolean',
+  'short',
+  'int',
+  'long',
   'integer',
+  'decimal',
   'numeric',
   'double',
   'float',
   'date',
+  'time',
   'dateTime',
   'hexBinary',
   'string',

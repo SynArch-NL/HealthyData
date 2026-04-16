@@ -8,25 +8,22 @@ BEGIN;
 DO $$
 DECLARE
   dt_table_names text[] := ARRAY[
-    'dtTinyInt',
-    'dtSmallInt',
+    'dtShort',
     'dtInt',
-    'dtBigInt',
-    'dtNumeric',
+    'dtLong',
+    'dtDecimal',
+    'dtInteger',
     'dtFloat',
-    'dtReal',
+    'dtDouble',
     'dtDate',
+    'dtTime',
     'dtDateTime',
-    'dtChar',
-    'dtVarChar',
-    'dtNChar',
-    'dtNVarChar',
-    'dtNVarCharMax',
-    'dtBit',
+    'dtString',
+    'dtBoolean',
     'dtBinary'
   ];
   dt_data_type_ids integer[] := ARRAY[
-    1, 2, 3, 4, 6, 7, 8, 9, 10, 12, 13, 14, 15, 16, 17, 18
+    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13
   ];
   idx integer;
   dt_table_name text;

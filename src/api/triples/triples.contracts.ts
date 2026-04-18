@@ -283,13 +283,13 @@ export class TripleValueResponseDto {
   @ApiPropertyOptional({
     enum: RDF_TERM_TYPES,
     description:
-      'Expliciet geregistreerde RDF-termsoort. Deze wordt voor nieuwe writes als aparte metadata-triple vastgelegd binnen het bestaande OneDB-schema. Kan ontbreken wanneer een collectie-read met includeMetadata=false is opgevraagd.',
+      'RDF-termsoort wanneer die uit opgeslagen metadata-triples kan worden afgeleid of uit de opgeslagen waarde kan worden geinferreerd. Kan ontbreken wanneer een collectie-read met includeMetadata=false is opgevraagd.',
   })
   rdfTermType?: RdfTermType;
 
   @ApiPropertyOptional({
     description:
-      `Optioneel RDF datatype voor literals. Voor nieuwe writes wordt dit als aparte metadata-triple vastgelegd wanneer relevant. Ondersteunde waarden: ${SUPPORTED_RDF_LITERAL_DATATYPES.join(', ')}.`,
+      `Optioneel RDF datatype voor literals wanneer dat uit opgeslagen metadata-triples kan worden afgeleid. Ondersteunde waarden: ${SUPPORTED_RDF_LITERAL_DATATYPES.join(', ')}.`,
   })
   rdfDatatype?: string;
 

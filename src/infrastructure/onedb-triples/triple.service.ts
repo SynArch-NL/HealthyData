@@ -7,7 +7,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 
-import { rdfDatatypeIriToPrefixed, rdfDatatypeToIri } from '../../domain/rdf/rdf-datatype-registry';
+import { rdfDatatypeIriToPrefixed } from '../../domain/rdf/rdf-datatype-registry';
 import { buildRdfTerm } from '../../domain/rdf/rdf-term-renderer';
 import {
   defaultRdfSemanticsForDatatype,
@@ -21,7 +21,6 @@ import { ValueReadService } from '../onedb-values/value-read.service';
 import { ValueStorageService } from '../onedb-values/value-storage.service';
 import { TripleRepository } from './triple.repository';
 import {
-  getRdfTermKindUri,
   getTripleComponentMetadataSubjectUri,
   parseRdfTermKindUri,
   RDF_DATATYPE_PREDICATE_URI,
@@ -297,10 +296,6 @@ export class TripleService {
       executor,
     );
 
-    await this.persistTripleComponentMetadata(createdTripleId, 'subject', input.subject, executor);
-    await this.persistTripleComponentMetadata(createdTripleId, 'predicate', input.predicate, executor);
-    await this.persistTripleComponentMetadata(createdTripleId, 'object', input.object, executor);
-
     return createdTripleId;
   }
 
@@ -333,53 +328,6 @@ export class TripleService {
 
       return expandedTriple;
     });
-  }
-
-  private async persistTripleComponentMetadata(
-    tripleId: string,
-    component: 'subject' | 'predicate' | 'object',
-    value: TripleValueInput,
-    executor: QueryExecutor,
-  ): Promise<void> {
-    const metadataSubjectValueListId = await this.valueStorageService.storeValueInTransaction(executor, {
-      type: 'uri',
-      value: getTripleComponentMetadataSubjectUri(tripleId, component),
-    });
-    const rdfTermKindPredicateValueListId = await this.valueStorageService.storeValueInTransaction(executor, {
-      type: 'uri',
-      value: RDF_TERM_KIND_PREDICATE_URI,
-    });
-    const rdfTermKindObjectValueListId = await this.valueStorageService.storeValueInTransaction(executor, {
-      type: 'uri',
-      value: getRdfTermKindUri(value.rdfTermType),
-    });
-
-    await this.tripleRepository.insertTriple(
-      metadataSubjectValueListId,
-      rdfTermKindPredicateValueListId,
-      rdfTermKindObjectValueListId,
-      executor,
-    );
-
-    if (!value.rdfDatatype) {
-      return;
-    }
-
-    const rdfDatatypePredicateValueListId = await this.valueStorageService.storeValueInTransaction(executor, {
-      type: 'uri',
-      value: RDF_DATATYPE_PREDICATE_URI,
-    });
-    const rdfDatatypeObjectValueListId = await this.valueStorageService.storeValueInTransaction(executor, {
-      type: 'uri',
-      value: rdfDatatypeToIri(value.rdfDatatype),
-    });
-
-    await this.tripleRepository.insertTriple(
-      metadataSubjectValueListId,
-      rdfDatatypePredicateValueListId,
-      rdfDatatypeObjectValueListId,
-      executor,
-    );
   }
 
   private async expandTripleValue(

@@ -16,7 +16,8 @@ De API blijft nadrukkelijk een service-laag:
 - geen directe database-exposure
 - geen extra opslagtabellen buiten het OneDB-schema
 - geen domeinspecifieke dataset-endpoints in de kern-API
-- triples, typed values, validatie en RDF-semantiek worden in code afgehandeld
+- triples, typed values en validatie worden in code afgehandeld
+- inhoudelijke RDF-semantiek blijft primair een verantwoordelijkheid van de applicatielaag bovenop deze generieke API
 
 ## Architectuur
 
@@ -55,7 +56,7 @@ Gebruikte persistente schema-objecten:
 - `dtBoolean`
 - `dtBinary`
 
-De kern-API voegt geen opslagstructuren toe. Nieuwe logica wordt opgelost in services, mapping, validatie en RDF-metadata-triples.
+De kern-API voegt geen opslagstructuren toe. Nieuwe logica wordt opgelost in services, mapping en validatie.
 
 ## Typed values
 
@@ -63,7 +64,7 @@ De typed-value laag schrijft altijd via:
 
 1. de juiste `dt*`-tabel
 2. `valueList(dataTypeId, valueId)`
-3. optioneel `Triples` wanneer de waarde onderdeel is van een triple of RDF-metadata
+3. optioneel `Triples` wanneer de waarde onderdeel is van een triple
 
 ### Mapping
 
@@ -87,7 +88,7 @@ Belangrijke keuzes:
 
 - `integer` routeert niet meer naar de kleinst passende integertabel; expliciete `short`, `int` en `long` bestaan nu naast `integer`.
 - `decimal` en legacy `numeric` landen beide op `dtDecimal`.
-- `string` en `uri` delen `dtString`; RDF-termsoort blijft onderscheiden via metadata-triples.
+- `string` en `uri` delen `dtString`; eventuele extra semantische afspraken kunnen applicaties zelf als triples modelleren.
 - `dateTime` wordt naar UTC genormaliseerd voordat de waarde in `dtDateTime` wordt opgeslagen.
 - `time` wordt opgeslagen zonder timezone, passend bij `time` in PostgreSQL.
 
@@ -110,12 +111,7 @@ Alle triple-opslag gebruikt uitsluitend:
 
 ### RDF-semantiek
 
-Nieuwe writes registreren aanvullende metadata als gewone triples:
-
-- `urn:healthydata:onedb:meta:rdf-term-kind`
-- `urn:healthydata:onedb:meta:rdf-datatype`
-
-Daardoor kunnen IRI's, string-literals en `xsd:anyURI`-literals allemaal via `dtString` worden opgeslagen zonder aparte opslagstructuren toe te voegen.
+De kern-API schrijft geen extra interne metadata-triples meer weg om RDF-semantiek af te dwingen. Applicaties die namespace-, prefix- of andere RDF-afspraken expliciet willen vastleggen, kunnen die triples zelf opslaan via dezelfde generieke endpoints.
 
 Ondersteunde RDF literal-datatypes:
 

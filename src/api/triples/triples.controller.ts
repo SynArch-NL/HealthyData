@@ -48,7 +48,7 @@ export class TriplesController {
   @ApiOperation({
     summary: 'Create generic OneDB triples in batch',
     description:
-      'Verwerkt meerdere generieke triples bovenop hetzelfde OneDB-schema. all-or-nothing gebruikt één transactie voor de hele batch; best-effort verwerkt items afzonderlijk en rapporteert fouten per item zonder extra opslagstructuren.',
+      'Verwerkt meerdere generieke triples bovenop hetzelfde OneDB-schema. all-or-nothing gebruikt een transactie voor de hele batch; best-effort verwerkt items afzonderlijk en rapporteert fouten per item zonder extra opslagstructuren.',
   })
   @ApiCreatedResponse({ type: TripleBatchResponseDto })
   @ApiBadRequestResponse({ description: 'Ongeldige batchmodus, lege items-lijst of foutieve triple-invoer.' })
@@ -77,7 +77,7 @@ export class TriplesController {
   @ApiOperation({
     summary: 'Query generic OneDB triples',
     description:
-      'Filtert triples generiek via Triple.id, valueList.id of exacte semantische waardeparen zoals subjectType+subjectValue, zonder aparte endpointfamilies per interpretatie. Met includeMetadata=false blijft de collectie-respons lichter doordat RDF metadata niet wordt geëxpandeerd.',
+      'Filtert triples generiek via Triple.id, valueList.id of exacte semantische waardeparen zoals subjectType+subjectValue, zonder aparte endpointfamilies per interpretatie. Met includeMetadata=false blijft de collectie-respons lichter doordat optionele RDF-metadata niet wordt geexpandeerd.',
   })
   @ApiOkResponse({ type: TripleCollectionResponseDto })
   @ApiBadRequestResponse({ description: 'Ongeldige filtercombinatie of niet-parsebare filterwaarde.' })

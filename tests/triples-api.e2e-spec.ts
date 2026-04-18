@@ -6,11 +6,6 @@ import { AppModule } from '../src/app.module';
 import { configureHttpApp } from '../src/app.setup';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
 import {
-  getTripleComponentMetadataSubjectUri,
-  RDF_DATATYPE_PREDICATE_URI,
-  RDF_TERM_KIND_PREDICATE_URI,
-} from '../src/infrastructure/onedb-triples/triple-rdf-metadata';
-import {
   configureOneDbTestEnv,
   ensureOneDbTestDatabaseReadiness,
   ensureOneDbTestSchema,
@@ -476,7 +471,7 @@ describe('Triples API', () => {
     });
   });
 
-  it('registers RDF term semantics as separate metadata triples for each component occurrence', async () => {
+  it('does not auto-register internal RDF metadata triples when storing a triple', async () => {
     const createResponse = await app.inject({
       method: 'POST',
       url: '/triples',
@@ -496,15 +491,17 @@ describe('Triples API', () => {
     expect(createResponse.statusCode).toBe(201);
 
     const createdTriple = createResponse.json();
+    createdTripleIds.push(createdTriple.tripleId);
+    createdValueListIds.push(
+      createdTriple.subjectValueListId,
+      createdTriple.predicateValueListId,
+      createdTriple.objectValueListId,
+    );
 
-    expect(createdTriple.subject).toMatchObject({
-      rdfTermType: 'iri',
-      rdfTerm: '<https://example.org/Patient/meta-1>',
-    });
     expect(createdTriple.object).toMatchObject({
-      rdfTermType: 'literal',
-      rdfDatatype: 'xsd:anyURI',
-      rdfTerm: '"https://example.org/not-an-iri-resource"^^xsd:anyURI',
+      dataTypeId: 11,
+      dataType: 'dtString',
+      rawValue: 'https://example.org/not-an-iri-resource',
     });
 
     const metadataTriples = await databaseService.query<{ count: string }>(
@@ -519,7 +516,7 @@ describe('Triples API', () => {
       ],
     );
 
-    expect(metadataTriples.rows[0]?.count).toBe('4');
+    expect(metadataTriples.rows[0]?.count).toBe('0');
   });
 
   it('supports semantically neutral query filters without /specification or /mapping routes', async () => {
@@ -834,7 +831,7 @@ describe('Triples API', () => {
     });
   });
 
-  it('reuses existing RDF-terms and the existing triple on repeated POST /triples', async () => {
+  it('reuses existing RDF-terms and the existing triple on repeated POST /triples without adding metadata triples', async () => {
     const firstResponse = await app.inject({
       method: 'POST',
       url: '/triples',
@@ -890,23 +887,15 @@ describe('Triples API', () => {
 
     expect(secondTriple).toEqual(firstTriple);
 
-    const metadataSubjectUris = [
-      getTripleComponentMetadataSubjectUri(firstTriple.tripleId, 'subject'),
-      getTripleComponentMetadataSubjectUri(firstTriple.tripleId, 'predicate'),
-      getTripleComponentMetadataSubjectUri(firstTriple.tripleId, 'object'),
-    ];
     const metadataTripleCount = await databaseService.query<{ count: string }>(
       `SELECT COUNT(*)::text AS "count"
        FROM "Triples" t
-       INNER JOIN "valueList" sv ON sv."id" = t."subjectId"
-       INNER JOIN "dtString" s ON s."id" = sv."valueId" AND sv."dataTypeId" = 11
        INNER JOIN "valueList" pv ON pv."id" = t."predicateId"
        INNER JOIN "dtString" p ON p."id" = pv."valueId" AND pv."dataTypeId" = 11
-       WHERE s."value" = ANY($1::text[])
-         AND p."value" IN ($2, $3)`,
-      [metadataSubjectUris, RDF_TERM_KIND_PREDICATE_URI, RDF_DATATYPE_PREDICATE_URI],
+       WHERE p."value" IN ($1, $2)`,
+      ['urn:healthydata:onedb:meta:rdf-term-kind', 'urn:healthydata:onedb:meta:rdf-datatype'],
     );
 
-    expect(metadataTripleCount.rows[0]?.count).toBe('4');
+    expect(metadataTripleCount.rows[0]?.count).toBe('0');
   });
 });

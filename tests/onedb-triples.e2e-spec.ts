@@ -5,11 +5,6 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { DatabaseModule } from '../src/infrastructure/db/database.module';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
 import { OneDbTriplesModule } from '../src/infrastructure/onedb-triples/onedb-triples.module';
-import {
-  getTripleComponentMetadataSubjectUri,
-  RDF_DATATYPE_PREDICATE_URI,
-  RDF_TERM_KIND_PREDICATE_URI,
-} from '../src/infrastructure/onedb-triples/triple-rdf-metadata';
 import { TripleRepository } from '../src/infrastructure/onedb-triples/triple.repository';
 import { TripleService } from '../src/infrastructure/onedb-triples/triple.service';
 import { normalizeOneDbId } from '../src/infrastructure/onedb-values/one-db-value.db.util';
@@ -234,7 +229,7 @@ describe('OneDB triples integration', () => {
     ]);
   });
 
-  it('reuses existing RDF-term records and avoids duplicate triples on repeated create', async () => {
+  it('reuses existing RDF-term records and avoids duplicate triples on repeated create without writing metadata triples', async () => {
     const firstTriple = await tripleService!.createTripleFromRawValues(
       'https://example.org/fhir/Patient/dedup',
       'https://example.org/openEHR/value',
@@ -279,23 +274,15 @@ describe('OneDB triples integration', () => {
 
     expect(tripleCount.rows[0]?.count).toBe('1');
 
-    const metadataSubjectUris = [
-      getTripleComponentMetadataSubjectUri(firstTriple.tripleId, 'subject'),
-      getTripleComponentMetadataSubjectUri(firstTriple.tripleId, 'predicate'),
-      getTripleComponentMetadataSubjectUri(firstTriple.tripleId, 'object'),
-    ];
     const metadataTripleCount = await databaseService!.query<{ count: string }>(
       `SELECT COUNT(*)::text AS "count"
        FROM "Triples" t
-       INNER JOIN "valueList" sv ON sv."id" = t."subjectId"
-       INNER JOIN "dtString" s ON s."id" = sv."valueId" AND sv."dataTypeId" = 11
        INNER JOIN "valueList" pv ON pv."id" = t."predicateId"
        INNER JOIN "dtString" p ON p."id" = pv."valueId" AND pv."dataTypeId" = 11
-       WHERE s."value" = ANY($1::text[])
-         AND p."value" IN ($2, $3)`,
-      [metadataSubjectUris, RDF_TERM_KIND_PREDICATE_URI, RDF_DATATYPE_PREDICATE_URI],
+       WHERE p."value" IN ($1, $2)`,
+      ['urn:healthydata:onedb:meta:rdf-term-kind', 'urn:healthydata:onedb:meta:rdf-datatype'],
     );
 
-    expect(metadataTripleCount.rows[0]?.count).toBe('4');
+    expect(metadataTripleCount.rows[0]?.count).toBe('0');
   });
 });

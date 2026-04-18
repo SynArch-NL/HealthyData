@@ -1,11 +1,19 @@
 import {
   BadRequestException,
+  HttpException,
   Inject,
   Injectable,
   InternalServerErrorException,
   NotFoundException,
 } from '@nestjs/common';
 
+import { rdfDatatypeIriToPrefixed } from '../../domain/rdf/rdf-datatype-registry';
+import { buildRdfTerm } from '../../domain/rdf/rdf-term-renderer';
+import {
+  defaultRdfSemanticsForDatatype,
+  inferRdfSemanticsFromStoredValue,
+  type RdfTermSemantics,
+} from '../../domain/rdf/rdf-term-semantics';
 import { DatabaseService, type QueryExecutor } from '../db/database.service';
 import type { ValueStorageInput } from '../onedb-values/one-db-value.types';
 import { ValueLookupService } from '../onedb-values/value-lookup.service';
@@ -13,23 +21,30 @@ import { ValueReadService } from '../onedb-values/value-read.service';
 import { ValueStorageService } from '../onedb-values/value-storage.service';
 import { TripleRepository } from './triple.repository';
 import {
-  getRdfTermKindUri,
   getTripleComponentMetadataSubjectUri,
   parseRdfTermKindUri,
   RDF_DATATYPE_PREDICATE_URI,
   RDF_TERM_KIND_PREDICATE_URI,
 } from './triple-rdf-metadata';
 import type {
+  TripleBatchCreateRequest,
+  TripleBatchCreateResult,
+  TripleBatchItemError,
+  TripleBatchPreparedFailureItem,
+  TripleBatchPreparedItem,
+  TripleBatchPreparedSuccessItem,
+  TripleBatchResultFailureItem,
+  TripleBatchResultSuccessItem,
   TripleCreateInput,
   TripleFilterInput,
   ExpandedTriple,
+  ExpandedTripleCollection,
   ExpandedTripleValue,
   TripleRawDatatypes,
   TripleRawDatatype,
   TripleRawValue,
   TripleValueInput,
   TripleRecord,
-  RdfTermType,
 } from './triple.types';
 
 @Injectable()
@@ -49,6 +64,14 @@ export class TripleService {
 
   async createTriple(input: TripleCreateInput): Promise<ExpandedTriple> {
     return this.createTripleFromInputs(input);
+  }
+
+  async createTripleBatch(input: TripleBatchCreateRequest): Promise<TripleBatchCreateResult> {
+    if (input.mode === 'all-or-nothing') {
+      return this.createAllOrNothingBatch(input.items);
+    }
+
+    return this.createBestEffortBatch(input.items);
   }
 
   async createTripleFromRawValues(
@@ -94,7 +117,7 @@ export class TripleService {
     return this.expandTriple(triple);
   }
 
-  async findExpandedTriples(filters: TripleFilterInput): Promise<ExpandedTriple[]> {
+  async findExpandedTriples(filters: TripleFilterInput): Promise<ExpandedTripleCollection> {
     const subjectValueListIds = await this.resolveValueListFilter(
       filters.subjectValueListId,
       filters.subject,
@@ -116,26 +139,42 @@ export class TripleService {
       isEmptyFilter(predicateValueListIds) ||
       isEmptyFilter(objectValueListIds)
     ) {
-      return [];
+      return { items: [] };
     }
 
+    const shouldResolveNextCursor = filters.cursor !== undefined || filters.offset === 0;
+    const repositoryLimit = shouldResolveNextCursor ? filters.limit + 1 : filters.limit;
     const triples = await this.tripleRepository.findByFilters({
       ...(filters.tripleId ? { tripleId: filters.tripleId } : {}),
       ...(subjectValueListIds ? { subjectValueListIds } : {}),
       ...(predicateValueListIds ? { predicateValueListIds } : {}),
       ...(objectValueListIds ? { objectValueListIds } : {}),
-      limit: filters.limit,
+      ...(filters.cursor ? { cursor: filters.cursor } : {}),
+      limit: repositoryLimit,
       offset: filters.offset,
     });
 
-    return Promise.all(triples.map((triple) => this.expandTriple(triple)));
+    const hasMore = shouldResolveNextCursor && triples.length > filters.limit;
+    const pageTriples = hasMore ? triples.slice(0, filters.limit) : triples;
+    const items = await Promise.all(
+      pageTriples.map((triple) => this.expandTriple(triple, filters.includeMetadata)),
+    );
+
+    if (hasMore && pageTriples.length > 0) {
+      return {
+        items,
+        nextCursor: pageTriples[pageTriples.length - 1]!.id,
+      };
+    }
+
+    return { items };
   }
 
-  private async expandTriple(triple: TripleRecord): Promise<ExpandedTriple> {
+  private async expandTriple(triple: TripleRecord, includeMetadata = true): Promise<ExpandedTriple> {
     const [subject, predicate, object] = await Promise.all([
-      this.expandTripleValue(triple.id, 'subject', triple.subjectValueListId),
-      this.expandTripleValue(triple.id, 'predicate', triple.predicateValueListId),
-      this.expandTripleValue(triple.id, 'object', triple.objectValueListId),
+      this.expandTripleValue(triple.id, 'subject', triple.subjectValueListId, includeMetadata),
+      this.expandTripleValue(triple.id, 'predicate', triple.predicateValueListId, includeMetadata),
+      this.expandTripleValue(triple.id, 'object', triple.objectValueListId, includeMetadata),
     ]);
 
     return {
@@ -150,34 +189,117 @@ export class TripleService {
   }
 
   private async createTripleFromInputs(input: TripleCreateInput): Promise<ExpandedTriple> {
-    const tripleId = await this.databaseService.transaction(async (executor) => {
-      const subjectValueListId = await this.valueStorageService.storeValueInTransaction(
-        executor,
-        toValueStorageInput(input.subject.type, input.subject.value, 'subject'),
-      );
-      const predicateValueListId = await this.valueStorageService.storeValueInTransaction(
-        executor,
-        toValueStorageInput(input.predicate.type, input.predicate.value, 'predicate'),
-      );
-      const objectValueListId = await this.valueStorageService.storeValueInTransaction(
-        executor,
-        toValueStorageInput(input.object.type, input.object.value, 'object'),
-      );
+    const tripleId = await this.databaseService.transaction((executor) =>
+      this.createTripleInTransaction(input, executor),
+    );
 
-      const createdTripleId = await this.tripleRepository.insertTriple(
-        subjectValueListId,
-        predicateValueListId,
-        objectValueListId,
-        executor,
-      );
+    return this.readExpandedTripleById(tripleId);
+  }
 
-      await this.persistTripleComponentMetadata(createdTripleId, 'subject', input.subject, executor);
-      await this.persistTripleComponentMetadata(createdTripleId, 'predicate', input.predicate, executor);
-      await this.persistTripleComponentMetadata(createdTripleId, 'object', input.object, executor);
+  private async createAllOrNothingBatch(
+    items: TripleBatchPreparedItem[],
+  ): Promise<TripleBatchCreateResult> {
+    const firstFailure = items.find(isPreparedBatchFailure);
 
-      return createdTripleId;
+    if (firstFailure) {
+      throw toHttpException(firstFailure.error);
+    }
+
+    const preparedInputs = items.map((item) => (item as TripleBatchPreparedSuccessItem).input);
+    const tripleIds = await this.databaseService.transaction(async (executor) => {
+      const createdTripleIds: string[] = [];
+
+      for (const preparedInput of preparedInputs) {
+        createdTripleIds.push(await this.createTripleInTransaction(preparedInput, executor));
+      }
+
+      return createdTripleIds;
     });
+    const expandedTriples = await this.readExpandedTriplesByIdsInOrder(tripleIds);
+    const resultItems: TripleBatchResultSuccessItem[] = expandedTriples.map((triple, index) => ({
+      index,
+      success: true,
+      triple,
+    }));
 
+    return {
+      mode: 'all-or-nothing',
+      total: items.length,
+      succeeded: items.length,
+      failed: 0,
+      items: resultItems,
+    };
+  }
+
+  private async createBestEffortBatch(items: TripleBatchPreparedItem[]): Promise<TripleBatchCreateResult> {
+    const resultItems: Array<TripleBatchResultSuccessItem | TripleBatchResultFailureItem> = [];
+
+    for (const [index, item] of items.entries()) {
+      if (isPreparedBatchFailure(item)) {
+        resultItems.push({
+          index,
+          success: false,
+          error: item.error,
+        });
+        continue;
+      }
+
+      try {
+        const triple = await this.createTripleFromInputs(item.input);
+
+        resultItems.push({
+          index,
+          success: true,
+          triple,
+        });
+      } catch (error: unknown) {
+        resultItems.push({
+          index,
+          success: false,
+          error: toBatchItemError(error),
+        });
+      }
+    }
+
+    const succeeded = resultItems.filter((item) => item.success).length;
+
+    return {
+      mode: 'best-effort',
+      total: items.length,
+      succeeded,
+      failed: items.length - succeeded,
+      items: resultItems,
+    };
+  }
+
+  private async createTripleInTransaction(
+    input: TripleCreateInput,
+    executor: QueryExecutor,
+  ): Promise<string> {
+    const subjectValueListId = await this.valueStorageService.storeValueInTransaction(
+      executor,
+      toValueStorageInput(input.subject.type, input.subject.value, 'subject'),
+    );
+    const predicateValueListId = await this.valueStorageService.storeValueInTransaction(
+      executor,
+      toValueStorageInput(input.predicate.type, input.predicate.value, 'predicate'),
+    );
+    const objectValueListId = await this.valueStorageService.storeValueInTransaction(
+      executor,
+      toValueStorageInput(input.object.type, input.object.value, 'object'),
+    );
+
+    const createdTripleId = await this.tripleRepository.insertTriple(
+      subjectValueListId,
+      predicateValueListId,
+      objectValueListId,
+      executor,
+    );
+
+    return createdTripleId;
+  }
+
+  private async readExpandedTripleById(tripleId: string): Promise<ExpandedTriple> {
     const storedTriple = await this.tripleRepository.findTripleById(tripleId);
 
     if (!storedTriple) {
@@ -187,59 +309,41 @@ export class TripleService {
     return this.expandTriple(storedTriple);
   }
 
-  private async persistTripleComponentMetadata(
-    tripleId: string,
-    component: 'subject' | 'predicate' | 'object',
-    value: TripleValueInput,
-    executor: QueryExecutor,
-  ): Promise<void> {
-    const metadataSubjectValueListId = await this.valueStorageService.storeValueInTransaction(executor, {
-      type: 'uri',
-      value: getTripleComponentMetadataSubjectUri(tripleId, component),
-    });
-    const rdfTermKindPredicateValueListId = await this.valueStorageService.storeValueInTransaction(executor, {
-      type: 'uri',
-      value: RDF_TERM_KIND_PREDICATE_URI,
-    });
-    const rdfTermKindObjectValueListId = await this.valueStorageService.storeValueInTransaction(executor, {
-      type: 'uri',
-      value: getRdfTermKindUri(value.rdfTermType),
-    });
-
-    await this.tripleRepository.insertTriple(
-      metadataSubjectValueListId,
-      rdfTermKindPredicateValueListId,
-      rdfTermKindObjectValueListId,
-      executor,
-    );
-
-    if (!value.rdfDatatype) {
-      return;
+  private async readExpandedTriplesByIdsInOrder(tripleIds: readonly string[]): Promise<ExpandedTriple[]> {
+    if (tripleIds.length === 0) {
+      return [];
     }
 
-    const rdfDatatypePredicateValueListId = await this.valueStorageService.storeValueInTransaction(executor, {
-      type: 'uri',
-      value: RDF_DATATYPE_PREDICATE_URI,
-    });
-    const rdfDatatypeObjectValueListId = await this.valueStorageService.storeValueInTransaction(executor, {
-      type: 'uri',
-      value: rdfDatatypeToIri(value.rdfDatatype),
-    });
+    const uniqueTripleIds = [...new Set(tripleIds)];
+    const storedTriples = await this.tripleRepository.findByIds(uniqueTripleIds);
+    const expandedTriples = await Promise.all(storedTriples.map((triple) => this.expandTriple(triple)));
+    const tripleById = new Map(expandedTriples.map((triple) => [triple.tripleId, triple]));
 
-    await this.tripleRepository.insertTriple(
-      metadataSubjectValueListId,
-      rdfDatatypePredicateValueListId,
-      rdfDatatypeObjectValueListId,
-      executor,
-    );
+    return tripleIds.map((tripleId) => {
+      const expandedTriple = tripleById.get(tripleId);
+
+      if (!expandedTriple) {
+        throw new InternalServerErrorException(`Inserted Triple ${tripleId} could not be read back`);
+      }
+
+      return expandedTriple;
+    });
   }
 
   private async expandTripleValue(
     tripleId: string,
     component: 'subject' | 'predicate' | 'object',
     valueListId: string,
+    includeMetadata: boolean,
   ): Promise<ExpandedTripleValue> {
     const storedValue = await this.valueReadService.readValue(valueListId);
+
+    if (!includeMetadata) {
+      return {
+        ...storedValue,
+      };
+    }
+
     const semantics = await this.readTripleComponentMetadata(tripleId, component, storedValue);
 
     return {
@@ -254,7 +358,7 @@ export class TripleService {
     tripleId: string,
     component: 'subject' | 'predicate' | 'object',
     storedValue: ExpandedTripleValue | Awaited<ReturnType<ValueReadService['readValue']>>,
-  ): Promise<{ rdfTermType: RdfTermType; rdfDatatype?: string }> {
+  ): Promise<RdfTermSemantics> {
     const metadataSubjectUri = getTripleComponentMetadataSubjectUri(tripleId, component);
     const metadataSubjectIds = await this.valueLookupService.findMatchingValueListIds({
       type: 'uri',
@@ -339,127 +443,6 @@ function createDefaultTripleValueInput(datatype: TripleRawDatatype, value: Tripl
     rdfTermType: semantics.rdfTermType,
     ...(semantics.rdfDatatype ? { rdfDatatype: semantics.rdfDatatype } : {}),
   };
-}
-
-function defaultRdfSemanticsForDatatype(
-  datatype: TripleRawDatatype,
-): { rdfTermType: RdfTermType; rdfDatatype?: string } {
-  switch (datatype) {
-    case 'uri':
-      return { rdfTermType: 'iri' };
-    case 'boolean':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:boolean' };
-    case 'short':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:short' };
-    case 'int':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:int' };
-    case 'long':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:long' };
-    case 'integer':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:integer' };
-    case 'decimal':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:decimal' };
-    case 'numeric':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:decimal' };
-    case 'double':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:double' };
-    case 'float':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:float' };
-    case 'date':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:date' };
-    case 'time':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:time' };
-    case 'dateTime':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:dateTime' };
-    case 'hexBinary':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:hexBinary' };
-    case 'string':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:string' };
-  }
-}
-
-function rdfDatatypeToIri(datatype: string): string {
-  if (datatype.startsWith('xsd:')) {
-    return `http://www.w3.org/2001/XMLSchema#${datatype.slice('xsd:'.length)}`;
-  }
-
-  return datatype;
-}
-
-function rdfDatatypeIriToPrefixed(datatypeIri: string): string | undefined {
-  const prefix = 'http://www.w3.org/2001/XMLSchema#';
-
-  if (!datatypeIri.startsWith(prefix)) {
-    return undefined;
-  }
-
-  return `xsd:${datatypeIri.slice(prefix.length)}`;
-}
-
-function inferRdfSemanticsFromStoredValue(
-  storedValue: Awaited<ReturnType<ValueReadService['readValue']>>,
-): { rdfTermType: RdfTermType; rdfDatatype?: string } {
-  switch (storedValue.dataType) {
-    case 'dtBoolean':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:boolean' };
-    case 'dtShort':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:short' };
-    case 'dtInt':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:int' };
-    case 'dtLong':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:long' };
-    case 'dtInteger':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:integer' };
-    case 'dtDecimal':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:decimal' };
-    case 'dtFloat':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:float' };
-    case 'dtDouble':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:double' };
-    case 'dtDate':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:date' };
-    case 'dtTime':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:time' };
-    case 'dtDateTime':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:dateTime' };
-    case 'dtBinary':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:hexBinary' };
-    case 'dtString': {
-      if (typeof storedValue.rawValue === 'string' && looksLikeAbsoluteUri(storedValue.rawValue)) {
-        return { rdfTermType: 'iri' };
-      }
-
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:string' };
-    }
-  }
-}
-
-function buildRdfTerm(rawValue: TripleRawValue, rdfTermType: RdfTermType, rdfDatatype?: string): string {
-  if (rdfTermType === 'iri') {
-    return `<${String(rawValue)}>`;
-  }
-
-  switch (rdfDatatype) {
-    case 'xsd:boolean':
-      return rawValue ? 'true' : 'false';
-    case 'xsd:integer':
-      return String(rawValue);
-    case 'xsd:string':
-    case undefined:
-      return JSON.stringify(String(rawValue));
-    default:
-      return `${JSON.stringify(String(rawValue))}^^${rdfDatatype}`;
-  }
-}
-
-function looksLikeAbsoluteUri(value: string): boolean {
-  try {
-    const parsedUrl = new URL(value);
-
-    return parsedUrl.protocol.length > 0;
-  } catch {
-    return false;
-  }
 }
 
 function toValueStorageInput(
@@ -577,4 +560,59 @@ function intersectIdSets(left: string[] | undefined, right: string[]): string[] 
 
 function isEmptyFilter(value: string[] | undefined): boolean {
   return value !== undefined && value.length === 0;
+}
+
+function isPreparedBatchFailure(item: TripleBatchPreparedItem): item is TripleBatchPreparedFailureItem {
+  return 'error' in item;
+}
+
+function toBatchItemError(error: unknown): TripleBatchItemError {
+  if (error instanceof HttpException) {
+    return {
+      statusCode: error.getStatus(),
+      message: resolveHttpExceptionMessage(error),
+    };
+  }
+
+  if (error instanceof Error) {
+    return {
+      statusCode: 500,
+      message: error.message,
+    };
+  }
+
+  return {
+    statusCode: 500,
+    message: 'Unexpected batch processing error',
+  };
+}
+
+function toHttpException(error: TripleBatchItemError): HttpException {
+  if (error.statusCode >= 500) {
+    return new InternalServerErrorException(error.message);
+  }
+
+  return new BadRequestException(error.message);
+}
+
+function resolveHttpExceptionMessage(error: HttpException): string {
+  const response = error.getResponse();
+
+  if (typeof response === 'string') {
+    return response;
+  }
+
+  if (typeof response === 'object' && response !== null && 'message' in response) {
+    const message = (response as { message?: unknown }).message;
+
+    if (Array.isArray(message)) {
+      return message.join('; ');
+    }
+
+    if (typeof message === 'string') {
+      return message;
+    }
+  }
+
+  return error.message;
 }

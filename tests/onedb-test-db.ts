@@ -7,6 +7,11 @@ import type { DatabaseService } from '../src/infrastructure/db/database.service'
 let schemaInitializationPromise: Promise<void> | null = null;
 let schemaSql: string | null = null;
 
+export interface OneDbTestDatabaseReadiness {
+  available: boolean;
+  reason?: string;
+}
+
 export function configureOneDbTestEnv(): void {
   process.env.NODE_ENV = process.env.NODE_ENV ?? 'test';
   process.env.DB_HOST = process.env.DB_HOST ?? '127.0.0.1';
@@ -45,6 +50,21 @@ export async function ensureOneDbTestDatabase(): Promise<void> {
     }
   } finally {
     await maintenanceClient.end();
+  }
+}
+
+export async function ensureOneDbTestDatabaseReadiness(
+  ensureDatabase: () => Promise<void> = ensureOneDbTestDatabase,
+): Promise<OneDbTestDatabaseReadiness> {
+  try {
+    await ensureDatabase();
+
+    return { available: true };
+  } catch (error: unknown) {
+    return {
+      available: false,
+      reason: `Skipping OneDB PostgreSQL e2e bootstrap${formatErrorMessage(error)}`,
+    };
   }
 }
 

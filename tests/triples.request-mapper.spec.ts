@@ -1,7 +1,11 @@
 import { BadRequestException } from '@nestjs/common';
 import { describe, expect, it } from 'vitest';
 
-import { toCreateTripleInput } from '../src/api/triples/triples.request-mapper';
+import {
+  toCreateTripleBatchInput,
+  toCreateTripleInput,
+  toTripleFilterInput,
+} from '../src/api/triples/triples.request-mapper';
 
 describe('triples request mapper', () => {
   it('parses Turtle-like RDF terms in the create payload', () => {
@@ -34,7 +38,28 @@ describe('triples request mapper', () => {
       predicate: { type: 'uri', value: 'https://example.org/recordedAt', rdfTermType: 'iri' },
       object: {
         type: 'dateTime',
-        value: '2026-04-15T13:45:00Z',
+        value: '2026-04-15T13:45:00.000Z',
+        rdfTermType: 'literal',
+        rdfDatatype: 'xsd:dateTime',
+      },
+    });
+  });
+
+  it('normalizes explicit xsd:dateTime literals to canonical UTC during request parsing', () => {
+    expect(
+      toCreateTripleInput({
+        subject: { term: '<https://example.org/Observation/utc-1>' },
+        predicate: { term: '<https://example.org/recordedAt>' },
+        object: {
+          termType: 'literal',
+          datatype: 'xsd:dateTime',
+          value: '2026-04-15T15:45:00+02:00',
+        },
+      }),
+    ).toMatchObject({
+      object: {
+        type: 'dateTime',
+        value: '2026-04-15T13:45:00.000Z',
         rdfTermType: 'literal',
         rdfDatatype: 'xsd:dateTime',
       },
@@ -102,5 +127,123 @@ describe('triples request mapper', () => {
       predicate: { type: 'uri', value: 'https://example.org/openEHR/value', rdfTermType: 'iri' },
       object: { type: 'boolean', value: true, rdfTermType: 'literal', rdfDatatype: 'xsd:boolean' },
     });
+  });
+
+  it('prepares batch items so best-effort mode can keep mapper failures per item', () => {
+    expect(
+      toCreateTripleBatchInput({
+        mode: 'best-effort',
+        items: [
+          {
+            subject: { term: '<https://example.org/Observation/batch-1>' },
+            predicate: { term: '<https://example.org/hasStatus>' },
+            object: { type: 'string', value: 'ok' },
+          },
+          {
+            subject: { term: '<https://example.org/Observation/batch-2>' },
+            predicate: { term: '<https://example.org/hasStatus>' },
+            object: { termType: 'literal', value: '13:45:00' },
+          },
+        ],
+      }),
+    ).toEqual({
+      mode: 'best-effort',
+      items: [
+        {
+          input: {
+            subject: { type: 'uri', value: 'https://example.org/Observation/batch-1', rdfTermType: 'iri' },
+            predicate: { type: 'uri', value: 'https://example.org/hasStatus', rdfTermType: 'iri' },
+            object: { type: 'string', value: 'ok', rdfTermType: 'literal', rdfDatatype: 'xsd:string' },
+          },
+        },
+        {
+          error: {
+            statusCode: 400,
+            message:
+              'object.value looks like a time literal; use term \'"13:45:00"^^xsd:time\' or datatype "xsd:time" to make it explicit',
+          },
+        },
+      ],
+    });
+  });
+
+  it('applies the same absolute URI validation to legacy uri and xsd:anyURI inputs', () => {
+    expect(
+      toCreateTripleInput({
+        subject: { type: 'uri', value: '  https://example.org/Patient/legacy-trimmed  ' },
+        predicate: { type: 'uri', value: 'https://example.org/openEHR/value' },
+        object: {
+          termType: 'literal',
+          datatype: 'xsd:anyURI',
+          value: 'https://example.org/resource/1',
+        },
+      }),
+    ).toMatchObject({
+      subject: { type: 'uri', value: 'https://example.org/Patient/legacy-trimmed', rdfTermType: 'iri' },
+      object: { type: 'uri', value: 'https://example.org/resource/1', rdfDatatype: 'xsd:anyURI' },
+    });
+
+    expect(() =>
+      toCreateTripleInput({
+        subject: { type: 'uri', value: 'relative/path' },
+        predicate: { type: 'uri', value: 'https://example.org/openEHR/value' },
+        object: { type: 'string', value: 'ok' },
+      }),
+    ).toThrow(BadRequestException);
+
+    expect(() =>
+      toCreateTripleInput({
+        subject: { term: '<https://example.org/Observation/77>' },
+        predicate: { term: '<https://example.org/openEHR/value>' },
+        object: {
+          termType: 'literal',
+          datatype: 'xsd:anyURI',
+          value: 'relative/path',
+        },
+      }),
+    ).toThrow(BadRequestException);
+  });
+
+  it('defaults includeMetadata to true and accepts explicit false query values', () => {
+    expect(
+      toTripleFilterInput({}),
+    ).toMatchObject({
+      includeMetadata: true,
+      limit: 50,
+      offset: 0,
+    });
+
+    expect(
+      toTripleFilterInput({
+        includeMetadata: 'false' as never,
+      }),
+    ).toMatchObject({
+      includeMetadata: false,
+      limit: 50,
+      offset: 0,
+    });
+  });
+
+  it('maps cursor-based pagination without changing the default offset contract', () => {
+    expect(
+      toTripleFilterInput({
+        cursor: '701',
+        limit: '10' as never,
+      }),
+    ).toMatchObject({
+      cursor: '701',
+      includeMetadata: true,
+      limit: 10,
+      offset: 0,
+    });
+  });
+
+  it('rejects combining cursor-based paging with offset-based paging in the request mapper', () => {
+    expect(() =>
+      toTripleFilterInput({
+        cursor: '701',
+        offset: '2' as never,
+      }),
+    ).toThrow(BadRequestException);
   });
 });

@@ -7,20 +7,26 @@ import { configureHttpApp } from '../src/app.setup';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
 import {
   configureOneDbTestEnv,
-  ensureOneDbTestDatabase,
+  ensureOneDbTestDatabaseReadiness,
   ensureOneDbTestSchema,
   resetOneDbTestData,
 } from './onedb-test-db';
 
 describe('Triples API', () => {
-  let app: NestFastifyApplication;
-  let databaseService: DatabaseService;
+  let app!: NestFastifyApplication;
+  let databaseService!: DatabaseService;
   const createdTripleIds: string[] = [];
   const createdValueListIds: string[] = [];
+  let oneDbSuiteReady = false;
 
-  beforeAll(async () => {
+  beforeAll(async (context) => {
     configureOneDbTestEnv();
-    await ensureOneDbTestDatabase();
+    const readiness = await ensureOneDbTestDatabaseReadiness();
+
+    if (!readiness.available) {
+      ((context as unknown) as { skip: (note?: string) => void }).skip(readiness.reason);
+      return;
+    }
 
     const testingModule = await Test.createTestingModule({
       imports: [AppModule],
@@ -32,20 +38,28 @@ describe('Triples API', () => {
     await app.init();
     await app.getHttpAdapter().getInstance().ready();
 
-    databaseService = testingModule.get(DatabaseService);
+    const resolvedDatabaseService = testingModule.get(DatabaseService);
+    databaseService = resolvedDatabaseService;
 
-    await ensureOneDbTestSchema(databaseService);
-    await resetOneDbTestData(databaseService);
+    await ensureOneDbTestSchema(resolvedDatabaseService);
+    await resetOneDbTestData(resolvedDatabaseService);
+    oneDbSuiteReady = true;
   });
 
   afterEach(async () => {
+    if (!oneDbSuiteReady || !databaseService) {
+      return;
+    }
+
     createdTripleIds.length = 0;
     createdValueListIds.length = 0;
     await resetOneDbTestData(databaseService);
   });
 
   afterAll(async () => {
-    await app.close();
+    if (app) {
+      await app.close();
+    }
   });
 
   it('creates and reads triples through generic /triples endpoints', async () => {
@@ -85,6 +99,228 @@ describe('Triples API', () => {
 
     expect(readResponse.statusCode).toBe(200);
     expect(readResponse.json()).toEqual(createdTriple);
+  });
+
+  it('creates duplicate triples atomically in /triples/batch all-or-nothing mode and reuses the same stored triple', async () => {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/triples/batch',
+      payload: {
+        mode: 'all-or-nothing',
+        items: [
+          {
+            subject: {
+              type: 'uri',
+              value: 'https://example.org/Observation/batch-dedup-api',
+            },
+            predicate: {
+              type: 'uri',
+              value: 'https://example.org/hasStatus',
+            },
+            object: {
+              type: 'string',
+              value: 'final',
+            },
+          },
+          {
+            subject: {
+              type: 'uri',
+              value: 'https://example.org/Observation/batch-dedup-api',
+            },
+            predicate: {
+              type: 'uri',
+              value: 'https://example.org/hasStatus',
+            },
+            object: {
+              type: 'string',
+              value: 'final',
+            },
+          },
+        ],
+      },
+    });
+
+    expect(response.statusCode).toBe(201);
+
+    const batch = response.json();
+    expect(batch).toMatchObject({
+      mode: 'all-or-nothing',
+      total: 2,
+      succeeded: 2,
+      failed: 0,
+    });
+    expect(batch.items).toHaveLength(2);
+    expect(batch.items[0]?.success).toBe(true);
+    expect(batch.items[1]?.success).toBe(true);
+    expect(batch.items[0]?.triple).toEqual(batch.items[1]?.triple);
+
+    const createdTriple = batch.items[0]?.triple;
+    createdTripleIds.push(createdTriple.tripleId);
+    createdValueListIds.push(
+      createdTriple.subjectValueListId,
+      createdTriple.predicateValueListId,
+      createdTriple.objectValueListId,
+    );
+
+    const tripleCount = await databaseService.query<{ count: string }>(
+      'SELECT COUNT(*)::text AS "count" FROM "Triples" WHERE "subjectId" = $1 AND "predicateId" = $2 AND "objectId" = $3',
+      [
+        createdTriple.subjectValueListId,
+        createdTriple.predicateValueListId,
+        createdTriple.objectValueListId,
+      ],
+    );
+
+    expect(tripleCount.rows[0]?.count).toBe('1');
+  });
+
+  it('rolls back /triples/batch all-or-nothing mode when one item fails', async () => {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/triples/batch',
+      payload: {
+        mode: 'all-or-nothing',
+        items: [
+          {
+            subject: {
+              type: 'uri',
+              value: 'https://example.org/Observation/batch-rollback-api',
+            },
+            predicate: {
+              type: 'uri',
+              value: 'https://example.org/hasStatus',
+            },
+            object: {
+              type: 'string',
+              value: 'draft',
+            },
+          },
+          {
+            subject: {
+              term: '<https://example.org/Observation/batch-rollback-api>',
+            },
+            predicate: {
+              term: '<https://example.org/hasStatus>',
+            },
+            object: {
+              termType: 'literal',
+              value: '13:45:00',
+            },
+          },
+        ],
+      },
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toMatchObject({
+      statusCode: 400,
+      message:
+        'object.value looks like a time literal; use term \'"13:45:00"^^xsd:time\' or datatype "xsd:time" to make it explicit',
+      path: '/triples/batch',
+      method: 'POST',
+    });
+
+    const queryResponse = await app.inject({
+      method: 'GET',
+      url: '/triples',
+      query: {
+        subjectType: 'uri',
+        subjectValue: 'https://example.org/Observation/batch-rollback-api',
+      },
+    });
+
+    expect(queryResponse.statusCode).toBe(200);
+    expect(queryResponse.json()).toEqual({
+      items: [],
+      limit: 50,
+      offset: 0,
+    });
+  });
+
+  it('returns per-item failures in /triples/batch best-effort mode while keeping successful writes', async () => {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/triples/batch',
+      payload: {
+        mode: 'best-effort',
+        items: [
+          {
+            subject: {
+              type: 'uri',
+              value: 'https://example.org/Observation/batch-best-effort-api',
+            },
+            predicate: {
+              type: 'uri',
+              value: 'https://example.org/hasStatus',
+            },
+            object: {
+              type: 'string',
+              value: 'final',
+            },
+          },
+          {
+            subject: {
+              term: '<https://example.org/Observation/batch-best-effort-api>',
+            },
+            predicate: {
+              term: '<https://example.org/hasStatus>',
+            },
+            object: {
+              termType: 'literal',
+              value: '13:45:00',
+            },
+          },
+        ],
+      },
+    });
+
+    expect(response.statusCode).toBe(201);
+
+    const batch = response.json();
+    expect(batch).toMatchObject({
+      mode: 'best-effort',
+      total: 2,
+      succeeded: 1,
+      failed: 1,
+    });
+    expect(batch.items).toHaveLength(2);
+    expect(batch.items[0]).toMatchObject({
+      index: 0,
+      success: true,
+    });
+    expect(batch.items[1]).toMatchObject({
+      index: 1,
+      success: false,
+      error: {
+        statusCode: 400,
+        message:
+          'object.value looks like a time literal; use term \'"13:45:00"^^xsd:time\' or datatype "xsd:time" to make it explicit',
+      },
+    });
+
+    const createdTriple = batch.items[0]?.triple;
+    createdTripleIds.push(createdTriple.tripleId);
+    createdValueListIds.push(
+      createdTriple.subjectValueListId,
+      createdTriple.predicateValueListId,
+      createdTriple.objectValueListId,
+    );
+
+    const queryResponse = await app.inject({
+      method: 'GET',
+      url: '/triples',
+      query: {
+        subjectType: 'uri',
+        subjectValue: 'https://example.org/Observation/batch-best-effort-api',
+      },
+    });
+
+    expect(queryResponse.statusCode).toBe(200);
+    expect(queryResponse.json()).toEqual({
+      items: [createdTriple],
+      limit: 50,
+      offset: 0,
+    });
   });
 
   it('accepts Turtle-like RDF terms and stores integer literals through dtInteger', async () => {
@@ -235,7 +471,7 @@ describe('Triples API', () => {
     });
   });
 
-  it('registers RDF term semantics as separate metadata triples for each component occurrence', async () => {
+  it('does not auto-register internal RDF metadata triples when storing a triple', async () => {
     const createResponse = await app.inject({
       method: 'POST',
       url: '/triples',
@@ -255,15 +491,17 @@ describe('Triples API', () => {
     expect(createResponse.statusCode).toBe(201);
 
     const createdTriple = createResponse.json();
+    createdTripleIds.push(createdTriple.tripleId);
+    createdValueListIds.push(
+      createdTriple.subjectValueListId,
+      createdTriple.predicateValueListId,
+      createdTriple.objectValueListId,
+    );
 
-    expect(createdTriple.subject).toMatchObject({
-      rdfTermType: 'iri',
-      rdfTerm: '<https://example.org/Patient/meta-1>',
-    });
     expect(createdTriple.object).toMatchObject({
-      rdfTermType: 'literal',
-      rdfDatatype: 'xsd:anyURI',
-      rdfTerm: '"https://example.org/not-an-iri-resource"^^xsd:anyURI',
+      dataTypeId: 11,
+      dataType: 'dtString',
+      rawValue: 'https://example.org/not-an-iri-resource',
     });
 
     const metadataTriples = await databaseService.query<{ count: string }>(
@@ -278,7 +516,7 @@ describe('Triples API', () => {
       ],
     );
 
-    expect(metadataTriples.rows[0]?.count).toBe('4');
+    expect(metadataTriples.rows[0]?.count).toBe('0');
   });
 
   it('supports semantically neutral query filters without /specification or /mapping routes', async () => {
@@ -348,6 +586,223 @@ describe('Triples API', () => {
     });
   });
 
+  it('rejects semantic query filters that provide a value without its datatype pair', async () => {
+    const response = await app!.inject({
+      method: 'GET',
+      url: '/triples',
+      query: {
+        objectValue: 'final',
+      },
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toMatchObject({
+      statusCode: 400,
+      message: 'objectType and objectValue must be provided together for semantic filtering',
+      path: '/triples?objectValue=final',
+      method: 'GET',
+    });
+  });
+
+  it('rejects combining cursor-based paging with offset-based paging', async () => {
+    const response = await app.inject({
+      method: 'GET',
+      url: '/triples',
+      query: {
+        cursor: '10',
+        offset: '2',
+      },
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toMatchObject({
+      statusCode: 400,
+      message: 'cursor and offset cannot be used together; choose one pagination mode',
+      path: '/triples?cursor=10&offset=2',
+      method: 'GET',
+    });
+  });
+
+  it('can return lighter collection results when includeMetadata=false is requested', async () => {
+    const createResponse = await app.inject({
+      method: 'POST',
+      url: '/triples',
+      payload: {
+        subject: {
+          type: 'uri',
+          value: 'https://example.org/Observation/lightweight-1',
+        },
+        predicate: {
+          type: 'uri',
+          value: 'https://example.org/hasStatus',
+        },
+        object: {
+          type: 'string',
+          value: 'final',
+        },
+      },
+    });
+
+    expect(createResponse.statusCode).toBe(201);
+
+    const createdTriple = createResponse.json();
+    createdTripleIds.push(createdTriple.tripleId);
+    createdValueListIds.push(
+      createdTriple.subjectValueListId,
+      createdTriple.predicateValueListId,
+      createdTriple.objectValueListId,
+    );
+
+    const response = await app.inject({
+      method: 'GET',
+      url: `/triples?subjectId=${createdTriple.subjectValueListId}&includeMetadata=false`,
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({
+      items: [
+        {
+          tripleId: createdTriple.tripleId,
+          subjectValueListId: createdTriple.subjectValueListId,
+          predicateValueListId: createdTriple.predicateValueListId,
+          objectValueListId: createdTriple.objectValueListId,
+          subject: {
+            valueListId: createdTriple.subjectValueListId,
+            dataTypeId: 11,
+            dataType: 'dtString',
+            rawValue: 'https://example.org/Observation/lightweight-1',
+          },
+          predicate: {
+            valueListId: createdTriple.predicateValueListId,
+            dataTypeId: 11,
+            dataType: 'dtString',
+            rawValue: 'https://example.org/hasStatus',
+          },
+          object: {
+            valueListId: createdTriple.objectValueListId,
+            dataTypeId: 11,
+            dataType: 'dtString',
+            rawValue: 'final',
+          },
+        },
+      ],
+      limit: 50,
+      offset: 0,
+    });
+  });
+
+  it('supports stable cursor-based pagination over ascending Triple.id values', async () => {
+    const triplePayloads = [
+      {
+        subject: {
+          type: 'uri',
+          value: 'https://example.org/Observation/cursor-page-1',
+        },
+        predicate: {
+          type: 'uri',
+          value: 'https://example.org/hasStatus',
+        },
+        object: {
+          type: 'string',
+          value: 'draft',
+        },
+      },
+      {
+        subject: {
+          type: 'uri',
+          value: 'https://example.org/Observation/cursor-page-1',
+        },
+        predicate: {
+          type: 'uri',
+          value: 'https://example.org/hasStatus',
+        },
+        object: {
+          type: 'string',
+          value: 'review',
+        },
+      },
+      {
+        subject: {
+          type: 'uri',
+          value: 'https://example.org/Observation/cursor-page-1',
+        },
+        predicate: {
+          type: 'uri',
+          value: 'https://example.org/hasStatus',
+        },
+        object: {
+          type: 'string',
+          value: 'final',
+        },
+      },
+    ];
+
+    const createdTriples = [];
+
+    for (const payload of triplePayloads) {
+      const createResponse = await app.inject({
+        method: 'POST',
+        url: '/triples',
+        payload,
+      });
+
+      expect(createResponse.statusCode).toBe(201);
+
+      const createdTriple = createResponse.json();
+      createdTriples.push(createdTriple);
+      createdTripleIds.push(createdTriple.tripleId);
+      createdValueListIds.push(
+        createdTriple.subjectValueListId,
+        createdTriple.predicateValueListId,
+        createdTriple.objectValueListId,
+      );
+    }
+
+    const firstPageResponse = await app.inject({
+      method: 'GET',
+      url: '/triples',
+      query: {
+        subjectType: 'uri',
+        subjectValue: 'https://example.org/Observation/cursor-page-1',
+        limit: '2',
+      },
+    });
+
+    expect(firstPageResponse.statusCode).toBe(200);
+
+    const firstPage = firstPageResponse.json();
+    expect(firstPage).toMatchObject({
+      limit: 2,
+      offset: 0,
+      nextCursor: createdTriples[1]?.tripleId,
+    });
+    expect(firstPage.items).toHaveLength(2);
+    expect(firstPage.items.map((item: { tripleId: string }) => item.tripleId)).toEqual([
+      createdTriples[0]?.tripleId,
+      createdTriples[1]?.tripleId,
+    ]);
+
+    const secondPageResponse = await app.inject({
+      method: 'GET',
+      url: '/triples',
+      query: {
+        subjectType: 'uri',
+        subjectValue: 'https://example.org/Observation/cursor-page-1',
+        limit: '2',
+        cursor: firstPage.nextCursor,
+      },
+    });
+
+    expect(secondPageResponse.statusCode).toBe(200);
+
+    const secondPage = secondPageResponse.json();
+    expect(secondPage).toEqual({
+      items: [createdTriples[2]],
+      limit: 2,
+      offset: 0,
+    });
+  });
+
   it('rejects ambiguous string literals when RDF datatype intent is unclear', async () => {
     const response = await app.inject({
       method: 'POST',
@@ -376,7 +831,7 @@ describe('Triples API', () => {
     });
   });
 
-  it('reuses existing RDF-terms and the existing triple on repeated POST /triples', async () => {
+  it('reuses existing RDF-terms and the existing triple on repeated POST /triples without adding metadata triples', async () => {
     const firstResponse = await app.inject({
       method: 'POST',
       url: '/triples',
@@ -431,5 +886,16 @@ describe('Triples API', () => {
     );
 
     expect(secondTriple).toEqual(firstTriple);
+
+    const metadataTripleCount = await databaseService.query<{ count: string }>(
+      `SELECT COUNT(*)::text AS "count"
+       FROM "Triples" t
+       INNER JOIN "valueList" pv ON pv."id" = t."predicateId"
+       INNER JOIN "dtString" p ON p."id" = pv."valueId" AND pv."dataTypeId" = 11
+       WHERE p."value" IN ($1, $2)`,
+      ['urn:healthydata:onedb:meta:rdf-term-kind', 'urn:healthydata:onedb:meta:rdf-datatype'],
+    );
+
+    expect(metadataTripleCount.rows[0]?.count).toBe('0');
   });
 });

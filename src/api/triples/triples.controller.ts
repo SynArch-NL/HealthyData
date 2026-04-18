@@ -11,13 +11,16 @@ import {
 
 import { TripleService } from '../../infrastructure/onedb-triples/triple.service';
 import {
+  CreateTripleBatchDto,
   CreateTripleDto,
+  TripleBatchResponseDto,
   TripleCollectionResponseDto,
   TripleQueryDto,
   TripleResponseDto,
+  toTripleBatchResponseDto,
   toTripleResponseDto,
 } from './triples.contracts';
-import { toCreateTripleInput, toTripleFilterInput } from './triples.request-mapper';
+import { toCreateTripleBatchInput, toCreateTripleInput, toTripleFilterInput } from './triples.request-mapper';
 
 @ApiTags('triples')
 @Controller('triples')
@@ -41,6 +44,20 @@ export class TriplesController {
     return toTripleResponseDto(createdTriple);
   }
 
+  @Post('batch')
+  @ApiOperation({
+    summary: 'Create generic OneDB triples in batch',
+    description:
+      'Verwerkt meerdere generieke triples bovenop hetzelfde OneDB-schema. all-or-nothing gebruikt een transactie voor de hele batch; best-effort verwerkt items afzonderlijk en rapporteert fouten per item zonder extra opslagstructuren.',
+  })
+  @ApiCreatedResponse({ type: TripleBatchResponseDto })
+  @ApiBadRequestResponse({ description: 'Ongeldige batchmodus, lege items-lijst of foutieve triple-invoer.' })
+  async createTripleBatch(@Body() body: CreateTripleBatchDto): Promise<TripleBatchResponseDto> {
+    const result = await this.tripleService.createTripleBatch(toCreateTripleBatchInput(body));
+
+    return toTripleBatchResponseDto(result);
+  }
+
   @Get(':tripleId')
   @ApiOperation({
     summary: 'Read one generic OneDB triple',
@@ -60,18 +77,19 @@ export class TriplesController {
   @ApiOperation({
     summary: 'Query generic OneDB triples',
     description:
-      'Filtert triples generiek via Triple.id, valueList.id of exacte semantische waardeparen zoals subjectType+subjectValue, zonder aparte endpointfamilies per interpretatie.',
+      'Filtert triples generiek via Triple.id, valueList.id of exacte semantische waardeparen zoals subjectType+subjectValue, zonder aparte endpointfamilies per interpretatie. Met includeMetadata=false blijft de collectie-respons lichter doordat optionele RDF-metadata niet wordt geexpandeerd.',
   })
   @ApiOkResponse({ type: TripleCollectionResponseDto })
   @ApiBadRequestResponse({ description: 'Ongeldige filtercombinatie of niet-parsebare filterwaarde.' })
   async findTriples(@Query() query: TripleQueryDto): Promise<TripleCollectionResponseDto> {
     const filters = toTripleFilterInput(query);
-    const items = await this.tripleService.findExpandedTriples(filters);
+    const collection = await this.tripleService.findExpandedTriples(filters);
 
     return {
-      items: items.map((item) => toTripleResponseDto(item)),
+      items: collection.items.map((item) => toTripleResponseDto(item)),
       limit: filters.limit,
       offset: filters.offset,
+      ...(collection.nextCursor ? { nextCursor: collection.nextCursor } : {}),
     };
   }
 }

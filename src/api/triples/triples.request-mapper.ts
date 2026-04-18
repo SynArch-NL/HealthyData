@@ -1,6 +1,8 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, HttpException, InternalServerErrorException } from '@nestjs/common';
 
 import type {
+  TripleBatchCreateRequest,
+  TripleBatchItemError,
   TripleCreateInput,
   TripleFilterInput,
   TripleRawDatatype,
@@ -8,7 +10,7 @@ import type {
 } from '../../infrastructure/onedb-triples/triple.types';
 import { TRIPLE_DEFAULT_LIMIT, TRIPLE_DEFAULT_OFFSET } from '../../infrastructure/onedb-triples/triple.types';
 import { defaultRdfSemanticsForDatatype, parsePrimitiveValue, parseTripleBodyComponent } from './triple-rdf-term';
-import { CreateTripleDto, TripleQueryDto } from './triples.contracts';
+import { CreateTripleBatchDto, CreateTripleDto, TripleQueryDto } from './triples.contracts';
 
 export function toCreateTripleInput(dto: CreateTripleDto): TripleCreateInput {
   return {
@@ -19,6 +21,12 @@ export function toCreateTripleInput(dto: CreateTripleDto): TripleCreateInput {
 }
 
 export function toTripleFilterInput(dto: TripleQueryDto): TripleFilterInput {
+  if (dto.cursor !== undefined && dto.offset !== undefined) {
+    throw new BadRequestException(
+      'cursor and offset cannot be used together; choose one pagination mode',
+    );
+  }
+
   const subject = toOptionalQueryValueInput(dto.subjectType, dto.subjectValue, 'subject');
   const predicate = toOptionalQueryValueInput(dto.predicateType, dto.predicateValue, 'predicate');
   const object = toOptionalQueryValueInput(dto.objectType, dto.objectValue, 'object');
@@ -31,9 +39,46 @@ export function toTripleFilterInput(dto: TripleQueryDto): TripleFilterInput {
     ...(subject ? { subject } : {}),
     ...(predicate ? { predicate } : {}),
     ...(object ? { object } : {}),
-    limit: dto.limit ?? TRIPLE_DEFAULT_LIMIT,
-    offset: dto.offset ?? TRIPLE_DEFAULT_OFFSET,
+    ...(dto.cursor ? { cursor: dto.cursor } : {}),
+    includeMetadata: resolveIncludeMetadata(dto.includeMetadata as boolean | string | undefined),
+    limit: resolveLimit(dto.limit as number | string | undefined),
+    offset: resolveOffset(dto.offset as number | string | undefined),
   };
+}
+
+export function toCreateTripleBatchInput(dto: CreateTripleBatchDto): TripleBatchCreateRequest {
+  return {
+    mode: dto.mode ?? 'all-or-nothing',
+    items: dto.items.map((item) => {
+      try {
+        return { input: toCreateTripleInput(item) };
+      } catch (error: unknown) {
+        return { error: toTripleBatchItemError(error) };
+      }
+    }),
+  };
+}
+
+function resolveIncludeMetadata(value: boolean | string | undefined): boolean {
+  if (value === undefined) {
+    return true;
+  }
+
+  if (typeof value === 'boolean') {
+    return value;
+  }
+
+  const normalizedValue = value.trim().toLowerCase();
+
+  if (normalizedValue === 'false') {
+    return false;
+  }
+
+  if (normalizedValue === 'true') {
+    return true;
+  }
+
+  return true;
 }
 
 function toOptionalQueryValueInput(
@@ -56,4 +101,93 @@ function toOptionalQueryValueInput(
     value: parsePrimitiveValue(type, value, `${fieldName}Value`, 'query'),
     ...defaultRdfSemanticsForDatatype(type),
   };
+}
+
+function resolveLimit(value: number | string | undefined): number {
+  if (value === undefined) {
+    return TRIPLE_DEFAULT_LIMIT;
+  }
+
+  const parsedValue = parseQueryInteger(value, 'limit');
+
+  if (parsedValue < 1 || parsedValue > 100) {
+    throw new BadRequestException('limit must be an integer between 1 and 100');
+  }
+
+  return parsedValue;
+}
+
+function resolveOffset(value: number | string | undefined): number {
+  if (value === undefined) {
+    return TRIPLE_DEFAULT_OFFSET;
+  }
+
+  const parsedValue = parseQueryInteger(value, 'offset');
+
+  if (parsedValue < 0) {
+    throw new BadRequestException('offset must be an integer greater than or equal to 0');
+  }
+
+  return parsedValue;
+}
+
+function parseQueryInteger(value: number | string, fieldName: 'limit' | 'offset'): number {
+  if (typeof value === 'number') {
+    if (!Number.isInteger(value)) {
+      throw new BadRequestException(`${fieldName} must be an integer`);
+    }
+
+    return value;
+  }
+
+  const normalizedValue = value.trim();
+
+  if (!/^-?\d+$/.test(normalizedValue)) {
+    throw new BadRequestException(`${fieldName} must be an integer`);
+  }
+
+  return Number.parseInt(normalizedValue, 10);
+}
+
+function toTripleBatchItemError(error: unknown): TripleBatchItemError {
+  if (error instanceof HttpException) {
+    return {
+      statusCode: error.getStatus(),
+      message: resolveHttpExceptionMessage(error),
+    };
+  }
+
+  if (error instanceof Error) {
+    return {
+      statusCode: 500,
+      message: error.message,
+    };
+  }
+
+  return {
+    statusCode: 500,
+    message: new InternalServerErrorException('Unexpected batch mapping error').message,
+  };
+}
+
+function resolveHttpExceptionMessage(error: HttpException): string {
+  const response = error.getResponse();
+
+  if (typeof response === 'string') {
+    return response;
+  }
+
+  if (typeof response === 'object' && response !== null && 'message' in response) {
+    const message = (response as { message?: unknown }).message;
+
+    if (Array.isArray(message)) {
+      return message.join('; ');
+    }
+
+    if (typeof message === 'string') {
+      return message;
+    }
+  }
+
+  return error.message;
 }

@@ -30,6 +30,38 @@ describe('TripleRepository', () => {
     await expect(repository.insertTriple('11', '12', '13', executor)).resolves.toBe('902');
   });
 
+  it('finds multiple triples by id for ordered batch readback', async () => {
+    const databaseService = {
+      query: vi.fn().mockResolvedValue({
+        rows: [
+          { id: 1001, subjectId: 11, predicateId: 12, objectId: 13 },
+          { id: 1003, subjectId: 21, predicateId: 22, objectId: 23 },
+        ],
+      }),
+    } as unknown as DatabaseService;
+    const repository = new TripleRepository(databaseService);
+
+    await expect(repository.findByIds(['1001', '1003'])).resolves.toEqual([
+      {
+        id: '1001',
+        subjectValueListId: '11',
+        predicateValueListId: '12',
+        objectValueListId: '13',
+      },
+      {
+        id: '1003',
+        subjectValueListId: '21',
+        predicateValueListId: '22',
+        objectValueListId: '23',
+      },
+    ]);
+
+    expect(databaseService.query).toHaveBeenCalledWith(
+      'SELECT "id", "subjectId", "predicateId", "objectId" FROM "Triples" WHERE "id" IN ($1, $2) ORDER BY "id" ASC',
+      ['1001', '1003'],
+    );
+  });
+
   it('finds triples by subject and predicate through explicit SQL reads', async () => {
     const databaseService = {
       query: vi.fn().mockResolvedValue({
@@ -91,6 +123,36 @@ describe('TripleRepository', () => {
     expect(databaseService.query).toHaveBeenCalledWith(
       'SELECT "id", "subjectId", "predicateId", "objectId" FROM "Triples" WHERE "id" = $1 AND "subjectId" IN ($2, $3) AND "predicateId" IN ($4) AND "objectId" IN ($5) ORDER BY "id" ASC LIMIT $6 OFFSET $7',
       ['2001', '11', '21', '12', '13', '10', '5'],
+    );
+  });
+
+  it('builds cursor-based pagination SQL over ascending Triple.id values', async () => {
+    const databaseService = {
+      query: vi.fn().mockResolvedValue({
+        rows: [{ id: 2002, subjectId: 11, predicateId: 12, objectId: 14 }],
+      }),
+    } as unknown as DatabaseService;
+    const repository = new TripleRepository(databaseService);
+
+    await expect(
+      repository.findByFilters({
+        subjectValueListIds: ['11'],
+        cursor: '2001',
+        limit: 3,
+        offset: 0,
+      }),
+    ).resolves.toEqual([
+      {
+        id: '2002',
+        subjectValueListId: '11',
+        predicateValueListId: '12',
+        objectValueListId: '14',
+      },
+    ]);
+
+    expect(databaseService.query).toHaveBeenCalledWith(
+      'SELECT "id", "subjectId", "predicateId", "objectId" FROM "Triples" WHERE "subjectId" IN ($1) AND "id" > $2 ORDER BY "id" ASC LIMIT $3',
+      ['11', '2001', '3'],
     );
   });
 });

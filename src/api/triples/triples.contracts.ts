@@ -339,6 +339,36 @@ export class TripleCollectionResponseDto {
   nextCursor?: string;
 }
 
+export class ExpandedTripleRetrievalQueryDto {
+  @ApiPropertyOptional({
+    default: true,
+    description:
+      'Wanneer false worden rdfTermType, rdfDatatype en rdfTerm niet meegeÃ«xpandeerd in de respons.',
+  })
+  @IsOptional()
+  @Transform(({ value }) => {
+    if (value === undefined || typeof value === 'boolean') {
+      return value;
+    }
+
+    if (typeof value === 'string') {
+      const normalizedValue = value.trim().toLowerCase();
+
+      if (normalizedValue === 'true') {
+        return true;
+      }
+
+      if (normalizedValue === 'false') {
+        return false;
+      }
+    }
+
+    return value;
+  })
+  @IsBoolean()
+  includeMetadata?: boolean;
+}
+
 export class TripleBatchItemErrorResponseDto {
   @ApiProperty()
   statusCode!: number;

@@ -51,7 +51,14 @@ export class OneDbValueRepository {
   }
 
   async findValueListById(valueListId: string): Promise<ValueListRow | null> {
-    const result = await this.databaseService.query<{
+    return this.findValueListByIdInExecutor(valueListId, this.databaseService);
+  }
+
+  async findValueListByIdInExecutor(
+    valueListId: string,
+    executor: QueryExecutor,
+  ): Promise<ValueListRow | null> {
+    const result = await executor.query<{
       id: string | number | bigint;
       dataTypeId: string | number | bigint;
       valueId: string | number | bigint;
@@ -80,8 +87,9 @@ export class OneDbValueRepository {
   async findStoredValueById(
     mapping: OneDbValueMapping,
     valueId: string,
+    executor: QueryExecutor = this.databaseService,
   ): Promise<StoredPrimitiveValue | null> {
-    const result = await this.databaseService.query<{ value: StoredPrimitiveValue }>(
+    const result = await executor.query<{ value: StoredPrimitiveValue }>(
       `SELECT "value" FROM "${mapping.tableName}" WHERE "id" = $1`,
       [valueId],
     );

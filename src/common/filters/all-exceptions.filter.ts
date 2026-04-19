@@ -14,6 +14,8 @@ interface ErrorPayload {
   method: string;
   path: string;
   timestamp: string;
+  errors?: unknown;
+  appliedShapeIds?: unknown;
 }
 
 @Catch()
@@ -41,6 +43,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
       method: request.method,
       path: request.url,
       timestamp: new Date().toISOString(),
+      ...resolveErrorDetails(exception),
     };
 
     response.status(statusCode).send(payload);
@@ -73,3 +76,26 @@ function resolveErrorMessage(exception: unknown): string {
   return exception.message;
 }
 
+function resolveErrorDetails(exception: unknown): Pick<ErrorPayload, 'errors' | 'appliedShapeIds'> {
+  if (!(exception instanceof HttpException)) {
+    return {};
+  }
+
+  const response = exception.getResponse();
+
+  if (typeof response !== 'object' || response === null) {
+    return {};
+  }
+
+  const payload = response as {
+    errors?: unknown;
+    appliedShapeIds?: unknown;
+  };
+
+  return {
+    ...(payload.errors !== undefined ? { errors: payload.errors } : {}),
+    ...(payload.appliedShapeIds !== undefined
+      ? { appliedShapeIds: payload.appliedShapeIds }
+      : {}),
+  };
+}

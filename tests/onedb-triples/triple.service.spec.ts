@@ -7,6 +7,13 @@ import { TripleService } from '../../src/infrastructure/onedb-triples/triple.ser
 import type { ValueLookupService } from '../../src/infrastructure/onedb-values/value-lookup.service';
 import type { ValueReadService } from '../../src/infrastructure/onedb-values/value-read.service';
 import type { ValueStorageService } from '../../src/infrastructure/onedb-values/value-storage.service';
+import type { SubjectShapeValidationService } from '../../src/validation/shacl/subject-shape-validation.service';
+
+function createSubjectShapeValidationService(): SubjectShapeValidationService {
+  return {
+    assertRelevantShapesForSubject: vi.fn().mockResolvedValue(undefined),
+  } as unknown as SubjectShapeValidationService;
+}
 
 describe('TripleService', () => {
   it('creates a triple from raw values and returns expanded OneDB values', async () => {
@@ -64,6 +71,7 @@ describe('TripleService', () => {
       valueStorageService,
       valueLookupService,
       valueReadService,
+      createSubjectShapeValidationService(),
     );
 
     await expect(
@@ -153,6 +161,7 @@ describe('TripleService', () => {
       {} as ValueStorageService,
       valueLookupService,
       valueReadService,
+      createSubjectShapeValidationService(),
     );
 
     await expect(service.getExpandedTriplesBySubjectAndPredicate('201', '202')).resolves.toEqual([
@@ -233,6 +242,7 @@ describe('TripleService', () => {
       {} as ValueStorageService,
       valueLookupService,
       valueReadService,
+      createSubjectShapeValidationService(),
     );
 
     await expect(service.getExpandedTriplesBySubjectAndPredicate('211', '212')).resolves.toEqual([
@@ -286,6 +296,7 @@ describe('TripleService', () => {
         findMatchingValueListIds: vi.fn().mockResolvedValue([]),
       } as unknown as ValueLookupService,
       {} as ValueReadService,
+      createSubjectShapeValidationService(),
     );
 
     await expect(
@@ -345,6 +356,7 @@ describe('TripleService', () => {
       {} as ValueStorageService,
       valueLookupService,
       valueReadService,
+      createSubjectShapeValidationService(),
     );
 
     await expect(
@@ -444,6 +456,7 @@ describe('TripleService', () => {
       {} as ValueStorageService,
       valueLookupService,
       valueReadService,
+      createSubjectShapeValidationService(),
     );
 
     await expect(
@@ -557,6 +570,7 @@ describe('TripleService', () => {
       {} as ValueStorageService,
       valueLookupService,
       valueReadService,
+      createSubjectShapeValidationService(),
     );
 
     await expect(
@@ -696,6 +710,7 @@ describe('TripleService', () => {
       valueStorageService,
       valueLookupService,
       valueReadService,
+      createSubjectShapeValidationService(),
     );
 
     await expect(
@@ -791,6 +806,7 @@ describe('TripleService', () => {
       valueStorageService,
       valueLookupService,
       valueReadService,
+      createSubjectShapeValidationService(),
     );
 
     await expect(

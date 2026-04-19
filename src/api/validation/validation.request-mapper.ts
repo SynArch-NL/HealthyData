@@ -1,0 +1,81 @@
+import { BadRequestException } from '@nestjs/common';
+
+import { parseTripleBodyComponent } from '../triples/triple-rdf-term';
+import type { ShapeDefinition } from '../../validation/shacl/shape-definition';
+import { ValidateSubjectAgainstShapeDto } from './validation.contracts';
+
+export function toShapeDefinition(dto: ValidateSubjectAgainstShapeDto['shape']): ShapeDefinition {
+  return {
+    id: dto.id,
+    targetClass: dto.targetClass,
+    properties: dto.properties.map((property) => ({
+      path: property.path,
+      ...(property.class ? { class: property.class } : {}),
+      ...(property.datatype ? { datatype: property.datatype } : {}),
+      ...(property.nodeKind ? { nodeKind: property.nodeKind } : {}),
+      ...(property.in && property.in.length > 0 ? { in: property.in.map(toAllowedValueDefinition) } : {}),
+      ...(property.minCount !== undefined ? { minCount: property.minCount } : {}),
+      ...(property.maxCount !== undefined ? { maxCount: property.maxCount } : {}),
+    })),
+    ...(dto.source ? { source: dto.source } : {}),
+    ...(dto.description ? { description: dto.description } : {}),
+  };
+}
+
+function toAllowedValueDefinition(
+  dto: NonNullable<ValidateSubjectAgainstShapeDto['shape']['properties'][number]['in']>[number],
+): NonNullable<ShapeDefinition['properties'][number]['in']>[number] {
+  try {
+    const parsed = parseTripleBodyComponent(
+      {
+        ...(dto.type ? { type: dto.type as never } : {}),
+        ...(dto.value !== undefined ? { value: dto.value } : {}),
+        ...(dto.term ? { term: dto.term } : {}),
+        ...(dto.termType ? { termType: dto.termType } : {}),
+        ...(dto.datatype ? { datatype: dto.datatype } : {}),
+      },
+      'object',
+    );
+
+    return {
+      rdfTermType: parsed.rdfTermType,
+      rawValue: normalizeAllowedValueRawValue(parsed.type, parsed.value),
+      ...(parsed.rdfDatatype ? { rdfDatatype: parsed.rdfDatatype } : {}),
+    };
+  } catch (error: unknown) {
+    if (error instanceof Error) {
+      throw new BadRequestException(error.message.replaceAll('object', 'shape property in-value'));
+    }
+
+    throw error;
+  }
+}
+
+function normalizeAllowedValueRawValue(
+  type: 'boolean' | 'short' | 'int' | 'long' | 'integer' | 'decimal' | 'numeric' | 'double' | 'float' | 'date' | 'time' | 'dateTime' | 'hexBinary' | 'string' | 'uri',
+  value: boolean | number | bigint | string,
+): boolean | number | string {
+  if (typeof value === 'bigint') {
+    return value.toString();
+  }
+
+  switch (type) {
+    case 'boolean':
+    case 'short':
+    case 'int':
+    case 'double':
+    case 'float':
+      return value as boolean | number;
+    case 'long':
+    case 'integer':
+    case 'decimal':
+    case 'numeric':
+    case 'date':
+    case 'time':
+    case 'dateTime':
+    case 'hexBinary':
+    case 'string':
+    case 'uri':
+      return String(value);
+  }
+}

@@ -77,6 +77,34 @@ export class SubjectShapeValidationService {
     });
   }
 
+  async validateSubjectAgainstResolvedShapes(
+    subjectValueListId: string,
+    executor?: QueryExecutor,
+  ): Promise<ShapeValidationResult> {
+    const graph = await this.readSubjectGraph(subjectValueListId, executor);
+    const shapes = await this.shapeResolutionService.findDefinitionsForSubjectGraph(graph);
+
+    if (shapes.length === 0) {
+      return {
+        valid: true,
+        appliedShapeIds: [],
+        errors: [],
+      };
+    }
+
+    return this.validationService.validateSubjectGraphAgainstShapes(graph, shapes, {
+      hasResourceClass: (objectValueListId, expectedClass) =>
+        this.objectHasClass(objectValueListId, expectedClass, executor),
+    });
+  }
+
+  async getSubjectValidationGraph(
+    subjectValueListId: string,
+    executor?: QueryExecutor,
+  ): Promise<SubjectValidationGraph> {
+    return this.readSubjectGraph(subjectValueListId, executor);
+  }
+
   async assertRelevantShapesForSubject(
     subjectValueListId: string,
     executor?: QueryExecutor,

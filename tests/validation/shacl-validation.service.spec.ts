@@ -34,7 +34,20 @@ describe('ValidationService', () => {
       properties: [
         {
           path: 'https://example.org/hasStatus',
+          nodeKind: 'sh:Literal',
           datatype: 'xsd:string',
+          in: [
+            {
+              rdfTermType: 'literal',
+              rawValue: 'draft',
+              rdfDatatype: 'xsd:string',
+            },
+            {
+              rdfTermType: 'literal',
+              rawValue: 'final',
+              rdfDatatype: 'xsd:string',
+            },
+          ],
           minCount: 1,
           maxCount: 1,
         },
@@ -89,7 +102,15 @@ describe('ValidationService', () => {
       properties: [
         {
           path: 'https://example.org/hasStatus',
+          nodeKind: 'sh:Literal',
           datatype: 'xsd:string',
+          in: [
+            {
+              rdfTermType: 'literal',
+              rawValue: 'final',
+              rdfDatatype: 'xsd:string',
+            },
+          ],
           minCount: 1,
           maxCount: 1,
         },
@@ -116,14 +137,74 @@ describe('ValidationService', () => {
     expect(result.errors.map((error) => error.code)).toEqual([
       'MaxCountViolation',
       'DatatypeMismatch',
+      'InViolation',
+      'InViolation',
       'MinCountViolation',
       'ClassMismatch',
     ]);
     expect(result.errors.map((error) => error.message)).toEqual([
       'Property https://example.org/hasStatus allows at most 1 value(s), but found 2',
       'Property https://example.org/hasStatus expects datatype xsd:string, but found xsd:boolean',
+      'Property https://example.org/hasStatus expects one of "final", but found false',
+      'Property https://example.org/hasStatus expects one of "final", but found "review"',
       'Property https://example.org/hasCode requires at least 1 value(s), but found 0',
       'Property https://example.org/hasPerformer expects object resources of class https://example.org/Practitioner',
+    ]);
+  });
+
+  it('reports nodeKind and sh:in mismatches for incompatible object terms', async () => {
+    const service = new ValidationService();
+    const graph = createSubjectGraph([
+      createTriple(
+        'https://example.org/Observation/4',
+        'http://www.w3.org/1999/02/22-rdf-syntax-ns#type',
+        iriValue('https://example.org/Observation'),
+      ),
+      createTriple(
+        'https://example.org/Observation/4',
+        'https://example.org/hasStatus',
+        iriValue('https://example.org/status/final', '777'),
+      ),
+    ]);
+
+    const result = await service.validateSubjectGraph(graph, {
+      id: 'ObservationShape',
+      targetClass: 'https://example.org/Observation',
+      properties: [
+        {
+          path: 'https://example.org/hasStatus',
+          nodeKind: 'sh:Literal',
+          in: [
+            {
+              rdfTermType: 'literal',
+              rawValue: 'final',
+              rdfDatatype: 'xsd:string',
+            },
+          ],
+        },
+      ],
+      source: 'code',
+    });
+
+    expect(result.valid).toBe(false);
+    expect(result.errors).toEqual([
+      {
+        code: 'NodeKindMismatch',
+        shapeId: 'ObservationShape',
+        subject: 'https://example.org/Observation/4',
+        path: 'https://example.org/hasStatus',
+        expectedNodeKind: 'sh:Literal',
+        actualNodeKind: 'iri',
+        message: 'Property https://example.org/hasStatus expects node kind sh:Literal, but found iri',
+      },
+      {
+        code: 'InViolation',
+        shapeId: 'ObservationShape',
+        subject: 'https://example.org/Observation/4',
+        path: 'https://example.org/hasStatus',
+        message:
+          'Property https://example.org/hasStatus expects one of "final", but found <https://example.org/status/final>',
+      },
     ]);
   });
 

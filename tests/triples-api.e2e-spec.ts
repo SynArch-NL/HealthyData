@@ -101,6 +101,136 @@ describe('Triples API', () => {
     expect(readResponse.json()).toEqual(createdTriple);
   });
 
+  it('reads expanded triples generically by subject through a dedicated retrieval route', async () => {
+    const createResponse = await app.inject({
+      method: 'POST',
+      url: '/triples/batch',
+      payload: {
+        mode: 'all-or-nothing',
+        items: [
+          {
+            subject: {
+              type: 'uri',
+              value: 'https://example.org/Observation/retrieve-by-subject',
+            },
+            predicate: {
+              type: 'uri',
+              value: 'https://example.org/hasStatus',
+            },
+            object: {
+              type: 'string',
+              value: 'final',
+            },
+          },
+          {
+            subject: {
+              type: 'uri',
+              value: 'https://example.org/Observation/retrieve-by-subject',
+            },
+            predicate: {
+              type: 'uri',
+              value: 'https://example.org/hasFlag',
+            },
+            object: {
+              type: 'boolean',
+              value: true,
+            },
+          },
+        ],
+      },
+    });
+
+    expect(createResponse.statusCode).toBe(201);
+    const batch = createResponse.json();
+    const subjectValueListId = batch.items[0]?.triple?.subjectValueListId;
+
+    const response = await app.inject({
+      method: 'GET',
+      url: `/triples/subjects/${subjectValueListId}`,
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({
+      limit: 2,
+      offset: 0,
+      items: [
+        {
+          subjectValueListId,
+          predicate: {
+            rawValue: 'https://example.org/hasStatus',
+          },
+        },
+        {
+          subjectValueListId,
+          predicate: {
+            rawValue: 'https://example.org/hasFlag',
+          },
+        },
+      ],
+    });
+  });
+
+  it('reads expanded triples generically by subject and predicate with optional lightweight output', async () => {
+    const createResponse = await app.inject({
+      method: 'POST',
+      url: '/triples',
+      payload: {
+        subject: {
+          type: 'uri',
+          value: 'https://example.org/Observation/retrieve-by-predicate',
+        },
+        predicate: {
+          type: 'uri',
+          value: 'https://example.org/hasStatus',
+        },
+        object: {
+          type: 'string',
+          value: 'final',
+        },
+      },
+    });
+
+    expect(createResponse.statusCode).toBe(201);
+    const createdTriple = createResponse.json();
+
+    const response = await app.inject({
+      method: 'GET',
+      url: `/triples/subjects/${createdTriple.subjectValueListId}/predicates/${createdTriple.predicateValueListId}?includeMetadata=false`,
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({
+      items: [
+        {
+          tripleId: createdTriple.tripleId,
+          subjectValueListId: createdTriple.subjectValueListId,
+          predicateValueListId: createdTriple.predicateValueListId,
+          objectValueListId: createdTriple.objectValueListId,
+          subject: {
+            valueListId: createdTriple.subjectValueListId,
+            dataTypeId: 11,
+            dataType: 'dtString',
+            rawValue: 'https://example.org/Observation/retrieve-by-predicate',
+          },
+          predicate: {
+            valueListId: createdTriple.predicateValueListId,
+            dataTypeId: 11,
+            dataType: 'dtString',
+            rawValue: 'https://example.org/hasStatus',
+          },
+          object: {
+            valueListId: createdTriple.objectValueListId,
+            dataTypeId: 11,
+            dataType: 'dtString',
+            rawValue: 'final',
+          },
+        },
+      ],
+      limit: 1,
+      offset: 0,
+    });
+  });
+
   it('creates duplicate triples atomically in /triples/batch all-or-nothing mode and reuses the same stored triple', async () => {
     const response = await app.inject({
       method: 'POST',

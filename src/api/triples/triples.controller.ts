@@ -13,6 +13,7 @@ import { TripleService } from '../../infrastructure/onedb-triples/triple.service
 import {
   CreateTripleBatchDto,
   CreateTripleDto,
+  ExpandedTripleRetrievalQueryDto,
   TripleBatchResponseDto,
   TripleCollectionResponseDto,
   TripleQueryDto,
@@ -79,6 +80,59 @@ export class TriplesController {
     return toTripleResponseDto(triple);
   }
 
+  @Get('subjects/:subjectValueListId')
+  @ApiOperation({
+    summary: 'Read expanded triples for one subject',
+    description:
+      'Leest generiek alle expanded triples voor exact Ã©Ã©n subject `valueList.id`. Dit is een retrievalpatroon bovenop dezelfde generieke triple-opslag en voegt geen domeinspecifieke viewlogica toe.',
+  })
+  @ApiParam({ name: 'subjectValueListId', description: 'Exact valueList.id van het subject.' })
+  @ApiOkResponse({ type: TripleCollectionResponseDto })
+  async getTriplesBySubject(
+    @Param('subjectValueListId') subjectValueListId: string,
+    @Query() query: ExpandedTripleRetrievalQueryDto,
+  ): Promise<TripleCollectionResponseDto> {
+    const includeMetadata = resolveIncludeMetadata(query.includeMetadata);
+    const items = await this.tripleService.getExpandedTriplesBySubject(
+      subjectValueListId,
+      includeMetadata,
+    );
+
+    return {
+      items: items.map((item) => toTripleResponseDto(item)),
+      limit: items.length,
+      offset: 0,
+    };
+  }
+
+  @Get('subjects/:subjectValueListId/predicates/:predicateValueListId')
+  @ApiOperation({
+    summary: 'Read expanded triples for one subject and predicate',
+    description:
+      'Leest generiek expanded triples voor exact Ã©Ã©n combinatie van subject `valueList.id` en predicate `valueList.id`, zonder de triples inhoudelijk als datasets of schermmodellen te interpreteren.',
+  })
+  @ApiParam({ name: 'subjectValueListId', description: 'Exact valueList.id van het subject.' })
+  @ApiParam({ name: 'predicateValueListId', description: 'Exact valueList.id van het predicate.' })
+  @ApiOkResponse({ type: TripleCollectionResponseDto })
+  async getTriplesBySubjectAndPredicate(
+    @Param('subjectValueListId') subjectValueListId: string,
+    @Param('predicateValueListId') predicateValueListId: string,
+    @Query() query: ExpandedTripleRetrievalQueryDto,
+  ): Promise<TripleCollectionResponseDto> {
+    const includeMetadata = resolveIncludeMetadata(query.includeMetadata);
+    const items = await this.tripleService.getExpandedTriplesBySubjectAndPredicate(
+      subjectValueListId,
+      predicateValueListId,
+      includeMetadata,
+    );
+
+    return {
+      items: items.map((item) => toTripleResponseDto(item)),
+      limit: items.length,
+      offset: 0,
+    };
+  }
+
   @Get()
   @ApiOperation({
     summary: 'Query generic OneDB triples',
@@ -98,4 +152,16 @@ export class TriplesController {
       ...(collection.nextCursor ? { nextCursor: collection.nextCursor } : {}),
     };
   }
+}
+
+function resolveIncludeMetadata(value: boolean | string | undefined): boolean {
+  if (value === undefined) {
+    return true;
+  }
+
+  if (typeof value === 'boolean') {
+    return value;
+  }
+
+  return value.trim().toLowerCase() !== 'false';
 }

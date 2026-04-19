@@ -1,7 +1,9 @@
 import { Injectable } from '@nestjs/common';
 
+import { buildRdfTerm } from '../../domain/rdf/rdf-term-renderer';
 import type { ShapeDefinition, ShapePropertyDefinition } from './shape-definition';
 import { RDF_TYPE_PREDICATE_URI } from './shacl.constants';
+import type { SupportedShaclNodeKind } from './shacl-node-kind';
 import type {
   ShapeValidationError,
   ShapeValidationResult,
@@ -34,7 +36,9 @@ export class ValidationService {
       appendCountErrors(errors, shape.id, subjectIri, property, matches.length);
 
       for (const triple of matches) {
+        appendNodeKindError(errors, shape.id, subjectIri, property, triple);
         appendDatatypeError(errors, shape.id, subjectIri, property, triple);
+        appendInError(errors, shape.id, subjectIri, property, triple);
         await appendClassError(errors, shape.id, subjectIri, property, triple, options);
       }
     }
@@ -112,6 +116,32 @@ function appendCountErrors(
   }
 }
 
+function appendNodeKindError(
+  errors: ShapeValidationError[],
+  shapeId: string,
+  subject: string,
+  property: ShapePropertyDefinition,
+  triple: ValidationGraphTriple,
+): void {
+  if (!property.nodeKind) {
+    return;
+  }
+
+  if (matchesNodeKind(triple.object.rdfTermType, property.nodeKind)) {
+    return;
+  }
+
+  errors.push({
+    code: 'NodeKindMismatch',
+    shapeId,
+    subject,
+    path: property.path,
+    expectedNodeKind: property.nodeKind,
+    actualNodeKind: triple.object.rdfTermType,
+    message: `Property ${property.path} expects node kind ${property.nodeKind}, but found ${triple.object.rdfTermType}`,
+  });
+}
+
 function appendDatatypeError(
   errors: ShapeValidationError[],
   shapeId: string,
@@ -137,6 +167,34 @@ function appendDatatypeError(
     expectedDatatype: property.datatype,
     ...(actualDatatype ? { actualDatatype } : {}),
     message: `Property ${property.path} expects datatype ${property.datatype}, but found ${actualDatatype ?? triple.object.rdfTermType}`,
+  });
+}
+
+function appendInError(
+  errors: ShapeValidationError[],
+  shapeId: string,
+  subject: string,
+  property: ShapePropertyDefinition,
+  triple: ValidationGraphTriple,
+): void {
+  if (!property.in || property.in.length === 0) {
+    return;
+  }
+
+  const matches = property.in.some((allowedValue) =>
+    matchesAllowedValue(triple.object, allowedValue),
+  );
+
+  if (matches) {
+    return;
+  }
+
+  errors.push({
+    code: 'InViolation',
+    shapeId,
+    subject,
+    path: property.path,
+    message: `Property ${property.path} expects one of ${formatAllowedValues(property.in)}, but found ${formatGraphValue(triple.object)}`,
   });
 }
 
@@ -178,4 +236,55 @@ async function appendClassError(
     expectedClass: property.class,
     message: `Property ${property.path} expects object resources of class ${property.class}`,
   });
+}
+
+function matchesNodeKind(
+  rdfTermType: ValidationGraphTriple['object']['rdfTermType'],
+  nodeKind: SupportedShaclNodeKind,
+): boolean {
+  switch (nodeKind) {
+    case 'sh:IRI':
+      return rdfTermType === 'iri';
+    case 'sh:Literal':
+      return rdfTermType === 'literal';
+    case 'sh:BlankNode':
+      return false;
+    case 'sh:BlankNodeOrIRI':
+      return rdfTermType === 'iri';
+    case 'sh:BlankNodeOrLiteral':
+      return rdfTermType === 'literal';
+    case 'sh:IRIOrLiteral':
+      return rdfTermType === 'iri' || rdfTermType === 'literal';
+  }
+}
+
+function matchesAllowedValue(
+  object: ValidationGraphTriple['object'],
+  allowedValue: NonNullable<ShapePropertyDefinition['in']>[number],
+): boolean {
+  if (object.rdfTermType !== allowedValue.rdfTermType) {
+    return false;
+  }
+
+  if (object.rawValue !== allowedValue.rawValue) {
+    return false;
+  }
+
+  if (allowedValue.rdfTermType === 'literal' && allowedValue.rdfDatatype !== undefined) {
+    return object.rdfDatatype === allowedValue.rdfDatatype;
+  }
+
+  return true;
+}
+
+function formatAllowedValues(values: NonNullable<ShapePropertyDefinition['in']>): string {
+  return values.map((value) => formatAllowedValue(value)).join(', ');
+}
+
+function formatAllowedValue(value: NonNullable<ShapePropertyDefinition['in']>[number]): string {
+  return buildRdfTerm(value.rawValue, value.rdfTermType, value.rdfDatatype);
+}
+
+function formatGraphValue(value: ValidationGraphTriple['object']): string {
+  return buildRdfTerm(value.rawValue, value.rdfTermType, value.rdfDatatype);
 }

@@ -92,22 +92,24 @@ export class TripleService {
 
   async getExpandedTriplesBySubject(
     subjectValueListIdInput: string | number | bigint,
+    includeMetadata = true,
   ): Promise<ExpandedTriple[]> {
     const triples = await this.tripleRepository.findBySubject(subjectValueListIdInput);
 
-    return Promise.all(triples.map((triple) => this.expandTriple(triple)));
+    return Promise.all(triples.map((triple) => this.expandTriple(triple, includeMetadata)));
   }
 
   async getExpandedTriplesBySubjectAndPredicate(
     subjectValueListIdInput: string | number | bigint,
     predicateValueListIdInput: string | number | bigint,
+    includeMetadata = true,
   ): Promise<ExpandedTriple[]> {
     const triples = await this.tripleRepository.findBySubjectAndPredicate(
       subjectValueListIdInput,
       predicateValueListIdInput,
     );
 
-    return Promise.all(triples.map((triple) => this.expandTriple(triple)));
+    return Promise.all(triples.map((triple) => this.expandTriple(triple, includeMetadata)));
   }
 
   async getExpandedTripleById(tripleIdInput: string | number | bigint): Promise<ExpandedTriple> {

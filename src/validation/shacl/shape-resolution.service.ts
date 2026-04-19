@@ -1,21 +1,19 @@
 import { Inject, Injectable } from '@nestjs/common';
 
 import type { ShapeDefinition } from './shape-definition';
-import { SHAPE_DEFINITION_PROVIDER, type ShapeDefinitionProvider } from './shape-definition.provider';
+import { ShapeRepository } from './shape.repository';
 import { RDF_TYPE_PREDICATE_URI } from './shacl.constants';
 import type { SubjectValidationGraph } from './validation.types';
 
 @Injectable()
 export class ShapeResolutionService {
   constructor(
-    @Inject(SHAPE_DEFINITION_PROVIDER)
-    private readonly shapeDefinitionProvider: ShapeDefinitionProvider,
+    @Inject(ShapeRepository)
+    private readonly shapeRepository: ShapeRepository,
   ) {}
 
   async findDefinitionsForTargetClass(targetClass: string): Promise<ShapeDefinition[]> {
-    const definitions = await this.shapeDefinitionProvider.getShapeDefinitions();
-
-    return definitions.filter((definition) => definition.targetClass === targetClass);
+    return this.shapeRepository.findDefinitionsForTargetClass(targetClass);
   }
 
   async findDefinitionsForSubjectGraph(graph: SubjectValidationGraph): Promise<ShapeDefinition[]> {
@@ -25,7 +23,7 @@ export class ShapeResolutionService {
       return [];
     }
 
-    const definitions = await this.shapeDefinitionProvider.getShapeDefinitions();
+    const definitions = await this.shapeRepository.getShapeDefinitions();
 
     return definitions.filter((definition) => subjectClasses.includes(definition.targetClass));
   }

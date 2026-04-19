@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { ShapeResolutionService } from '../../src/validation/shacl/shape-resolution.service';
-import type { ShapeDefinitionProvider } from '../../src/validation/shacl/shape-definition.provider';
+import type { ShapeRepository } from '../../src/validation/shacl/shape.repository';
 import type { SubjectValidationGraph } from '../../src/validation/shacl/validation.types';
 
 describe('ShapeResolutionService', () => {
@@ -21,7 +21,18 @@ describe('ShapeResolutionService', () => {
           source: 'code',
         },
       ],
-    } satisfies ShapeDefinitionProvider);
+      findDefinitionsForTargetClass: async (targetClass: string) =>
+        targetClass === 'https://example.org/Observation'
+          ? [
+              {
+                id: 'ObservationShape',
+                targetClass: 'https://example.org/Observation',
+                properties: [],
+                source: 'code',
+              },
+            ]
+          : [],
+    } as unknown as ShapeRepository);
 
     await expect(
       service.findDefinitionsForTargetClass('https://example.org/Observation'),

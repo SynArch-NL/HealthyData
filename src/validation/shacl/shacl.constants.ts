@@ -1,1 +1,12 @@
 export const RDF_TYPE_PREDICATE_URI = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type';
+export const SHACL_NAMESPACE = 'http://www.w3.org/ns/shacl#';
+export const SH_NODE_SHAPE_URI = `${SHACL_NAMESPACE}NodeShape`;
+export const SH_TARGET_CLASS_PREDICATE_URI = `${SHACL_NAMESPACE}targetClass`;
+export const SH_PROPERTY_PREDICATE_URI = `${SHACL_NAMESPACE}property`;
+export const SH_PATH_PREDICATE_URI = `${SHACL_NAMESPACE}path`;
+export const SH_CLASS_PREDICATE_URI = `${SHACL_NAMESPACE}class`;
+export const SH_DATATYPE_PREDICATE_URI = `${SHACL_NAMESPACE}datatype`;
+export const SH_NODE_KIND_PREDICATE_URI = `${SHACL_NAMESPACE}nodeKind`;
+export const SH_IN_PREDICATE_URI = `${SHACL_NAMESPACE}in`;
+export const SH_MIN_COUNT_PREDICATE_URI = `${SHACL_NAMESPACE}minCount`;
+export const SH_MAX_COUNT_PREDICATE_URI = `${SHACL_NAMESPACE}maxCount`;

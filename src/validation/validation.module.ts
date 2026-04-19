@@ -6,6 +6,7 @@ import {
   EmptyShapeDefinitionProvider,
   SHAPE_DEFINITION_PROVIDER,
 } from './shacl/shape-definition.provider';
+import { ShapeRepository } from './shacl/shape.repository';
 import { ShapeResolutionService } from './shacl/shape-resolution.service';
 import { SubjectShapeValidationService } from './shacl/subject-shape-validation.service';
 import { ValidationService } from './shacl/validation.service';
@@ -14,6 +15,7 @@ import { ValidationService } from './shacl/validation.service';
   imports: [DatabaseModule, OneDbTypedValuesModule],
   providers: [
     ValidationService,
+    ShapeRepository,
     ShapeResolutionService,
     SubjectShapeValidationService,
     EmptyShapeDefinitionProvider,
@@ -24,6 +26,7 @@ import { ValidationService } from './shacl/validation.service';
   ],
   exports: [
     ValidationService,
+    ShapeRepository,
     ShapeResolutionService,
     SubjectShapeValidationService,
     SHAPE_DEFINITION_PROVIDER,

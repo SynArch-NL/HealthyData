@@ -1,12 +1,15 @@
 import type { RdfTermSemantics } from '../../domain/rdf/rdf-term-semantics';
 import type { ValueReadResult } from '../../infrastructure/onedb-values/one-db-value.types';
+import type { SupportedShaclNodeKind } from './shacl-node-kind';
 
 export type ShapeValidationErrorCode =
   | 'TargetClassMismatch'
   | 'MinCountViolation'
   | 'MaxCountViolation'
+  | 'NodeKindMismatch'
   | 'DatatypeMismatch'
-  | 'ClassMismatch';
+  | 'ClassMismatch'
+  | 'InViolation';
 
 export interface ValidationGraphValue extends ValueReadResult, RdfTermSemantics {}
 
@@ -32,6 +35,8 @@ export interface ShapeValidationError {
   subject: string;
   path?: string;
   message: string;
+  expectedNodeKind?: SupportedShaclNodeKind;
+  actualNodeKind?: string;
   expectedClass?: string;
   expectedDatatype?: string;
   actualDatatype?: string;

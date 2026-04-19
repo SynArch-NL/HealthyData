@@ -99,6 +99,8 @@ De kern-API exposeert triples bewust alleen via generieke routes:
 - `POST /triples`
 - `GET /triples`
 - `GET /triples/:tripleId`
+- `GET /triples/subjects/:subjectValueListId`
+- `GET /triples/subjects/:subjectValueListId/predicates/:predicateValueListId`
 
 Alle triple-opslag gebruikt uitsluitend:
 
@@ -118,16 +120,23 @@ Ondersteund in deze iteratie:
 - `sh:targetClass`
 - `sh:path`
 - `sh:class`
+- `sh:nodeKind`
 - `sh:datatype`
+- `sh:in`
 - `sh:minCount`
 - `sh:maxCount`
 
 Belangrijke grenzen van deze MVP:
 
 - het is geen volledige SHACL-engine
-- shape-definities worden in deze iteratie pragmatisch als code-model behandeld
-- automatische shape-resolutie uit triples is voorbereid via provider- en resolution-services, maar is een latere uitbreidingsstap
+- shape-definities kunnen expliciet worden meegegeven aan de validation-API
+- de architectuur gebruikt nu een `ShapeRepository` als generieke abstractie tussen validatielogica en de bron van shapes
+- `ShapeRepository` combineert een code/config-bron met een eerste triple-backed leespad voor ondersteunde SHACL-shapes
+- shape-resolutie blijft generiek en werkt op basis van triples en target classes, zonder domeinspecifieke mapping
+- `sh:nodeKind` wordt pragmatisch gevalideerd tegen de RDF-termsoort van de aangeboden waarde
+- `sh:in` wordt pragmatisch gevalideerd tegen een toegestane waardenlijst
 - `sh:class` werkt pragmatisch via expliciete `rdf:type`-triples; er is geen RDFS/OWL-inferentie
+- blank-node varianten van `sh:nodeKind` kunnen wel gelezen en beoordeeld worden, maar de huidige kern-API schrijft zelf alleen IRI- en literal-termen
 - validatie gebruikt dezelfde bestaande OneDB-opslag: `Triples`, `valueList`, `dataTypes` en de relevante `dt*`-tabellen
 
 Write-path gedrag:
@@ -135,6 +144,59 @@ Write-path gedrag:
 - `POST /triples` valideert de geprojecteerde subject-graph wanneer er relevante shapes voor het subject beschikbaar zijn
 - `POST /triples/batch` valideert in `all-or-nothing` modus op de uiteindelijke transactiestand per geraakt subject
 - wanneer er geen relevante shapes beschikbaar zijn, blijft de generieke triple-write gewoon toegestaan
+
+Publieke generieke validation-routes:
+
+- `POST /validation/subjects/:subjectValueListId`
+  - valideert een bestaand subject tegen een expliciet meegegeven shape-definitie
+- `POST /validation/subjects/:subjectValueListId/resolved`
+  - valideert een bestaand subject tegen shapes die via `ShapeRepository` zijn geresolved
+- `GET /validation/subjects/:subjectValueListId/shapes`
+  - geeft de relevante geresolveerde shapes terug en kan optioneel ook de huidige subject-graph tonen
+
+Waarom dit generiek blijft:
+
+- de kern-API exposeert geen domeinspecifieke datasets, schermmodellen of use-case assemblers
+- validation-endpoints werken op `valueList.id`, triples en shape-definities, niet op domeinobjecten
+- expanded retrieval-routes geven alleen generieke triple-expansie terug voor `subject` en `subject + predicate`
+- de shape-bron is geabstraheerd; validatielogica weet niet of een shape uit code, config of triples komt
+
+## Triple-backed shapes
+
+De eerste triple-backed shape-uitleesstap ondersteunt een pragmatisch patroon waarbij shapes zelf als generieke triples kunnen worden opgeslagen:
+
+- `ShapeIRI rdf:type sh:NodeShape`
+- `ShapeIRI sh:targetClass ClassIRI`
+- `ShapeIRI sh:property PropertyShapeIRI`
+- `PropertyShapeIRI sh:path PredicateIRI`
+- optioneel:
+  - `PropertyShapeIRI sh:class ClassIRI`
+  - `PropertyShapeIRI sh:nodeKind NodeKindIRI`
+  - `PropertyShapeIRI sh:datatype DatatypeIRI`
+  - herhaalde `PropertyShapeIRI sh:in AllowedValue`
+  - `PropertyShapeIRI sh:minCount IntegerLiteral`
+  - `PropertyShapeIRI sh:maxCount IntegerLiteral`
+
+Daarmee blijft de opslag volledig binnen hetzelfde OneDB-schema:
+
+- `Triples`
+- `valueList`
+- `dataTypes`
+- `dtString` voor shape-, predicate-, class- en datatype-IRI's
+- `dtString` en de overige bestaande literal-tabellen voor `sh:in`-waarden
+- de relevante numerieke `dt*`-tabellen voor `sh:minCount` en `sh:maxCount`
+
+Belangrijke pragmatische keuze:
+
+- `sh:in` wordt in de triple-backed MVP gelezen als herhaalde `sh:in`-triples op een property-shape, niet als volledige RDF-collectie/lijstparser
+
+Deze stap is bewust beperkt tot de ondersteunde SHACL-subset. Een volgende iteratie kan hierop voortbouwen met uitgebreidere constrainttypen en rijkere shape-resolutie, zonder de kern-API domeinspecifiek te maken.
+
+## Bekende vervolgpunten
+
+- `AllExceptionsFilter` logt verwachte `5xx` `HttpException`-responses momenteel nog als `"Unhandled exception"`.
+- Dit is zichtbaar in de negatieve health-test: de `503 ServiceUnavailableException` uit `GET /health` is bedoeld en de test slaagt, maar de logregel oogt nog als een onverwachte crash.
+- Gewenste refactorrichting: handled `HttpException`-responses semantisch anders loggen dan echte onverwachte exceptions, zodat observability beter aansluit op het werkelijke runtimegedrag.
 
 ### RDF-semantiek
 

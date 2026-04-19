@@ -1,9 +1,18 @@
 import type { SupportedRdfLiteralDatatype } from '../../domain/rdf/rdf-datatype-registry';
+import type { SupportedShaclNodeKind } from './shacl-node-kind';
+
+export interface ShapeAllowedValueDefinition {
+  rdfTermType: 'iri' | 'literal';
+  rawValue: boolean | number | string;
+  rdfDatatype?: SupportedRdfLiteralDatatype;
+}
 
 export interface ShapePropertyDefinition {
   path: string;
   class?: string;
   datatype?: SupportedRdfLiteralDatatype;
+  nodeKind?: SupportedShaclNodeKind;
+  in?: ShapeAllowedValueDefinition[];
   minCount?: number;
   maxCount?: number;
 }

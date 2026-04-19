@@ -28,7 +28,7 @@ src/
   infrastructure/db/      PostgreSQL connectie en expliciete SQL
   infrastructure/onedb-values/
   infrastructure/onedb-triples/
-  validation/
+  validation/             environment-validatie en pragmatische SHACL-validatie
 tests/
 sql/
 ```
@@ -108,6 +108,33 @@ Alle triple-opslag gebruikt uitsluitend:
 - bestaande `dt*`-tabellen
 
 `subjectId`, `predicateId` en `objectId` verwijzen altijd naar `valueList.id`.
+
+## SHACL-validatie (MVP)
+
+De backend bevat nu een aparte validatielaag voor een pragmatische SHACL-subset. Dit is nadrukkelijk application/service-logica bovenop dezelfde generieke triple-opslag; er zijn geen extra opslagtabellen of schema-uitbreidingen toegevoegd.
+
+Ondersteund in deze iteratie:
+
+- `sh:targetClass`
+- `sh:path`
+- `sh:class`
+- `sh:datatype`
+- `sh:minCount`
+- `sh:maxCount`
+
+Belangrijke grenzen van deze MVP:
+
+- het is geen volledige SHACL-engine
+- shape-definities worden in deze iteratie pragmatisch als code-model behandeld
+- automatische shape-resolutie uit triples is voorbereid via provider- en resolution-services, maar is een latere uitbreidingsstap
+- `sh:class` werkt pragmatisch via expliciete `rdf:type`-triples; er is geen RDFS/OWL-inferentie
+- validatie gebruikt dezelfde bestaande OneDB-opslag: `Triples`, `valueList`, `dataTypes` en de relevante `dt*`-tabellen
+
+Write-path gedrag:
+
+- `POST /triples` valideert de geprojecteerde subject-graph wanneer er relevante shapes voor het subject beschikbaar zijn
+- `POST /triples/batch` valideert in `all-or-nothing` modus op de uiteindelijke transactiestand per geraakt subject
+- wanneer er geen relevante shapes beschikbaar zijn, blijft de generieke triple-write gewoon toegestaan
 
 ### RDF-semantiek
 

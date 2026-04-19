@@ -1,5 +1,6 @@
 import { Inject, Injectable, InternalServerErrorException, NotFoundException } from '@nestjs/common';
 
+import type { QueryExecutor } from '../db/database.service';
 import { normalizeOneDbId } from './one-db-value.db.util';
 import { getOneDbValueMappingByDataTypeId } from './one-db-value.mapping';
 import { OneDbValueRepository } from './one-db-value.repository';
@@ -12,9 +13,14 @@ export class ValueReadService {
     private readonly valueRepository: OneDbValueRepository,
   ) {}
 
-  async readValue(valueListIdInput: string | number | bigint): Promise<ValueReadResult> {
+  async readValue(
+    valueListIdInput: string | number | bigint,
+    executor?: QueryExecutor,
+  ): Promise<ValueReadResult> {
     const valueListId = normalizeOneDbId(valueListIdInput, 'valueList.id');
-    const valueListRow = await this.valueRepository.findValueListById(valueListId);
+    const valueListRow = executor
+      ? await this.valueRepository.findValueListByIdInExecutor(valueListId, executor)
+      : await this.valueRepository.findValueListById(valueListId);
 
     if (!valueListRow) {
       throw new NotFoundException(`valueList record ${valueListId} was not found`);
@@ -28,7 +34,11 @@ export class ValueReadService {
       );
     }
 
-    const rawValue = await this.valueRepository.findStoredValueById(mapping, valueListRow.valueId);
+    const rawValue = await this.valueRepository.findStoredValueById(
+      mapping,
+      valueListRow.valueId,
+      executor,
+    );
 
     if (rawValue === null) {
       throw new InternalServerErrorException(

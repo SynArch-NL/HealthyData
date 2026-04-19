@@ -19,6 +19,7 @@ import type { ValueStorageInput } from '../onedb-values/one-db-value.types';
 import { ValueLookupService } from '../onedb-values/value-lookup.service';
 import { ValueReadService } from '../onedb-values/value-read.service';
 import { ValueStorageService } from '../onedb-values/value-storage.service';
+import { SubjectShapeValidationService } from '../../validation/shacl/subject-shape-validation.service';
 import { TripleRepository } from './triple.repository';
 import {
   getTripleComponentMetadataSubjectUri,
@@ -60,6 +61,8 @@ export class TripleService {
     private readonly valueLookupService: ValueLookupService,
     @Inject(ValueReadService)
     private readonly valueReadService: ValueReadService,
+    @Inject(SubjectShapeValidationService)
+    private readonly subjectShapeValidationService: SubjectShapeValidationService,
   ) {}
 
   async createTriple(input: TripleCreateInput): Promise<ExpandedTriple> {
@@ -190,7 +193,7 @@ export class TripleService {
 
   private async createTripleFromInputs(input: TripleCreateInput): Promise<ExpandedTriple> {
     const tripleId = await this.databaseService.transaction((executor) =>
-      this.createTripleInTransaction(input, executor),
+      this.createValidatedTripleInTransaction(input, executor),
     );
 
     return this.readExpandedTripleById(tripleId);
@@ -208,9 +211,19 @@ export class TripleService {
     const preparedInputs = items.map((item) => (item as TripleBatchPreparedSuccessItem).input);
     const tripleIds = await this.databaseService.transaction(async (executor) => {
       const createdTripleIds: string[] = [];
+      const affectedSubjectValueListIds = new Set<string>();
 
       for (const preparedInput of preparedInputs) {
-        createdTripleIds.push(await this.createTripleInTransaction(preparedInput, executor));
+        const createdTriple = await this.createTripleInTransaction(preparedInput, executor);
+        createdTripleIds.push(createdTriple.tripleId);
+        affectedSubjectValueListIds.add(createdTriple.subjectValueListId);
+      }
+
+      for (const subjectValueListId of affectedSubjectValueListIds) {
+        await this.subjectShapeValidationService.assertRelevantShapesForSubject(
+          subjectValueListId,
+          executor,
+        );
       }
 
       return createdTripleIds;
@@ -272,10 +285,24 @@ export class TripleService {
     };
   }
 
-  private async createTripleInTransaction(
+  private async createValidatedTripleInTransaction(
     input: TripleCreateInput,
     executor: QueryExecutor,
   ): Promise<string> {
+    const createdTriple = await this.createTripleInTransaction(input, executor);
+
+    await this.subjectShapeValidationService.assertRelevantShapesForSubject(
+      createdTriple.subjectValueListId,
+      executor,
+    );
+
+    return createdTriple.tripleId;
+  }
+
+  private async createTripleInTransaction(
+    input: TripleCreateInput,
+    executor: QueryExecutor,
+  ): Promise<{ tripleId: string; subjectValueListId: string }> {
     const subjectValueListId = await this.valueStorageService.storeValueInTransaction(
       executor,
       toValueStorageInput(input.subject.type, input.subject.value, 'subject'),
@@ -296,7 +323,10 @@ export class TripleService {
       executor,
     );
 
-    return createdTripleId;
+    return {
+      tripleId: createdTripleId,
+      subjectValueListId,
+    };
   }
 
   private async readExpandedTripleById(tripleId: string): Promise<ExpandedTriple> {

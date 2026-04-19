@@ -34,10 +34,13 @@ export class TriplesController {
   @ApiOperation({
     summary: 'Create a generic OneDB triple',
     description:
-      'Slaat een triple generiek op via Triples, valueList en bestaande dt*-tabellen. De kern-API gebruikt bewust geen aparte /specification, /mapping of /data routes, omdat die interpretaties bovenop dezelfde triples horen.',
+      'Slaat een triple generiek op via Triples, valueList en bestaande dt*-tabellen. De kern-API gebruikt bewust geen aparte /specification, /mapping of /data routes, omdat die interpretaties bovenop dezelfde triples horen. Wanneer voor het subject relevante SHACL-shapes beschikbaar zijn, wordt de geprojecteerde subject-graph gevalideerd via een pragmatische SHACL-subset.',
   })
   @ApiCreatedResponse({ type: TripleResponseDto })
-  @ApiBadRequestResponse({ description: 'Ongeldig datatype, ongeldige waarde of niet-toegestane extra velden.' })
+  @ApiBadRequestResponse({
+    description:
+      'Ongeldig datatype, ongeldige waarde, niet-toegestane extra velden of een SHACL-validatiefout binnen de pragmatische validatiesubset.',
+  })
   async createTriple(@Body() body: CreateTripleDto): Promise<TripleResponseDto> {
     const createdTriple = await this.tripleService.createTriple(toCreateTripleInput(body));
 
@@ -48,10 +51,13 @@ export class TriplesController {
   @ApiOperation({
     summary: 'Create generic OneDB triples in batch',
     description:
-      'Verwerkt meerdere generieke triples bovenop hetzelfde OneDB-schema. all-or-nothing gebruikt een transactie voor de hele batch; best-effort verwerkt items afzonderlijk en rapporteert fouten per item zonder extra opslagstructuren.',
+      'Verwerkt meerdere generieke triples bovenop hetzelfde OneDB-schema. all-or-nothing gebruikt een transactie voor de hele batch, inclusief SHACL-validatie op de uiteindelijke subject-graph per geraakt subject; best-effort verwerkt items afzonderlijk en rapporteert fouten per item zonder extra opslagstructuren.',
   })
   @ApiCreatedResponse({ type: TripleBatchResponseDto })
-  @ApiBadRequestResponse({ description: 'Ongeldige batchmodus, lege items-lijst of foutieve triple-invoer.' })
+  @ApiBadRequestResponse({
+    description:
+      'Ongeldige batchmodus, lege items-lijst, foutieve triple-invoer of een SHACL-validatiefout binnen de pragmatische validatiesubset.',
+  })
   async createTripleBatch(@Body() body: CreateTripleBatchDto): Promise<TripleBatchResponseDto> {
     const result = await this.tripleService.createTripleBatch(toCreateTripleBatchInput(body));
 

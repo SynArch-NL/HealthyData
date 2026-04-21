@@ -1,0 +1,130 @@
+{
+  "info": {
+    "_postman_id": "58d3150c-5dc8-4b68-9158-2d0907c82724",
+    "name": "HealthyData OneDB Core API",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Generieke requests voor de OneDB kern-API bovenop Triples, valueList, dataTypes en bestaande dt*-tabellen."
+  },
+  "item": [
+    {
+      "name": "Health",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/health",
+          "host": ["{{baseUrl}}"],
+          "path": ["health"]
+        }
+      }
+    },
+    {
+      "name": "OpenAPI",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/docs/openapi.json",
+          "host": ["{{baseUrl}}"],
+          "path": ["docs", "openapi.json"]
+        }
+      }
+    },
+    {
+      "name": "Query Seeded Observation",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/triples?subjectType=uri&subjectValue=https://example.org/resources/observation-1",
+          "host": ["{{baseUrl}}"],
+          "path": ["triples"],
+          "query": [
+            {
+              "key": "subjectType",
+              "value": "uri"
+            },
+            {
+              "key": "subjectValue",
+              "value": "https://example.org/resources/observation-1"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Create Generic Triple",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"subject\": {\n    \"type\": \"uri\",\n    \"value\": \"https://example.org/resources/observation-demo\"\n  },\n  \"predicate\": {\n    \"type\": \"uri\",\n    \"value\": \"https://example.org/predicates/status\"\n  },\n  \"object\": {\n    \"type\": \"string\",\n    \"value\": \"review\"\n  }\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/triples",
+          "host": ["{{baseUrl}}"],
+          "path": ["triples"]
+        }
+      }
+    },
+    {
+      "name": "Create Generic Triple Batch",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"mode\": \"all-or-nothing\",\n  \"items\": [\n    {\n      \"subject\": {\n        \"type\": \"uri\",\n        \"value\": \"https://example.org/resources/batch-demo\"\n      },\n      \"predicate\": {\n        \"type\": \"uri\",\n        \"value\": \"https://example.org/predicates/status\"\n      },\n      \"object\": {\n        \"type\": \"string\",\n        \"value\": \"draft\"\n      }\n    },\n    {\n      \"subject\": {\n        \"type\": \"uri\",\n        \"value\": \"https://example.org/resources/batch-demo\"\n      },\n      \"predicate\": {\n        \"type\": \"uri\",\n        \"value\": \"https://example.org/predicates/flag\"\n      },\n      \"object\": {\n        \"type\": \"boolean\",\n        \"value\": true\n      }\n    }\n  ]\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/triples/batch",
+          "host": ["{{baseUrl}}"],
+          "path": ["triples", "batch"]
+        }
+      }
+    },
+    {
+      "name": "Query Lightweight Triples",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/triples?subjectType=uri&subjectValue=https://example.org/resources/observation-1&includeMetadata=false",
+          "host": ["{{baseUrl}}"],
+          "path": ["triples"],
+          "query": [
+            {
+              "key": "subjectType",
+              "value": "uri"
+            },
+            {
+              "key": "subjectValue",
+              "value": "https://example.org/resources/observation-1"
+            },
+            {
+              "key": "includeMetadata",
+              "value": "false"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3000"
+    }
+  ]
+}

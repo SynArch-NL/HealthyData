@@ -33,6 +33,8 @@ tests/
 sql/
 ```
 
+Architecturale afbakening van de generieke kern-API staat expliciet beschreven in [docs/architecture/core-api-boundaries.md](./docs/architecture/core-api-boundaries.md).
+
 ## OneDB-schema
 
 De bron van waarheid is [`sql/OneDB Postgres.sql`](./sql/OneDB%20Postgres.sql).
@@ -160,6 +162,7 @@ Waarom dit generiek blijft:
 - validation-endpoints werken op `valueList.id`, triples en shape-definities, niet op domeinobjecten
 - expanded retrieval-routes geven alleen generieke triple-expansie terug voor `subject` en `subject + predicate`
 - de shape-bron is geabstraheerd; validatielogica weet niet of een shape uit code, config of triples komt
+- de runtime gebruikt hiervoor generieke contracten zoals `ShapeCatalog` en `SubjectGraphRepository`, zodat validatie-orchestratie niet direct aan OneDB/PostgreSQL-SQL vastzit
 
 ## Triple-backed shapes
 
@@ -291,6 +294,12 @@ Ontwikkelserver:
 npm run start:dev
 ```
 
+Of korter:
+
+```bash
+npm run dev
+```
+
 Build:
 
 ```bash
@@ -309,10 +318,141 @@ Tests:
 npm run test
 ```
 
+Integratietests tegen een lokale PostgreSQL-instance:
+
+```bash
+npm run test:integration
+```
+
+Generieke fixtures opnieuw inladen:
+
+```bash
+npm run seed
+```
+
 Swagger:
 
 - UI: `/docs`
 - OpenAPI JSON: `/docs/openapi.json`
+
+## Lokale Docker workflow
+
+Voor een reproduceerbare ontwikkelstart vanuit een schone omgeving:
+
+1. Start de stack:
+
+```bash
+docker compose up --build
+```
+
+2. Wacht tot beide services healthy zijn:
+   - PostgreSQL op `localhost:5432`
+   - API op `http://localhost:3000`
+
+3. Test direct de generieke API-flow:
+   - Swagger UI: `http://localhost:3000/docs`
+   - Health: `curl http://localhost:3000/health`
+   - Query seeded triples:
+
+```bash
+curl "http://localhost:3000/triples?subjectType=uri&subjectValue=https://example.org/resources/observation-1"
+```
+
+4. Reset naar een volledig schone lokale staat wanneer nodig:
+
+```bash
+docker compose down -v
+```
+
+Deze workflow blijft bewust klein:
+
+- `postgres` initialiseert het bestaande OneDB schema via `docker/postgres/initdb/10-onedb-schema.sh`
+- `api` start NestJS + Fastify en draait idempotent `npm run seed` voor generieke fixtures
+- er zijn geen extra infra-services, projecties of schermspecifieke helperlagen
+
+## Generieke fixtures
+
+De seed-flow gebruikt alleen bestaande OneDB-opslagobjecten:
+
+- `dataTypes`
+- `valueList`
+- `Triples`
+- `dtShort`
+- `dtInt`
+- `dtLong`
+- `dtDecimal`
+- `dtInteger`
+- `dtFloat`
+- `dtDouble`
+- `dtDate`
+- `dtTime`
+- `dtDateTime`
+- `dtString`
+- `dtBoolean`
+- `dtBinary`
+
+De fixtures bestaan uit:
+
+- `sql/fixtures/10-minimal-datatype-catalog.sql`
+- `sql/fixtures/20-generic-uri-values.sql`
+- `sql/fixtures/30-generic-triples.sql`
+
+Ze zijn idempotent en blijven generiek:
+
+- minimale datatype-catalogus
+- generieke URI-values
+- generieke triples voor ontwikkel- en testdoeleinden
+
+Er worden bewust geen schermmodellen, use-case-specifieke composities of domeinspecifieke datasets geseed.
+
+## API Collection
+
+Er is een eenvoudige Postman-collection toegevoegd:
+
+- collection: [postman/HealthyData OneDB Core API.postman_collection.json](./postman/HealthyData%20OneDB%20Core%20API.postman_collection.json)
+- environment: [postman/HealthyData Local.postman_environment.json](./postman/HealthyData%20Local.postman_environment.json)
+
+Daarmee kun je direct:
+
+- `GET /health`
+- `GET /docs/openapi.json`
+- een seeded subject generiek opvragen via `GET /triples`
+- een generieke triple schrijven via `POST /triples`
+- een batch schrijven via `POST /triples/batch`
+
+## Snelle generieke API-flow
+
+Na `docker compose up --build` kun je meteen deze flow lopen:
+
+1. Controleer health:
+
+```bash
+curl http://localhost:3000/health
+```
+
+2. Lees seeded generieke triples:
+
+```bash
+curl "http://localhost:3000/triples?subjectType=uri&subjectValue=https://example.org/resources/observation-1"
+```
+
+3. Schrijf een nieuwe generieke triple:
+
+```bash
+curl -X POST http://localhost:3000/triples \
+  -H "Content-Type: application/json" \
+  -d '{
+    "subject": { "type": "uri", "value": "https://example.org/resources/observation-demo" },
+    "predicate": { "type": "uri", "value": "https://example.org/predicates/status" },
+    "object": { "type": "string", "value": "review" }
+  }'
+```
+
+4. Draai integratietests tegen dezelfde lokale PostgreSQL-server:
+
+```bash
+docker compose exec api npm run test:integration
+```
 
 ## Testbootstrap
 
@@ -329,3 +469,19 @@ De e2e-tests blijven Linux- en CI-vriendelijk:
 - schermmodellen of compositie-endpoints
 - uitbreiding van het opslagmodel met extra tabellen
 - zware ORM-abstrahering over OneDB heen
+
+## Kern-API grenzen
+
+Wat in de kern-API hoort:
+
+- generieke triple-opslag en -uitlezing boven `Triples`, `valueList`, `dataTypes` en de bestaande `dt*`-tabellen
+- generieke mapping van RDF-achtige termen naar typed values
+- generieke validatie- en shape-resolutiepatronen
+- OpenAPI-contracten voor generieke endpoints
+
+Wat erbuiten valt:
+
+- schermgerichte endpoints
+- view assemblers
+- domeinspecifieke runtime-use-cases
+- aparte endpointfamilies voor inhoudelijke interpretaties zoals datasets, specificaties of mappings

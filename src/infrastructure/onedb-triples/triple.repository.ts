@@ -117,7 +117,7 @@ export class TripleRepository {
 
   async findByFilters(filters: TripleRepositoryFilterInput): Promise<TripleRecord[]> {
     const whereClauses: string[] = [];
-    const params: string[] = [];
+    const params: unknown[] = [];
 
     if (filters.tripleId) {
       params.push(normalizeOneDbId(filters.tripleId, 'Triples.id'));
@@ -129,7 +129,7 @@ export class TripleRepository {
     appendIdListFilter(whereClauses, params, 'objectId', filters.objectValueListIds);
     appendCursorFilter(whereClauses, params, filters.cursor);
 
-    params.push(String(filters.limit));
+    params.push(filters.limit);
     const limitParamIndex = params.length;
     const offsetClause = filters.cursor ? '' : appendOffsetFilter(params, filters.offset);
 
@@ -150,7 +150,7 @@ export class TripleRepository {
 
 function appendIdListFilter(
   whereClauses: string[],
-  params: string[],
+  params: unknown[],
   columnName: 'subjectId' | 'predicateId' | 'objectId',
   ids: string[] | undefined,
 ): void {
@@ -167,7 +167,7 @@ function appendIdListFilter(
   whereClauses.push(`"${columnName}" IN (${placeholders.join(', ')})`);
 }
 
-function appendCursorFilter(whereClauses: string[], params: string[], cursor: string | undefined): void {
+function appendCursorFilter(whereClauses: string[], params: unknown[], cursor: string | undefined): void {
   if (!cursor) {
     return;
   }
@@ -176,8 +176,8 @@ function appendCursorFilter(whereClauses: string[], params: string[], cursor: st
   whereClauses.push(`"id" > $${params.length}`);
 }
 
-function appendOffsetFilter(params: string[], offset: number): string {
-  params.push(String(offset));
+function appendOffsetFilter(params: unknown[], offset: number): string {
+  params.push(offset);
 
   return ` OFFSET $${params.length}`;
 }

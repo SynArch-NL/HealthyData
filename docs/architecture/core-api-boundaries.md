@@ -36,8 +36,11 @@ De volgende verantwoordelijkheden horen expliciet in de generieke kern-API thuis
 5. Shape-achtige validatie uitvoeren op basis van generieke triples en generieke shape-definities.
 6. Shapes kunnen resolven uit verschillende bronnen, zolang de validatielaag alleen een generiek cataloguscontract kent.
 7. Subject-graphs en class-checks leveren via repository-achtige contracten, zodat validatie-orchestratie geen directe SQL hoeft te bevatten.
-8. OpenAPI/Swagger-contracten publiceren voor de generieke endpoints.
-9. Persistente keuzes afbakenen tot het bestaande OneDB-schema en semantische interpretatie verder boven de kern laten plaatsvinden.
+8. Transactiegrenzen bewaken voor samengestelde writes over `dt*`, `valueList` en `Triples`.
+9. Read-time integriteitschecks uitvoeren wanneer `valueList`- of `Triples`-referenties niet meer consistent naar de bestaande OneDB-tabellen wijzen.
+10. Fouten en logging generiek vertalen zonder HTTP-observability te laten lekken als opslagdetails.
+11. OpenAPI/Swagger-contracten publiceren voor de generieke endpoints.
+12. Persistente keuzes afbakenen tot het bestaande OneDB-schema en semantische interpretatie verder boven de kern laten plaatsvinden.
 
 ## Wat expliciet buiten de kern-API valt
 
@@ -59,6 +62,7 @@ De codebase hanteert in deze iteratie de volgende grensvlakken:
 - Controllers blijven generiek en spreken alleen in termen van triples, shapes en validatie.
 - Validatie- en resolutieservices spreken tegen generieke contracten zoals `ShapeCatalog` en `SubjectGraphRepository`.
 - OneDB/PostgreSQL-specifieke SQL blijft in concrete adapters en repositories.
+- Gedeelde RDF metadata-uitlezing voor reads hoort in een herbruikbare infrastructuurhelper, niet gedupliceerd in meerdere services of repositories.
 - De API-logica mag weten dat zij met triples en typed values werkt, maar hoeft niet te weten dat alleen PostgreSQL mogelijk is.
 
 ## Concreet toegevoegde contracten
@@ -73,3 +77,11 @@ Om deze grens in runtime-code zichtbaarder te maken, gebruikt de validatielaag n
   - schermt de OneDB/PostgreSQL-uitleesdetails af van de kernvalidatielogica
 
 De concrete implementaties in deze repository lezen nog steeds uitsluitend uit `Triples`, `valueList`, `dataTypes` en de bestaande `dt*`-tabellen.
+
+## Wat de kern-API nadrukkelijk niet oplost
+
+De generieke kern-API repareert het polymorfe opslagmodel niet met nieuwe opslagstructuren. Daardoor geldt expliciet:
+
+- er worden geen extra tabellen toegevoegd om `valueList.valueId` alsnog relationeel te normaliseren
+- integriteitsborging tussen `valueList` en de relevante `dt*`-tabel blijft daarom deels een runtime-verantwoordelijkheid van de read- en validatielaag
+- use-case-specifieke herstelacties, cleanup-jobs of domeinspecifieke consistentieregels vallen buiten deze kernlaag

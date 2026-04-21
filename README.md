@@ -195,11 +195,20 @@ Belangrijke pragmatische keuze:
 
 Deze stap is bewust beperkt tot de ondersteunde SHACL-subset. Een volgende iteratie kan hierop voortbouwen met uitgebreidere constrainttypen en rijkere shape-resolutie, zonder de kern-API domeinspecifiek te maken.
 
-## Bekende vervolgpunten
+## Betrouwbaarheid en consistentie
 
-- `AllExceptionsFilter` logt verwachte `5xx` `HttpException`-responses momenteel nog als `"Unhandled exception"`.
-- Dit is zichtbaar in de negatieve health-test: de `503 ServiceUnavailableException` uit `GET /health` is bedoeld en de test slaagt, maar de logregel oogt nog als een onverwachte crash.
-- Gewenste refactorrichting: handled `HttpException`-responses semantisch anders loggen dan echte onverwachte exceptions, zodat observability beter aansluit op het werkelijke runtimegedrag.
+Deze iteratie scherpt de kern-API verder aan zonder de functionele scope uit te breiden:
+
+- handled `HttpException`-responses met `5xx` worden nu als handled warnings gelogd, terwijl echte onverwachte fouten error-logging houden
+- gedeelde RDF metadata-resolutie voor triple reads en subject-graph reads zit nu op één plek, zodat semantische interpretatie consistent blijft
+- batch error-mapping gebruikt één gedeelde helper, zodat request-mapping en runtime-verwerking dezelfde status- en message-regels volgen
+- expliciete shape-invoer bewaakt nu ook dat `minCount` niet groter mag zijn dan `maxCount`
+
+Resterend schema-inherent risico binnen het bestaande OneDB-model:
+
+- `valueList.valueId` kan door het polymorfe ontwerp niet met een gewone foreign key naar alle `dt*`-tabellen tegelijk worden afgedwongen
+- daardoor blijven read-time integriteitschecks nodig om dangling combinaties tussen `valueList` en de relevante `dt*`-tabel vroeg zichtbaar te maken
+- `Triples.subjectId`, `Triples.predicateId` en `Triples.objectId` zijn wel foreign keys naar `valueList`, maar de semantische juistheid van die verwijzingen blijft een verantwoordelijkheid van de service- en validatielaag
 
 ### RDF-semantiek
 

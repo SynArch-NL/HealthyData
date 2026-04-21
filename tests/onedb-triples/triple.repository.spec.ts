@@ -122,7 +122,7 @@ describe('TripleRepository', () => {
 
     expect(databaseService.query).toHaveBeenCalledWith(
       'SELECT "id", "subjectId", "predicateId", "objectId" FROM "Triples" WHERE "id" = $1 AND "subjectId" IN ($2, $3) AND "predicateId" IN ($4) AND "objectId" IN ($5) ORDER BY "id" ASC LIMIT $6 OFFSET $7',
-      ['2001', '11', '21', '12', '13', '10', '5'],
+      ['2001', '11', '21', '12', '13', 10, 5],
     );
   });
 
@@ -152,7 +152,7 @@ describe('TripleRepository', () => {
 
     expect(databaseService.query).toHaveBeenCalledWith(
       'SELECT "id", "subjectId", "predicateId", "objectId" FROM "Triples" WHERE "subjectId" IN ($1) AND "id" > $2 ORDER BY "id" ASC LIMIT $3',
-      ['11', '2001', '3'],
+      ['11', '2001', 3],
     );
   });
 });

@@ -8,18 +8,40 @@ export function toShapeDefinition(dto: ValidateSubjectAgainstShapeDto['shape']):
   return {
     id: dto.id,
     targetClass: dto.targetClass,
-    properties: dto.properties.map((property) => ({
-      path: property.path,
-      ...(property.class ? { class: property.class } : {}),
-      ...(property.datatype ? { datatype: property.datatype } : {}),
-      ...(property.nodeKind ? { nodeKind: property.nodeKind } : {}),
-      ...(property.in && property.in.length > 0 ? { in: property.in.map(toAllowedValueDefinition) } : {}),
-      ...(property.minCount !== undefined ? { minCount: property.minCount } : {}),
-      ...(property.maxCount !== undefined ? { maxCount: property.maxCount } : {}),
-    })),
+    properties: dto.properties.map((property) => toShapePropertyDefinition(property)),
     ...(dto.source ? { source: dto.source } : {}),
     ...(dto.description ? { description: dto.description } : {}),
   };
+}
+
+function toShapePropertyDefinition(
+  property: ValidateSubjectAgainstShapeDto['shape']['properties'][number],
+): ShapeDefinition['properties'][number] {
+  assertValidCountRange(property);
+
+  return {
+    path: property.path,
+    ...(property.class ? { class: property.class } : {}),
+    ...(property.datatype ? { datatype: property.datatype } : {}),
+    ...(property.nodeKind ? { nodeKind: property.nodeKind } : {}),
+    ...(property.in && property.in.length > 0 ? { in: property.in.map(toAllowedValueDefinition) } : {}),
+    ...(property.minCount !== undefined ? { minCount: property.minCount } : {}),
+    ...(property.maxCount !== undefined ? { maxCount: property.maxCount } : {}),
+  };
+}
+
+function assertValidCountRange(
+  property: ValidateSubjectAgainstShapeDto['shape']['properties'][number],
+): void {
+  if (
+    property.minCount !== undefined &&
+    property.maxCount !== undefined &&
+    property.minCount > property.maxCount
+  ) {
+    throw new BadRequestException(
+      `shape property ${property.path} has minCount ${property.minCount} greater than maxCount ${property.maxCount}`,
+    );
+  }
 }
 
 function toAllowedValueDefinition(

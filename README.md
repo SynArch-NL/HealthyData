@@ -33,6 +33,8 @@ tests/
 sql/
 ```
 
+Architecturale afbakening van de generieke kern-API staat expliciet beschreven in [docs/architecture/core-api-boundaries.md](./docs/architecture/core-api-boundaries.md).
+
 ## OneDB-schema
 
 De bron van waarheid is [`sql/OneDB Postgres.sql`](./sql/OneDB%20Postgres.sql).
@@ -160,6 +162,7 @@ Waarom dit generiek blijft:
 - validation-endpoints werken op `valueList.id`, triples en shape-definities, niet op domeinobjecten
 - expanded retrieval-routes geven alleen generieke triple-expansie terug voor `subject` en `subject + predicate`
 - de shape-bron is geabstraheerd; validatielogica weet niet of een shape uit code, config of triples komt
+- de runtime gebruikt hiervoor generieke contracten zoals `ShapeCatalog` en `SubjectGraphRepository`, zodat validatie-orchestratie niet direct aan OneDB/PostgreSQL-SQL vastzit
 
 ## Triple-backed shapes
 
@@ -329,3 +332,19 @@ De e2e-tests blijven Linux- en CI-vriendelijk:
 - schermmodellen of compositie-endpoints
 - uitbreiding van het opslagmodel met extra tabellen
 - zware ORM-abstrahering over OneDB heen
+
+## Kern-API grenzen
+
+Wat in de kern-API hoort:
+
+- generieke triple-opslag en -uitlezing boven `Triples`, `valueList`, `dataTypes` en de bestaande `dt*`-tabellen
+- generieke mapping van RDF-achtige termen naar typed values
+- generieke validatie- en shape-resolutiepatronen
+- OpenAPI-contracten voor generieke endpoints
+
+Wat erbuiten valt:
+
+- schermgerichte endpoints
+- view assemblers
+- domeinspecifieke runtime-use-cases
+- aparte endpointfamilies voor inhoudelijke interpretaties zoals datasets, specificaties of mappings

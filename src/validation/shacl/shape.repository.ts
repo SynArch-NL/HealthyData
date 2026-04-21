@@ -21,10 +21,11 @@ import {
   RDF_TYPE_PREDICATE_URI,
 } from './shacl.constants';
 import { shaclNodeKindIriToPrefixed } from './shacl-node-kind';
+import type { ShapeCatalog } from './shape-catalog';
 import { SHAPE_DEFINITION_PROVIDER, type ShapeDefinitionProvider } from './shape-definition.provider';
 
 @Injectable()
-export class ShapeRepository {
+export class ShapeRepository implements ShapeCatalog {
   constructor(
     @Inject(SHAPE_DEFINITION_PROVIDER)
     private readonly shapeDefinitionProvider: ShapeDefinitionProvider,

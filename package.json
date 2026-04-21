@@ -5,10 +5,13 @@
   "description": "MVP backend API for a OneDB-based EPD concept on PostgreSQL using NestJS and Fastify.",
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
+    "dev": "tsx watch src/main.ts",
+    "seed": "tsx scripts/seed.ts",
     "start": "node dist/src/main.js",
-    "start:dev": "tsx watch src/main.ts",
+    "start:dev": "npm run dev",
     "start:prod": "node dist/src/main.js",
     "test": "vitest run",
+    "test:integration": "tsx scripts/run-integration-tests.ts",
     "test:watch": "vitest",
     "test:e2e": "vitest run tests",
     "typecheck": "tsc -p tsconfig.json --noEmit"

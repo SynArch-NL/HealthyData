@@ -1,5 +1,6 @@
-import { BadRequestException, HttpException, InternalServerErrorException } from '@nestjs/common';
+import { BadRequestException } from '@nestjs/common';
 
+import { toHttpErrorSummary } from '../../common/errors/http-error.util';
 import type {
   TripleBatchCreateRequest,
   TripleBatchItemError,
@@ -150,44 +151,5 @@ function parseQueryInteger(value: number | string, fieldName: 'limit' | 'offset'
 }
 
 function toTripleBatchItemError(error: unknown): TripleBatchItemError {
-  if (error instanceof HttpException) {
-    return {
-      statusCode: error.getStatus(),
-      message: resolveHttpExceptionMessage(error),
-    };
-  }
-
-  if (error instanceof Error) {
-    return {
-      statusCode: 500,
-      message: error.message,
-    };
-  }
-
-  return {
-    statusCode: 500,
-    message: new InternalServerErrorException('Unexpected batch mapping error').message,
-  };
-}
-
-function resolveHttpExceptionMessage(error: HttpException): string {
-  const response = error.getResponse();
-
-  if (typeof response === 'string') {
-    return response;
-  }
-
-  if (typeof response === 'object' && response !== null && 'message' in response) {
-    const message = (response as { message?: unknown }).message;
-
-    if (Array.isArray(message)) {
-      return message.join('; ');
-    }
-
-    if (typeof message === 'string') {
-      return message;
-    }
-  }
-
-  return error.message;
+  return toHttpErrorSummary(error, 'Unexpected batch mapping error');
 }

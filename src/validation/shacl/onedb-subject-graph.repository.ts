@@ -2,16 +2,9 @@ import { Inject, Injectable } from '@nestjs/common';
 
 import {
   inferRdfSemanticsFromStoredValue,
-  type RdfTermSemantics,
 } from '../../domain/rdf/rdf-term-semantics';
-import { rdfDatatypeIriToPrefixed } from '../../domain/rdf/rdf-datatype-registry';
 import { DatabaseService, type QueryExecutor } from '../../infrastructure/db/database.service';
-import {
-  getTripleComponentMetadataSubjectUri,
-  parseRdfTermKindUri,
-  RDF_DATATYPE_PREDICATE_URI,
-  RDF_TERM_KIND_PREDICATE_URI,
-} from '../../infrastructure/onedb-triples/triple-rdf-metadata';
+import { resolveTripleComponentSemantics } from '../../infrastructure/onedb-triples/triple-rdf-semantics.util';
 import { ValueLookupService } from '../../infrastructure/onedb-values/value-lookup.service';
 import { ValueReadService } from '../../infrastructure/onedb-values/value-read.service';
 import { RDF_TYPE_PREDICATE_URI } from './shacl.constants';
@@ -139,95 +132,19 @@ export class OneDbSubjectGraphRepository implements SubjectGraphRepository {
     const storedValue = await this.valueReadService.readValue(valueListId, executor);
     const semantics =
       tripleId && component
-        ? await this.readTripleComponentMetadata(tripleId, component, storedValue, executor)
+        ? await resolveTripleComponentSemantics({
+            executor,
+            tripleId,
+            component,
+            storedValue,
+            valueLookupService: this.valueLookupService,
+            valueReadService: this.valueReadService,
+          })
         : inferRdfSemanticsFromStoredValue(storedValue);
 
     return {
       ...storedValue,
       ...semantics,
     };
-  }
-
-  private async readTripleComponentMetadata(
-    tripleId: string,
-    component: 'subject' | 'predicate' | 'object',
-    storedValue: ValidationGraphValue | Awaited<ReturnType<ValueReadService['readValue']>>,
-    executor: QueryExecutor,
-  ): Promise<RdfTermSemantics> {
-    const metadataSubjectUri = getTripleComponentMetadataSubjectUri(tripleId, component);
-    const metadataSubjectIds = await this.valueLookupService.findMatchingValueListIds(
-      {
-        type: 'uri',
-        value: metadataSubjectUri,
-      },
-      executor,
-    );
-
-    if (metadataSubjectIds.length === 0) {
-      return inferRdfSemanticsFromStoredValue(storedValue);
-    }
-
-    const rdfTermKindValue = await this.readMetadataObjectUri(
-      metadataSubjectIds,
-      RDF_TERM_KIND_PREDICATE_URI,
-      executor,
-    );
-    const rdfDatatypeValue = await this.readMetadataObjectUri(
-      metadataSubjectIds,
-      RDF_DATATYPE_PREDICATE_URI,
-      executor,
-    );
-    const rdfTermType = rdfTermKindValue ? parseRdfTermKindUri(rdfTermKindValue) : undefined;
-    const rdfDatatype = rdfDatatypeValue ? rdfDatatypeIriToPrefixed(rdfDatatypeValue) : undefined;
-
-    if (!rdfTermType) {
-      return inferRdfSemanticsFromStoredValue(storedValue);
-    }
-
-    return {
-      rdfTermType,
-      ...(rdfDatatype ? { rdfDatatype } : {}),
-    };
-  }
-
-  private async readMetadataObjectUri(
-    subjectValueListIds: string[],
-    predicateUri: string,
-    executor: QueryExecutor,
-  ): Promise<string | undefined> {
-    const predicateValueListIds = await this.valueLookupService.findMatchingValueListIds(
-      {
-        type: 'uri',
-        value: predicateUri,
-      },
-      executor,
-    );
-
-    if (predicateValueListIds.length === 0) {
-      return undefined;
-    }
-
-    const subjectPlaceholders = subjectValueListIds.map((_, index) => `$${index + 1}`);
-    const predicatePlaceholders = predicateValueListIds.map(
-      (_, index) => `$${subjectValueListIds.length + index + 1}`,
-    );
-    const result = await executor.query<TripleRow>(
-      `SELECT "id", "subjectId", "predicateId", "objectId"
-       FROM "Triples"
-       WHERE "subjectId" IN (${subjectPlaceholders.join(', ')})
-         AND "predicateId" IN (${predicatePlaceholders.join(', ')})
-       ORDER BY "id" ASC
-       LIMIT 1`,
-      [...subjectValueListIds, ...predicateValueListIds],
-    );
-    const triple = result.rows[0];
-
-    if (!triple) {
-      return undefined;
-    }
-
-    const objectValue = await this.readValidationValue(String(triple.objectId), executor);
-
-    return typeof objectValue.rawValue === 'string' ? objectValue.rawValue : undefined;
   }
 }

@@ -1,19 +1,19 @@
 import {
   BadRequestException,
-  HttpException,
   Inject,
   Injectable,
   InternalServerErrorException,
   NotFoundException,
 } from '@nestjs/common';
 
-import { rdfDatatypeIriToPrefixed } from '../../domain/rdf/rdf-datatype-registry';
 import { buildRdfTerm } from '../../domain/rdf/rdf-term-renderer';
 import {
   defaultRdfSemanticsForDatatype,
-  inferRdfSemanticsFromStoredValue,
-  type RdfTermSemantics,
 } from '../../domain/rdf/rdf-term-semantics';
+import {
+  toHttpErrorSummary,
+  toHttpExceptionFromSummary,
+} from '../../common/errors/http-error.util';
 import { DatabaseService, type QueryExecutor } from '../db/database.service';
 import type { ValueStorageInput } from '../onedb-values/one-db-value.types';
 import { ValueLookupService } from '../onedb-values/value-lookup.service';
@@ -21,12 +21,7 @@ import { ValueReadService } from '../onedb-values/value-read.service';
 import { ValueStorageService } from '../onedb-values/value-storage.service';
 import { SubjectShapeValidationService } from '../../validation/shacl/subject-shape-validation.service';
 import { TripleRepository } from './triple.repository';
-import {
-  getTripleComponentMetadataSubjectUri,
-  parseRdfTermKindUri,
-  RDF_DATATYPE_PREDICATE_URI,
-  RDF_TERM_KIND_PREDICATE_URI,
-} from './triple-rdf-metadata';
+import { resolveTripleComponentSemantics } from './triple-rdf-semantics.util';
 import type {
   TripleBatchCreateRequest,
   TripleBatchCreateResult,
@@ -207,7 +202,7 @@ export class TripleService {
     const firstFailure = items.find(isPreparedBatchFailure);
 
     if (firstFailure) {
-      throw toHttpException(firstFailure.error);
+      throw toHttpExceptionFromSummary(firstFailure.error);
     }
 
     const preparedInputs = items.map((item) => (item as TripleBatchPreparedSuccessItem).input);
@@ -376,7 +371,14 @@ export class TripleService {
       };
     }
 
-    const semantics = await this.readTripleComponentMetadata(tripleId, component, storedValue);
+    const semantics = await resolveTripleComponentSemantics({
+      executor: this.databaseService,
+      tripleId,
+      component,
+      storedValue,
+      valueLookupService: this.valueLookupService,
+      valueReadService: this.valueReadService,
+    });
 
     return {
       ...storedValue,
@@ -384,67 +386,6 @@ export class TripleService {
       ...(semantics.rdfDatatype ? { rdfDatatype: semantics.rdfDatatype } : {}),
       rdfTerm: buildRdfTerm(storedValue.rawValue, semantics.rdfTermType, semantics.rdfDatatype),
     };
-  }
-
-  private async readTripleComponentMetadata(
-    tripleId: string,
-    component: 'subject' | 'predicate' | 'object',
-    storedValue: ExpandedTripleValue | Awaited<ReturnType<ValueReadService['readValue']>>,
-  ): Promise<RdfTermSemantics> {
-    const metadataSubjectUri = getTripleComponentMetadataSubjectUri(tripleId, component);
-    const metadataSubjectIds = await this.valueLookupService.findMatchingValueListIds({
-      type: 'uri',
-      value: metadataSubjectUri,
-    });
-
-    if (metadataSubjectIds.length === 0) {
-      return inferRdfSemanticsFromStoredValue(storedValue);
-    }
-
-    const rdfTermKindValue = await this.readMetadataObjectUri(metadataSubjectIds, RDF_TERM_KIND_PREDICATE_URI);
-    const rdfDatatypeValue = await this.readMetadataObjectUri(metadataSubjectIds, RDF_DATATYPE_PREDICATE_URI);
-    const rdfTermType = rdfTermKindValue ? parseRdfTermKindUri(rdfTermKindValue) : undefined;
-    const rdfDatatype = rdfDatatypeValue ? rdfDatatypeIriToPrefixed(rdfDatatypeValue) : undefined;
-
-    if (!rdfTermType) {
-      return inferRdfSemanticsFromStoredValue(storedValue);
-    }
-
-    return {
-      rdfTermType,
-      ...(rdfDatatype ? { rdfDatatype } : {}),
-    };
-  }
-
-  private async readMetadataObjectUri(
-    subjectValueListIds: string[],
-    predicateUri: string,
-  ): Promise<string | undefined> {
-    const predicateValueListIds = await this.valueLookupService.findMatchingValueListIds({
-      type: 'uri',
-      value: predicateUri,
-    });
-
-    if (predicateValueListIds.length === 0) {
-      return undefined;
-    }
-
-    const triples = await this.tripleRepository.findByFilters({
-      subjectValueListIds,
-      predicateValueListIds,
-      limit: 1,
-      offset: 0,
-    });
-
-    const triple = triples[0];
-
-    if (!triple) {
-      return undefined;
-    }
-
-    const objectValue = await this.valueReadService.readValue(triple.objectValueListId);
-
-    return typeof objectValue.rawValue === 'string' ? objectValue.rawValue : undefined;
   }
 
   private async resolveValueListFilter(
@@ -599,52 +540,5 @@ function isPreparedBatchFailure(item: TripleBatchPreparedItem): item is TripleBa
 }
 
 function toBatchItemError(error: unknown): TripleBatchItemError {
-  if (error instanceof HttpException) {
-    return {
-      statusCode: error.getStatus(),
-      message: resolveHttpExceptionMessage(error),
-    };
-  }
-
-  if (error instanceof Error) {
-    return {
-      statusCode: 500,
-      message: error.message,
-    };
-  }
-
-  return {
-    statusCode: 500,
-    message: 'Unexpected batch processing error',
-  };
-}
-
-function toHttpException(error: TripleBatchItemError): HttpException {
-  if (error.statusCode >= 500) {
-    return new InternalServerErrorException(error.message);
-  }
-
-  return new BadRequestException(error.message);
-}
-
-function resolveHttpExceptionMessage(error: HttpException): string {
-  const response = error.getResponse();
-
-  if (typeof response === 'string') {
-    return response;
-  }
-
-  if (typeof response === 'object' && response !== null && 'message' in response) {
-    const message = (response as { message?: unknown }).message;
-
-    if (Array.isArray(message)) {
-      return message.join('; ');
-    }
-
-    if (typeof message === 'string') {
-      return message;
-    }
-  }
-
-  return error.message;
+  return toHttpErrorSummary(error, 'Unexpected batch processing error');
 }

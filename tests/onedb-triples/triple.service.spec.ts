@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, HttpException } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { DatabaseService, QueryExecutor } from '../../src/infrastructure/db/database.service';
@@ -848,5 +848,35 @@ describe('TripleService', () => {
     });
 
     expect(databaseService.transaction).toHaveBeenCalledTimes(2);
+  });
+
+  it('preserves the original mapper status code for all-or-nothing batch failures', async () => {
+    const service = new TripleService(
+      {} as DatabaseService,
+      {} as TripleRepository,
+      {} as ValueStorageService,
+      {} as ValueLookupService,
+      {} as ValueReadService,
+      createSubjectShapeValidationService(),
+    );
+
+    await expect(
+      service.createTripleBatch({
+        mode: 'all-or-nothing',
+        items: [
+          {
+            error: {
+              statusCode: 422,
+              message: 'semantic filter is invalid',
+            },
+          },
+        ],
+      }),
+    ).rejects.toSatisfy((error: unknown) => {
+      expect(error).toBeInstanceOf(HttpException);
+      expect((error as HttpException).getStatus()).toBe(422);
+
+      return true;
+    });
   });
 });

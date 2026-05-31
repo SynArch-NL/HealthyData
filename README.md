@@ -35,6 +35,8 @@ sql/
 
 Architecturale afbakening van de generieke kern-API staat expliciet beschreven in [docs/architecture/core-api-boundaries.md](./docs/architecture/core-api-boundaries.md).
 
+Voor een uitgeschreven beschrijving van de publieke API-laag, requestflow en integratieafspraken voor andere projecten, zie [docs/api/api-layer.md](./docs/api/api-layer.md). De README blijft het instappunt; de API-beschrijving is het verdiepende naslagwerk.
+
 ## OneDB-schema
 
 De bron van waarheid is [`sql/OneDB Postgres.sql`](./sql/OneDB%20Postgres.sql).

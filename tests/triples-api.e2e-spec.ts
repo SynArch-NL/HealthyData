@@ -304,6 +304,44 @@ describe('Triples API', () => {
     expect(tripleCount.rows[0]?.count).toBe('1');
   });
 
+  it('supports compact all-or-nothing batch responses without changing stored triples', async () => {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/triples/batch',
+      payload: {
+        mode: 'all-or-nothing',
+        includeItems: false,
+        items: [
+          {
+            subject: { type: 'uri', value: 'https://example.org/Observation/batch-compact-api' },
+            predicate: { type: 'uri', value: 'https://example.org/hasStatus' },
+            object: { type: 'string', value: 'final' },
+          },
+        ],
+      },
+    });
+
+    expect(response.statusCode).toBe(201);
+    expect(response.json()).toEqual({
+      mode: 'all-or-nothing',
+      total: 1,
+      succeeded: 1,
+      failed: 0,
+      items: [],
+    });
+
+    const queryResponse = await app.inject({
+      method: 'GET',
+      url: '/triples',
+      query: {
+        subjectType: 'uri',
+        subjectValue: 'https://example.org/Observation/batch-compact-api',
+      },
+    });
+    expect(queryResponse.statusCode).toBe(200);
+    expect(queryResponse.json().items).toHaveLength(1);
+  });
+
   it('rolls back /triples/batch all-or-nothing mode when one item fails', async () => {
     const response = await app.inject({
       method: 'POST',

@@ -99,4 +99,24 @@ export class SubjectShapeValidationService {
       throw new ValidationFailedException(result);
     }
   }
+
+  async assertRelevantShapesForGraph(
+    graph: SubjectValidationGraph,
+    executor?: QueryExecutor,
+  ): Promise<void> {
+    const shapes = await this.shapeResolutionService.findDefinitionsForSubjectGraph(graph);
+
+    if (shapes.length === 0) {
+      return;
+    }
+
+    const result = await this.validationService.validateSubjectGraphAgainstShapes(graph, shapes, {
+      hasResourceClass: (objectValueListId, expectedClass) =>
+        this.subjectGraphRepository.hasResourceClass(objectValueListId, expectedClass, executor),
+    });
+
+    if (!result.valid) {
+      throw new ValidationFailedException(result);
+    }
+  }
 }

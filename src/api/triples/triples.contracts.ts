@@ -97,6 +97,15 @@ export class CreateTripleBatchDto {
   @IsIn(TRIPLE_BATCH_MODES)
   mode?: 'all-or-nothing' | 'best-effort';
 
+  @ApiPropertyOptional({
+    default: true,
+    description:
+      'Neem succesvolle uitgeschreven triples op in de response. Bij false blijven tellingen en eventuele best-effort fouten beschikbaar, maar worden succesvolle tripleprojecties overgeslagen.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  includeItems?: boolean;
+
   @ApiProperty({ type: CreateTripleDto, isArray: true })
   @IsArray()
   @ArrayMinSize(1)

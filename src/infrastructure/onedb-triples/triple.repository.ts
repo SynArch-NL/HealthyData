@@ -76,6 +76,19 @@ export class TripleRepository {
     );
   }
 
+  async hasBySubject(
+    subjectValueListIdInput: string | number | bigint,
+    executor: QueryExecutor = this.databaseService,
+  ): Promise<boolean> {
+    const subjectValueListId = normalizeOneDbId(subjectValueListIdInput, 'Triples.subjectId');
+    const result = await executor.query<{ present: number }>(
+      'SELECT 1 AS "present" FROM "Triples" WHERE "subjectId" = $1 LIMIT 1',
+      [subjectValueListId],
+    );
+
+    return (result.rowCount ?? 0) > 0;
+  }
+
   async findByPredicate(
     predicateValueListIdInput: string | number | bigint,
   ): Promise<TripleRecord[]> {

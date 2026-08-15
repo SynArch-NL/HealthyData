@@ -177,6 +177,8 @@ Betekenis:
 
 Voor andere projecten is dit een belangrijk integratiepunt. Wie strikte consistentie nodig heeft kiest `all-or-nothing`; wie importstromen met gedeeltelijk succes accepteert kiest `best-effort`.
 
+Batchwrites geven standaard per succesvolle invoer de expanded triple terug. Een client die alleen de transactietelling nodig heeft, kan `includeItems: false` meesturen. Daarmee worden succesvolle tripleprojecties niet opgebouwd of teruggestuurd; `total`, `succeeded` en `failed` blijven altijd beschikbaar. In `best-effort` blijven foutitems beschikbaar, zodat gedeeltelijke fouten traceerbaar zijn. Het veld is optioneel en standaard `true`, waardoor bestaande clients compatibel blijven.
+
 ## Validatie-API
 
 De validation-routes zijn generiek en draaien niet om domeinobjecten, maar om:

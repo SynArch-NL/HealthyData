@@ -30,6 +30,19 @@ describe('TripleRepository', () => {
     await expect(repository.insertTriple('11', '12', '13', executor)).resolves.toBe('902');
   });
 
+  it('checks whether a subject already has stored triples within the active executor', async () => {
+    const executor = {
+      query: vi.fn().mockResolvedValue({ rowCount: 1, rows: [{ present: 1 }] }),
+    } as unknown as QueryExecutor;
+    const repository = new TripleRepository({} as DatabaseService);
+
+    await expect(repository.hasBySubject('11', executor)).resolves.toBe(true);
+    expect(executor.query).toHaveBeenCalledWith(
+      'SELECT 1 AS "present" FROM "Triples" WHERE "subjectId" = $1 LIMIT 1',
+      ['11'],
+    );
+  });
+
   it('finds multiple triples by id for ordered batch readback', async () => {
     const databaseService = {
       query: vi.fn().mockResolvedValue({

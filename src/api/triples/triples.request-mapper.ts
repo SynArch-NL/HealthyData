@@ -50,6 +50,7 @@ export function toTripleFilterInput(dto: TripleQueryDto): TripleFilterInput {
 export function toCreateTripleBatchInput(dto: CreateTripleBatchDto): TripleBatchCreateRequest {
   return {
     mode: dto.mode ?? 'all-or-nothing',
+    includeItems: dto.includeItems ?? true,
     items: dto.items.map((item) => {
       try {
         return { input: toCreateTripleInput(item) };

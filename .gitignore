@@ -3,5 +3,7 @@ dist/
 .env
 .env.local
 .tmp-health-*.log
+.tmp-*.log
+.tmp-*.json
 coverage/
 .vitest/

@@ -12,6 +12,7 @@ import type { SubjectShapeValidationService } from '../../src/validation/shacl/s
 function createSubjectShapeValidationService(): SubjectShapeValidationService {
   return {
     assertRelevantShapesForSubject: vi.fn().mockResolvedValue(undefined),
+    assertRelevantShapesForGraph: vi.fn().mockResolvedValue(undefined),
   } as unknown as SubjectShapeValidationService;
 }
 
@@ -65,13 +66,14 @@ describe('TripleService', () => {
       findMatchingValueListIds: vi.fn().mockResolvedValue([]),
     } as unknown as ValueLookupService;
 
+    const subjectShapeValidationService = createSubjectShapeValidationService();
     const service = new TripleService(
       databaseService,
       tripleRepository,
       valueStorageService,
       valueLookupService,
       valueReadService,
-      createSubjectShapeValidationService(),
+      subjectShapeValidationService,
     );
 
     await expect(
@@ -651,6 +653,7 @@ describe('TripleService', () => {
     } as unknown as DatabaseService;
     const tripleRepository = {
       insertTriple: vi.fn().mockResolvedValue('1001'),
+      hasBySubject: vi.fn().mockResolvedValue(false),
       findByIds: vi.fn().mockResolvedValue([
         {
           id: '1001',
@@ -704,13 +707,14 @@ describe('TripleService', () => {
         }),
     } as unknown as ValueReadService;
 
+    const subjectShapeValidationService = createSubjectShapeValidationService();
     const service = new TripleService(
       databaseService,
       tripleRepository,
       valueStorageService,
       valueLookupService,
       valueReadService,
-      createSubjectShapeValidationService(),
+      subjectShapeValidationService,
     );
 
     await expect(
@@ -746,6 +750,65 @@ describe('TripleService', () => {
 
     expect(databaseService.transaction).toHaveBeenCalledOnce();
     expect(tripleRepository.findByIds).toHaveBeenCalledWith(['1001']);
+    expect(tripleRepository.hasBySubject).toHaveBeenCalledTimes(1);
+    expect(valueStorageService.storeValueInTransaction).toHaveBeenCalledTimes(3);
+    expect(subjectShapeValidationService.assertRelevantShapesForGraph).toHaveBeenCalledOnce();
+  });
+
+  it('returns all-or-nothing counts without expanded triples when includeItems is false', async () => {
+    const executor = {} as QueryExecutor;
+    const databaseService = {
+      transaction: vi.fn(async (callback: (queryExecutor: QueryExecutor) => Promise<string[]>) =>
+        callback(executor),
+      ),
+    } as unknown as DatabaseService;
+    const tripleRepository = {
+      insertTriple: vi.fn().mockResolvedValue('1201'),
+      hasBySubject: vi.fn().mockResolvedValue(false),
+      findByIds: vi.fn(),
+      findByFilters: vi.fn().mockResolvedValue([]),
+    } as unknown as TripleRepository;
+    const valueStorageService = {
+      storeValueInTransaction: vi
+        .fn()
+        .mockResolvedValueOnce('801')
+        .mockResolvedValueOnce('802')
+        .mockResolvedValueOnce('803'),
+    } as unknown as ValueStorageService;
+    const subjectShapeValidationService = createSubjectShapeValidationService();
+    const service = new TripleService(
+      databaseService,
+      tripleRepository,
+      valueStorageService,
+      { findMatchingValueListIds: vi.fn().mockResolvedValue([]) } as unknown as ValueLookupService,
+      {} as ValueReadService,
+      subjectShapeValidationService,
+    );
+
+    await expect(
+      service.createTripleBatch({
+        mode: 'all-or-nothing',
+        includeItems: false,
+        items: [
+          {
+            input: {
+              subject: { type: 'uri', value: 'https://example.org/Observation/compact', rdfTermType: 'iri' },
+              predicate: { type: 'uri', value: 'https://example.org/hasStatus', rdfTermType: 'iri' },
+              object: { type: 'string', value: 'final', rdfTermType: 'literal', rdfDatatype: 'xsd:string' },
+            },
+          },
+        ],
+      }),
+    ).resolves.toEqual({
+      mode: 'all-or-nothing',
+      total: 1,
+      succeeded: 1,
+      failed: 0,
+      items: [],
+    });
+
+    expect(tripleRepository.findByIds).not.toHaveBeenCalled();
+    expect(subjectShapeValidationService.assertRelevantShapesForGraph).toHaveBeenCalledOnce();
   });
 
   it('returns per-item failures in best-effort batches without dropping successful triples', async () => {

@@ -15,11 +15,13 @@ import {
   toHttpExceptionFromSummary,
 } from '../../common/errors/http-error.util';
 import { DatabaseService, type QueryExecutor } from '../db/database.service';
+import { resolveOneDbWriteMapping } from '../onedb-values/one-db-value.mapping';
 import type { ValueStorageInput } from '../onedb-values/one-db-value.types';
 import { ValueLookupService } from '../onedb-values/value-lookup.service';
 import { ValueReadService } from '../onedb-values/value-read.service';
 import { ValueStorageService } from '../onedb-values/value-storage.service';
 import { SubjectShapeValidationService } from '../../validation/shacl/subject-shape-validation.service';
+import type { SubjectValidationGraph, ValidationGraphTriple, ValidationGraphValue } from '../../validation/shacl/validation.types';
 import { TripleRepository } from './triple.repository';
 import { resolveTripleComponentSemantics } from './triple-rdf-semantics.util';
 import type {
@@ -66,10 +68,10 @@ export class TripleService {
 
   async createTripleBatch(input: TripleBatchCreateRequest): Promise<TripleBatchCreateResult> {
     if (input.mode === 'all-or-nothing') {
-      return this.createAllOrNothingBatch(input.items);
+      return this.createAllOrNothingBatch(input.items, input.includeItems ?? true);
     }
 
-    return this.createBestEffortBatch(input.items);
+    return this.createBestEffortBatch(input.items, input.includeItems ?? true);
   }
 
   async createTripleFromRawValues(
@@ -189,15 +191,20 @@ export class TripleService {
   }
 
   private async createTripleFromInputs(input: TripleCreateInput): Promise<ExpandedTriple> {
-    const tripleId = await this.databaseService.transaction((executor) =>
-      this.createValidatedTripleInTransaction(input, executor),
-    );
+    const tripleId = await this.createValidatedTriple(input);
 
     return this.readExpandedTripleById(tripleId);
   }
 
+  private async createValidatedTriple(input: TripleCreateInput): Promise<string> {
+    return this.databaseService.transaction((executor) =>
+      this.createValidatedTripleInTransaction(input, executor),
+    );
+  }
+
   private async createAllOrNothingBatch(
     items: TripleBatchPreparedItem[],
+    includeItems: boolean,
   ): Promise<TripleBatchCreateResult> {
     const firstFailure = items.find(isPreparedBatchFailure);
 
@@ -209,28 +216,57 @@ export class TripleService {
     const tripleIds = await this.databaseService.transaction(async (executor) => {
       const createdTripleIds: string[] = [];
       const affectedSubjectValueListIds = new Set<string>();
+      const valueListIdsByValue = new Map<string, string>();
+      const existingSubjects = new Map<string, boolean>();
+      const newSubjectGraphs = new Map<string, SubjectValidationGraph>();
 
       for (const preparedInput of preparedInputs) {
-        const createdTriple = await this.createTripleInTransaction(preparedInput, executor);
+        const resolvedValues = await this.resolveTripleValuesInTransaction(
+          preparedInput,
+          executor,
+          valueListIdsByValue,
+        );
+        const subjectAlreadyExists = existingSubjects.get(resolvedValues.subjectValueListId)
+          ?? await this.tripleRepository.hasBySubject(resolvedValues.subjectValueListId, executor);
+        existingSubjects.set(resolvedValues.subjectValueListId, subjectAlreadyExists);
+        const tripleId = await this.tripleRepository.insertTriple(
+          resolvedValues.subjectValueListId,
+          resolvedValues.predicateValueListId,
+          resolvedValues.objectValueListId,
+          executor,
+        );
+        const createdTriple = {
+          tripleId,
+          ...resolvedValues,
+        };
+        if (!subjectAlreadyExists) {
+          appendNewSubjectGraphTriple(newSubjectGraphs, preparedInput, createdTriple);
+        }
         createdTripleIds.push(createdTriple.tripleId);
         affectedSubjectValueListIds.add(createdTriple.subjectValueListId);
       }
 
       for (const subjectValueListId of affectedSubjectValueListIds) {
-        await this.subjectShapeValidationService.assertRelevantShapesForSubject(
-          subjectValueListId,
-          executor,
-        );
+        const graph = newSubjectGraphs.get(subjectValueListId);
+        if (graph) {
+          await this.subjectShapeValidationService.assertRelevantShapesForGraph(graph, executor);
+        } else {
+          await this.subjectShapeValidationService.assertRelevantShapesForSubject(
+            subjectValueListId,
+            executor,
+          );
+        }
       }
 
       return createdTripleIds;
     });
-    const expandedTriples = await this.readExpandedTriplesByIdsInOrder(tripleIds);
-    const resultItems: TripleBatchResultSuccessItem[] = expandedTriples.map((triple, index) => ({
-      index,
-      success: true,
-      triple,
-    }));
+    const resultItems: TripleBatchResultSuccessItem[] = includeItems
+      ? (await this.readExpandedTriplesByIdsInOrder(tripleIds)).map((triple, index) => ({
+          index,
+          success: true,
+          triple,
+        }))
+      : [];
 
     return {
       mode: 'all-or-nothing',
@@ -241,8 +277,12 @@ export class TripleService {
     };
   }
 
-  private async createBestEffortBatch(items: TripleBatchPreparedItem[]): Promise<TripleBatchCreateResult> {
+  private async createBestEffortBatch(
+    items: TripleBatchPreparedItem[],
+    includeItems: boolean,
+  ): Promise<TripleBatchCreateResult> {
     const resultItems: Array<TripleBatchResultSuccessItem | TripleBatchResultFailureItem> = [];
+    let succeeded = 0;
 
     for (const [index, item] of items.entries()) {
       if (isPreparedBatchFailure(item)) {
@@ -255,13 +295,16 @@ export class TripleService {
       }
 
       try {
-        const triple = await this.createTripleFromInputs(item.input);
+        const tripleId = await this.createValidatedTriple(item.input);
+        succeeded += 1;
 
-        resultItems.push({
-          index,
-          success: true,
-          triple,
-        });
+        if (includeItems) {
+          resultItems.push({
+            index,
+            success: true,
+            triple: await this.readExpandedTripleById(tripleId),
+          });
+        }
       } catch (error: unknown) {
         resultItems.push({
           index,
@@ -270,8 +313,6 @@ export class TripleService {
         });
       }
     }
-
-    const succeeded = resultItems.filter((item) => item.success).length;
 
     return {
       mode: 'best-effort',
@@ -299,30 +340,58 @@ export class TripleService {
   private async createTripleInTransaction(
     input: TripleCreateInput,
     executor: QueryExecutor,
-  ): Promise<{ tripleId: string; subjectValueListId: string }> {
-    const subjectValueListId = await this.valueStorageService.storeValueInTransaction(
+    valueListIdsByValue?: Map<string, string>,
+  ): Promise<ResolvedTripleValueListIds & { tripleId: string }> {
+    const resolvedValues = await this.resolveTripleValuesInTransaction(
+      input,
       executor,
-      toValueStorageInput(input.subject.type, input.subject.value, 'subject'),
+      valueListIdsByValue,
     );
-    const predicateValueListId = await this.valueStorageService.storeValueInTransaction(
-      executor,
-      toValueStorageInput(input.predicate.type, input.predicate.value, 'predicate'),
-    );
-    const objectValueListId = await this.valueStorageService.storeValueInTransaction(
-      executor,
-      toValueStorageInput(input.object.type, input.object.value, 'object'),
-    );
-
-    const createdTripleId = await this.tripleRepository.insertTriple(
-      subjectValueListId,
-      predicateValueListId,
-      objectValueListId,
+    const tripleId = await this.tripleRepository.insertTriple(
+      resolvedValues.subjectValueListId,
+      resolvedValues.predicateValueListId,
+      resolvedValues.objectValueListId,
       executor,
     );
 
     return {
-      tripleId: createdTripleId,
+      tripleId,
+      ...resolvedValues,
+    };
+  }
+
+  private async resolveTripleValuesInTransaction(
+    input: TripleCreateInput,
+    executor: QueryExecutor,
+    valueListIdsByValue?: Map<string, string>,
+  ): Promise<ResolvedTripleValueListIds> {
+    const storeValue = async (
+      value: Parameters<ValueStorageService['storeValueInTransaction']>[1],
+    ): Promise<string> => {
+      const cacheKey = `${value.type}\u0000${typeof value.value}\u0000${String(value.value)}`;
+      const cached = valueListIdsByValue?.get(cacheKey);
+      if (cached) {
+        return cached;
+      }
+
+      const stored = await this.valueStorageService.storeValueInTransaction(executor, value);
+      valueListIdsByValue?.set(cacheKey, stored);
+      return stored;
+    };
+    const subjectValueListId = await storeValue(
+      toValueStorageInput(input.subject.type, input.subject.value, 'subject'),
+    );
+    const predicateValueListId = await storeValue(
+      toValueStorageInput(input.predicate.type, input.predicate.value, 'predicate'),
+    );
+    const objectValueListId = await storeValue(
+      toValueStorageInput(input.object.type, input.object.value, 'object'),
+    );
+
+    return {
       subjectValueListId,
+      predicateValueListId,
+      objectValueListId,
     };
   }
 
@@ -405,6 +474,59 @@ export class TripleService {
 
     return intersectIdSets(exactIds, matchingIds);
   }
+}
+
+interface ResolvedTripleValueListIds {
+  subjectValueListId: string;
+  predicateValueListId: string;
+  objectValueListId: string;
+}
+
+function appendNewSubjectGraphTriple(
+  graphs: Map<string, SubjectValidationGraph>,
+  input: TripleCreateInput,
+  created: {
+    tripleId: string;
+    subjectValueListId: string;
+    predicateValueListId: string;
+    objectValueListId: string;
+  },
+): void {
+  const triple: ValidationGraphTriple = {
+    tripleId: created.tripleId,
+    subjectValueListId: created.subjectValueListId,
+    predicateValueListId: created.predicateValueListId,
+    objectValueListId: created.objectValueListId,
+    subject: validationGraphValue(input.subject, created.subjectValueListId, 'subject'),
+    predicate: validationGraphValue(input.predicate, created.predicateValueListId, 'predicate'),
+    object: validationGraphValue(input.object, created.objectValueListId, 'object'),
+  };
+  const graph = graphs.get(created.subjectValueListId);
+  if (graph) {
+    graph.triples.push(triple);
+    return;
+  }
+  graphs.set(created.subjectValueListId, {
+    subjectValueListId: created.subjectValueListId,
+    subject: triple.subject,
+    triples: [triple],
+  });
+}
+
+function validationGraphValue(
+  input: TripleValueInput,
+  valueListId: string,
+  component: 'subject' | 'predicate' | 'object',
+): ValidationGraphValue {
+  const stored = resolveOneDbWriteMapping(toValueStorageInput(input.type, input.value, component));
+  return {
+    valueListId,
+    dataTypeId: stored.mapping.dataTypeId,
+    dataType: stored.mapping.dataType,
+    rawValue: Buffer.isBuffer(stored.rawValue) ? stored.rawValue.toString('hex').toUpperCase() : stored.rawValue,
+    rdfTermType: input.rdfTermType,
+    ...(input.rdfDatatype ? { rdfDatatype: input.rdfDatatype } : {}),
+  };
 }
 
 function createDefaultTripleValueInput(datatype: TripleRawDatatype, value: TripleRawValue): TripleValueInput {

@@ -92,6 +92,7 @@ export type TripleBatchPreparedItem =
 export interface TripleBatchCreateRequest {
   mode: TripleBatchMode;
   items: TripleBatchPreparedItem[];
+  includeItems?: boolean;
 }
 
 export interface TripleBatchResultSuccessItem {

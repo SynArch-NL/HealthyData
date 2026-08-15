@@ -148,6 +148,7 @@ describe('triples request mapper', () => {
       }),
     ).toEqual({
       mode: 'best-effort',
+      includeItems: true,
       items: [
         {
           input: {
@@ -164,6 +165,23 @@ describe('triples request mapper', () => {
           },
         },
       ],
+    });
+  });
+
+  it('defaults batch responses to expanded success items and accepts compact responses', () => {
+    const item = {
+      subject: { type: 'uri' as const, value: 'https://example.org/Observation/batch-compact' },
+      predicate: { type: 'uri' as const, value: 'https://example.org/hasStatus' },
+      object: { type: 'string' as const, value: 'final' },
+    };
+
+    expect(toCreateTripleBatchInput({ items: [item] })).toMatchObject({
+      mode: 'all-or-nothing',
+      includeItems: true,
+    });
+    expect(toCreateTripleBatchInput({ includeItems: false, items: [item] })).toMatchObject({
+      mode: 'all-or-nothing',
+      includeItems: false,
     });
   });
 

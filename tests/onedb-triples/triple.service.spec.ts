@@ -13,6 +13,8 @@ function createSubjectShapeValidationService(): SubjectShapeValidationService {
   return {
     assertRelevantShapesForSubject: vi.fn().mockResolvedValue(undefined),
     assertRelevantShapesForGraph: vi.fn().mockResolvedValue(undefined),
+    assertRelevantShapesForGraphs: vi.fn().mockResolvedValue(undefined),
+    getSubjectValidationGraph: vi.fn(),
   } as unknown as SubjectShapeValidationService;
 }
 
@@ -758,7 +760,7 @@ describe('TripleService', () => {
     ], executor);
     expect(tripleRepository.hasBySubject).toHaveBeenCalledTimes(1);
     expect(valueStorageService.storeValueInTransaction).toHaveBeenCalledTimes(3);
-    expect(subjectShapeValidationService.assertRelevantShapesForGraph).toHaveBeenCalledOnce();
+    expect(subjectShapeValidationService.assertRelevantShapesForGraphs).toHaveBeenCalledOnce();
   });
 
   it('returns all-or-nothing counts without expanded triples when includeItems is false', async () => {
@@ -817,7 +819,7 @@ describe('TripleService', () => {
     });
 
     expect(tripleRepository.findByIds).not.toHaveBeenCalled();
-    expect(subjectShapeValidationService.assertRelevantShapesForGraph).toHaveBeenCalledOnce();
+    expect(subjectShapeValidationService.assertRelevantShapesForGraphs).toHaveBeenCalledOnce();
   });
 
   it('returns per-item failures in best-effort batches without dropping successful triples', async () => {

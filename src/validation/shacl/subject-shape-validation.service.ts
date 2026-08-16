@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 
 import type { QueryExecutor } from '../../infrastructure/db/database.service';
-import { ShapeResolutionService } from './shape-resolution.service';
+import { getSubjectClassIris, ShapeResolutionService } from './shape-resolution.service';
 import {
   SUBJECT_GRAPH_REPOSITORY,
   type SubjectGraphRepository,
@@ -104,19 +104,44 @@ export class SubjectShapeValidationService {
     graph: SubjectValidationGraph,
     executor?: QueryExecutor,
   ): Promise<void> {
-    const shapes = await this.shapeResolutionService.findDefinitionsForSubjectGraph(graph);
+    await this.assertRelevantShapesForGraphs([graph], executor);
+  }
 
-    if (shapes.length === 0) {
+  async assertRelevantShapesForGraphs(
+    graphs: readonly SubjectValidationGraph[],
+    executor?: QueryExecutor,
+  ): Promise<void> {
+    if (graphs.length === 0) {
       return;
     }
 
-    const result = await this.validationService.validateSubjectGraphAgainstShapes(graph, shapes, {
-      hasResourceClass: (objectValueListId, expectedClass) =>
-        this.subjectGraphRepository.hasResourceClass(objectValueListId, expectedClass, executor),
-    });
+    const definitions = await this.shapeResolutionService.getDefinitions();
+    const resourceClassResults = new Map<string, Promise<boolean>>();
 
-    if (!result.valid) {
-      throw new ValidationFailedException(result);
+    for (const graph of graphs) {
+      const subjectClasses = new Set(getSubjectClassIris(graph));
+      const shapes = definitions.filter((definition) => subjectClasses.has(definition.targetClass));
+
+      if (shapes.length === 0) {
+        continue;
+      }
+
+      const result = await this.validationService.validateSubjectGraphAgainstShapes(graph, shapes, {
+        hasResourceClass: (objectValueListId, expectedClass) => {
+          const key = `${objectValueListId}\u0000${expectedClass}`;
+          const cached = resourceClassResults.get(key);
+          if (cached) {
+            return cached;
+          }
+          const resolved = this.subjectGraphRepository.hasResourceClass(objectValueListId, expectedClass, executor);
+          resourceClassResults.set(key, resolved);
+          return resolved;
+        },
+      });
+
+      if (!result.valid) {
+        throw new ValidationFailedException(result);
+      }
     }
   }
 }

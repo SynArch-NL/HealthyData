@@ -54,9 +54,12 @@ export class ValueReadService {
     };
   }
 
-  async readValues(valueListIdsInput: readonly (string | number | bigint)[]): Promise<ValueReadResult[]> {
+  async readValues(
+    valueListIdsInput: readonly (string | number | bigint)[],
+    executor?: QueryExecutor,
+  ): Promise<ValueReadResult[]> {
     const valueListIds = [...new Set(valueListIdsInput.map((id) => normalizeOneDbId(id, 'valueList.id')))];
-    const valueListRows = await this.valueRepository.findValueListsByIds(valueListIds);
+    const valueListRows = await this.valueRepository.findValueListsByIds(valueListIds, executor);
     const rowsById = new Map(valueListRows.map((row) => [row.id!, row]));
     const valuesByMapping = new Map<number, string[]>();
 
@@ -76,7 +79,11 @@ export class ValueReadService {
       if (!mapping) {
         throw new InternalServerErrorException(`Unsupported OneDB dataTypeId ${dataTypeId}`);
       }
-      const values = await this.valueRepository.findStoredValuesByIds(mapping, [...new Set(valueIds)]);
+      const values = await this.valueRepository.findStoredValuesByIds(
+        mapping,
+        [...new Set(valueIds)],
+        executor,
+      );
       for (const value of values) {
         storedValues.set(`${dataTypeId}:${value.id}`, value.value);
       }

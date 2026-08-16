@@ -2,10 +2,11 @@ import { Inject, Injectable } from '@nestjs/common';
 
 import { inferRdfSemanticsFromStoredValue } from '../../domain/rdf/rdf-term-semantics';
 import { rdfDatatypeIriToPrefixed } from '../../domain/rdf/rdf-datatype-registry';
-import { DatabaseService } from '../../infrastructure/db/database.service';
+import { DatabaseService, type QueryExecutor } from '../../infrastructure/db/database.service';
 import type { TripleRecord } from '../../infrastructure/onedb-triples/triple.types';
 import { ValueLookupService } from '../../infrastructure/onedb-values/value-lookup.service';
 import { ValueReadService } from '../../infrastructure/onedb-values/value-read.service';
+import type { ValueReadResult } from '../../infrastructure/onedb-values/one-db-value.types';
 import type { ShapeDefinition, ShapePropertyDefinition } from './shape-definition';
 import {
   SH_CLASS_PREDICATE_URI,
@@ -37,51 +38,71 @@ export class ShapeRepository implements ShapeCatalog {
     private readonly valueReadService: ValueReadService,
   ) {}
 
-  async getShapeDefinitions(): Promise<ShapeDefinition[]> {
+  async getShapeDefinitions(
+    executor: QueryExecutor = this.databaseService,
+  ): Promise<ShapeDefinition[]> {
     const [codeShapes, tripleShapes] = await Promise.all([
       this.shapeDefinitionProvider.getShapeDefinitions(),
-      this.readShapeDefinitionsFromTriples(),
+      this.readShapeDefinitionsFromTriples(executor),
     ]);
 
     return deduplicateShapes([...codeShapes, ...tripleShapes]);
   }
 
-  async findDefinitionsForTargetClass(targetClass: string): Promise<ShapeDefinition[]> {
-    const definitions = await this.getShapeDefinitions();
+  async findDefinitionsForTargetClass(
+    targetClass: string,
+    executor?: QueryExecutor,
+  ): Promise<ShapeDefinition[]> {
+    const definitions = await this.getShapeDefinitions(executor);
 
     return definitions.filter((definition) => definition.targetClass === targetClass);
   }
 
-  async readShapeDefinitionsFromTriples(): Promise<ShapeDefinition[]> {
-    const shapeSubjectValueListIds = await this.findNodeShapeSubjectIds();
+  async readShapeDefinitionsFromTriples(
+    executor: QueryExecutor = this.databaseService,
+  ): Promise<ShapeDefinition[]> {
+    const shapeSubjectValueListIds = await this.findNodeShapeSubjectIds(executor);
 
     if (shapeSubjectValueListIds.length === 0) {
       return [];
     }
 
-    const definitions: ShapeDefinition[] = [];
+    const shapeTriples = await this.findTriplesBySubjects(shapeSubjectValueListIds, executor);
+    const shapeValues = await this.readValuesForTriples(shapeSubjectValueListIds, shapeTriples, executor);
+    const propertyShapeIds = [...new Set(shapeTriples
+      .filter((triple) => valueIri(shapeValues.get(triple.predicateValueListId)) === SH_PROPERTY_PREDICATE_URI)
+      .map((triple) => triple.objectValueListId))];
+    const propertyTriples = await this.findTriplesBySubjects(propertyShapeIds, executor);
+    const propertyValueIds = valueListIdsForTriples(propertyTriples);
+    const propertyValues = propertyValueIds.length === 0
+      ? []
+      : await this.readValues(propertyValueIds, executor);
+    const values = new Map([
+      ...shapeValues,
+      ...propertyValues.map((value) => [value.valueListId, value] as const),
+    ]);
+    const triplesBySubject = groupTriplesBySubject([...shapeTriples, ...propertyTriples]);
 
-    for (const subjectValueListId of shapeSubjectValueListIds) {
-      const definition = await this.readShapeDefinition(subjectValueListId);
-
-      if (definition) {
-        definitions.push(definition);
-      }
-    }
-
-    return definitions;
+    return shapeSubjectValueListIds
+      .map((shapeId) => buildShapeDefinition(
+        shapeId,
+        triplesBySubject.get(shapeId) ?? [],
+        triplesBySubject,
+        values,
+      ))
+      .filter((definition): definition is ShapeDefinition => definition !== null);
   }
 
-  private async findNodeShapeSubjectIds(): Promise<string[]> {
+  private async findNodeShapeSubjectIds(executor: QueryExecutor): Promise<string[]> {
     const [rdfTypePredicateValueListIds, nodeShapeObjectValueListIds] = await Promise.all([
       this.valueLookupService.findMatchingValueListIds({
         type: 'uri',
         value: RDF_TYPE_PREDICATE_URI,
-      }),
+      }, executor),
       this.valueLookupService.findMatchingValueListIds({
         type: 'uri',
         value: SH_NODE_SHAPE_URI,
-      }),
+      }, executor),
     ]);
 
     if (rdfTypePredicateValueListIds.length === 0 || nodeShapeObjectValueListIds.length === 0) {
@@ -91,253 +112,65 @@ export class ShapeRepository implements ShapeCatalog {
     const triples = await this.findTriplesByPredicateAndObject(
       rdfTypePredicateValueListIds,
       nodeShapeObjectValueListIds,
+      executor,
     );
 
     return [...new Set(triples.map((triple) => triple.subjectValueListId))];
   }
 
-  private async readShapeDefinition(subjectValueListId: string): Promise<ShapeDefinition | null> {
-    const [subjectValue, triples] = await Promise.all([
-      this.valueReadService.readValue(subjectValueListId),
-      this.findTriplesBySubject(subjectValueListId),
-    ]);
-
-    const targetClass = await this.readSingleUriObject(triples, SH_TARGET_CLASS_PREDICATE_URI);
-
-    if (!targetClass || typeof subjectValue.rawValue !== 'string') {
-      return null;
-    }
-
-    const propertyShapeIds = await this.readMultiUriObjectIds(triples, SH_PROPERTY_PREDICATE_URI);
-    const properties: ShapePropertyDefinition[] = [];
-
-    for (const propertyShapeId of propertyShapeIds) {
-      const property = await this.readPropertyShape(propertyShapeId);
-
-      if (property) {
-        properties.push(property);
-      }
-    }
-
-    return {
-      id: subjectValue.rawValue,
-      targetClass,
-      properties,
-      source: 'triples',
-    };
-  }
-
-  private async readPropertyShape(subjectValueListId: string): Promise<ShapePropertyDefinition | null> {
-    const triples = await this.findTriplesBySubject(subjectValueListId);
-    const path = await this.readSingleUriObject(triples, SH_PATH_PREDICATE_URI);
-
-    if (!path) {
-      return null;
-    }
-
-    const property: ShapePropertyDefinition = {
-      path,
-    };
-    const [expectedClass, expectedDatatype, expectedNodeKind, allowedValues, minCount, maxCount] = await Promise.all([
-      this.readSingleUriObject(triples, SH_CLASS_PREDICATE_URI),
-      this.readSingleDatatypeObject(triples, SH_DATATYPE_PREDICATE_URI),
-      this.readSingleNodeKindObject(triples, SH_NODE_KIND_PREDICATE_URI),
-      this.readAllowedValues(triples, SH_IN_PREDICATE_URI),
-      this.readSingleIntegerObject(triples, SH_MIN_COUNT_PREDICATE_URI),
-      this.readSingleIntegerObject(triples, SH_MAX_COUNT_PREDICATE_URI),
-    ]);
-
-    if (expectedClass) {
-      property.class = expectedClass;
-    }
-
-    if (expectedDatatype) {
-      property.datatype = expectedDatatype;
-    }
-
-    if (expectedNodeKind) {
-      property.nodeKind = expectedNodeKind;
-    }
-
-    if (allowedValues.length > 0) {
-      property.in = allowedValues;
-    }
-
-    if (minCount !== undefined) {
-      property.minCount = minCount;
-    }
-
-    if (maxCount !== undefined) {
-      property.maxCount = maxCount;
-    }
-
-    return property;
-  }
-
-  private async readSingleUriObject(
-    triples: readonly TripleRecord[],
-    predicateUri: string,
-  ): Promise<string | undefined> {
-    const triple = await this.findFirstTripleByPredicate(triples, predicateUri);
-
-    if (!triple) {
-      return undefined;
-    }
-
-    const objectValue = await this.valueReadService.readValue(triple.objectValueListId);
-    const semantics = inferRdfSemanticsFromStoredValue(objectValue);
-
-    if (semantics.rdfTermType !== 'iri' || typeof objectValue.rawValue !== 'string') {
-      return undefined;
-    }
-
-    return objectValue.rawValue;
-  }
-
-  private async readMultiUriObjectIds(
-    triples: readonly TripleRecord[],
-    predicateUri: string,
-  ): Promise<string[]> {
-    const matchingTriples = await this.findTriplesByPredicate(triples, predicateUri);
-    const objectIds: string[] = [];
-
-    for (const triple of matchingTriples) {
-      const objectValue = await this.valueReadService.readValue(triple.objectValueListId);
-      const semantics = inferRdfSemanticsFromStoredValue(objectValue);
-
-      if (semantics.rdfTermType === 'iri') {
-        objectIds.push(triple.objectValueListId);
-      }
-    }
-
-    return objectIds;
-  }
-
-  private async readSingleDatatypeObject(
-    triples: readonly TripleRecord[],
-    predicateUri: string,
-  ): Promise<ShapePropertyDefinition['datatype'] | undefined> {
-    const iri = await this.readSingleUriObject(triples, predicateUri);
-
-    if (!iri) {
-      return undefined;
-    }
-
-    return rdfDatatypeIriToPrefixed(iri);
-  }
-
-  private async readSingleNodeKindObject(
-    triples: readonly TripleRecord[],
-    predicateUri: string,
-  ): Promise<ShapePropertyDefinition['nodeKind'] | undefined> {
-    const iri = await this.readSingleUriObject(triples, predicateUri);
-
-    if (!iri) {
-      return undefined;
-    }
-
-    return shaclNodeKindIriToPrefixed(iri);
-  }
-
-  private async readAllowedValues(
-    triples: readonly TripleRecord[],
-    predicateUri: string,
-  ): Promise<NonNullable<ShapePropertyDefinition['in']>> {
-    const matchingTriples = await this.findTriplesByPredicate(triples, predicateUri);
-    const allowedValues: NonNullable<ShapePropertyDefinition['in']> = [];
-
-    for (const triple of matchingTriples) {
-      const objectValue = await this.valueReadService.readValue(triple.objectValueListId);
-      const semantics = inferRdfSemanticsFromStoredValue(objectValue);
-
-      allowedValues.push({
-        rdfTermType: semantics.rdfTermType,
-        rawValue: objectValue.rawValue,
-        ...(semantics.rdfDatatype ? { rdfDatatype: semantics.rdfDatatype } : {}),
-      });
-    }
-
-    return allowedValues;
-  }
-
-  private async readSingleIntegerObject(
-    triples: readonly TripleRecord[],
-    predicateUri: string,
-  ): Promise<number | undefined> {
-    const triple = await this.findFirstTripleByPredicate(triples, predicateUri);
-
-    if (!triple) {
-      return undefined;
-    }
-
-    const objectValue = await this.valueReadService.readValue(triple.objectValueListId);
-
-    if (typeof objectValue.rawValue === 'number' && Number.isInteger(objectValue.rawValue)) {
-      return objectValue.rawValue;
-    }
-
-    if (typeof objectValue.rawValue === 'string' && /^[+-]?\d+$/.test(objectValue.rawValue)) {
-      return Number.parseInt(objectValue.rawValue, 10);
-    }
-
-    return undefined;
-  }
-
-  private async findFirstTripleByPredicate(
-    triples: readonly TripleRecord[],
-    predicateUri: string,
-  ): Promise<TripleRecord | undefined> {
-    const matches = await this.findTriplesByPredicate(triples, predicateUri);
-
-    return matches[0];
-  }
-
-  private async findTriplesByPredicate(
-    triples: readonly TripleRecord[],
-    predicateUri: string,
+  private async findTriplesBySubjects(
+    subjectValueListIds: readonly string[],
+    executor: QueryExecutor,
   ): Promise<TripleRecord[]> {
-    const matches: TripleRecord[] = [];
-
-    for (const triple of triples) {
-      const predicateValue = await this.valueReadService.readValue(triple.predicateValueListId);
-      const semantics = inferRdfSemanticsFromStoredValue(predicateValue);
-
-      if (semantics.rdfTermType === 'iri' && predicateValue.rawValue === predicateUri) {
-        matches.push(triple);
-      }
+    if (subjectValueListIds.length === 0) {
+      return [];
     }
-
-    return matches;
-  }
-
-  private async findTriplesBySubject(subjectValueListId: string): Promise<TripleRecord[]> {
-    const result = await this.databaseService.query<{
+    const placeholders = subjectValueListIds.map((_, index) => `$${index + 1}`);
+    const result = await executor.query<{
       id: string | number | bigint;
       subjectId: string | number | bigint;
       predicateId: string | number | bigint;
       objectId: string | number | bigint;
     }>(
-      'SELECT "id", "subjectId", "predicateId", "objectId" FROM "Triples" WHERE "subjectId" = $1 ORDER BY "id" ASC',
-      [subjectValueListId],
+      `SELECT "id", "subjectId", "predicateId", "objectId" FROM "Triples" WHERE "subjectId" IN (${placeholders.join(', ')}) ORDER BY "id" ASC`,
+      subjectValueListIds,
     );
+    return result.rows.map(mapTripleRow);
+  }
 
-    return result.rows.map((row) => ({
-      id: String(row.id),
-      subjectValueListId: String(row.subjectId),
-      predicateValueListId: String(row.predicateId),
-      objectValueListId: String(row.objectId),
-    }));
+  private async readValuesForTriples(
+    subjectValueListIds: readonly string[],
+    triples: readonly TripleRecord[],
+    executor: QueryExecutor,
+  ) {
+    const values = await this.readValues(
+      [...subjectValueListIds, ...valueListIdsForTriples(triples)],
+      executor,
+    );
+    return new Map(values.map((value) => [value.valueListId, value] as const));
+  }
+
+  private async readValues(
+    valueListIds: readonly string[],
+    executor: QueryExecutor,
+  ) {
+    const bulkRead = (this.valueReadService as Partial<ValueReadService>).readValues;
+    const values = bulkRead
+      ? await bulkRead.call(this.valueReadService, valueListIds, executor)
+      : await Promise.all(valueListIds.map((valueListId) => this.valueReadService.readValue(valueListId, executor)));
+    return values;
   }
 
   private async findTriplesByPredicateAndObject(
     predicateValueListIds: readonly string[],
     objectValueListIds: readonly string[],
+    executor: QueryExecutor,
   ): Promise<TripleRecord[]> {
     const predicatePlaceholders = predicateValueListIds.map((_, index) => `$${index + 1}`);
     const objectPlaceholders = objectValueListIds.map(
       (_, index) => `$${predicateValueListIds.length + index + 1}`,
     );
-    const result = await this.databaseService.query<{
+    const result = await executor.query<{
       id: string | number | bigint;
       subjectId: string | number | bigint;
       predicateId: string | number | bigint;
@@ -351,13 +184,152 @@ export class ShapeRepository implements ShapeCatalog {
       [...predicateValueListIds, ...objectValueListIds],
     );
 
-    return result.rows.map((row) => ({
-      id: String(row.id),
-      subjectValueListId: String(row.subjectId),
-      predicateValueListId: String(row.predicateId),
-      objectValueListId: String(row.objectId),
-    }));
+    return result.rows.map(mapTripleRow);
   }
+}
+
+function buildShapeDefinition(
+  shapeId: string,
+  triples: readonly TripleRecord[],
+  triplesBySubject: ReadonlyMap<string, readonly TripleRecord[]>,
+  values: ReadonlyMap<string, ValueReadResult>,
+): ShapeDefinition | null {
+  const id = valueIri(values.get(shapeId));
+  const targetClass = firstIriObject(triples, SH_TARGET_CLASS_PREDICATE_URI, values);
+  if (!id || !targetClass) {
+    return null;
+  }
+  const properties = matchingTriples(triples, SH_PROPERTY_PREDICATE_URI, values)
+    .map((triple) => buildPropertyDefinition(
+      triplesBySubject.get(triple.objectValueListId) ?? [],
+      values,
+    ))
+    .filter((property): property is ShapePropertyDefinition => property !== null);
+
+  return { id, targetClass, properties, source: 'triples' };
+}
+
+function buildPropertyDefinition(
+  triples: readonly TripleRecord[],
+  values: ReadonlyMap<string, ValueReadResult>,
+): ShapePropertyDefinition | null {
+  const path = firstIriObject(triples, SH_PATH_PREDICATE_URI, values);
+  if (!path) {
+    return null;
+  }
+  const expectedClass = firstIriObject(triples, SH_CLASS_PREDICATE_URI, values);
+  const datatypeIri = firstIriObject(triples, SH_DATATYPE_PREDICATE_URI, values);
+  const nodeKindIri = firstIriObject(triples, SH_NODE_KIND_PREDICATE_URI, values);
+  const datatype = datatypeIri ? rdfDatatypeIriToPrefixed(datatypeIri) : undefined;
+  const nodeKind = nodeKindIri ? shaclNodeKindIriToPrefixed(nodeKindIri) : undefined;
+  const allowedValues = matchingTriples(triples, SH_IN_PREDICATE_URI, values)
+    .map((triple) => allowedValue(values.get(triple.objectValueListId)))
+    .filter((value): value is NonNullable<ShapePropertyDefinition['in']>[number] => value !== undefined);
+  const minCount = firstIntegerObject(triples, SH_MIN_COUNT_PREDICATE_URI, values);
+  const maxCount = firstIntegerObject(triples, SH_MAX_COUNT_PREDICATE_URI, values);
+
+  return {
+    path,
+    ...(expectedClass ? { class: expectedClass } : {}),
+    ...(datatype ? { datatype } : {}),
+    ...(nodeKind ? { nodeKind } : {}),
+    ...(allowedValues.length > 0 ? { in: allowedValues } : {}),
+    ...(minCount !== undefined ? { minCount } : {}),
+    ...(maxCount !== undefined ? { maxCount } : {}),
+  };
+}
+
+function matchingTriples(
+  triples: readonly TripleRecord[],
+  predicateIri: string,
+  values: ReadonlyMap<string, ValueReadResult>,
+): TripleRecord[] {
+  return triples.filter((triple) => valueIri(values.get(triple.predicateValueListId)) === predicateIri);
+}
+
+function firstIriObject(
+  triples: readonly TripleRecord[],
+  predicateIri: string,
+  values: ReadonlyMap<string, ValueReadResult>,
+): string | undefined {
+  const triple = matchingTriples(triples, predicateIri, values)[0];
+  return triple ? valueIri(values.get(triple.objectValueListId)) : undefined;
+}
+
+function firstIntegerObject(
+  triples: readonly TripleRecord[],
+  predicateIri: string,
+  values: ReadonlyMap<string, ValueReadResult>,
+): number | undefined {
+  const triple = matchingTriples(triples, predicateIri, values)[0];
+  const value = triple ? values.get(triple.objectValueListId) : undefined;
+  if (!value) {
+    return undefined;
+  }
+  if (typeof value.rawValue === 'number' && Number.isInteger(value.rawValue)) {
+    return value.rawValue;
+  }
+  return typeof value.rawValue === 'string' && /^[+-]?\d+$/.test(value.rawValue)
+    ? Number.parseInt(value.rawValue, 10)
+    : undefined;
+}
+
+function valueIri(value: ValueReadResult | undefined): string | undefined {
+  if (!value || typeof value.rawValue !== 'string') {
+    return undefined;
+  }
+  return inferRdfSemanticsFromStoredValue(value).rdfTermType === 'iri' ? value.rawValue : undefined;
+}
+
+function allowedValue(
+  value: ValueReadResult | undefined,
+): NonNullable<ShapePropertyDefinition['in']>[number] | undefined {
+  if (!value || typeof value.rawValue === 'bigint') {
+    return undefined;
+  }
+  const semantics = inferRdfSemanticsFromStoredValue(value);
+  if (typeof value.rawValue !== 'boolean' && typeof value.rawValue !== 'number' && typeof value.rawValue !== 'string') {
+    return undefined;
+  }
+  return {
+    rdfTermType: semantics.rdfTermType,
+    rawValue: value.rawValue,
+    ...(semantics.rdfDatatype ? { rdfDatatype: semantics.rdfDatatype } : {}),
+  };
+}
+
+function valueListIdsForTriples(triples: readonly TripleRecord[]): string[] {
+  return [...new Set(triples.flatMap((triple) => [
+    triple.subjectValueListId,
+    triple.predicateValueListId,
+    triple.objectValueListId,
+  ]))];
+}
+
+function groupTriplesBySubject(
+  triples: readonly TripleRecord[],
+): Map<string, readonly TripleRecord[]> {
+  const grouped = new Map<string, TripleRecord[]>();
+  for (const triple of triples) {
+    const items = grouped.get(triple.subjectValueListId) ?? [];
+    items.push(triple);
+    grouped.set(triple.subjectValueListId, items);
+  }
+  return grouped;
+}
+
+function mapTripleRow(row: {
+  id: string | number | bigint;
+  subjectId: string | number | bigint;
+  predicateId: string | number | bigint;
+  objectId: string | number | bigint;
+}): TripleRecord {
+  return {
+    id: String(row.id),
+    subjectValueListId: String(row.subjectId),
+    predicateValueListId: String(row.predicateId),
+    objectValueListId: String(row.objectId),
+  };
 }
 
 function deduplicateShapes(shapes: readonly ShapeDefinition[]): ShapeDefinition[] {

@@ -80,6 +80,20 @@ export class TripleRepository {
     );
   }
 
+  async findBySubjects(subjectValueListIdsInput: readonly (string | number | bigint)[]): Promise<TripleRecord[]> {
+    if (subjectValueListIdsInput.length === 0) {
+      return [];
+    }
+
+    const subjectValueListIds = subjectValueListIdsInput.map((id) => normalizeOneDbId(id, 'Triples.subjectId'));
+    const placeholders = subjectValueListIds.map((_, index) => `$${index + 1}`);
+
+    return this.findMany(
+      `SELECT "id", "subjectId", "predicateId", "objectId" FROM "Triples" WHERE "subjectId" IN (${placeholders.join(', ')}) ORDER BY "id" ASC`,
+      subjectValueListIds,
+    );
+  }
+
   async hasBySubject(
     subjectValueListIdInput: string | number | bigint,
     executor: QueryExecutor = this.databaseService,

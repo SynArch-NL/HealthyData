@@ -53,6 +53,48 @@ export class ValueReadService {
       rawValue: normalizeReadValue(mapping.dataType, rawValue),
     };
   }
+
+  async readValues(valueListIdsInput: readonly (string | number | bigint)[]): Promise<ValueReadResult[]> {
+    const valueListIds = [...new Set(valueListIdsInput.map((id) => normalizeOneDbId(id, 'valueList.id')))];
+    const valueListRows = await this.valueRepository.findValueListsByIds(valueListIds);
+    const rowsById = new Map(valueListRows.map((row) => [row.id!, row]));
+    const valuesByMapping = new Map<number, string[]>();
+
+    for (const valueListId of valueListIds) {
+      const row = rowsById.get(valueListId);
+      if (!row) {
+        throw new NotFoundException(`valueList record ${valueListId} was not found`);
+      }
+      const valueIds = valuesByMapping.get(row.dataTypeId) ?? [];
+      valueIds.push(row.valueId);
+      valuesByMapping.set(row.dataTypeId, valueIds);
+    }
+
+    const storedValues = new Map<string, StoredPrimitiveValue>();
+    await Promise.all([...valuesByMapping.entries()].map(async ([dataTypeId, valueIds]) => {
+      const mapping = getOneDbValueMappingByDataTypeId(dataTypeId);
+      if (!mapping) {
+        throw new InternalServerErrorException(`Unsupported OneDB dataTypeId ${dataTypeId}`);
+      }
+      const values = await this.valueRepository.findStoredValuesByIds(mapping, [...new Set(valueIds)]);
+      for (const value of values) {
+        storedValues.set(`${dataTypeId}:${value.id}`, value.value);
+      }
+    }));
+
+    return valueListIds.map((valueListId) => {
+      const row = rowsById.get(valueListId)!;
+      const mapping = getOneDbValueMappingByDataTypeId(row.dataTypeId);
+      if (!mapping) {
+        throw new InternalServerErrorException(`Unsupported OneDB dataTypeId ${row.dataTypeId} for valueList ${valueListId}`);
+      }
+      const rawValue = storedValues.get(`${row.dataTypeId}:${row.valueId}`);
+      if (rawValue === undefined) {
+        throw new InternalServerErrorException(`Inconsistent OneDB valueList reference: ${valueListId} -> ${mapping.tableName}.${row.valueId}`);
+      }
+      return { valueListId, dataTypeId: mapping.dataTypeId, dataType: mapping.dataType, rawValue: normalizeReadValue(mapping.dataType, rawValue) };
+    });
+  }
 }
 
 function normalizeReadValue(

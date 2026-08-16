@@ -16,6 +16,10 @@ export class ShapeResolutionService {
     return [...(await this.shapeCatalog.findDefinitionsForTargetClass(targetClass))];
   }
 
+  async getDefinitions(): Promise<readonly ShapeDefinition[]> {
+    return this.shapeCatalog.getShapeDefinitions();
+  }
+
   async findDefinitionsForSubjectGraph(graph: SubjectValidationGraph): Promise<ShapeDefinition[]> {
     const subjectClasses = getSubjectClassIris(graph);
 
@@ -23,7 +27,7 @@ export class ShapeResolutionService {
       return [];
     }
 
-    const definitions = await this.shapeCatalog.getShapeDefinitions();
+    const definitions = await this.getDefinitions();
 
     return definitions.filter((definition) => subjectClasses.includes(definition.targetClass));
   }

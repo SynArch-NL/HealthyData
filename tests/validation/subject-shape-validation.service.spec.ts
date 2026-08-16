@@ -87,6 +87,43 @@ describe('SubjectShapeValidationService', () => {
       ValidationFailedException,
     );
   });
+
+  it('resolves the shape catalog once when validating multiple graphs', async () => {
+    const graph = createGraphWithType();
+    const shapeResolutionService = {
+      getDefinitions: vi.fn().mockResolvedValue([
+        {
+          id: 'ObservationShape',
+          targetClass: 'https://example.org/Observation',
+          properties: [],
+          source: 'code',
+        },
+      ]),
+      findDefinitionsForSubjectGraph: vi.fn(),
+      findDefinitionsForTargetClass: vi.fn(),
+    } as unknown as ShapeResolutionService;
+    const validationService = {
+      validateSubjectGraphAgainstShapes: vi.fn().mockResolvedValue({
+        valid: true,
+        appliedShapeIds: ['ObservationShape'],
+        errors: [],
+      }),
+      validateSubjectGraph: vi.fn(),
+    } as unknown as ValidationService;
+    const service = new SubjectShapeValidationService(
+      {
+        readSubjectGraph: vi.fn(),
+        hasResourceClass: vi.fn().mockResolvedValue(true),
+      } satisfies SubjectGraphRepository,
+      shapeResolutionService,
+      validationService,
+    );
+
+    await service.assertRelevantShapesForGraphs([graph, { ...graph, subjectValueListId: '201' }]);
+
+    expect(shapeResolutionService.getDefinitions).toHaveBeenCalledOnce();
+    expect(validationService.validateSubjectGraphAgainstShapes).toHaveBeenCalledTimes(2);
+  });
 });
 
 function createGraph() {
@@ -100,5 +137,33 @@ function createGraph() {
       rdfTermType: 'iri' as const,
     },
     triples: [],
+  };
+}
+
+function createGraphWithType() {
+  const graph = createGraph();
+  return {
+    ...graph,
+    triples: [{
+      tripleId: '1',
+      subjectValueListId: graph.subjectValueListId,
+      predicateValueListId: '102',
+      objectValueListId: '103',
+      subject: graph.subject,
+      predicate: {
+        valueListId: '102',
+        dataTypeId: 11,
+        dataType: 'dtString' as const,
+        rawValue: 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type',
+        rdfTermType: 'iri' as const,
+      },
+      object: {
+        valueListId: '103',
+        dataTypeId: 11,
+        dataType: 'dtString' as const,
+        rawValue: 'https://example.org/Observation',
+        rdfTermType: 'iri' as const,
+      },
+    }],
   };
 }

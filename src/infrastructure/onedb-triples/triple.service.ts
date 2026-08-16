@@ -339,17 +339,19 @@ export class TripleService {
         affectedSubjectValueListIds.add(createdTriple.subjectValueListId);
       }
 
+      const graphs: SubjectValidationGraph[] = [];
       for (const subjectValueListId of affectedSubjectValueListIds) {
         const graph = newSubjectGraphs.get(subjectValueListId);
         if (graph) {
-          await this.subjectShapeValidationService.assertRelevantShapesForGraph(graph, executor);
+          graphs.push(graph);
         } else {
-          await this.subjectShapeValidationService.assertRelevantShapesForSubject(
+          graphs.push(await this.subjectShapeValidationService.getSubjectValidationGraph(
             subjectValueListId,
             executor,
-          );
+          ));
         }
       }
+      await this.subjectShapeValidationService.assertRelevantShapesForGraphs(graphs, executor);
 
       return createdTripleIds;
     });

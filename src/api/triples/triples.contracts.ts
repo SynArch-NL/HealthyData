@@ -6,6 +6,7 @@ import {
   IsBoolean,
   IsIn,
   IsInt,
+  Matches,
   IsNotEmpty,
   IsOptional,
   IsString,
@@ -148,6 +149,7 @@ export class SubjectGraphSearchDto {
   @IsOptional()
   @IsString()
   @IsNotEmpty()
+  @Matches(/^[1-9]\d*$/, { message: 'cursor must be a positive numeric database id' })
   cursor?: string;
 
   @ApiPropertyOptional({ default: false, description: 'Neem RDF-termmetadata mee wanneer die voor de client nodig is.' })
@@ -245,6 +247,7 @@ export class TripleQueryDto {
   @IsOptional()
   @IsString()
   @IsNotEmpty()
+  @Matches(/^[1-9]\d*$/, { message: 'cursor must be a positive numeric database id' })
   cursor?: string;
 
   @ApiPropertyOptional({

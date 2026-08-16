@@ -37,6 +37,7 @@ export function toTripleFilterInput(dto: TripleQueryDto): TripleFilterInput {
   const subject = toOptionalQueryValueInput(dto.subjectType, dto.subjectValue, 'subject');
   const predicate = toOptionalQueryValueInput(dto.predicateType, dto.predicateValue, 'predicate');
   const object = toOptionalQueryValueInput(dto.objectType, dto.objectValue, 'object');
+  const cursor = resolveCursor(dto.cursor);
 
   return {
     ...(dto.tripleId ? { tripleId: dto.tripleId } : {}),
@@ -46,7 +47,7 @@ export function toTripleFilterInput(dto: TripleQueryDto): TripleFilterInput {
     ...(subject ? { subject } : {}),
     ...(predicate ? { predicate } : {}),
     ...(object ? { object } : {}),
-    ...(dto.cursor ? { cursor: dto.cursor } : {}),
+    ...(cursor ? { cursor } : {}),
     includeMetadata: resolveIncludeMetadata(dto.includeMetadata as boolean | string | undefined),
     limit: resolveLimit(dto.limit as number | string | undefined),
     offset: resolveOffset(dto.offset as number | string | undefined),
@@ -68,15 +69,29 @@ export function toCreateTripleBatchInput(dto: CreateTripleBatchDto): TripleBatch
 }
 
 export function toSubjectGraphSearchInput(dto: SubjectGraphSearchDto): TripleSubjectGraphSearchInput {
+  const cursor = resolveCursor(dto.cursor);
+
   return {
     patterns: dto.patterns.map((pattern) => ({
       predicate: parseTripleBodyComponent(pattern.predicate, 'predicate'),
       objects: pattern.objects.map((object) => parseTripleBodyComponent(object, 'object')),
     })),
-    ...(dto.cursor ? { cursor: dto.cursor } : {}),
+    ...(cursor ? { cursor } : {}),
     includeMetadata: dto.includeMetadata ?? false,
     limit: dto.limit ?? TRIPLE_DEFAULT_LIMIT,
   };
+}
+
+function resolveCursor(value: string | undefined): string | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+
+  if (!/^[1-9]\d*$/.test(value)) {
+    throw new BadRequestException('cursor must be a positive numeric database id');
+  }
+
+  return value;
 }
 
 function resolveIncludeMetadata(value: boolean | string | undefined): boolean {

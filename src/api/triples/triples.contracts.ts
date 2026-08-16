@@ -114,6 +114,42 @@ export class CreateTripleBatchDto {
   items!: CreateTripleDto[];
 }
 
+export class SubjectGraphPatternDto {
+  @ApiProperty({ type: TripleComponentDto, description: 'Predicate dat op hetzelfde subject moet voorkomen.' })
+  @ValidateNested()
+  @Type(() => TripleComponentDto)
+  predicate!: TripleComponentDto;
+
+  @ApiProperty({ type: TripleComponentDto, isArray: true, description: 'Een of meer toegestane objectwaarden voor dit predicate.' })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ValidateNested({ each: true })
+  @Type(() => TripleComponentDto)
+  objects!: TripleComponentDto[];
+}
+
+export class SubjectGraphSearchDto {
+  @ApiProperty({ type: SubjectGraphPatternDto, isArray: true, description: 'Alle patronen moeten op hetzelfde subject matchen.' })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ValidateNested({ each: true })
+  @Type(() => SubjectGraphPatternDto)
+  patterns!: SubjectGraphPatternDto[];
+
+  @ApiPropertyOptional({ default: 50, minimum: 1, maximum: 100 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit?: number;
+
+  @ApiPropertyOptional({ default: false, description: 'Neem RDF-termmetadata mee wanneer die voor de client nodig is.' })
+  @IsOptional()
+  @IsBoolean()
+  includeMetadata?: boolean;
+}
+
 export class TripleQueryDto {
   @ApiPropertyOptional({ description: 'Exact Triple.id filter.' })
   @IsOptional()
@@ -346,6 +382,25 @@ export class TripleCollectionResponseDto {
       'Cursor voor de volgende pagina wanneer cursor-based pagination is gebruikt en er meer records beschikbaar zijn.',
   })
   nextCursor?: string;
+}
+
+export class SubjectGraphResponseDto {
+  @ApiProperty()
+  subjectValueListId!: string;
+
+  @ApiProperty({ type: TripleValueResponseDto })
+  subject!: TripleValueResponseDto;
+
+  @ApiProperty({ type: TripleResponseDto, isArray: true })
+  triples!: TripleResponseDto[];
+}
+
+export class SubjectGraphCollectionResponseDto {
+  @ApiProperty({ type: SubjectGraphResponseDto, isArray: true })
+  items!: SubjectGraphResponseDto[];
+
+  @ApiProperty()
+  limit!: number;
 }
 
 export class ExpandedTripleRetrievalQueryDto {

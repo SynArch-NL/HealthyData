@@ -7,11 +7,17 @@ import type {
   TripleCreateInput,
   TripleFilterInput,
   TripleRawDatatype,
+  TripleSubjectGraphSearchInput,
   TripleValueInput,
 } from '../../infrastructure/onedb-triples/triple.types';
 import { TRIPLE_DEFAULT_LIMIT, TRIPLE_DEFAULT_OFFSET } from '../../infrastructure/onedb-triples/triple.types';
 import { defaultRdfSemanticsForDatatype, parsePrimitiveValue, parseTripleBodyComponent } from './triple-rdf-term';
-import { CreateTripleBatchDto, CreateTripleDto, TripleQueryDto } from './triples.contracts';
+import {
+  CreateTripleBatchDto,
+  CreateTripleDto,
+  SubjectGraphSearchDto,
+  TripleQueryDto,
+} from './triples.contracts';
 
 export function toCreateTripleInput(dto: CreateTripleDto): TripleCreateInput {
   return {
@@ -58,6 +64,17 @@ export function toCreateTripleBatchInput(dto: CreateTripleBatchDto): TripleBatch
         return { error: toTripleBatchItemError(error) };
       }
     }),
+  };
+}
+
+export function toSubjectGraphSearchInput(dto: SubjectGraphSearchDto): TripleSubjectGraphSearchInput {
+  return {
+    patterns: dto.patterns.map((pattern) => ({
+      predicate: parseTripleBodyComponent(pattern.predicate, 'predicate'),
+      objects: pattern.objects.map((object) => parseTripleBodyComponent(object, 'object')),
+    })),
+    includeMetadata: dto.includeMetadata ?? false,
+    limit: dto.limit ?? TRIPLE_DEFAULT_LIMIT,
   };
 }
 

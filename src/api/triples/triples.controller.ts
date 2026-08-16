@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Inject, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Inject, Param, Post, Query } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
   ApiCreatedResponse,
@@ -14,6 +14,8 @@ import {
   CreateTripleBatchDto,
   CreateTripleDto,
   ExpandedTripleRetrievalQueryDto,
+  SubjectGraphCollectionResponseDto,
+  SubjectGraphSearchDto,
   TripleBatchResponseDto,
   TripleCollectionResponseDto,
   TripleQueryDto,
@@ -21,7 +23,12 @@ import {
   toTripleBatchResponseDto,
   toTripleResponseDto,
 } from './triples.contracts';
-import { toCreateTripleBatchInput, toCreateTripleInput, toTripleFilterInput } from './triples.request-mapper';
+import {
+  toCreateTripleBatchInput,
+  toCreateTripleInput,
+  toSubjectGraphSearchInput,
+  toTripleFilterInput,
+} from './triples.request-mapper';
 
 @ApiTags('triples')
 @Controller('triples')
@@ -63,6 +70,29 @@ export class TriplesController {
     const result = await this.tripleService.createTripleBatch(toCreateTripleBatchInput(body));
 
     return toTripleBatchResponseDto(result);
+  }
+
+  @Post('subjects/search')
+  @ApiOperation({
+    summary: 'Find generic subject graphs by RDF patterns',
+    description:
+      'Zoekt subjects die aan alle opgegeven predicate/object-patronen voldoen en levert per subject de volledige expanded graph terug. Dit blijft een generieke RDF-retrieval zonder domeinspecifieke resource- of proceslogica.',
+  })
+  @HttpCode(HttpStatus.OK)
+  @ApiOkResponse({ type: SubjectGraphCollectionResponseDto })
+  @ApiBadRequestResponse({ description: 'Ongeldig patroon, lege objectset of ongeldige limiet.' })
+  async findSubjectGraphs(@Body() body: SubjectGraphSearchDto): Promise<SubjectGraphCollectionResponseDto> {
+    const input = toSubjectGraphSearchInput(body);
+    const items = await this.tripleService.findExpandedSubjectGraphs(input);
+
+    return {
+      items: items.map((graph) => ({
+        subjectValueListId: graph.subjectValueListId,
+        subject: graph.subject,
+        triples: graph.triples.map((triple) => toTripleResponseDto(triple)),
+      })),
+      limit: input.limit,
+    };
   }
 
   @Get(':tripleId')

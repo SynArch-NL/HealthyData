@@ -231,6 +231,87 @@ describe('Triples API', () => {
     });
   });
 
+  it('finds complete subject graphs that match all generic RDF patterns', async () => {
+    const typePredicate = 'https://www.w3.org/1999/02/22-rdf-syntax-ns#type';
+    const seasonPredicate = 'https://example.org/forSeason';
+    const subjects = [
+      {
+        subject: 'https://example.org/Resource/subject-graph-a',
+        type: 'https://example.org/Type/A',
+        season: 'https://example.org/Season/2026',
+      },
+      {
+        subject: 'https://example.org/Resource/subject-graph-b',
+        type: 'https://example.org/Type/B',
+        season: 'https://example.org/Season/2026',
+      },
+      {
+        subject: 'https://example.org/Resource/subject-graph-c',
+        type: 'https://example.org/Type/A',
+        season: 'https://example.org/Season/2025',
+      },
+    ];
+
+    const createResponse = await app.inject({
+      method: 'POST',
+      url: '/triples/batch',
+      payload: {
+        mode: 'all-or-nothing',
+        includeItems: false,
+        items: subjects.flatMap(({ subject, type, season }) => [
+          {
+            subject: { type: 'uri', value: subject },
+            predicate: { type: 'uri', value: typePredicate },
+            object: { type: 'uri', value: type },
+          },
+          {
+            subject: { type: 'uri', value: subject },
+            predicate: { type: 'uri', value: seasonPredicate },
+            object: { type: 'uri', value: season },
+          },
+        ]),
+      },
+    });
+
+    expect(createResponse.statusCode).toBe(201);
+    expect(createResponse.json()).toMatchObject({ total: 6, succeeded: 6, items: [] });
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/triples/subjects/search',
+      payload: {
+        patterns: [
+          {
+            predicate: { type: 'uri', value: typePredicate },
+            objects: [
+              { type: 'uri', value: 'https://example.org/Type/A' },
+              { type: 'uri', value: 'https://example.org/Type/B' },
+            ],
+          },
+          {
+            predicate: { type: 'uri', value: seasonPredicate },
+            objects: [{ type: 'uri', value: 'https://example.org/Season/2026' }],
+          },
+        ],
+        includeMetadata: false,
+      },
+    });
+
+    expect(response.statusCode).toBe(200);
+    const result = response.json();
+    expect(result.limit).toBe(50);
+    expect(result.items).toHaveLength(2);
+    expect(result.items.map((item: { subject: { rawValue: string } }) => item.subject.rawValue)).toEqual([
+      subjects[0]!.subject,
+      subjects[1]!.subject,
+    ]);
+    for (const item of result.items as Array<{ triples: Array<{ predicate: { rawValue: string } }> }>) {
+      expect(item.triples.map((triple) => triple.predicate.rawValue)).toEqual(
+        expect.arrayContaining([typePredicate, seasonPredicate]),
+      );
+    }
+  });
+
   it('creates duplicate triples atomically in /triples/batch all-or-nothing mode and reuses the same stored triple', async () => {
     const response = await app.inject({
       method: 'POST',

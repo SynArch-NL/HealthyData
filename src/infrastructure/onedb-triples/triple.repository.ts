@@ -2,7 +2,11 @@ import { Inject, Injectable } from '@nestjs/common';
 
 import { DatabaseService, type QueryExecutor } from '../db/database.service';
 import { normalizeOneDbId } from '../onedb-values/one-db-value.db.util';
-import type { TripleRecord, TripleRepositoryFilterInput } from './triple.types';
+import type {
+  TripleRecord,
+  TripleRepositoryFilterInput,
+  TripleRepositorySubjectGraphPattern,
+} from './triple.types';
 
 interface TripleRow {
   id: string | number | bigint;
@@ -154,11 +158,57 @@ export class TripleRepository {
     return this.findMany(sql, params);
   }
 
+  async findSubjectIdsMatchingPatterns(
+    patterns: readonly TripleRepositorySubjectGraphPattern[],
+    limit: number,
+  ): Promise<string[]> {
+    if (patterns.length === 0) {
+      return [];
+    }
+
+    const params: unknown[] = [];
+    const basePattern = patterns[0]!;
+    const baseClause = appendSubjectGraphPatternClause('base', basePattern, params);
+    const existsClauses = patterns.slice(1).map((pattern, index) =>
+      `EXISTS (SELECT 1 FROM "Triples" AS "pattern${index}" WHERE "pattern${index}"."subjectId" = "base"."subjectId" AND ${appendSubjectGraphPatternClause(`pattern${index}`, pattern, params)})`,
+    );
+    params.push(limit);
+
+    const result = await this.databaseService.query<{ subjectId: string | number | bigint }>(
+      `SELECT "base"."subjectId"
+       FROM "Triples" AS "base"
+       WHERE ${baseClause}${existsClauses.length > 0 ? ` AND ${existsClauses.join(' AND ')}` : ''}
+       GROUP BY "base"."subjectId"
+       ORDER BY MIN("base"."id") ASC
+       LIMIT $${params.length}`,
+      params,
+    );
+
+    return result.rows.map((row) => normalizeOneDbId(row.subjectId, 'Triples.subjectId'));
+  }
+
   private async findMany(sql: string, params: readonly unknown[]): Promise<TripleRecord[]> {
     const result = await this.databaseService.query<TripleRow>(sql, params);
 
     return result.rows.map((row) => mapRequiredTripleRow(row));
   }
+}
+
+function appendSubjectGraphPatternClause(
+  alias: string,
+  pattern: TripleRepositorySubjectGraphPattern,
+  params: unknown[],
+): string {
+  const predicatePlaceholders = pattern.predicateValueListIds.map((id) => {
+    params.push(normalizeOneDbId(id, 'Triples.predicateId'));
+    return `$${params.length}`;
+  });
+  const objectPlaceholders = pattern.objectValueListIds.map((id) => {
+    params.push(normalizeOneDbId(id, 'Triples.objectId'));
+    return `$${params.length}`;
+  });
+
+  return `"${alias}"."predicateId" IN (${predicatePlaceholders.join(', ')}) AND "${alias}"."objectId" IN (${objectPlaceholders.join(', ')})`;
 }
 
 function appendIdListFilter(

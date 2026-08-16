@@ -903,6 +903,40 @@ describe('Triples API', () => {
     });
   });
 
+  it('rejects a non-numeric triple cursor as a bad request', async () => {
+    const response = await app.inject({
+      method: 'GET',
+      url: '/triples',
+      query: { cursor: 'not-a-database-id' },
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toMatchObject({
+      statusCode: 400,
+      message: 'cursor must be a positive numeric database id',
+    });
+  });
+
+  it('rejects a non-numeric subject graph cursor as a bad request', async () => {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/triples/subjects/search',
+      payload: {
+        patterns: [{
+          predicate: { type: 'uri', value: 'https://example.org/hasStatus' },
+          objects: [{ type: 'string', value: 'draft' }],
+        }],
+        cursor: 'not-a-database-id',
+      },
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toMatchObject({
+      statusCode: 400,
+      message: 'cursor must be a positive numeric database id',
+    });
+  });
+
   it('can return lighter collection results when includeMetadata=false is requested', async () => {
     const createResponse = await app.inject({
       method: 'POST',

@@ -35,6 +35,8 @@ import type {
   TripleBatchResultSuccessItem,
   TripleCreateInput,
   TripleFilterInput,
+  TripleRepositorySubjectGraphPattern,
+  TripleSubjectGraphSearchInput,
   ExpandedTriple,
   ExpandedTripleCollection,
   ExpandedTripleValue,
@@ -170,6 +172,41 @@ export class TripleService {
     }
 
     return { items };
+  }
+
+  async findExpandedSubjectGraphs(input: TripleSubjectGraphSearchInput): Promise<SubjectValidationGraph[]> {
+    const patterns = await Promise.all(input.patterns.map(async (pattern) => {
+      const predicateValueListIds = await this.resolveValueListFilter(undefined, pattern.predicate, 'predicate') ?? [];
+      const objectValueListIds = uniqueValueListIds((await Promise.all(
+        pattern.objects.map(async (object) => (await this.resolveValueListFilter(undefined, object, 'object')) ?? []),
+      )).flat());
+
+      if (predicateValueListIds.length === 0 || objectValueListIds.length === 0) {
+        return undefined;
+      }
+
+      return {
+        predicateValueListIds,
+        objectValueListIds,
+      } satisfies TripleRepositorySubjectGraphPattern;
+    }));
+
+    if (patterns.some((pattern) => pattern === undefined)) {
+      return [];
+    }
+
+    const subjectValueListIds = await this.tripleRepository.findSubjectIdsMatchingPatterns(
+      patterns as TripleRepositorySubjectGraphPattern[],
+      input.limit,
+    );
+    const graphs = await Promise.all(subjectValueListIds.map(async (subjectValueListId) => ({
+      subjectValueListId,
+      triples: await this.getExpandedTriplesBySubject(subjectValueListId, input.includeMetadata),
+    })));
+    return graphs.filter((graph): graph is SubjectValidationGraph => graph.triples[0] !== undefined).map((graph) => ({
+      ...graph,
+      subject: graph.triples[0]!.subject,
+    }));
   }
 
   private async expandTriple(triple: TripleRecord, includeMetadata = true): Promise<ExpandedTriple> {
@@ -474,6 +511,10 @@ export class TripleService {
 
     return intersectIdSets(exactIds, matchingIds);
   }
+}
+
+function uniqueValueListIds(valueListIds: readonly string[]): string[] {
+  return [...new Set(valueListIds)];
 }
 
 interface ResolvedTripleValueListIds {

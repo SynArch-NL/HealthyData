@@ -4,10 +4,43 @@ import { describe, expect, it } from 'vitest';
 import {
   toCreateTripleBatchInput,
   toCreateTripleInput,
+  toSubjectGraphSearchInput,
   toTripleFilterInput,
 } from '../src/api/triples/triples.request-mapper';
 
 describe('triples request mapper', () => {
+  it('maps generic subject graph patterns with an any-of object set', () => {
+    expect(toSubjectGraphSearchInput({
+      patterns: [
+        {
+          predicate: { term: '<https://example.org/type>' },
+          objects: [{ term: '<https://example.org/Type/A>' }, { term: '<https://example.org/Type/B>' }],
+        },
+        {
+          predicate: { term: '<https://example.org/forPeriod>' },
+          objects: [{ term: '<https://example.org/Period/2026>' }],
+        },
+      ],
+      limit: 20,
+    })).toEqual({
+      patterns: [
+        {
+          predicate: { type: 'uri', value: 'https://example.org/type', rdfTermType: 'iri' },
+          objects: [
+            { type: 'uri', value: 'https://example.org/Type/A', rdfTermType: 'iri' },
+            { type: 'uri', value: 'https://example.org/Type/B', rdfTermType: 'iri' },
+          ],
+        },
+        {
+          predicate: { type: 'uri', value: 'https://example.org/forPeriod', rdfTermType: 'iri' },
+          objects: [{ type: 'uri', value: 'https://example.org/Period/2026', rdfTermType: 'iri' }],
+        },
+      ],
+      includeMetadata: false,
+      limit: 20,
+    });
+  });
+
   it('parses Turtle-like RDF terms in the create payload', () => {
     expect(
       toCreateTripleInput({

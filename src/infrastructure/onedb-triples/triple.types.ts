@@ -146,3 +146,19 @@ export interface TripleRepositoryFilterInput {
   limit: number;
   offset: number;
 }
+
+export interface TripleSubjectGraphPatternInput {
+  predicate: TripleValueInput;
+  objects: TripleValueInput[];
+}
+
+export interface TripleSubjectGraphSearchInput {
+  patterns: TripleSubjectGraphPatternInput[];
+  includeMetadata: boolean;
+  limit: number;
+}
+
+export interface TripleRepositorySubjectGraphPattern {
+  predicateValueListIds: string[];
+  objectValueListIds: string[];
+}

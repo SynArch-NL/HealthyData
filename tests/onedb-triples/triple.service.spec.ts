@@ -653,6 +653,9 @@ describe('TripleService', () => {
     } as unknown as DatabaseService;
     const tripleRepository = {
       insertTriple: vi.fn().mockResolvedValue('1001'),
+      insertTriples: vi.fn().mockResolvedValue([
+        { id: '1001', subjectValueListId: '601', predicateValueListId: '602', objectValueListId: '603' },
+      ]),
       hasBySubject: vi.fn().mockResolvedValue(false),
       findByIds: vi.fn().mockResolvedValue([
         {
@@ -750,6 +753,9 @@ describe('TripleService', () => {
 
     expect(databaseService.transaction).toHaveBeenCalledOnce();
     expect(tripleRepository.findByIds).toHaveBeenCalledWith(['1001']);
+    expect(tripleRepository.insertTriples).toHaveBeenCalledWith([
+      { subjectValueListId: '601', predicateValueListId: '602', objectValueListId: '603' },
+    ], executor);
     expect(tripleRepository.hasBySubject).toHaveBeenCalledTimes(1);
     expect(valueStorageService.storeValueInTransaction).toHaveBeenCalledTimes(3);
     expect(subjectShapeValidationService.assertRelevantShapesForGraph).toHaveBeenCalledOnce();
@@ -764,6 +770,9 @@ describe('TripleService', () => {
     } as unknown as DatabaseService;
     const tripleRepository = {
       insertTriple: vi.fn().mockResolvedValue('1201'),
+      insertTriples: vi.fn().mockResolvedValue([
+        { id: '1201', subjectValueListId: '801', predicateValueListId: '802', objectValueListId: '803' },
+      ]),
       hasBySubject: vi.fn().mockResolvedValue(false),
       findByIds: vi.fn(),
       findByFilters: vi.fn().mockResolvedValue([]),

@@ -199,10 +199,20 @@ export class TripleService {
       patterns as TripleRepositorySubjectGraphPattern[],
       input.limit,
     );
-    const graphs = await Promise.all(subjectValueListIds.map(async (subjectValueListId) => ({
+    const triples = await this.tripleRepository.findBySubjects(subjectValueListIds);
+    const expandedTriples = input.includeMetadata
+      ? await Promise.all(triples.map((triple) => this.expandTriple(triple, true)))
+      : await this.expandTriplesWithoutMetadata(triples);
+    const triplesBySubject = new Map<string, ExpandedTriple[]>();
+    for (const triple of expandedTriples) {
+      const subjectTriples = triplesBySubject.get(triple.subjectValueListId) ?? [];
+      subjectTriples.push(triple);
+      triplesBySubject.set(triple.subjectValueListId, subjectTriples);
+    }
+    const graphs = subjectValueListIds.map((subjectValueListId) => ({
       subjectValueListId,
-      triples: await this.getExpandedTriplesBySubject(subjectValueListId, input.includeMetadata),
-    })));
+      triples: triplesBySubject.get(subjectValueListId) ?? [],
+    }));
     return graphs.filter((graph): graph is SubjectValidationGraph => graph.triples[0] !== undefined).map((graph) => ({
       ...graph,
       subject: graph.triples[0]!.subject,
@@ -225,6 +235,25 @@ export class TripleService {
       predicate,
       object,
     };
+  }
+
+  private async expandTriplesWithoutMetadata(triples: readonly TripleRecord[]): Promise<ExpandedTriple[]> {
+    const values = await this.valueReadService.readValues(triples.flatMap((triple) => [
+      triple.subjectValueListId,
+      triple.predicateValueListId,
+      triple.objectValueListId,
+    ]));
+    const valuesById = new Map(values.map((value) => [value.valueListId, value]));
+
+    return triples.map((triple) => ({
+      tripleId: triple.id,
+      subjectValueListId: triple.subjectValueListId,
+      predicateValueListId: triple.predicateValueListId,
+      objectValueListId: triple.objectValueListId,
+      subject: valuesById.get(triple.subjectValueListId)!,
+      predicate: valuesById.get(triple.predicateValueListId)!,
+      object: valuesById.get(triple.objectValueListId)!,
+    }));
   }
 
   private async createTripleFromInputs(input: TripleCreateInput): Promise<ExpandedTriple> {

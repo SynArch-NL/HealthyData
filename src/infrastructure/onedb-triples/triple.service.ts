@@ -294,26 +294,44 @@ export class TripleService {
         ? await bulkStore.call(this.valueStorageService, executor, valueInputs)
         : await storeValuesWithLocalCache(this.valueStorageService, executor, valueInputs);
       let valueListIdIndex = 0;
-
-      for (const preparedInput of preparedInputs) {
-        const resolvedValues = {
+      const resolvedInputs = preparedInputs.map((input) => ({
+        input,
+        values: {
           subjectValueListId: valueListIds[valueListIdIndex++]!,
           predicateValueListId: valueListIds[valueListIdIndex++]!,
           objectValueListId: valueListIds[valueListIdIndex++]!,
-        };
+        },
+      }));
+
+      for (const { values: resolvedValues } of resolvedInputs) {
         const subjectAlreadyExists = existingSubjects.get(resolvedValues.subjectValueListId)
           ?? await this.tripleRepository.hasBySubject(resolvedValues.subjectValueListId, executor);
         existingSubjects.set(resolvedValues.subjectValueListId, subjectAlreadyExists);
-        const tripleId = await this.tripleRepository.insertTriple(
-          resolvedValues.subjectValueListId,
-          resolvedValues.predicateValueListId,
-          resolvedValues.objectValueListId,
-          executor,
-        );
+      }
+      // PostgreSQL cannot upsert the same unique triple twice in one statement.
+      // Keep the request-level result shape intact while issuing one write per unique triple.
+      const uniqueValuesByKey = new Map<string, ResolvedTripleValueListIds>();
+      for (const { values } of resolvedInputs) {
+        uniqueValuesByKey.set(tripleValueListKey(values), values);
+      }
+      const createdTriples = await this.tripleRepository.insertTriples(
+        [...uniqueValuesByKey.values()],
+        executor,
+      );
+      const createdTriplesByKey = new Map(
+        createdTriples.map((triple) => [tripleValueListKey(triple), triple]),
+      );
+
+      for (const { input: preparedInput, values: resolvedValues } of resolvedInputs) {
+        const createdRecord = createdTriplesByKey.get(tripleValueListKey(resolvedValues));
+        if (!createdRecord) {
+          throw new InternalServerErrorException('Bulk triple insert did not return a stored triple.');
+        }
         const createdTriple = {
-          tripleId,
+          tripleId: createdRecord.id,
           ...resolvedValues,
         };
+        const subjectAlreadyExists = existingSubjects.get(resolvedValues.subjectValueListId)!;
         if (!subjectAlreadyExists) {
           appendNewSubjectGraphTriple(newSubjectGraphs, preparedInput, createdTriple);
         }
@@ -553,6 +571,10 @@ export class TripleService {
 
 function uniqueValueListIds(valueListIds: readonly string[]): string[] {
   return [...new Set(valueListIds)];
+}
+
+function tripleValueListKey(values: ResolvedTripleValueListIds): string {
+  return `${values.subjectValueListId}\u0000${values.predicateValueListId}\u0000${values.objectValueListId}`;
 }
 
 async function storeValuesWithLocalCache(

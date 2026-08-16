@@ -30,6 +30,30 @@ describe('TripleRepository', () => {
     await expect(repository.insertTriple('11', '12', '13', executor)).resolves.toBe('902');
   });
 
+  it('upserts multiple triples in one query', async () => {
+    const executor = {
+      query: vi.fn().mockResolvedValue({
+        rows: [
+          { id: 901, subjectId: 11, predicateId: 12, objectId: 13 },
+          { id: 902, subjectId: 21, predicateId: 22, objectId: 23 },
+        ],
+      }),
+    } as unknown as QueryExecutor;
+    const repository = new TripleRepository({} as DatabaseService);
+
+    await expect(repository.insertTriples([
+      { subjectValueListId: '11', predicateValueListId: '12', objectValueListId: '13' },
+      { subjectValueListId: '21', predicateValueListId: '22', objectValueListId: '23' },
+    ], executor)).resolves.toEqual([
+      { id: '901', subjectValueListId: '11', predicateValueListId: '12', objectValueListId: '13' },
+      { id: '902', subjectValueListId: '21', predicateValueListId: '22', objectValueListId: '23' },
+    ]);
+    expect(executor.query).toHaveBeenCalledWith(
+      expect.stringContaining('VALUES ($1, $2, $3), ($4, $5, $6)'),
+      ['11', '12', '13', '21', '22', '23'],
+    );
+  });
+
   it('checks whether a subject already has stored triples within the active executor', async () => {
     const executor = {
       query: vi.fn().mockResolvedValue({ rowCount: 1, rows: [{ present: 1 }] }),

@@ -47,6 +47,29 @@ export class TripleRepository {
     return normalizeOneDbId(result.rows[0]?.id, 'Triples.id');
   }
 
+  async insertTriples(
+    triples: readonly Pick<TripleRecord, 'subjectValueListId' | 'predicateValueListId' | 'objectValueListId'>[],
+    executor: QueryExecutor = this.databaseService,
+  ): Promise<TripleRecord[]> {
+    if (triples.length === 0) return [];
+    const params: unknown[] = [];
+    const placeholders = triples.map((triple) => {
+      params.push(
+        normalizeOneDbId(triple.subjectValueListId, 'Triples.subjectId'),
+        normalizeOneDbId(triple.predicateValueListId, 'Triples.predicateId'),
+        normalizeOneDbId(triple.objectValueListId, 'Triples.objectId'),
+      );
+      return `($${params.length - 2}, $${params.length - 1}, $${params.length})`;
+    });
+    const result = await executor.query<TripleRow>(
+      `INSERT INTO "Triples" ("subjectId", "predicateId", "objectId") VALUES ${placeholders.join(', ')}
+       ON CONFLICT ("subjectId", "predicateId", "objectId") DO UPDATE SET "subjectId" = EXCLUDED."subjectId"
+       RETURNING "id", "subjectId", "predicateId", "objectId"`,
+      params,
+    );
+    return result.rows.map((row) => mapRequiredTripleRow(row));
+  }
+
   async findTripleById(idInput: string | number | bigint): Promise<TripleRecord | null> {
     const id = normalizeOneDbId(idInput, 'Triples.id');
     const result = await this.databaseService.query<TripleRow>(

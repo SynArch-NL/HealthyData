@@ -96,14 +96,17 @@ export class OneDbValueRepository {
     return this.findValueListByIdInExecutor(valueListId, this.databaseService);
   }
 
-  async findValueListsByIds(valueListIdsInput: readonly string[]): Promise<ValueListRow[]> {
+  async findValueListsByIds(
+    valueListIdsInput: readonly string[],
+    executor: QueryExecutor = this.databaseService,
+  ): Promise<ValueListRow[]> {
     if (valueListIdsInput.length === 0) {
       return [];
     }
 
     const valueListIds = valueListIdsInput.map((id) => normalizeOneDbId(id, 'valueList.id'));
     const placeholders = valueListIds.map((_, index) => `$${index + 1}`);
-    const result = await this.databaseService.query<{
+    const result = await executor.query<{
       id: string | number | bigint;
       dataTypeId: string | number | bigint;
       valueId: string | number | bigint;
@@ -161,6 +164,7 @@ export class OneDbValueRepository {
   async findStoredValuesByIds(
     mapping: OneDbValueMapping,
     valueIdsInput: readonly string[],
+    executor: QueryExecutor = this.databaseService,
   ): Promise<Array<{ id: string; value: StoredPrimitiveValue }>> {
     if (valueIdsInput.length === 0) {
       return [];
@@ -168,7 +172,7 @@ export class OneDbValueRepository {
 
     const valueIds = valueIdsInput.map((id) => normalizeOneDbId(id, `${mapping.tableName}.id`));
     const placeholders = valueIds.map((_, index) => `$${index + 1}`);
-    const result = await this.databaseService.query<{ id: string | number | bigint; value: StoredPrimitiveValue }>(
+    const result = await executor.query<{ id: string | number | bigint; value: StoredPrimitiveValue }>(
       `SELECT "id", "value" FROM "${mapping.tableName}" WHERE "id" IN (${placeholders.join(', ')})`,
       valueIds,
     );

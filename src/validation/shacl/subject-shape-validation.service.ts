@@ -33,7 +33,7 @@ export class SubjectShapeValidationService {
     executor?: QueryExecutor,
   ): Promise<boolean> {
     const graph = await this.subjectGraphRepository.readSubjectGraph(subjectValueListId, executor);
-    const shapes = await this.shapeResolutionService.findDefinitionsForSubjectGraph(graph);
+    const shapes = await this.shapeResolutionService.findDefinitionsForSubjectGraph(graph, executor);
 
     return shapes.length > 0;
   }
@@ -56,7 +56,7 @@ export class SubjectShapeValidationService {
     executor?: QueryExecutor,
   ): Promise<ShapeValidationResult> {
     const graph = await this.subjectGraphRepository.readSubjectGraph(subjectValueListId, executor);
-    const shapes = await this.shapeResolutionService.findDefinitionsForSubjectGraph(graph);
+    const shapes = await this.shapeResolutionService.findDefinitionsForSubjectGraph(graph, executor);
 
     if (shapes.length === 0) {
       return {
@@ -84,7 +84,7 @@ export class SubjectShapeValidationService {
     executor?: QueryExecutor,
   ): Promise<void> {
     const graph = await this.subjectGraphRepository.readSubjectGraph(subjectValueListId, executor);
-    const shapes = await this.shapeResolutionService.findDefinitionsForSubjectGraph(graph);
+    const shapes = await this.shapeResolutionService.findDefinitionsForSubjectGraph(graph, executor);
 
     if (shapes.length === 0) {
       return;
@@ -115,7 +115,7 @@ export class SubjectShapeValidationService {
       return;
     }
 
-    const definitions = await this.shapeResolutionService.getDefinitions();
+    const definitions = await this.shapeResolutionService.getDefinitions(executor);
     const resourceClassResults = new Map<string, Promise<boolean>>();
 
     for (const graph of graphs) {

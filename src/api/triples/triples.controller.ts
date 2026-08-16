@@ -83,15 +83,16 @@ export class TriplesController {
   @ApiBadRequestResponse({ description: 'Ongeldig patroon, lege objectset of ongeldige limiet.' })
   async findSubjectGraphs(@Body() body: SubjectGraphSearchDto): Promise<SubjectGraphCollectionResponseDto> {
     const input = toSubjectGraphSearchInput(body);
-    const items = await this.tripleService.findExpandedSubjectGraphs(input);
+    const result = await this.tripleService.findExpandedSubjectGraphs(input);
 
     return {
-      items: items.map((graph) => ({
+      items: result.items.map((graph) => ({
         subjectValueListId: graph.subjectValueListId,
         subject: graph.subject,
         triples: graph.triples.map((triple) => toTripleResponseDto(triple)),
       })),
       limit: input.limit,
+      ...(result.nextCursor ? { nextCursor: result.nextCursor } : {}),
     };
   }
 

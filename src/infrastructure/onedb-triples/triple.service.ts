@@ -174,7 +174,10 @@ export class TripleService {
     return { items };
   }
 
-  async findExpandedSubjectGraphs(input: TripleSubjectGraphSearchInput): Promise<SubjectValidationGraph[]> {
+  async findExpandedSubjectGraphs(input: TripleSubjectGraphSearchInput): Promise<{
+    items: SubjectValidationGraph[];
+    nextCursor?: string;
+  }> {
     const patterns = await Promise.all(input.patterns.map(async (pattern) => {
       const predicateValueListIds = await this.resolveValueListFilter(undefined, pattern.predicate, 'predicate') ?? [];
       const objectValueListIds = uniqueValueListIds((await Promise.all(
@@ -192,14 +195,17 @@ export class TripleService {
     }));
 
     if (patterns.some((pattern) => pattern === undefined)) {
-      return [];
+      return { items: [] };
     }
 
     const subjectValueListIds = await this.tripleRepository.findSubjectIdsMatchingPatterns(
       patterns as TripleRepositorySubjectGraphPattern[],
-      input.limit,
+      input.limit + 1,
+      input.cursor,
     );
-    const triples = await this.tripleRepository.findBySubjects(subjectValueListIds);
+    const hasMore = subjectValueListIds.length > input.limit;
+    const pageSubjectValueListIds = hasMore ? subjectValueListIds.slice(0, input.limit) : subjectValueListIds;
+    const triples = await this.tripleRepository.findBySubjects(pageSubjectValueListIds);
     const expandedTriples = input.includeMetadata
       ? await Promise.all(triples.map((triple) => this.expandTriple(triple, true)))
       : await this.expandTriplesWithoutMetadata(triples);
@@ -209,14 +215,19 @@ export class TripleService {
       subjectTriples.push(triple);
       triplesBySubject.set(triple.subjectValueListId, subjectTriples);
     }
-    const graphs = subjectValueListIds.map((subjectValueListId) => ({
+    const graphs = pageSubjectValueListIds.map((subjectValueListId) => ({
       subjectValueListId,
       triples: triplesBySubject.get(subjectValueListId) ?? [],
     }));
-    return graphs.filter((graph): graph is SubjectValidationGraph => graph.triples[0] !== undefined).map((graph) => ({
+    const items = graphs.filter((graph): graph is SubjectValidationGraph => graph.triples[0] !== undefined).map((graph) => ({
       ...graph,
       subject: graph.triples[0]!.subject,
     }));
+
+    return {
+      items,
+      ...(hasMore && pageSubjectValueListIds.length > 0 ? { nextCursor: pageSubjectValueListIds[pageSubjectValueListIds.length - 1] } : {})
+    };
   }
 
   private async expandTriple(triple: TripleRecord, includeMetadata = true): Promise<ExpandedTriple> {

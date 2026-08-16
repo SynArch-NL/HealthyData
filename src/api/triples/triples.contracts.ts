@@ -144,6 +144,12 @@ export class SubjectGraphSearchDto {
   @Max(100)
   limit?: number;
 
+  @ApiPropertyOptional({ description: 'Cursor van de vorige subject-graphpagina.' })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  cursor?: string;
+
   @ApiPropertyOptional({ default: false, description: 'Neem RDF-termmetadata mee wanneer die voor de client nodig is.' })
   @IsOptional()
   @IsBoolean()
@@ -401,6 +407,9 @@ export class SubjectGraphCollectionResponseDto {
 
   @ApiProperty()
   limit!: number;
+
+  @ApiPropertyOptional({ description: 'Cursor voor de volgende pagina wanneer er meer subjects beschikbaar zijn.' })
+  nextCursor?: string;
 }
 
 export class ExpandedTripleRetrievalQueryDto {

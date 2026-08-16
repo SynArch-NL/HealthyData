@@ -198,6 +198,7 @@ export class TripleRepository {
   async findSubjectIdsMatchingPatterns(
     patterns: readonly TripleRepositorySubjectGraphPattern[],
     limit: number,
+    cursor?: string,
   ): Promise<string[]> {
     if (patterns.length === 0) {
       return [];
@@ -209,14 +210,20 @@ export class TripleRepository {
     const existsClauses = patterns.slice(1).map((pattern, index) =>
       `EXISTS (SELECT 1 FROM "Triples" AS "pattern${index}" WHERE "pattern${index}"."subjectId" = "base"."subjectId" AND ${appendSubjectGraphPatternClause(`pattern${index}`, pattern, params)})`,
     );
+    const cursorClause = cursor
+      ? (() => {
+        params.push(normalizeOneDbId(cursor, 'Triples.subjectId'));
+        return ` AND "base"."subjectId" > $${params.length}`;
+      })()
+      : '';
     params.push(limit);
 
     const result = await this.databaseService.query<{ subjectId: string | number | bigint }>(
       `SELECT "base"."subjectId"
        FROM "Triples" AS "base"
-       WHERE ${baseClause}${existsClauses.length > 0 ? ` AND ${existsClauses.join(' AND ')}` : ''}
+       WHERE ${baseClause}${existsClauses.length > 0 ? ` AND ${existsClauses.join(' AND ')}` : ''}${cursorClause}
        GROUP BY "base"."subjectId"
-       ORDER BY MIN("base"."id") ASC
+       ORDER BY "base"."subjectId" ASC
        LIMIT $${params.length}`,
       params,
     );

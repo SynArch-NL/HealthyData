@@ -202,16 +202,16 @@ describe('TripleRepository', () => {
     await expect(repository.findSubjectIdsMatchingPatterns([
       { predicateValueListIds: ['12'], objectValueListIds: ['13', '14'] },
       { predicateValueListIds: ['22'], objectValueListIds: ['23'] },
-    ], 50)).resolves.toEqual(['11', '21']);
+    ], 50, '10')).resolves.toEqual(['11', '21']);
 
     expect(databaseService.query).toHaveBeenCalledWith(
       `SELECT "base"."subjectId"
        FROM "Triples" AS "base"
-       WHERE "base"."predicateId" IN ($1) AND "base"."objectId" IN ($2, $3) AND EXISTS (SELECT 1 FROM "Triples" AS "pattern0" WHERE "pattern0"."subjectId" = "base"."subjectId" AND "pattern0"."predicateId" IN ($4) AND "pattern0"."objectId" IN ($5))
+       WHERE "base"."predicateId" IN ($1) AND "base"."objectId" IN ($2, $3) AND EXISTS (SELECT 1 FROM "Triples" AS "pattern0" WHERE "pattern0"."subjectId" = "base"."subjectId" AND "pattern0"."predicateId" IN ($4) AND "pattern0"."objectId" IN ($5)) AND "base"."subjectId" > $6
        GROUP BY "base"."subjectId"
-       ORDER BY MIN("base"."id") ASC
-       LIMIT $6`,
-      ['12', '13', '14', '22', '23', 50],
+       ORDER BY "base"."subjectId" ASC
+       LIMIT $7`,
+      ['12', '13', '14', '22', '23', '10', 50],
     );
   });
 });

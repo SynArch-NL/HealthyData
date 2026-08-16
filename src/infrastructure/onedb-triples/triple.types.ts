@@ -154,6 +154,7 @@ export interface TripleSubjectGraphPatternInput {
 
 export interface TripleSubjectGraphSearchInput {
   patterns: TripleSubjectGraphPatternInput[];
+  cursor?: string;
   includeMetadata: boolean;
   limit: number;
 }

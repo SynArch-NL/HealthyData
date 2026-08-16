@@ -294,22 +294,53 @@ describe('Triples API', () => {
           },
         ],
         includeMetadata: false,
+        limit: 1,
       },
     });
 
     expect(response.statusCode).toBe(200);
     const result = response.json();
-    expect(result.limit).toBe(50);
-    expect(result.items).toHaveLength(2);
+    expect(result.limit).toBe(1);
+    expect(result.items).toHaveLength(1);
+    expect(result.nextCursor).toEqual(expect.any(String));
     expect(result.items.map((item: { subject: { rawValue: string } }) => item.subject.rawValue)).toEqual([
       subjects[0]!.subject,
-      subjects[1]!.subject,
     ]);
     for (const item of result.items as Array<{ triples: Array<{ predicate: { rawValue: string } }> }>) {
       expect(item.triples.map((triple) => triple.predicate.rawValue)).toEqual(
         expect.arrayContaining([typePredicate, seasonPredicate]),
       );
     }
+
+    const secondResponse = await app.inject({
+      method: 'POST',
+      url: '/triples/subjects/search',
+      payload: {
+        patterns: [
+          {
+            predicate: { type: 'uri', value: typePredicate },
+            objects: [
+              { type: 'uri', value: 'https://example.org/Type/A' },
+              { type: 'uri', value: 'https://example.org/Type/B' },
+            ],
+          },
+          {
+            predicate: { type: 'uri', value: seasonPredicate },
+            objects: [{ type: 'uri', value: 'https://example.org/Season/2026' }],
+          },
+        ],
+        includeMetadata: false,
+        limit: 1,
+        cursor: result.nextCursor,
+      },
+    });
+
+    expect(secondResponse.statusCode).toBe(200);
+    expect(secondResponse.json()).toMatchObject({
+      limit: 1,
+      items: [{ subject: { rawValue: subjects[1]!.subject } }],
+    });
+    expect(secondResponse.json().nextCursor).toBeUndefined();
   });
 
   it('creates duplicate triples atomically in /triples/batch all-or-nothing mode and reuses the same stored triple', async () => {

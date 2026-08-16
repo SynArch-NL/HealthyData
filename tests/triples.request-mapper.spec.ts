@@ -22,6 +22,7 @@ describe('triples request mapper', () => {
         },
       ],
       limit: 20,
+      cursor: '200',
     })).toEqual({
       patterns: [
         {
@@ -36,6 +37,7 @@ describe('triples request mapper', () => {
           objects: [{ type: 'uri', value: 'https://example.org/Period/2026', rdfTermType: 'iri' }],
         },
       ],
+      cursor: '200',
       includeMetadata: false,
       limit: 20,
     });

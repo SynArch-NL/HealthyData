@@ -73,6 +73,7 @@ export function toSubjectGraphSearchInput(dto: SubjectGraphSearchDto): TripleSub
       predicate: parseTripleBodyComponent(pattern.predicate, 'predicate'),
       objects: pattern.objects.map((object) => parseTripleBodyComponent(object, 'object')),
     })),
+    ...(dto.cursor ? { cursor: dto.cursor } : {}),
     includeMetadata: dto.includeMetadata ?? false,
     limit: dto.limit ?? TRIPLE_DEFAULT_LIMIT,
   };

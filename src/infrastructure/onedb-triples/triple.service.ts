@@ -282,16 +282,25 @@ export class TripleService {
     const tripleIds = await this.databaseService.transaction(async (executor) => {
       const createdTripleIds: string[] = [];
       const affectedSubjectValueListIds = new Set<string>();
-      const valueListIdsByValue = new Map<string, string>();
       const existingSubjects = new Map<string, boolean>();
       const newSubjectGraphs = new Map<string, SubjectValidationGraph>();
+      const valueInputs = preparedInputs.flatMap((input) => [
+        toValueStorageInput(input.subject.type, input.subject.value, 'subject'),
+        toValueStorageInput(input.predicate.type, input.predicate.value, 'predicate'),
+        toValueStorageInput(input.object.type, input.object.value, 'object'),
+      ]);
+      const bulkStore = (this.valueStorageService as Partial<ValueStorageService>).storeValuesInTransaction;
+      const valueListIds = bulkStore
+        ? await bulkStore.call(this.valueStorageService, executor, valueInputs)
+        : await storeValuesWithLocalCache(this.valueStorageService, executor, valueInputs);
+      let valueListIdIndex = 0;
 
       for (const preparedInput of preparedInputs) {
-        const resolvedValues = await this.resolveTripleValuesInTransaction(
-          preparedInput,
-          executor,
-          valueListIdsByValue,
-        );
+        const resolvedValues = {
+          subjectValueListId: valueListIds[valueListIdIndex++]!,
+          predicateValueListId: valueListIds[valueListIdIndex++]!,
+          objectValueListId: valueListIds[valueListIdIndex++]!,
+        };
         const subjectAlreadyExists = existingSubjects.get(resolvedValues.subjectValueListId)
           ?? await this.tripleRepository.hasBySubject(resolvedValues.subjectValueListId, executor);
         existingSubjects.set(resolvedValues.subjectValueListId, subjectAlreadyExists);
@@ -544,6 +553,27 @@ export class TripleService {
 
 function uniqueValueListIds(valueListIds: readonly string[]): string[] {
   return [...new Set(valueListIds)];
+}
+
+async function storeValuesWithLocalCache(
+  valueStorageService: ValueStorageService,
+  executor: QueryExecutor,
+  inputs: readonly ValueStorageInput[],
+): Promise<string[]> {
+  const valueListIdsByValue = new Map<string, string>();
+  const storedIds: string[] = [];
+  for (const input of inputs) {
+    const key = `${input.type}\u0000${typeof input.value}\u0000${String(input.value)}`;
+    const cached = valueListIdsByValue.get(key);
+    if (cached) {
+      storedIds.push(cached);
+      continue;
+    }
+    const stored = await valueStorageService.storeValueInTransaction(executor, input);
+    valueListIdsByValue.set(key, stored);
+    storedIds.push(stored);
+  }
+  return storedIds;
 }
 
 interface ResolvedTripleValueListIds {

@@ -33,6 +33,25 @@ export class OneDbValueRepository {
     return normalizeOneDbId(result.rows[0]?.id, `${mapping.tableName}.id`);
   }
 
+  async insertTypedValues(
+    executor: QueryExecutor,
+    mapping: OneDbValueMapping,
+    rawValues: readonly OneDbWriteValue[],
+  ): Promise<Array<{ id: string; value: OneDbWriteValue }>> {
+    if (rawValues.length === 0) return [];
+    const placeholders = rawValues.map((_, index) => `($${index + 1})`);
+    const result = await executor.query<{ id: string | number | bigint; value: OneDbWriteValue }>(
+      `INSERT INTO "${mapping.tableName}" ("value") VALUES ${placeholders.join(', ')}
+       ON CONFLICT ("value") DO UPDATE SET "value" = EXCLUDED."value"
+       RETURNING "id", "value"`,
+      rawValues,
+    );
+    return result.rows.map((row) => ({
+      id: normalizeOneDbId(row.id, `${mapping.tableName}.id`),
+      value: row.value,
+    }));
+  }
+
   async insertValueList(
     executor: QueryExecutor,
     dataTypeId: number,
@@ -48,6 +67,29 @@ export class OneDbValueRepository {
     );
 
     return normalizeOneDbId(result.rows[0]?.id, 'valueList.id');
+  }
+
+  async insertValueLists(
+    executor: QueryExecutor,
+    dataTypeId: number,
+    valueIds: readonly string[],
+  ): Promise<Array<{ id: string; valueId: string }>> {
+    if (valueIds.length === 0) return [];
+    const params: unknown[] = [];
+    const placeholders = valueIds.map((valueId) => {
+      params.push(dataTypeId, valueId);
+      return `($${params.length - 1}, $${params.length})`;
+    });
+    const result = await executor.query<{ id: string | number | bigint; valueId: string | number | bigint }>(
+      `INSERT INTO "valueList" ("dataTypeId", "valueId") VALUES ${placeholders.join(', ')}
+       ON CONFLICT ("dataTypeId", "valueId") DO UPDATE SET "valueId" = EXCLUDED."valueId"
+       RETURNING "id", "valueId"`,
+      params,
+    );
+    return result.rows.map((row) => ({
+      id: normalizeOneDbId(row.id, 'valueList.id'),
+      valueId: normalizeOneDbId(row.valueId, 'valueList.valueId'),
+    }));
   }
 
   async findValueListById(valueListId: string): Promise<ValueListRow | null> {

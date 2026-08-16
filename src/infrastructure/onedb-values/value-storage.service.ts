@@ -47,6 +47,42 @@ export class ValueStorageService {
     );
   }
 
+  async storeValuesInTransaction(
+    executor: QueryExecutor,
+    inputs: readonly ValueStorageInput[],
+  ): Promise<string[]> {
+    const resolved = inputs.map((input) => resolveOneDbWriteMapping(input));
+    const byDataType = new Map<number, Map<string, { rawValue: OneDbWriteValue; indexes: number[] }>>();
+
+    for (const [index, value] of resolved.entries()) {
+      const key = `${typeof value.rawValue}\u0000${Buffer.isBuffer(value.rawValue) ? value.rawValue.toString('hex') : String(value.rawValue)}`;
+      const values = byDataType.get(value.mapping.dataTypeId) ?? new Map();
+      const entry = values.get(key) ?? { rawValue: value.rawValue, indexes: [] };
+      entry.indexes.push(index);
+      values.set(key, entry);
+      byDataType.set(value.mapping.dataTypeId, values);
+    }
+
+    const storedIds = new Array<string>(inputs.length);
+    for (const [dataTypeId, values] of byDataType) {
+      const mapping = resolved.find((value) => value.mapping.dataTypeId === dataTypeId)!.mapping;
+      const entries = [...values.values()];
+      const typedValues = await this.valueRepository.insertTypedValues(executor, mapping, entries.map((entry) => entry.rawValue));
+      const valueListRows = await this.valueRepository.insertValueLists(executor, dataTypeId, typedValues.map((value) => value.id));
+      const valueListIds = new Map(valueListRows.map((value) => [value.valueId, value.id]));
+      for (const [entryIndex, entry] of entries.entries()) {
+        const typedValueId = typedValues[entryIndex]?.id;
+        if (!typedValueId) {
+          throw new Error(`Bulk typed value insert did not return an ID for ${mapping.tableName}`);
+        }
+        const valueListId = valueListIds.get(typedValueId)!;
+        for (const index of entry.indexes) storedIds[index] = valueListId;
+      }
+    }
+
+    return storedIds;
+  }
+
   private async insertTypedValueOrReuseExisting(
     executor: QueryExecutor,
     mapping: Parameters<OneDbValueRepository['insertTypedValue']>[1],

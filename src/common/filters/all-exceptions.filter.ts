@@ -28,11 +28,8 @@ export class AllExceptionsFilter implements ExceptionFilter {
     const http = host.switchToHttp();
     const response = http.getResponse<FastifyReply>();
     const request = http.getRequest<FastifyRequest>();
-    const message = resolveErrorMessage(exception);
-    const statusCode =
-      exception instanceof HttpException
-        ? exception.getStatus()
-        : HttpStatus.INTERNAL_SERVER_ERROR;
+    const statusCode = resolveStatusCode(exception);
+    const message = resolveErrorMessage(exception, statusCode);
 
     if (exception instanceof HttpException) {
       if (statusCode >= HttpStatus.INTERNAL_SERVER_ERROR) {
@@ -62,12 +59,30 @@ export class AllExceptionsFilter implements ExceptionFilter {
   }
 }
 
-function resolveErrorMessage(exception: unknown): string {
-  if (!(exception instanceof HttpException)) {
-    return 'Internal server error';
+function resolveErrorMessage(exception: unknown, statusCode: number): string {
+  if (exception instanceof HttpException) {
+    return resolveHttpExceptionMessage(exception);
   }
 
-  return resolveHttpExceptionMessage(exception);
+  if (statusCode === HttpStatus.PAYLOAD_TOO_LARGE) {
+    return 'Request body is too large.';
+  }
+
+  return 'Internal server error';
+}
+
+function resolveStatusCode(exception: unknown): number {
+  if (exception instanceof HttpException) {
+    return exception.getStatus();
+  }
+
+  const statusCode = typeof exception === 'object' && exception !== null
+    ? (exception as { statusCode?: unknown }).statusCode
+    : undefined;
+
+  return typeof statusCode === 'number' && Number.isInteger(statusCode) && statusCode >= 400 && statusCode < 600
+    ? statusCode
+    : HttpStatus.INTERNAL_SERVER_ERROR;
 }
 
 function resolveErrorDetails(exception: unknown): Pick<ErrorPayload, 'errors' | 'appliedShapeIds'> {

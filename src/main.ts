@@ -3,11 +3,12 @@ import 'reflect-metadata';
 
 import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
-import { FastifyAdapter, NestFastifyApplication } from '@nestjs/platform-fastify';
+import { NestFastifyApplication } from '@nestjs/platform-fastify';
 
 import { AppModule } from './app.module';
 import { configureHttpApp } from './app.setup';
 import { createLogLevels } from './common/logging/log-levels';
+import { createHttpAdapter } from './http-adapter';
 import { parseEnv } from './validation/env.schema';
 
 async function bootstrap(): Promise<void> {
@@ -15,7 +16,7 @@ async function bootstrap(): Promise<void> {
 
   const app = await NestFactory.create<NestFastifyApplication>(
     AppModule,
-    new FastifyAdapter({ logger: false }),
+    createHttpAdapter(config),
     { bufferLogs: true },
   );
 

@@ -16,6 +16,7 @@ const envSchema = z.object({
     .transform((value) => value === 'true'),
   DB_POOL_MAX: z.coerce.number().int().min(1).max(50).default(10),
   DB_IDLE_TIMEOUT_MS: z.coerce.number().int().min(1000).default(10000),
+  HTTP_BODY_LIMIT_BYTES: z.coerce.number().int().min(1024).max(64 * 1024 * 1024).default(8 * 1024 * 1024),
 });
 
 export type AppConfig = z.output<typeof envSchema>;
@@ -33,4 +34,3 @@ export function parseEnv(env: NodeJS.ProcessEnv): AppConfig {
 
   throw new Error(`Invalid environment configuration: ${details}`);
 }
-

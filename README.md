@@ -106,6 +106,8 @@ De kern-API exposeert triples bewust alleen via generieke routes:
 - `GET /triples/subjects/:subjectValueListId`
 - `GET /triples/subjects/:subjectValueListId/predicates/:predicateValueListId`
 
+De HTTP-requestbodylimiet is generiek configureerbaar via `HTTP_BODY_LIMIT_BYTES` (standaard `8388608`, oftewel 8 MiB; maximaal 64 MiB). Dit geldt voor alle routes, waaronder transactionele `POST /triples/batch`; een body boven de ingestelde grens retourneert `413` voordat verwerking of opslag begint.
+
 Alle triple-opslag gebruikt uitsluitend:
 
 - `Triples`

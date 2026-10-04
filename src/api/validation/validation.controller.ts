@@ -17,6 +17,7 @@ import {
   toShapeValidationResponseDto,
 } from './validation.contracts';
 import { toShapeDefinition } from './validation.request-mapper';
+import { CoreValidationService } from '../../validation/shacl/core-validation.service';
 
 @ApiTags('validation')
 @Controller('validation')
@@ -26,14 +27,22 @@ export class ValidationController {
     private readonly subjectShapeValidationService: SubjectShapeValidationService,
     @Inject(ShapeResolutionService)
     private readonly shapeResolutionService: ShapeResolutionService,
+    @Inject(CoreValidationService) private readonly core: CoreValidationService,
   ) {}
+
+  @Get('capabilities')
+  capabilities() { return this.core.capabilities(); }
+
+  @Post('dataset')
+  @HttpCode(200)
+  audit() { return this.core.audit(); }
 
   @Post('subjects/:subjectValueListId')
   @HttpCode(200)
   @ApiOperation({
     summary: 'Validate a subject graph against an explicit shape definition',
     description:
-      'Valideert een bestaand subject generiek tegen een expliciet aangeleverde pragmatische SHACL-shape. De kern-API behandelt de shape als generieke validatie-invoer en hard-codeert geen domeinmapping.',
+      'Legacy JSON-shape adapter naar dezelfde SHACL Core-engine. Voor volledige Core-constructies worden opgeslagen RDF-shapes gebruikt.',
   })
   @ApiParam({ name: 'subjectValueListId', description: 'Exact valueList.id van het subject.' })
   @ApiOkResponse({ type: ShapeValidationResponseDto })
@@ -58,7 +67,7 @@ export class ValidationController {
   @ApiOperation({
     summary: 'Validate a subject graph against resolved shapes',
     description:
-      'Valideert een bestaand subject generiek tegen relevante shapes die via de ShapeRepository zijn geresolved. De repository kan shapes uit code/config leveren en is voorbereid op dynamische shape-opslag als triples.',
+      'Valideert de volledige OneDB-graph met opgeslagen RDF-shapes en retourneert de resultaten voor dit subject.',
   })
   @ApiParam({ name: 'subjectValueListId', description: 'Exact valueList.id van het subject.' })
   @ApiOkResponse({ type: ShapeValidationResponseDto })
@@ -86,6 +95,7 @@ export class ValidationController {
   ): Promise<ResolvedShapeCollectionResponseDto> {
     const graph = await this.subjectShapeValidationService.getSubjectValidationGraph(subjectValueListId);
     const shapes = await this.shapeResolutionService.findDefinitionsForSubjectGraph(graph);
+    const complete = query.includeGraph ? await this.core.inspectShapes() : undefined;
 
     return {
       shapes: shapes.map((shape) => ({
@@ -107,6 +117,7 @@ export class ValidationController {
               predicate: { ...triple.predicate },
               object: { ...triple.object },
             })),
+            shapeTriples: complete?.shapeTriples ?? [],
           }
         : {}),
     };

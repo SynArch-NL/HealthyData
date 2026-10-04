@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Inject,
   Injectable,
   InternalServerErrorException,
@@ -24,6 +25,12 @@ import { SubjectShapeValidationService } from '../../validation/shacl/subject-sh
 import type { SubjectValidationGraph, ValidationGraphTriple, ValidationGraphValue } from '../../validation/shacl/validation.types';
 import { TripleRepository } from './triple.repository';
 import { resolveTripleComponentSemantics } from './triple-rdf-semantics.util';
+import { validationLock, inputTriple, stateHash, type CoreTriple } from '../../validation/shacl/core-dataset';
+import { CoreValidationService } from '../../validation/shacl/core-validation.service';
+import { ValidationFailedException } from '../../validation/shacl/validation.exception';
+import { getTripleComponentMetadataSubjectUri, RDF_TERM_KIND_PREDICATE_URI, RDF_DATATYPE_PREDICATE_URI, getRdfTermKindUri } from './triple-rdf-metadata';
+import { inferRdfSemanticsFromStoredValue } from '../../domain/rdf/rdf-term-semantics';
+import { rdfDatatypeToIri } from '../../domain/rdf/rdf-datatype-registry';
 import type {
   TripleBatchCreateRequest,
   TripleBatchCreateResult,
@@ -62,7 +69,38 @@ export class TripleService {
     private readonly valueReadService: ValueReadService,
     @Inject(SubjectShapeValidationService)
     private readonly subjectShapeValidationService: SubjectShapeValidationService,
+    @Inject(CoreValidationService) private readonly core?: CoreValidationService,
   ) {}
+
+  async mutateTriples(request: {deleteTripleIds:string[];insert:TripleCreateInput[];expectedStateHash?:string;dryRun:boolean}) {
+    if (!this.core) throw new InternalServerErrorException('Core validator unavailable');
+    return this.databaseService.transaction(async executor => {
+      await executor.query(validationLock);
+      const before = await this.core!.datasets.read(executor,this.core!.config.SHACL_MAX_DATA_TRIPLES);
+      const deleted = new Set(request.deleteTripleIds);
+      if (deleted.size !== request.deleteTripleIds.length || request.deleteTripleIds.some(id => !before.some(t => t.id === id))) throw new ConflictException('Deleted triples are missing or duplicated');
+      const inserts = request.insert.map((input,index) => inputTriple(input,'pending-'+index));
+      const subjects = [...before.filter(t => deleted.has(t.id)).map(t => t.subject.value), ...inserts.map(t => t.subject.value)];
+      const hash = stateHash(before,subjects);
+      if (request.expectedStateHash && request.expectedStateHash !== hash) throw new ConflictException('Touched subject graphs have changed');
+      if (!request.dryRun && !request.expectedStateHash) throw new BadRequestException('expectedStateHash is required; obtain it with dryRun first');
+      const after: CoreTriple[] = [...before.filter(t => !deleted.has(t.id)),...inserts];
+      const validation = await this.core!.validate(after);
+      const result = {dryRun:request.dryRun,expectedStateHash:hash,deletedCount:deleted.size,insertedCount:inserts.length,validation};
+      if (request.dryRun) return result;
+      if (!validation.valid) throw new ValidationFailedException(validation);
+      if (deleted.size) {
+        await executor.query('DELETE FROM "Triples" WHERE "id" = ANY($1::bigint[])',[request.deleteTripleIds]);
+        const annotations = new Set(request.deleteTripleIds.flatMap(id => ['subject','predicate','object'].map(component => getTripleComponentMetadataSubjectUri(id,component as 'subject'|'predicate'|'object'))));
+        const annotationIds = before.filter(triple => annotations.has(triple.subject.value)).map(triple => triple.id);
+        if (annotationIds.length) await executor.query('DELETE FROM "Triples" WHERE "id" = ANY($1::bigint[])',[annotationIds]);
+      }
+      const valueCache = new Map<string,string>();
+      for (const input of request.insert) await this.createTripleInTransaction(input,executor,valueCache);
+      await this.core!.assertDatabase(executor);
+      return result;
+    });
+  }
 
   async createTriple(input: TripleCreateInput): Promise<ExpandedTriple> {
     return this.createTripleFromInputs(input);
@@ -291,6 +329,7 @@ export class TripleService {
 
     const preparedInputs = items.map((item) => (item as TripleBatchPreparedSuccessItem).input);
     const tripleIds = await this.databaseService.transaction(async (executor) => {
+      await executor.query(validationLock);
       const createdTripleIds: string[] = [];
       const affectedSubjectValueListIds = new Set<string>();
       const existingSubjects = new Map<string, boolean>();
@@ -349,6 +388,7 @@ export class TripleService {
         createdTripleIds.push(createdTriple.tripleId);
         affectedSubjectValueListIds.add(createdTriple.subjectValueListId);
       }
+      for (const [index, input] of preparedInputs.entries()) await this.persistObjectSemantics(input, createdTripleIds[index]!, executor);
 
       const graphs: SubjectValidationGraph[] = [];
       for (const subjectValueListId of affectedSubjectValueListIds) {
@@ -433,6 +473,7 @@ export class TripleService {
     input: TripleCreateInput,
     executor: QueryExecutor,
   ): Promise<string> {
+    await executor.query(validationLock);
     const createdTriple = await this.createTripleInTransaction(input, executor);
 
     await this.subjectShapeValidationService.assertRelevantShapesForSubject(
@@ -459,11 +500,27 @@ export class TripleService {
       resolvedValues.objectValueListId,
       executor,
     );
+    await this.persistObjectSemantics(input, tripleId, executor);
 
     return {
       tripleId,
       ...resolvedValues,
     };
+  }
+
+  /** Only store metadata when OneDB's primitive representation would lose RDF semantics. */
+  private async persistObjectSemantics(input: TripleCreateInput, tripleId: string, executor: QueryExecutor): Promise<void> {
+    const stored = resolveOneDbWriteMapping(toValueStorageInput(input.object.type, input.object.value, 'object'));
+    const fallback = inferRdfSemanticsFromStoredValue({ valueListId: '', dataTypeId: stored.mapping.dataTypeId, dataType: stored.mapping.dataType, rawValue: typeof input.object.value === 'boolean' ? input.object.value : String(input.object.value) });
+    if (fallback.rdfTermType === input.object.rdfTermType && fallback.rdfDatatype === input.object.rdfDatatype) return;
+    const pairs = [[RDF_TERM_KIND_PREDICATE_URI, getRdfTermKindUri(input.object.rdfTermType)]];
+    if (input.object.rdfDatatype) pairs.push([RDF_DATATYPE_PREDICATE_URI, rdfDatatypeToIri(input.object.rdfDatatype)]);
+    const subject = await this.valueStorageService.storeValueInTransaction(executor, {type:'uri',value:getTripleComponentMetadataSubjectUri(tripleId,'object')});
+    for (const [predicate,object] of pairs) {
+      const p = await this.valueStorageService.storeValueInTransaction(executor,{type:'uri',value:predicate!});
+      const o = await this.valueStorageService.storeValueInTransaction(executor,{type:'uri',value:object!});
+      await this.tripleRepository.insertTriple(subject,p,o,executor);
+    }
   }
 
   private async resolveTripleValuesInTransaction(

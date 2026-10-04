@@ -20,7 +20,7 @@ function createSubjectShapeValidationService(): SubjectShapeValidationService {
 
 describe('TripleService', () => {
   it('creates a triple from raw values and returns expanded OneDB values', async () => {
-    const executor = {} as QueryExecutor;
+    const executor = { query: vi.fn() } as unknown as QueryExecutor;
     const databaseService = {
       transaction: vi.fn(async (callback: (queryExecutor: QueryExecutor) => Promise<string>) =>
         callback(executor),
@@ -285,7 +285,7 @@ describe('TripleService', () => {
   });
 
   it('rejects mismatched raw values before they reach OneDB storage', async () => {
-    const executor = {} as QueryExecutor;
+    const executor = { query: vi.fn() } as unknown as QueryExecutor;
     const service = new TripleService(
       {
         transaction: vi.fn(async (callback: (queryExecutor: QueryExecutor) => Promise<string>) =>
@@ -647,7 +647,7 @@ describe('TripleService', () => {
   });
 
   it('creates duplicate items atomically in all-or-nothing batches while reusing the same triple', async () => {
-    const executor = {} as QueryExecutor;
+    const executor = { query: vi.fn() } as unknown as QueryExecutor;
     const databaseService = {
       transaction: vi.fn(async (callback: (queryExecutor: QueryExecutor) => Promise<string[]>) =>
         callback(executor),
@@ -764,7 +764,7 @@ describe('TripleService', () => {
   });
 
   it('returns all-or-nothing counts without expanded triples when includeItems is false', async () => {
-    const executor = {} as QueryExecutor;
+    const executor = { query: vi.fn() } as unknown as QueryExecutor;
     const databaseService = {
       transaction: vi.fn(async (callback: (queryExecutor: QueryExecutor) => Promise<string[]>) =>
         callback(executor),
@@ -823,7 +823,7 @@ describe('TripleService', () => {
   });
 
   it('returns per-item failures in best-effort batches without dropping successful triples', async () => {
-    const executor = {} as QueryExecutor;
+    const executor = { query: vi.fn() } as unknown as QueryExecutor;
     const databaseService = {
       transaction: vi.fn(async (callback: (queryExecutor: QueryExecutor) => Promise<string>) =>
         callback(executor),

@@ -751,7 +751,7 @@ describe('Triples API', () => {
     });
   });
 
-  it('does not auto-register internal RDF metadata triples when storing a triple', async () => {
+  it('preserves literal anyURI intent with metadata when primitive storage would infer an IRI', async () => {
     const createResponse = await app.inject({
       method: 'POST',
       url: '/triples',
@@ -796,7 +796,8 @@ describe('Triples API', () => {
       ],
     );
 
-    expect(metadataTriples.rows[0]?.count).toBe('0');
+    expect(metadataTriples.rows[0]?.count).toBe('2');
+    expect(createdTriple.object).toMatchObject({rdfTermType:'literal',rdfDatatype:'xsd:anyURI'});
   });
 
   it('supports semantically neutral query filters without /specification or /mapping routes', async () => {

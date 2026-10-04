@@ -1,4 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
+import { CoreValidationService } from './core-validation.service';
 
 import type { QueryExecutor } from '../../infrastructure/db/database.service';
 import { getSubjectClassIris, ShapeResolutionService } from './shape-resolution.service';
@@ -20,6 +21,7 @@ export class SubjectShapeValidationService {
     private readonly shapeResolutionService: ShapeResolutionService,
     @Inject(ValidationService)
     private readonly validationService: ValidationService,
+    @Inject(CoreValidationService) private readonly core?: CoreValidationService,
   ) {}
 
   async hasRelevantShapeDefinitionsForConcept(targetClass: string): Promise<boolean> {
@@ -45,6 +47,8 @@ export class SubjectShapeValidationService {
   ): Promise<ShapeValidationResult> {
     const graph = await this.subjectGraphRepository.readSubjectGraph(subjectValueListId, executor);
 
+    if (this.core) return this.core.explicit(String(graph.subject.rawValue), shape, executor);
+
     return this.validationService.validateSubjectGraph(graph, shape, {
       hasResourceClass: (objectValueListId, expectedClass) =>
         this.subjectGraphRepository.hasResourceClass(objectValueListId, expectedClass, executor),
@@ -56,6 +60,7 @@ export class SubjectShapeValidationService {
     executor?: QueryExecutor,
   ): Promise<ShapeValidationResult> {
     const graph = await this.subjectGraphRepository.readSubjectGraph(subjectValueListId, executor);
+    if (this.core) return this.core.resolved(String(graph.subject.rawValue), executor);
     const shapes = await this.shapeResolutionService.findDefinitionsForSubjectGraph(graph, executor);
 
     if (shapes.length === 0) {
@@ -83,6 +88,7 @@ export class SubjectShapeValidationService {
     subjectValueListId: string,
     executor?: QueryExecutor,
   ): Promise<void> {
+    if (this.core) return this.core.assertDatabase(executor);
     const graph = await this.subjectGraphRepository.readSubjectGraph(subjectValueListId, executor);
     const shapes = await this.shapeResolutionService.findDefinitionsForSubjectGraph(graph, executor);
 
@@ -111,6 +117,7 @@ export class SubjectShapeValidationService {
     graphs: readonly SubjectValidationGraph[],
     executor?: QueryExecutor,
   ): Promise<void> {
+    if (this.core) return this.core.assertDatabase(executor);
     if (graphs.length === 0) {
       return;
     }

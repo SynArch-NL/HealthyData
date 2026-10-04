@@ -117,7 +117,60 @@ Alle triple-opslag gebruikt uitsluitend:
 
 `subjectId`, `predicateId` en `objectId` verwijzen altijd naar `valueList.id`.
 
-## SHACL-validatie (MVP)
+## SHACL Core-validatie
+
+De productie-write-path gebruikt `shacl-engine@1.1.2` rechtstreeks op RDF uit
+OneDB. Eén snapshot bevat gegevens en opgeslagen shapes, inclusief RDF-lijsten,
+geneste shapes, logische combinaties, Core-targets, property paths en
+`rdfs:subClassOf`-semantiek. Er is geen schemaregister, extra tabel of standaard
+domeininhoud. Installeer een complete shape-set in één atomische batch.
+
+Losse writes en beide batchmodi valideren de volledige uiteindelijke graph,
+ook indirect geraakte resources. All-or-nothing commit alles of niets;
+best-effort beoordeelt iedere afzonderlijke write als eigen transactie.
+Een PostgreSQL-transactielock serialiseert deze writes. Rechtstreekse SQL-writes
+buiten de API moeten dezelfde lock respecteren; zij vallen niet onder API-validatie.
+
+Nieuwe routes:
+
+- `GET /validation/capabilities`: engine, ondersteund profiel en runtimegrenzen.
+- `POST /validation/dataset`: volledige, niet-mutërende audit.
+- `POST /triples/transaction`: `{deleteTripleIds, insert, expectedStateHash, dryRun}`.
+  Beveiligd door `x-triple-mutation-token` en `TRIPLE_MUTATION_TOKEN`; zonder
+  configuratie gesloten. Begin met `dryRun: true`: het antwoord bevat de
+  SHA-256-hash van de exact geraakte subject-graphs, aantallen en validatierapport.
+  Gebruik die hash voor commit. Ontbrekende delete-IDs of een verouderde hash
+  geven 409. Alleen exact aangewezen triples en hun interne RDF-annotaties worden
+  verwijderd; gedeelde values en andere graphs blijven behouden.
+
+De bestaande subjectroutes blijven adapters. JSON-shapes zijn een legacy
+invoervorm; volledige Core-shapes worden als RDF opgeslagen. De GET-shapesroute
+behoudt legacy samenvattingen en geeft met `includeGraph=true` ook de volledige
+`shapeTriples` terug; de samenvattingen zijn niet de validatiebron.
+Rapporten behouden `errors`, `shapeId`, `subject`, `path` en `message`, met
+`focusNode`, `sourceShape`, `constraintComponent`, `severity` en geneste `details`.
+Alleen Violation blokkeert; Warning/Info staan apart in `warnings`.
+
+SPARQL, scripts, AF, imports en recursieve shapes worden geweigerd.
+`InvalidShapesGraph` (400) onderscheidt schemafouten van gegevensovertredingen.
+Workerfouten, timeout en triplelimiet geven herkenbare 503-codes en rollback,
+nooit een bypass. De worker cachet gecompileerde shapes op inhoudshash, geen data.
+Standaard: 30 seconden engine-uitvoering per mutatie, 5 minuten voor een audit,
+250.000 opgeslagen triples en een worker-heaplimiet van 512 MiB.
+De eerste drie grenzen zijn configureerbaar via de SHACL-envvariabelen.
+
+Opslaggrenzen blijven bestaan: geen native blank nodes of taal-tags, geen
+willekeurige literal-datatypen, en OneDB kan numerieke/datum-lexicale vormen
+normaliseren. Skolemized RDF-lijsten en path-nodes worden in de adapter als
+structurele blank nodes behandeld. Bestaande RDF-componentannotaties worden
+gelezen; nieuwe writes bewaren ze wanneer primitive opslag de RDF-termsoort of
+het datatype zou verliezen. Legacy niet-bewaarde semantiek kan niet achteraf
+worden gereconstrueerd. Shapes moeten het concrete opslagcontract volgen.
+
+## Historische SHACL-subset (legacy adapters)
+
+Onderstaande beschrijving documenteert de oudere JSON/summary-adapters; zij
+bepaalt **niet** het productie-validatiegedrag, dat hierboven staat.
 
 De backend bevat nu een aparte validatielaag voor een pragmatische SHACL-subset. Dit is nadrukkelijk application/service-logica bovenop dezelfde generieke triple-opslag; er zijn geen extra opslagtabellen of schema-uitbreidingen toegevoegd.
 

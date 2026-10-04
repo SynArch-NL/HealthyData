@@ -17,6 +17,10 @@ const envSchema = z.object({
   DB_POOL_MAX: z.coerce.number().int().min(1).max(50).default(10),
   DB_IDLE_TIMEOUT_MS: z.coerce.number().int().min(1000).default(10000),
   HTTP_BODY_LIMIT_BYTES: z.coerce.number().int().min(1024).max(64 * 1024 * 1024).default(8 * 1024 * 1024),
+  TRIPLE_MUTATION_TOKEN: z.string().default(''),
+  SHACL_MUTATION_TIMEOUT_MS: z.coerce.number().int().min(1).default(30000),
+  SHACL_AUDIT_TIMEOUT_MS: z.coerce.number().int().min(1).default(300000),
+  SHACL_MAX_DATA_TRIPLES: z.coerce.number().int().min(1).default(250000),
 });
 
 export type AppConfig = z.output<typeof envSchema>;

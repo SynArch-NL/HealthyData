@@ -13,10 +13,14 @@ import { ShapeResolutionService } from './shacl/shape-resolution.service';
 import { SUBJECT_GRAPH_REPOSITORY } from './shacl/subject-graph.repository';
 import { SubjectShapeValidationService } from './shacl/subject-shape-validation.service';
 import { ValidationService } from './shacl/validation.service';
+import { CoreDatasetRepository } from './shacl/core-dataset';
+import { CoreValidationService } from './shacl/core-validation.service';
 
 @Module({
   imports: [DatabaseModule, OneDbTypedValuesModule],
   providers: [
+    CoreDatasetRepository,
+    CoreValidationService,
     ValidationService,
     ShapeRepository,
     OneDbSubjectGraphRepository,
@@ -37,6 +41,8 @@ import { ValidationService } from './shacl/validation.service';
     },
   ],
   exports: [
+    CoreDatasetRepository,
+    CoreValidationService,
     ValidationService,
     ShapeRepository,
     OneDbSubjectGraphRepository,

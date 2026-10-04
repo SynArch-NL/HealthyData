@@ -9,7 +9,8 @@ export type ShapeValidationErrorCode =
   | 'NodeKindMismatch'
   | 'DatatypeMismatch'
   | 'ClassMismatch'
-  | 'InViolation';
+  | 'InViolation'
+  | `${string}Violation`;
 
 export interface ValidationGraphValue extends ValueReadResult, RdfTermSemantics {}
 
@@ -41,12 +42,20 @@ export interface ShapeValidationError {
   expectedDatatype?: string;
   actualDatatype?: string;
   actualCount?: number;
+  focusNode?: string;
+  sourceShape?: string;
+  constraintComponent?: string;
+  severity?: string;
+  details?: ShapeValidationError[];
 }
 
 export interface ShapeValidationResult {
   valid: boolean;
   appliedShapeIds: string[];
   errors: ShapeValidationError[];
+  warnings?: ShapeValidationError[];
+  conforms?: boolean;
+  shapeTriples?: import('./core-dataset').CoreTriple[];
 }
 
 export interface ValidationServiceOptions {

@@ -1,11 +1,11 @@
 import { Test } from '@nestjs/testing';
 import { FastifyAdapter, NestFastifyApplication } from '@nestjs/platform-fastify';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { Parser } from 'n3';
 
 import { AppModule } from '../src/app.module';
 import { configureHttpApp } from '../src/app.setup';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
-import { SHAPE_DEFINITION_PROVIDER } from '../src/validation/shacl/shape-definition.provider';
 import {
   configureOneDbTestEnv,
   ensureOneDbTestDatabaseReadiness,
@@ -30,38 +30,6 @@ describe('Triples API SHACL validation', () => {
     const testingModule = await Test.createTestingModule({
       imports: [AppModule],
     })
-      .overrideProvider(SHAPE_DEFINITION_PROVIDER)
-      .useValue({
-        getShapeDefinitions: async () => [
-          {
-            id: 'ObservationShape',
-            targetClass: 'https://example.org/Observation',
-            source: 'code',
-            description: 'Pragmatische SHACL MVP-shape voor testvalidatie',
-            properties: [
-              {
-                path: 'https://example.org/hasStatus',
-                nodeKind: 'sh:Literal',
-                datatype: 'xsd:string',
-                in: [
-                  {
-                    rdfTermType: 'literal',
-                    rawValue: 'draft',
-                    rdfDatatype: 'xsd:string',
-                  },
-                  {
-                    rdfTermType: 'literal',
-                    rawValue: 'final',
-                    rdfDatatype: 'xsd:string',
-                  },
-                ],
-                minCount: 1,
-                maxCount: 1,
-              },
-            ],
-          },
-        ],
-      })
       .compile();
 
     app = testingModule.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
@@ -82,6 +50,13 @@ describe('Triples API SHACL validation', () => {
     }
 
     await resetOneDbTestData(databaseService);
+  });
+
+  beforeEach(async () => {
+    const quads = new Parser().parse('@prefix sh: <http://www.w3.org/ns/shacl#>. @prefix ex: <https://example.org/>. @prefix xsd: <http://www.w3.org/2001/XMLSchema#>. <https://example.org/shapes/ObservationShape> a sh:NodeShape;sh:targetClass ex:Observation;sh:property [sh:path ex:hasStatus;sh:nodeKind sh:Literal;sh:datatype xsd:string;sh:in ("draft" "final");sh:minCount 1;sh:maxCount 1].');
+    const term = (value: (typeof quads)[number]['object']) => value.termType === 'Literal' ? JSON.stringify(value.value)+'^^<'+value.datatype.value+'>' : '<'+(value.termType === 'BlankNode' ? 'urn:test-shape:'+value.value : value.value)+'>';
+    const response = await app.inject({method:'POST',url:'/triples/batch',payload:{mode:'all-or-nothing',items:quads.map(q => ({subject:{term:term(q.subject)},predicate:{term:term(q.predicate)},object:{term:term(q.object)}}))}});
+    expect(response.statusCode).toBe(201);
   });
 
   afterAll(async () => {
@@ -164,14 +139,13 @@ describe('Triples API SHACL validation', () => {
       message: 'SHACL validation failed',
       method: 'POST',
       path: '/triples',
-      appliedShapeIds: ['ObservationShape'],
+      appliedShapeIds: ['https://example.org/shapes/ObservationShape'],
       errors: [
         {
           code: 'MinCountViolation',
-          shapeId: 'ObservationShape',
+          shapeId: expect.any(String),
           path: 'https://example.org/hasStatus',
-          message:
-            'Property https://example.org/hasStatus requires at least 1 value(s), but found 0',
+          constraintComponent: 'http://www.w3.org/ns/shacl#MinCountConstraintComponent',
         },
       ],
     });
@@ -249,7 +223,7 @@ describe('Triples API SHACL validation', () => {
     });
 
     expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual({
+    expect(response.json()).toMatchObject({
       valid: true,
       appliedShapeIds: ['https://example.org/shapes/ObservationShape'],
       errors: [],
@@ -308,9 +282,9 @@ describe('Triples API SHACL validation', () => {
     expect(resolvedShapesResponse.json()).toMatchObject({
       shapes: [
         {
-          id: 'ObservationShape',
+          id: 'https://example.org/shapes/ObservationShape',
           targetClass: 'https://example.org/Observation',
-          source: 'code',
+          source: 'triples',
           properties: [
             {
               path: 'https://example.org/hasStatus',
@@ -346,9 +320,9 @@ describe('Triples API SHACL validation', () => {
     });
 
     expect(validationResponse.statusCode).toBe(200);
-    expect(validationResponse.json()).toEqual({
+    expect(validationResponse.json()).toMatchObject({
       valid: true,
-      appliedShapeIds: ['ObservationShape'],
+      appliedShapeIds: expect.arrayContaining(['https://example.org/shapes/ObservationShape']),
       errors: [],
     });
   });

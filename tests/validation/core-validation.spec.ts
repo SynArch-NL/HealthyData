@@ -1,0 +1,102 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { Parser, type Term } from 'n3';
+import { CoreValidationService } from '../../src/validation/shacl/core-validation.service';
+import { type CoreTriple, stateHash } from '../../src/validation/shacl/core-dataset';
+import type { CoreDatasetRepository } from '../../src/validation/shacl/core-dataset';
+import type { DatabaseService } from '../../src/infrastructure/db/database.service';
+import { parseEnv } from '../../src/validation/env.schema';
+
+const prelude = '@prefix ex: <https://generic.test/>. @prefix sh: <http://www.w3.org/ns/shacl#>. @prefix xsd: <http://www.w3.org/2001/XMLSchema#>. @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.';
+export function dataset(turtle: string): CoreTriple[] {
+  const parser = new Parser();
+  const term = (value: Term) => value.termType === 'Literal' ? {type:'literal' as const,value:value.value,datatype:value.datatype.value} : {type:'iri' as const,value:value.termType === 'BlankNode' ? 'urn:skolem:'+value.value : value.value};
+  return parser.parse(prelude+turtle).map((q,i) => ({id:String(i+1),subject:term(q.subject),predicate:term(q.predicate),object:term(q.object)}));
+}
+const services: CoreValidationService[] = [];
+function service(timeout=30000) {
+  const config = parseEnv({DB_HOST:'test',DB_NAME:'test',DB_USER:'test',SHACL_MUTATION_TIMEOUT_MS:String(timeout)});
+  const result = new CoreValidationService({} as CoreDatasetRepository,{} as DatabaseService,config); services.push(result); return result;
+}
+afterEach(async () => { for (const s of services.splice(0)) await s.onModuleDestroy(); });
+
+describe('generic SHACL Core adapter', () => {
+  const choice = 'ex:Shape a sh:NodeShape; sh:targetClass ex:Assignment; sh:xone ([sh:property [sh:path ex:person;sh:class ex:Person;sh:minCount 1;sh:maxCount 1]] [sh:property [sh:path ex:team;sh:class ex:Team;sh:minCount 1;sh:maxCount 1]]). ex:p a ex:Person. ex:t a ex:Team.';
+  it.each([['ex:a a ex:Assignment;ex:person ex:p.',true],['ex:a a ex:Assignment;ex:team ex:t.',true],['ex:a a ex:Assignment;ex:team ex:t;ex:person ex:p.',false],['ex:a a ex:Assignment.',false],['ex:a a ex:Assignment;ex:team ex:p.',false]])('validates generic exclusive alternatives %s',async (data,valid) => {
+    const result = await service().validate(dataset(choice+' '+data)); expect(result.valid).toBe(valid);
+    if (!valid) expect(result.errors[0]).toMatchObject({constraintComponent:'http://www.w3.org/ns/shacl#XoneConstraintComponent',focusNode:'https://generic.test/a'});
+  });
+  it('validates an unrelated product domain with nested paths, lists and range constraints',async () => {
+    const shapes = 'ex:S a sh:NodeShape;sh:targetSubjectsOf ex:product;sh:property [sh:path (ex:product ex:price);sh:minInclusive 10;sh:maxInclusive 20];sh:property [sh:path ex:state;sh:in ("open" "paid")].';
+    expect((await service().validate(dataset(shapes+'ex:order ex:product ex:p;ex:state "paid".ex:p ex:price 15.'))).valid).toBe(true);
+    expect((await service().validate(dataset(shapes+'ex:order ex:product ex:p;ex:state "closed".ex:p ex:price 30.'))).errors.length).toBe(2);
+  });
+  it('supports subclass class checks, inverse paths, object targets and nested shapes',async () => {
+    const source = 'ex:Child rdfs:subClassOf ex:Person. ex:Nested sh:class ex:Person. ex:S a sh:NodeShape;sh:targetObjectsOf ex:link;sh:node ex:Nested;sh:property [sh:path [sh:inversePath ex:link];sh:minCount 1].ex:p a ex:Child. ex:a ex:link ex:p.';
+    expect(await service().validate(dataset(source))).toMatchObject({valid:true,errors:[]});
+  });
+  it('reports warnings without blocking writes',async () => {
+    const result = await service().validate(dataset('ex:S a sh:NodeShape;sh:targetNode ex:a;sh:severity sh:Warning;sh:class ex:Person.'));
+    expect(result.valid).toBe(true); expect(result.warnings).toHaveLength(1); expect(result.conforms).toBe(false);
+  });
+  it.each([
+    ['sh:and ([sh:minLength 3] [sh:pattern "^a"])', '"abc"', '"zzz"'],
+    ['sh:or ([sh:hasValue "yes"] [sh:hasValue "no"])', '"yes"', '"other"'],
+    ['sh:not [sh:hasValue "blocked"]', '"ok"', '"blocked"'],
+    ['sh:minExclusive 10;sh:maxExclusive 20', '15', '20'],
+    ['sh:minLength 2;sh:maxLength 4;sh:pattern "^ab";sh:flags "i"', '"ABC"', '"toolong"'],
+    ['sh:nodeKind sh:IRI', 'ex:b', '"literal"'],
+    ['sh:datatype xsd:integer', '2', '"two"'],
+    ['sh:equals ex:q', '"same"', '"different"'],
+    ['sh:disjoint ex:q', '"different"', '"same"'],
+    ['sh:lessThan ex:n', '2', '8'],
+    ['sh:lessThanOrEquals ex:n', '5', '8'],
+  ])('enforces Core constraints %s',async (constraint,good,bad) => {
+    const prefix = `ex:S a sh:NodeShape;sh:targetNode ex:a;sh:property [sh:path ex:p;${constraint}].ex:a ex:q "same";ex:n 5;ex:p `;
+    const engine = service();
+    expect((await engine.validate(dataset(prefix+good+'.'))).valid).toBe(true);
+    expect((await engine.validate(dataset(prefix+bad+'.'))).valid).toBe(false);
+  });
+  it.each(['[sh:alternativePath (ex:p ex:q)]','[sh:zeroOrMorePath ex:p]','[sh:oneOrMorePath ex:p]','[sh:zeroOrOnePath ex:p]'])('supports complex Core paths %s', async path => {
+    const source = `ex:S a sh:NodeShape;sh:targetNode ex:a;sh:property [sh:path ${path};sh:hasValue ex:b].`;
+    const engine = service();
+    expect((await engine.validate(dataset(source+'ex:a ex:p ex:b.'))).valid).toBe(true);
+    expect((await engine.validate(dataset(source+'ex:a ex:other ex:b.'))).valid).toBe(false);
+  });
+  it('enforces closed shapes and qualified value counts',async () => {
+    const source = 'ex:S a sh:NodeShape;sh:targetNode ex:a;sh:closed true;sh:ignoredProperties (ex:ignored);sh:property [sh:path ex:p;sh:qualifiedValueShape [sh:class ex:Person];sh:qualifiedMinCount 1;sh:qualifiedMaxCount 1]. ex:b a ex:Person. ';
+    const engine = service();
+    expect((await engine.validate(dataset(source+'ex:a ex:p ex:b;ex:ignored "ok".'))).valid).toBe(true);
+    expect((await engine.validate(dataset(source+'ex:a ex:p ex:b;ex:unknown "bad".'))).valid).toBe(false);
+    expect((await engine.validate(dataset(source+'ex:a ex:p ex:other.'))).valid).toBe(false);
+  });
+  it('resolves targetClass subclasses, targetNode literals and implicit class targets',async () => {
+    const source = 'ex:Child rdfs:subClassOf ex:Parent. ex:Parent a sh:NodeShape,rdfs:Class;sh:property [sh:path ex:p;sh:minCount 1]. ex:S sh:targetNode "abc";sh:minLength 2. ex:a a ex:Child;ex:p "ok".';
+    expect((await service().validate(dataset(source))).valid).toBe(true);
+    expect((await service().validate(dataset(source.replace(';ex:p "ok"','')))).valid).toBe(false);
+  });
+  it('does not mistake stored validation reports for executable shapes',async () => {
+    expect((await service().validate(dataset('ex:report a sh:ValidationReport;sh:conforms true;sh:result ex:r. ex:r sh:focusNode ex:a;sh:resultSeverity sh:Violation.'))).valid).toBe(true);
+  });
+  it('rejects a dataset over the configured triple limit',async () => {
+    const engine = service(); engine.config.SHACL_MAX_DATA_TRIPLES = 1;
+    await expect(engine.validate(dataset('ex:a ex:p 1;ex:q 2.'))).rejects.toMatchObject({response:{code:'ValidationResourceLimit'}});
+  });
+  it('keeps compiled shapes but revalidates fresh data on each call',async () => {
+    const shapes = dataset('ex:S sh:targetNode ex:a;sh:class ex:Person.');
+    const engine = service();
+    expect((await engine.validate([...shapes,...dataset('ex:a a ex:Person.')])).valid).toBe(true);
+    expect((await engine.validate(shapes)).valid).toBe(false);
+  });
+  it.each(['ex:S a sh:NodeShape;sh:sparql ex:query.','ex:S a sh:NodeShape;sh:property ex:p.','ex:S a sh:NodeShape;sh:or ex:broken.','ex:S a sh:NodeShape;sh:node ex:S.','ex:S a sh:NodeShape;sh:minCount -1.'])('rejects malformed or unsupported shapes %s',async source => {
+    await expect(service().validate(dataset(source))).rejects.toMatchObject({response:{code:'InvalidShapesGraph'}});
+  });
+  it('terminates an over-budget worker rather than bypassing validation',async () => {
+    await expect(service(1).validate(dataset(choice))).rejects.toMatchObject({response:{code:'ValidationTimeout'}});
+  });
+  it('hashes only exact touched subject graphs and detects changes',() => {
+    const data = dataset('ex:a ex:p "old".ex:b ex:p "other".');
+    const hash = stateHash(data,['https://generic.test/a']);
+    expect(stateHash(data.slice(0,1),['https://generic.test/a'])).toBe(hash);
+    expect(stateHash([],['https://generic.test/a'])).not.toBe(hash);
+  });
+});

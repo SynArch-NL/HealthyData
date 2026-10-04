@@ -199,6 +199,21 @@ export class ValidationErrorDto {
 
   @ApiPropertyOptional()
   actualCount?: number;
+
+  @ApiPropertyOptional()
+  focusNode?: string;
+
+  @ApiPropertyOptional()
+  sourceShape?: string;
+
+  @ApiPropertyOptional()
+  constraintComponent?: string;
+
+  @ApiPropertyOptional()
+  severity?: string;
+
+  @ApiPropertyOptional({ type: () => ValidationErrorDto, isArray: true })
+  details?: ValidationErrorDto[];
 }
 
 export class ShapeValidationResponseDto {
@@ -210,6 +225,12 @@ export class ShapeValidationResponseDto {
 
   @ApiProperty({ type: ValidationErrorDto, isArray: true })
   errors!: ValidationErrorDto[];
+
+  @ApiPropertyOptional({ type: ValidationErrorDto, isArray: true })
+  warnings?: ValidationErrorDto[];
+
+  @ApiPropertyOptional()
+  conforms?: boolean;
 }
 
 export class ResolvedShapeQueryDto {
@@ -351,6 +372,9 @@ export class ResolvedShapeCollectionResponseDto {
 
   @ApiPropertyOptional({ type: SubjectValidationGraphTripleDto, isArray: true })
   triples?: SubjectValidationGraphTripleDto[];
+
+  @ApiPropertyOptional({ description: 'Complete stored RDF shape graph, including nested shapes, lists and paths; legacy summaries are not authoritative.' })
+  shapeTriples?: import('../../validation/shacl/core-dataset').CoreTriple[];
 }
 
 export function toShapeValidationResponseDto(
@@ -360,5 +384,7 @@ export function toShapeValidationResponseDto(
     valid: result.valid,
     appliedShapeIds: [...result.appliedShapeIds],
     errors: result.errors.map((error) => ({ ...error })),
+    ...(result.warnings ? {warnings:result.warnings} : {}),
+    ...(result.conforms !== undefined ? {conforms:result.conforms} : {}),
   };
 }

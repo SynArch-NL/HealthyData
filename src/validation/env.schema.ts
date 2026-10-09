@@ -21,6 +21,9 @@ const envSchema = z.object({
   SHACL_MUTATION_TIMEOUT_MS: z.coerce.number().int().min(1).default(30000),
   SHACL_AUDIT_TIMEOUT_MS: z.coerce.number().int().min(1).default(300000),
   SHACL_MAX_DATA_TRIPLES: z.coerce.number().int().min(1).default(250000),
+  // Heap of the SHACL validation worker. A full validation holds the whole dataset in memory, so a
+  // larger SHACL_MAX_DATA_TRIPLES needs a larger heap.
+  SHACL_WORKER_MAX_OLD_GENERATION_MB: z.coerce.number().int().min(64).max(65536).default(512),
 });
 
 export type AppConfig = z.output<typeof envSchema>;

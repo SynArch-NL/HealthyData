@@ -135,14 +135,16 @@ buiten de API moeten dezelfde lock respecteren; zij vallen niet onder API-valida
 
 Nieuwe routes:
 
-- `GET /validation/capabilities`: engine, ondersteund profiel en runtimegrenzen.
+- `GET /validation/capabilities`: engine, ondersteund profiel en runtimegrenzen (`limits`: `mutationTimeoutMs`, `auditTimeoutMs`, `maxDataTriples` en `workerMaxOldGenerationMb`).
 - `POST /validation/dataset`: volledige, niet-mutërende audit.
 - `POST /triples/transaction`: `{deleteTripleIds, insert, expectedStateHash, dryRun}`.
   Beveiligd door `x-triple-mutation-token` en `TRIPLE_MUTATION_TOKEN`; zonder
   configuratie gesloten. Begin met `dryRun: true`: het antwoord bevat de
   SHA-256-hash van de exact geraakte subject-graphs, aantallen en validatierapport.
   Gebruik die hash voor commit. Ontbrekende delete-IDs of een verouderde hash
-  geven 409. Alleen exact aangewezen triples en hun interne RDF-annotaties worden
+  geven 409. Een commit schrijft binnen de transactie en valideert daarna één keer
+  de dataset zoals die geschreven is; een overtreding geeft 400 en rolt de hele
+  transactie terug. Een dry run valideert de beoogde eindstand in het geheugen. Alleen exact aangewezen triples en hun interne RDF-annotaties worden
   verwijderd; gedeelde values en andere graphs blijven behouden.
 
 De bestaande subjectroutes blijven adapters. JSON-shapes zijn een legacy
@@ -160,7 +162,12 @@ nooit een bypass. Het foutantwoord bevat de code in `code` (`ValidationEngineFai
 `ValidationTimeout`, `ValidationResourceLimit`) en `retryable`. De worker cachet gecompileerde shapes op inhoudshash, geen data.
 Standaard: 30 seconden engine-uitvoering per mutatie, 5 minuten voor een audit,
 250.000 opgeslagen triples en een worker-heaplimiet van 512 MiB.
-De eerste drie grenzen zijn configureerbaar via de SHACL-envvariabelen.
+Alle vier zijn configureerbaar via de SHACL-envvariabelen; de heap via
+`SHACL_WORKER_MAX_OLD_GENERATION_MB`. Een validatie houdt de hele dataset in het
+geheugen van de worker. Met 512 MiB raakt die rond 160.000 triples vol, dus een
+hogere `SHACL_MAX_DATA_TRIPLES` vraagt een grotere heap.
+`GET /validation/capabilities` meldt alle vier onder `limits`
+(`workerMaxOldGenerationMb` voor de heap).
 
 Opslaggrenzen blijven bestaan: geen native blank nodes of taal-tags, geen
 willekeurige literal-datatypen, en OneDB kan numerieke/datum-lexicale vormen

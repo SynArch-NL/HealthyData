@@ -16,7 +16,7 @@ export class CoreValidationService implements OnModuleDestroy {
   constructor(@Inject(CoreDatasetRepository) readonly datasets: CoreDatasetRepository, @Inject(DatabaseService) private readonly database: DatabaseService, @Inject(APP_CONFIG) readonly config: AppConfig) {}
 
   capabilities() {
-    return { engine: 'shacl-engine', engineVersion: '1.1.2', profile: 'SHACL Core 1.0', storage: 'OneDB triples', unsupported: ['SHACL-SPARQL', 'SHACL-JS', 'SHACL-AF', 'network imports', 'recursive shapes'], limits: { mutationTimeoutMs: this.config.SHACL_MUTATION_TIMEOUT_MS, auditTimeoutMs: this.config.SHACL_AUDIT_TIMEOUT_MS, maxDataTriples: this.config.SHACL_MAX_DATA_TRIPLES } };
+    return { engine: 'shacl-engine', engineVersion: '1.1.2', profile: 'SHACL Core 1.0', storage: 'OneDB triples', unsupported: ['SHACL-SPARQL', 'SHACL-JS', 'SHACL-AF', 'network imports', 'recursive shapes'], limits: { mutationTimeoutMs: this.config.SHACL_MUTATION_TIMEOUT_MS, auditTimeoutMs: this.config.SHACL_AUDIT_TIMEOUT_MS, maxDataTriples: this.config.SHACL_MAX_DATA_TRIPLES, workerMaxOldGenerationMb: this.config.SHACL_WORKER_MAX_OLD_GENERATION_MB } };
   }
 
   async audit(): Promise<ShapeValidationResult> {
@@ -64,7 +64,7 @@ export class CoreValidationService implements OnModuleDestroy {
   validate(triples: CoreTriple[], audit = false, explicitShapes?: CoreTriple[], subject?: string, inspect = false): Promise<ShapeValidationResult> {
     if (triples.length > this.config.SHACL_MAX_DATA_TRIPLES) return Promise.reject(new ServiceUnavailableException({ code:'ValidationResourceLimit',message:'SHACL dataset triple limit exceeded',retryable:false }));
     const run = () => new Promise<ShapeValidationResult>((resolve,reject) => {
-      const worker = this.worker ??= new Worker(coreWorkerSource, { eval: true, resourceLimits: { maxOldGenerationSizeMb: 512 } });
+      const worker = this.worker ??= new Worker(coreWorkerSource, { eval: true, resourceLimits: { maxOldGenerationSizeMb: this.config.SHACL_WORKER_MAX_OLD_GENERATION_MB } });
       const timeout = setTimeout(() => { this.worker = undefined; void worker.terminate(); cleanup(); reject(new ServiceUnavailableException({ code:'ValidationTimeout',message:'SHACL validation time limit exceeded',retryable:false })); }, audit ? this.config.SHACL_AUDIT_TIMEOUT_MS : this.config.SHACL_MUTATION_TIMEOUT_MS);
       const cleanup = () => { clearTimeout(timeout); worker.off('message', onMessage); worker.off('error', onError); worker.off('exit',onExit); };
       const onMessage = (response: { result?: ShapeValidationResult; error?: {code:string;message:string} }) => {

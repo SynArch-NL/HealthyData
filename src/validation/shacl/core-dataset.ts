@@ -53,6 +53,7 @@ export function inputTriple(input: TripleCreateInput, id: string): CoreTriple {
 /** Hash exact, ordered stored triples of all touched subjects (including empty graphs). */
 export function stateHash(triples: CoreTriple[], subjects: string[]): string {
   const touched = [...new Set(subjects)].sort();
-  const selected = triples.filter(triple => touched.includes(triple.subject.value)).sort((a, b) => BigInt(a.id) < BigInt(b.id) ? -1 : 1);
+  const touchedSet = new Set(touched);
+  const selected = triples.filter(triple => touchedSet.has(triple.subject.value)).sort((a, b) => BigInt(a.id) < BigInt(b.id) ? -1 : 1);
   return createHash('sha256').update(JSON.stringify({ subjects: touched, triples: selected })).digest('hex');
 }

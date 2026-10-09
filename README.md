@@ -128,14 +128,17 @@ geneste shapes, logische combinaties, Core-targets, property paths en
 domeininhoud. Installeer een complete shape-set in één atomische batch.
 
 Losse writes en beide batchmodi valideren de volledige uiteindelijke graph,
-ook indirect geraakte resources. All-or-nothing commit alles of niets;
+ook indirect geraakte resources. Met `SHACL_INCREMENTAL_VALIDATION=true` valideert een
+write alleen de focusknopen waarvan het oordeel door de write kan veranderen, met alles
+wat hun validatie leest; een write die de shapes raakt valideert nog steeds volledig
+(zie `docs/architecture/incrementele-validatie.md`). Standaard staat dat uit. All-or-nothing commit alles of niets;
 best-effort beoordeelt iedere afzonderlijke write als eigen transactie.
 Een PostgreSQL-transactielock serialiseert deze writes. Rechtstreekse SQL-writes
 buiten de API moeten dezelfde lock respecteren; zij vallen niet onder API-validatie.
 
 Nieuwe routes:
 
-- `GET /validation/capabilities`: engine, ondersteund profiel en runtimegrenzen (`limits`: `mutationTimeoutMs`, `auditTimeoutMs`, `maxDataTriples` en `workerMaxOldGenerationMb`).
+- `GET /validation/capabilities`: engine, ondersteund profiel, `incrementalValidation` en runtimegrenzen (`limits`: `mutationTimeoutMs`, `auditTimeoutMs`, `maxDataTriples` en `workerMaxOldGenerationMb`).
 - `POST /validation/dataset`: volledige, niet-mutërende audit.
 - `POST /triples/transaction`: `{deleteTripleIds, insert, expectedStateHash, dryRun}`.
   Beveiligd door `x-triple-mutation-token` en `TRIPLE_MUTATION_TOKEN`; zonder

@@ -24,6 +24,12 @@ const envSchema = z.object({
   // Heap of the SHACL validation worker. A full validation holds the whole dataset in memory, so a
   // larger SHACL_MAX_DATA_TRIPLES needs a larger heap.
   SHACL_WORKER_MAX_OLD_GENERATION_MB: z.coerce.number().int().min(64).max(65536).default(512),
+  // Validate a write against the focus nodes it can affect instead of the whole dataset
+  // (src/validation/shacl/core-incremental.ts). Off by default.
+  SHACL_INCREMENTAL_VALIDATION: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((value) => value === 'true'),
 });
 
 export type AppConfig = z.output<typeof envSchema>;

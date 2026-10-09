@@ -74,34 +74,38 @@ export class TripleService {
 
   async mutateTriples(request: {deleteTripleIds:string[];insert:TripleCreateInput[];expectedStateHash?:string;dryRun:boolean}) {
     if (!this.core) throw new InternalServerErrorException('Core validator unavailable');
+    const core = this.core;
     return this.databaseService.transaction(async executor => {
       await executor.query(validationLock);
-      const before = await this.core!.datasets.read(executor,this.core!.config.SHACL_MAX_DATA_TRIPLES);
+      // With incremental validation, only the triples that the change touches are read: the deleted
+      // ones and the graphs of the touched subjects. Otherwise the whole dataset, once.
+      const before = core.config.SHACL_INCREMENTAL_VALIDATION ? undefined : await core.datasets.read(executor,core.config.SHACL_MAX_DATA_TRIPLES);
       const deleted = new Set(request.deleteTripleIds);
-      const stored = new Set(before.map(t => t.id));
-      if (deleted.size !== request.deleteTripleIds.length || request.deleteTripleIds.some(id => !stored.has(id))) throw new ConflictException('Deleted triples are missing or duplicated');
+      const deletedTriples = before ? before.filter(t => deleted.has(t.id)) : await core.datasets.readByIds(executor,[...deleted]);
+      if (deleted.size !== request.deleteTripleIds.length || deletedTriples.length !== deleted.size) throw new ConflictException('Deleted triples are missing or duplicated');
       const inserts = request.insert.map((input,index) => inputTriple(input,'pending-'+index));
-      const subjects = [...before.filter(t => deleted.has(t.id)).map(t => t.subject.value), ...inserts.map(t => t.subject.value)];
-      const hash = stateHash(before,subjects);
+      const subjects = [...deletedTriples.map(t => t.subject.value), ...inserts.map(t => t.subject.value)];
+      const reader = core.datasets.reader(executor);
+      const hash = stateHash(before ?? await reader.triplesOfSubjects([...new Set(subjects)]),subjects);
       if (request.expectedStateHash && request.expectedStateHash !== hash) throw new ConflictException('Touched subject graphs have changed');
       if (!request.dryRun && !request.expectedStateHash) throw new BadRequestException('expectedStateHash is required; obtain it with dryRun first');
       const counts = {dryRun:request.dryRun,expectedStateHash:hash,deletedCount:deleted.size,insertedCount:inserts.length};
       if (request.dryRun) {
-        const after: CoreTriple[] = [...before.filter(t => !deleted.has(t.id)),...inserts];
-        return {...counts,validation:await this.core!.validate(after)};
+        return {...counts,validation:await core.validatePlanned(executor,{deleted:deletedTriples,inserted:inserts},before)};
       }
       if (deleted.size) {
         await executor.query('DELETE FROM "Triples" WHERE "id" = ANY($1::bigint[])',[request.deleteTripleIds]);
         const annotations = new Set(request.deleteTripleIds.flatMap(id => ['subject','predicate','object'].map(component => getTripleComponentMetadataSubjectUri(id,component as 'subject'|'predicate'|'object'))));
-        const annotationIds = before.filter(triple => annotations.has(triple.subject.value)).map(triple => triple.id);
+        const annotationTriples = before ? before.filter(triple => annotations.has(triple.subject.value)) : await reader.triplesOfSubjects([...annotations]);
+        const annotationIds = annotationTriples.map(triple => triple.id);
         if (annotationIds.length) await executor.query('DELETE FROM "Triples" WHERE "id" = ANY($1::bigint[])',[annotationIds]);
       }
       const valueCache = new Map<string,string>();
-      for (const input of request.insert) await this.createTripleInTransaction(input,executor,valueCache);
+      const insertedIds: string[] = [];
+      for (const input of request.insert) insertedIds.push((await this.createTripleInTransaction(input,executor,valueCache)).tripleId);
       // A commit validates once: the dataset as written, inside the transaction. A violation throws,
       // which rolls the whole transaction back.
-      const validation = await this.core!.validate(await this.core!.datasets.read(executor,this.core!.config.SHACL_MAX_DATA_TRIPLES));
-      if (!validation.valid) throw new ValidationFailedException(validation);
+      const validation = await core.assertWritten(executor,async () => ({deleted:deletedTriples,inserted:await core.datasets.readByIds(executor,insertedIds)}));
       return {...counts,validation};
     });
   }
@@ -399,7 +403,8 @@ export class TripleService {
       for (const [index, input] of preparedInputs.entries()) await this.persistObjectSemantics(input, createdTripleIds[index]!, executor);
 
       if (this.core) {
-        await this.core.assertDatabase(executor);
+        const core = this.core;
+        await core.assertWritten(executor, async () => ({ deleted: [], inserted: await core.datasets.readByIds(executor, [...new Set(createdTripleIds)]) }));
       } else {
         const graphs: SubjectValidationGraph[] = [];
         for (const subjectValueListId of affectedSubjectValueListIds) {
@@ -488,10 +493,15 @@ export class TripleService {
     await executor.query(validationLock);
     const createdTriple = await this.createTripleInTransaction(input, executor);
 
-    await this.subjectShapeValidationService.assertRelevantShapesForSubject(
-      createdTriple.subjectValueListId,
-      executor,
-    );
+    if (this.core) {
+      const core = this.core;
+      await core.assertWritten(executor, async () => ({ deleted: [], inserted: await core.datasets.readByIds(executor, [createdTriple.tripleId]) }));
+    } else {
+      await this.subjectShapeValidationService.assertRelevantShapesForSubject(
+        createdTriple.subjectValueListId,
+        executor,
+      );
+    }
 
     return createdTriple.tripleId;
   }

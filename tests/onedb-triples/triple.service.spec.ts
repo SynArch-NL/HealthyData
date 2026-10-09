@@ -9,7 +9,9 @@ import type { ValueReadService } from '../../src/infrastructure/onedb-values/val
 import type { ValueStorageService } from '../../src/infrastructure/onedb-values/value-storage.service';
 import type { SubjectShapeValidationService } from '../../src/validation/shacl/subject-shape-validation.service';
 import { stateHash, type CoreTriple } from '../../src/validation/shacl/core-dataset';
-import type { CoreValidationService } from '../../src/validation/shacl/core-validation.service';
+import type { CoreDatasetRepository } from '../../src/validation/shacl/core-dataset';
+import { CoreValidationService } from '../../src/validation/shacl/core-validation.service';
+import { parseEnv } from '../../src/validation/env.schema';
 import { ValidationFailedException } from '../../src/validation/shacl/validation.exception';
 
 function createSubjectShapeValidationService(): SubjectShapeValidationService {
@@ -1005,12 +1007,14 @@ describe('TripleService', () => {
         .fn()
         .mockResolvedValueOnce([stored('1', 'old')])
         .mockResolvedValueOnce([stored('2', 'new')]);
-      const core = {
-        datasets: { read },
-        config: { SHACL_MAX_DATA_TRIPLES: 1000 },
-        validate: vi.fn().mockResolvedValue(validation),
-        assertDatabase: vi.fn().mockResolvedValue(undefined),
-      } as unknown as CoreValidationService;
+      const datasets = { read, readByIds: vi.fn(), reader: vi.fn(), shapeFingerprint: vi.fn() } as unknown as CoreDatasetRepository;
+      const core = new CoreValidationService(
+        datasets,
+        {} as DatabaseService,
+        parseEnv({ DB_HOST: 'test', DB_NAME: 'test', DB_USER: 'test', SHACL_MAX_DATA_TRIPLES: '1000' }),
+      );
+      vi.spyOn(core, 'validate').mockResolvedValue(validation as never);
+      vi.spyOn(core, 'assertDatabase');
       const subjectShapeValidationService = createSubjectShapeValidationService();
       const service = new TripleService(
         databaseService,
@@ -1037,7 +1041,7 @@ describe('TripleService', () => {
       expect(tripleRepository.hasBySubject).not.toHaveBeenCalled();
       expect(subjectShapeValidationService.getSubjectValidationGraph).not.toHaveBeenCalled();
       expect(subjectShapeValidationService.assertRelevantShapesForGraphs).not.toHaveBeenCalled();
-      expect(core.assertDatabase).toHaveBeenCalledOnce();
+      expect(core.validate).toHaveBeenCalledOnce();
     });
 
     it('previews a transaction with one validation of the state after it, without writing', async () => {

@@ -96,6 +96,10 @@ export class CoreDatasetRepository {
   /** Converts rows of a part of the dataset, with the RDF annotations of those triples. */
   private async withAnnotations(rows: TripleRow[], executor: QueryExecutor): Promise<CoreTriple[]> {
     if (rows.length === 0) return [];
+    // Most datasets have no annotations; then there is nothing to look up per triple.
+    const annotationPredicates = await this.iriIds(executor, [RDF_TERM_KIND_PREDICATE_URI, RDF_DATATYPE_PREDICATE_URI]);
+    const annotated = annotationPredicates.length > 0 && (await executor.query('SELECT 1 FROM "Triples" WHERE "predicateId" = ANY($1::bigint[]) LIMIT 1', [annotationPredicates])).rows.length > 0;
+    if (!annotated) return this.toCoreTriples(rows, [], executor);
     const annotationSubjects = rows.flatMap((row) => (['subject', 'predicate', 'object'] as const).map((component) => getTripleComponentMetadataSubjectUri(row.id, component)));
     const subjectIds = await this.iriIds(executor, annotationSubjects);
     const annotations = subjectIds.length === 0 ? [] : (await executor.query<TripleRow>(`${SELECT_ROWS} WHERE "subjectId" = ANY($1::bigint[])`, [subjectIds])).rows;

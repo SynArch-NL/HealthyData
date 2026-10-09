@@ -63,6 +63,20 @@ describe('Incremental validation of writes', () => {
     }
   });
 
+  it('reads the RDF annotations of stored triples, such as a literal that looks like an IRI', async () => {
+    const literalShape = [t(base + 'L', RDF + 'type', SH + 'NodeShape'), t(base + 'L', SH + 'targetSubjectsOf', base + 'label'), t(base + 'L', SH + 'property', base + 'LP'), t(base + 'LP', SH + 'path', base + 'label'), t(base + 'LP', SH + 'nodeKind', SH + 'Literal')];
+    expect((await batch(literalShape)).statusCode).toBe(201);
+    expect((await batch([t(base + 'x', base + 'label', 'https://looks.like/an-iri', true)])).statusCode).toBe(201);
+    // A write next to it reads the stored label, which only its annotation marks as a literal.
+    expect((await batch([t(base + 'x', base + 'other', 'value', true)])).statusCode).toBe(201);
+    const request = { deleteTripleIds: [await tripleId(base + 'x', base + 'label')], insert: [t(base + 'x', base + 'label', 'https://looks.like/another-iri', true)] };
+    const preview = await mutate({ ...request, dryRun: true });
+    expect(preview.json().validation.valid).toBe(true);
+    expect((await mutate({ ...request, dryRun: false, expectedStateHash: preview.json().expectedStateHash })).statusCode).toBe(200);
+    expect((await batch([t(base + 'y', base + 'label', base + 'an-iri')])).statusCode).toBe(400);
+    expect((await app.inject({ method: 'POST', url: '/validation/dataset' })).json().valid).toBe(true);
+  });
+
   it('falls back to a full validation when a write adds a shape that existing data violates', async () => {
     expect((await batch([t(base + 'x', base + 'link', base + 'q')])).statusCode).toBe(201);
     expect((await batch(linkShape)).statusCode).toBe(400);

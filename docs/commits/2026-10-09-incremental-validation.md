@@ -20,7 +20,8 @@ Kort:
   - de interface `GraphReader`.
 - `src/validation/shacl/core-dataset.ts`:
   - `readByIds`, `reader(executor)` (triples per subject en per object) en `shapeFingerprint`;
-  - de omzetting van rijen naar termen, met de RDF-annotaties, wordt gedeeld met `read()`, zodat gerichte en volledige reads dezelfde triples geven.
+  - de omzetting van rijen naar termen, met de RDF-annotaties, wordt gedeeld met `read()`, zodat gerichte en volledige reads dezelfde triples geven;
+  - zonder opgeslagen annotaties slaan gerichte reads het opzoeken per triple over.
 - `src/validation/shacl/core-validation.service.ts`:
   - `assertWritten` (na een write, in de transactie) en `validatePlanned` (dry run);
   - een cache van de shapes met hun vingerafdruk, gevuld door elke volledige validatie, ook door de audit;
@@ -41,13 +42,14 @@ Kort:
     - een indirect effect: een verwijderd `rdf:type` maakt een verwijzer ongeldig;
     - een gewone wijziging zonder volledige read;
     - de terugval bij een nieuwe shape die bestaande data overtreedt;
-    - het transactiecontract (409, 400 met rollback).
+    - het transactiecontract (409, 400 met rollback);
+    - de RDF-annotaties: een literal die op een IRI lijkt, blijft bij gerichte reads een literal. De test faalt als de annotaties niet worden toegepast.
   - `tests/onedb-triples/triple.service.spec.ts`: de core-validator in de unittests is nu een echte `CoreValidationService` met een nep-dataset.
 
 ## Verificatie
 
 - `npm run typecheck` en `npm run build`.
-- `npx vitest run tests` tegen een tijdelijke PostgreSQL 16: 27 testbestanden, 203 tests geslaagd.
+- `npx vitest run tests` tegen een tijdelijke PostgreSQL 16: 27 testbestanden, 204 tests geslaagd.
 - **De gelijkwaardigheidstest vangt fouten in de motor.** Elf varianten met een opzettelijke fout zijn geprobeerd: in de analyse (`sh:node`, `sh:not`, `sh:or`, `sh:qualifiedValueShape`, `sh:property`, sequentie- en alternatieve paden, de eigen triples) en in de motor (inverse lezingen in de deelgraaf, de richting van het anker, de bereikte knopen). Elke variant liet de test falen.
 - **De test vond zelf een fout in het eerste ontwerp.** Resultaten van geneste shapes op waardeknopen noemen de waardeknoop als `focusNode`. Achteraf filteren op geraakte knopen verloor die resultaten; daarom valideert de worker nu per shape alleen de geraakte targets.
 - **Vergelijking op een kopie van 147.201 triples** (WebArchi-modellen), `main` `e2fc7be` tegen deze branch met de instelling aan, allebei als build:

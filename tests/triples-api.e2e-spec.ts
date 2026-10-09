@@ -1,9 +1,10 @@
 import { Test } from '@nestjs/testing';
-import { FastifyAdapter, NestFastifyApplication } from '@nestjs/platform-fastify';
+import { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 import { AppModule } from '../src/app.module';
 import { configureHttpApp } from '../src/app.setup';
+import { createHttpAdapter } from '../src/http-adapter';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
 import {
   configureOneDbTestEnv,
@@ -32,7 +33,10 @@ describe('Triples API', () => {
       imports: [AppModule],
     }).compile();
 
-    app = testingModule.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
+    // The request body limit of production (HTTP_BODY_LIMIT_BYTES), not Fastify's 1 MiB.
+    app = testingModule.createNestApplication<NestFastifyApplication>(
+      createHttpAdapter({ HTTP_BODY_LIMIT_BYTES: 8 * 1024 * 1024 }),
+    );
     configureHttpApp(app, { enableSwagger: false });
 
     await app.init();
@@ -1251,4 +1255,37 @@ describe('Triples API', () => {
 
     expect(metadataTripleCount.rows[0]?.count).toBe('0');
   });
+
+  it('stores an all-or-nothing batch with more values than one SQL statement takes parameters', async () => {
+    // 33,000 triples, each with its own subject and object: 66,001 new IRIs and 99,000 triple
+    // columns, each above PostgreSQL's limit of 65,535 parameters per statement.
+    const count = 33_000;
+    const response = await app.inject({
+      method: 'POST',
+      url: '/triples/batch',
+      payload: {
+        mode: 'all-or-nothing',
+        includeItems: false,
+        items: Array.from({ length: count }, (_, index) => ({
+          subject: { type: 'uri', value: `https://example.org/large-batch/s${index}` },
+          predicate: { type: 'uri', value: 'https://example.org/large-batch/refersTo' },
+          object: { type: 'uri', value: `https://example.org/large-batch/o${index}` },
+        })),
+      },
+    });
+
+    expect(response.statusCode).toBe(201);
+    expect(response.json()).toMatchObject({ total: count, succeeded: count, failed: 0 });
+
+    const last = await app.inject({
+      method: 'GET',
+      url: `/triples?subjectType=uri&subjectValue=${encodeURIComponent(`https://example.org/large-batch/s${count - 1}`)}`,
+    });
+    expect(last.statusCode).toBe(200);
+    expect(last.json().items).toEqual([
+      expect.objectContaining({
+        object: expect.objectContaining({ rawValue: `https://example.org/large-batch/o${count - 1}` }),
+      }),
+    ]);
+  }, 300_000);
 });

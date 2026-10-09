@@ -64,15 +64,20 @@ export class OneDbValueRepository {
     rawValues: readonly OneDbWriteValue[],
   ): Promise<Array<{ id: string; value: OneDbWriteValue }>> {
     if (rawValues.length === 0) return [];
-    const placeholders = rawValues.map((_, index) => `($${index + 1})`);
+    // One array parameter instead of one per value: PostgreSQL takes at most 65,535 parameters
+    // per statement.
+    const columnType = valueColumnType(mapping.tableName);
     await executor.query(
-      `INSERT INTO "${mapping.tableName}" ("value") VALUES ${placeholders.join(', ')}
+      `INSERT INTO "${mapping.tableName}" ("value")
+       SELECT "input"."value"
+       FROM unnest($1::${columnType}[]) WITH ORDINALITY AS "input"("value", "position")
+       ORDER BY "input"."position"
        ON CONFLICT DO NOTHING`,
-      rawValues,
+      [rawValues],
     );
     const result = await executor.query<{ id: string | number | bigint; value: OneDbWriteValue }>(
       `SELECT "stored"."id", "stored"."value"
-       FROM unnest($1::${valueColumnType(mapping.tableName)}[]) WITH ORDINALITY AS "input"("value", "position")
+       FROM unnest($1::${columnType}[]) WITH ORDINALITY AS "input"("value", "position")
        INNER JOIN "${mapping.tableName}" AS "stored" ON "stored"."value" = "input"."value"
        ORDER BY "input"."position"`,
       [rawValues],
@@ -111,16 +116,14 @@ export class OneDbValueRepository {
     valueIds: readonly string[],
   ): Promise<Array<{ id: string; valueId: string }>> {
     if (valueIds.length === 0) return [];
-    const params: unknown[] = [];
-    const placeholders = valueIds.map((valueId) => {
-      params.push(dataTypeId, valueId);
-      return `($${params.length - 1}, $${params.length})`;
-    });
     const result = await executor.query<{ id: string | number | bigint; valueId: string | number | bigint }>(
-      `INSERT INTO "valueList" ("dataTypeId", "valueId") VALUES ${placeholders.join(', ')}
+      `INSERT INTO "valueList" ("dataTypeId", "valueId")
+       SELECT $1::bigint, "input"."valueId"
+       FROM unnest($2::bigint[]) WITH ORDINALITY AS "input"("valueId", "position")
+       ORDER BY "input"."position"
        ON CONFLICT ("dataTypeId", "valueId") DO UPDATE SET "valueId" = EXCLUDED."valueId"
        RETURNING "id", "valueId"`,
-      params,
+      [dataTypeId, [...valueIds]],
     );
     return result.rows.map((row) => ({
       id: normalizeOneDbId(row.id, 'valueList.id'),
@@ -141,14 +144,13 @@ export class OneDbValueRepository {
     }
 
     const valueListIds = valueListIdsInput.map((id) => normalizeOneDbId(id, 'valueList.id'));
-    const placeholders = valueListIds.map((_, index) => `$${index + 1}`);
     const result = await executor.query<{
       id: string | number | bigint;
       dataTypeId: string | number | bigint;
       valueId: string | number | bigint;
     }>(
-      `SELECT "id", "dataTypeId", "valueId" FROM "valueList" WHERE "id" IN (${placeholders.join(', ')})`,
-      valueListIds,
+      'SELECT "id", "dataTypeId", "valueId" FROM "valueList" WHERE "id" = ANY($1::bigint[])',
+      [valueListIds],
     );
 
     return result.rows.map((row) => mapValueListRow(row)).filter((row): row is ValueListRow => row !== null);
@@ -207,10 +209,9 @@ export class OneDbValueRepository {
     }
 
     const valueIds = valueIdsInput.map((id) => normalizeOneDbId(id, `${mapping.tableName}.id`));
-    const placeholders = valueIds.map((_, index) => `$${index + 1}`);
     const result = await executor.query<{ id: string | number | bigint; value: StoredPrimitiveValue }>(
-      `SELECT "id", "value" FROM "${mapping.tableName}" WHERE "id" IN (${placeholders.join(', ')})`,
-      valueIds,
+      `SELECT "id", "value" FROM "${mapping.tableName}" WHERE "id" = ANY($1::bigint[])`,
+      [valueIds],
     );
 
     return result.rows.map((row) => ({

@@ -130,7 +130,7 @@ describe('OneDbSubjectGraphRepository', () => {
       repository.hasResourceClass('101', 'https://example.org/Observation'),
     ).resolves.toBe(true);
 
-    expect(executedParams).toEqual([['101', '201', '301']]);
+    expect(executedParams).toEqual([['101', ['201'], ['301']]]);
   });
 });
 

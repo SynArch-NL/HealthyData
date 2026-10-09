@@ -73,16 +73,14 @@ export class OneDbSubjectGraphRepository implements SubjectGraphRepository {
       return false;
     }
 
-    const rdfTypePlaceholders = rdfTypeIds.map((_, index) => `$${index + 2}`);
-    const classPlaceholders = classIds.map((_, index) => `$${rdfTypeIds.length + index + 2}`);
     const result = await executor.query<{ present: number }>(
       `SELECT 1 AS "present"
        FROM "Triples"
        WHERE "subjectId" = $1
-         AND "predicateId" IN (${rdfTypePlaceholders.join(', ')})
-         AND "objectId" IN (${classPlaceholders.join(', ')})
+         AND "predicateId" = ANY($2::bigint[])
+         AND "objectId" = ANY($3::bigint[])
        LIMIT 1`,
-      [objectValueListId, ...rdfTypeIds, ...classIds],
+      [objectValueListId, [...rdfTypeIds], [...classIds]],
     );
 
     return (result.rowCount ?? 0) > 0;

@@ -21,7 +21,7 @@ describe('ShapeRepository', () => {
       } satisfies ShapeDefinitionProvider,
       {
         query: async (sql: string, params?: readonly unknown[]) => {
-          if (sql.includes('WHERE "predicateId" IN')) {
+          if (sql.includes('WHERE "predicateId" = ANY')) {
             return {
               rows: [
                 {
@@ -34,7 +34,7 @@ describe('ShapeRepository', () => {
             };
           }
 
-          if ((params?.[0] as string) === '101') {
+          if ((params?.[0] as string[] | undefined)?.includes('101')) {
             return {
               rows: [
                 {
@@ -53,7 +53,7 @@ describe('ShapeRepository', () => {
             };
           }
 
-          if ((params?.[0] as string) === '401') {
+          if ((params?.[0] as string[] | undefined)?.includes('401')) {
             return {
               rows: [
                 {

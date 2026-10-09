@@ -52,20 +52,21 @@ export class TripleRepository {
     executor: QueryExecutor = this.databaseService,
   ): Promise<TripleRecord[]> {
     if (triples.length === 0) return [];
-    const params: unknown[] = [];
-    const placeholders = triples.map((triple) => {
-      params.push(
-        normalizeOneDbId(triple.subjectValueListId, 'Triples.subjectId'),
-        normalizeOneDbId(triple.predicateValueListId, 'Triples.predicateId'),
-        normalizeOneDbId(triple.objectValueListId, 'Triples.objectId'),
-      );
-      return `($${params.length - 2}, $${params.length - 1}, $${params.length})`;
-    });
+    // One array parameter per column: PostgreSQL takes at most 65,535 parameters per statement,
+    // so one parameter per value would limit a batch to 21,845 triples.
     const result = await executor.query<TripleRow>(
-      `INSERT INTO "Triples" ("subjectId", "predicateId", "objectId") VALUES ${placeholders.join(', ')}
+      `INSERT INTO "Triples" ("subjectId", "predicateId", "objectId")
+       SELECT "input"."subjectId", "input"."predicateId", "input"."objectId"
+       FROM unnest($1::bigint[], $2::bigint[], $3::bigint[]) WITH ORDINALITY
+         AS "input"("subjectId", "predicateId", "objectId", "position")
+       ORDER BY "input"."position"
        ON CONFLICT ("subjectId", "predicateId", "objectId") DO UPDATE SET "subjectId" = EXCLUDED."subjectId"
        RETURNING "id", "subjectId", "predicateId", "objectId"`,
-      params,
+      [
+        triples.map((triple) => normalizeOneDbId(triple.subjectValueListId, 'Triples.subjectId')),
+        triples.map((triple) => normalizeOneDbId(triple.predicateValueListId, 'Triples.predicateId')),
+        triples.map((triple) => normalizeOneDbId(triple.objectValueListId, 'Triples.objectId')),
+      ],
     );
     return result.rows.map((row) => mapRequiredTripleRow(row));
   }
@@ -86,11 +87,10 @@ export class TripleRepository {
     }
 
     const ids = idsInput.map((id) => normalizeOneDbId(id, 'Triples.id'));
-    const placeholders = ids.map((_, index) => `$${index + 1}`);
 
     return this.findMany(
-      `SELECT "id", "subjectId", "predicateId", "objectId" FROM "Triples" WHERE "id" IN (${placeholders.join(', ')}) ORDER BY "id" ASC`,
-      ids,
+      'SELECT "id", "subjectId", "predicateId", "objectId" FROM "Triples" WHERE "id" = ANY($1::bigint[]) ORDER BY "id" ASC',
+      [ids],
     );
   }
 
@@ -109,11 +109,10 @@ export class TripleRepository {
     }
 
     const subjectValueListIds = subjectValueListIdsInput.map((id) => normalizeOneDbId(id, 'Triples.subjectId'));
-    const placeholders = subjectValueListIds.map((_, index) => `$${index + 1}`);
 
     return this.findMany(
-      `SELECT "id", "subjectId", "predicateId", "objectId" FROM "Triples" WHERE "subjectId" IN (${placeholders.join(', ')}) ORDER BY "id" ASC`,
-      subjectValueListIds,
+      'SELECT "id", "subjectId", "predicateId", "objectId" FROM "Triples" WHERE "subjectId" = ANY($1::bigint[]) ORDER BY "id" ASC',
+      [subjectValueListIds],
     );
   }
 
@@ -243,16 +242,12 @@ function appendSubjectGraphPatternClause(
   pattern: TripleRepositorySubjectGraphPattern,
   params: unknown[],
 ): string {
-  const predicatePlaceholders = pattern.predicateValueListIds.map((id) => {
-    params.push(normalizeOneDbId(id, 'Triples.predicateId'));
-    return `$${params.length}`;
-  });
-  const objectPlaceholders = pattern.objectValueListIds.map((id) => {
-    params.push(normalizeOneDbId(id, 'Triples.objectId'));
-    return `$${params.length}`;
-  });
+  params.push(pattern.predicateValueListIds.map((id) => normalizeOneDbId(id, 'Triples.predicateId')));
+  const predicates = `$${params.length}`;
+  params.push(pattern.objectValueListIds.map((id) => normalizeOneDbId(id, 'Triples.objectId')));
+  const objects = `$${params.length}`;
 
-  return `"${alias}"."predicateId" IN (${predicatePlaceholders.join(', ')}) AND "${alias}"."objectId" IN (${objectPlaceholders.join(', ')})`;
+  return `"${alias}"."predicateId" = ANY(${predicates}::bigint[]) AND "${alias}"."objectId" = ANY(${objects}::bigint[])`;
 }
 
 function appendIdListFilter(
@@ -265,13 +260,8 @@ function appendIdListFilter(
     return;
   }
 
-  const placeholders = ids.map((id) => {
-    params.push(normalizeOneDbId(id, `Triples.${columnName}`));
-
-    return `$${params.length}`;
-  });
-
-  whereClauses.push(`"${columnName}" IN (${placeholders.join(', ')})`);
+  params.push(ids.map((id) => normalizeOneDbId(id, `Triples.${columnName}`)));
+  whereClauses.push(`"${columnName}" = ANY($${params.length}::bigint[])`);
 }
 
 function appendCursorFilter(whereClauses: string[], params: unknown[], cursor: string | undefined): void {

@@ -135,15 +135,14 @@ export class ShapeRepository implements ShapeCatalog {
     if (subjectValueListIds.length === 0) {
       return [];
     }
-    const placeholders = subjectValueListIds.map((_, index) => `$${index + 1}`);
     const result = await executor.query<{
       id: string | number | bigint;
       subjectId: string | number | bigint;
       predicateId: string | number | bigint;
       objectId: string | number | bigint;
     }>(
-      `SELECT "id", "subjectId", "predicateId", "objectId" FROM "Triples" WHERE "subjectId" IN (${placeholders.join(', ')}) ORDER BY "id" ASC`,
-      subjectValueListIds,
+      'SELECT "id", "subjectId", "predicateId", "objectId" FROM "Triples" WHERE "subjectId" = ANY($1::bigint[]) ORDER BY "id" ASC',
+      [[...subjectValueListIds]],
     );
     return result.rows.map(mapTripleRow);
   }
@@ -176,10 +175,6 @@ export class ShapeRepository implements ShapeCatalog {
     objectValueListIds: readonly string[],
     executor: QueryExecutor,
   ): Promise<TripleRecord[]> {
-    const predicatePlaceholders = predicateValueListIds.map((_, index) => `$${index + 1}`);
-    const objectPlaceholders = objectValueListIds.map(
-      (_, index) => `$${predicateValueListIds.length + index + 1}`,
-    );
     const result = await executor.query<{
       id: string | number | bigint;
       subjectId: string | number | bigint;
@@ -188,10 +183,10 @@ export class ShapeRepository implements ShapeCatalog {
     }>(
       `SELECT "id", "subjectId", "predicateId", "objectId"
        FROM "Triples"
-       WHERE "predicateId" IN (${predicatePlaceholders.join(', ')})
-         AND "objectId" IN (${objectPlaceholders.join(', ')})
+       WHERE "predicateId" = ANY($1::bigint[])
+         AND "objectId" = ANY($2::bigint[])
        ORDER BY "id" ASC`,
-      [...predicateValueListIds, ...objectValueListIds],
+      [[...predicateValueListIds], [...objectValueListIds]],
     );
 
     return result.rows.map(mapTripleRow);

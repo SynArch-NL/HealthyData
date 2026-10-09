@@ -88,18 +88,14 @@ async function readMetadataObjectUri(
     return undefined;
   }
 
-  const subjectPlaceholders = input.subjectValueListIds.map((_, index) => `$${index + 1}`);
-  const predicatePlaceholders = predicateValueListIds.map(
-    (_, index) => `$${input.subjectValueListIds.length + index + 1}`,
-  );
   const result = await input.executor.query<TripleRow>(
     `SELECT "objectId"
      FROM "Triples"
-     WHERE "subjectId" IN (${subjectPlaceholders.join(', ')})
-       AND "predicateId" IN (${predicatePlaceholders.join(', ')})
+     WHERE "subjectId" = ANY($1::bigint[])
+       AND "predicateId" = ANY($2::bigint[])
      ORDER BY "id" ASC
      LIMIT 1`,
-    [...input.subjectValueListIds, ...predicateValueListIds],
+    [[...input.subjectValueListIds], [...predicateValueListIds]],
   );
   const triple = result.rows[0];
 

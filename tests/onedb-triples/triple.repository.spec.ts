@@ -49,9 +49,27 @@ describe('TripleRepository', () => {
       { id: '902', subjectValueListId: '21', predicateValueListId: '22', objectValueListId: '23' },
     ]);
     expect(executor.query).toHaveBeenCalledWith(
-      expect.stringContaining('VALUES ($1, $2, $3), ($4, $5, $6)'),
-      ['11', '12', '13', '21', '22', '23'],
+      expect.stringContaining('FROM unnest($1::bigint[], $2::bigint[], $3::bigint[]) WITH ORDINALITY'),
+      [['11', '21'], ['12', '22'], ['13', '23']],
     );
+  });
+
+  it('inserts more triples than PostgreSQL takes parameters, with one array parameter per column', async () => {
+    const executor = {
+      query: vi.fn().mockResolvedValue({ rows: [] }),
+    } as unknown as QueryExecutor;
+    const repository = new TripleRepository({} as DatabaseService);
+    const triples = Array.from({ length: 30_000 }, (_, index) => ({
+      subjectValueListId: String(index + 1),
+      predicateValueListId: '2',
+      objectValueListId: '3',
+    }));
+
+    await repository.insertTriples(triples, executor);
+
+    const [, params] = vi.mocked(executor.query).mock.calls[0]!;
+    expect(params).toHaveLength(3);
+    expect((params as string[][]).map((column) => column.length)).toEqual([30_000, 30_000, 30_000]);
   });
 
   it('checks whether a subject already has stored triples within the active executor', async () => {
@@ -94,8 +112,8 @@ describe('TripleRepository', () => {
     ]);
 
     expect(databaseService.query).toHaveBeenCalledWith(
-      'SELECT "id", "subjectId", "predicateId", "objectId" FROM "Triples" WHERE "id" IN ($1, $2) ORDER BY "id" ASC',
-      ['1001', '1003'],
+      'SELECT "id", "subjectId", "predicateId", "objectId" FROM "Triples" WHERE "id" = ANY($1::bigint[]) ORDER BY "id" ASC',
+      [['1001', '1003']],
     );
   });
 
@@ -158,8 +176,8 @@ describe('TripleRepository', () => {
     ]);
 
     expect(databaseService.query).toHaveBeenCalledWith(
-      'SELECT "id", "subjectId", "predicateId", "objectId" FROM "Triples" WHERE "id" = $1 AND "subjectId" IN ($2, $3) AND "predicateId" IN ($4) AND "objectId" IN ($5) ORDER BY "id" ASC LIMIT $6 OFFSET $7',
-      ['2001', '11', '21', '12', '13', 10, 5],
+      'SELECT "id", "subjectId", "predicateId", "objectId" FROM "Triples" WHERE "id" = $1 AND "subjectId" = ANY($2::bigint[]) AND "predicateId" = ANY($3::bigint[]) AND "objectId" = ANY($4::bigint[]) ORDER BY "id" ASC LIMIT $5 OFFSET $6',
+      ['2001', ['11', '21'], ['12'], ['13'], 10, 5],
     );
   });
 
@@ -188,8 +206,8 @@ describe('TripleRepository', () => {
     ]);
 
     expect(databaseService.query).toHaveBeenCalledWith(
-      'SELECT "id", "subjectId", "predicateId", "objectId" FROM "Triples" WHERE "subjectId" IN ($1) AND "id" > $2 ORDER BY "id" ASC LIMIT $3',
-      ['11', '2001', 3],
+      'SELECT "id", "subjectId", "predicateId", "objectId" FROM "Triples" WHERE "subjectId" = ANY($1::bigint[]) AND "id" > $2 ORDER BY "id" ASC LIMIT $3',
+      [['11'], '2001', 3],
     );
   });
 
@@ -207,11 +225,11 @@ describe('TripleRepository', () => {
     expect(databaseService.query).toHaveBeenCalledWith(
       `SELECT "base"."subjectId"
        FROM "Triples" AS "base"
-       WHERE "base"."predicateId" IN ($1) AND "base"."objectId" IN ($2, $3) AND EXISTS (SELECT 1 FROM "Triples" AS "pattern0" WHERE "pattern0"."subjectId" = "base"."subjectId" AND "pattern0"."predicateId" IN ($4) AND "pattern0"."objectId" IN ($5)) AND "base"."subjectId" > $6
+       WHERE "base"."predicateId" = ANY($1::bigint[]) AND "base"."objectId" = ANY($2::bigint[]) AND EXISTS (SELECT 1 FROM "Triples" AS "pattern0" WHERE "pattern0"."subjectId" = "base"."subjectId" AND "pattern0"."predicateId" = ANY($3::bigint[]) AND "pattern0"."objectId" = ANY($4::bigint[])) AND "base"."subjectId" > $5
        GROUP BY "base"."subjectId"
        ORDER BY "base"."subjectId" ASC
-       LIMIT $7`,
-      ['12', '13', '14', '22', '23', '10', 50],
+       LIMIT $6`,
+      [['12'], ['13', '14'], ['22'], ['23'], '10', 50],
     );
   });
 });

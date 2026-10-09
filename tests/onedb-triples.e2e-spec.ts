@@ -285,4 +285,12 @@ describe('OneDB triples integration', () => {
 
     expect(metadataTripleCount.rows[0]?.count).toBe('0');
   });
+
+  it('looks up more IDs than one SQL statement takes parameters', async () => {
+    // PostgreSQL takes at most 65,535 parameters per statement; the IDs go in one array.
+    const ids = Array.from({ length: 70_000 }, (_, index) => String(index + 1_000_000_000));
+
+    await expect(tripleRepository!.findByIds(ids)).resolves.toEqual([]);
+    await expect(tripleRepository!.findBySubjects(ids)).resolves.toEqual([]);
+  });
 });

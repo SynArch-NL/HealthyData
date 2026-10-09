@@ -34,7 +34,8 @@ export class ValueStorageService {
 
     const resolvedValue = resolveOneDbWriteMapping(input);
 
-    const storedValueId = await this.insertTypedValueOrReuseExisting(
+    // The repository reuses an existing value itself.
+    const storedValueId = await this.valueRepository.insertTypedValue(
       executor,
       resolvedValue.mapping,
       resolvedValue.rawValue,
@@ -81,32 +82,6 @@ export class ValueStorageService {
     }
 
     return storedIds;
-  }
-
-  private async insertTypedValueOrReuseExisting(
-    executor: QueryExecutor,
-    mapping: Parameters<OneDbValueRepository['insertTypedValue']>[1],
-    rawValue: OneDbWriteValue,
-  ): Promise<string> {
-    try {
-      return await this.valueRepository.insertTypedValue(executor, mapping, rawValue);
-    } catch (error: unknown) {
-      if (!isUniqueViolation(error, `uq_${mapping.tableName.toLowerCase()}_value`)) {
-        throw error;
-      }
-
-      const existingValueId = await this.valueRepository.findTypedValueIdByExactValue(
-        executor,
-        mapping,
-        rawValue,
-      );
-
-      if (!existingValueId) {
-        throw error;
-      }
-
-      return existingValueId;
-    }
   }
 
   private async insertValueListOrReuseExisting(

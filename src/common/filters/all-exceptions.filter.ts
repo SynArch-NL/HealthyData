@@ -18,6 +18,8 @@ interface ErrorPayload {
   timestamp: string;
   errors?: unknown;
   appliedShapeIds?: unknown;
+  code?: string;
+  retryable?: boolean;
 }
 
 @Catch()
@@ -85,7 +87,9 @@ function resolveStatusCode(exception: unknown): number {
     : HttpStatus.INTERNAL_SERVER_ERROR;
 }
 
-function resolveErrorDetails(exception: unknown): Pick<ErrorPayload, 'errors' | 'appliedShapeIds'> {
+function resolveErrorDetails(
+  exception: unknown,
+): Pick<ErrorPayload, 'errors' | 'appliedShapeIds' | 'code' | 'retryable'> {
   if (!(exception instanceof HttpException)) {
     return {};
   }
@@ -99,6 +103,8 @@ function resolveErrorDetails(exception: unknown): Pick<ErrorPayload, 'errors' | 
   const payload = response as {
     errors?: unknown;
     appliedShapeIds?: unknown;
+    code?: unknown;
+    retryable?: unknown;
   };
 
   return {
@@ -106,5 +112,8 @@ function resolveErrorDetails(exception: unknown): Pick<ErrorPayload, 'errors' | 
     ...(payload.appliedShapeIds !== undefined
       ? { appliedShapeIds: payload.appliedShapeIds }
       : {}),
+    // Machine-readable reason of an exception, such as ValidationResourceLimit or ValidationTimeout.
+    ...(typeof payload.code === 'string' ? { code: payload.code } : {}),
+    ...(typeof payload.retryable === 'boolean' ? { retryable: payload.retryable } : {}),
   };
 }

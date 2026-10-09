@@ -188,24 +188,20 @@ describe('ValueStorageService', () => {
     expect(valueRepository.insertValueList).not.toHaveBeenCalled();
   });
 
-  it('falls back to lookup when concurrent inserts hit unique constraints', async () => {
+  it('reuses typed values through the repository and falls back to lookup when a valueList insert hits its unique constraint', async () => {
     const executor = {} as QueryExecutor;
     const databaseService = {
       transaction: vi.fn(async (callback: (queryExecutor: QueryExecutor) => Promise<string>) =>
         callback(executor),
       ),
     } as unknown as DatabaseService;
-    const uniqueTypedValueError = Object.assign(new Error('duplicate typed value'), {
-      code: '23505',
-      constraint: 'uq_dtstring_value',
-    });
     const uniqueValueListError = Object.assign(new Error('duplicate valueList'), {
       code: '23505',
       constraint: 'uq_valuelist_datatype_valueid',
     });
     const valueRepository = {
-      insertTypedValue: vi.fn().mockRejectedValue(uniqueTypedValueError),
-      findTypedValueIdByExactValue: vi.fn().mockResolvedValue('typed-value-id'),
+      insertTypedValue: vi.fn().mockResolvedValue('typed-value-id'),
+      findTypedValueIdByExactValue: vi.fn(),
       insertValueList: vi.fn().mockRejectedValue(uniqueValueListError),
       findValueListByDataTypeAndValueId: vi.fn().mockResolvedValue({
         id: 'value-list-id',
@@ -222,5 +218,6 @@ describe('ValueStorageService', () => {
     await expect(service.storeValue({ type: 'uri', value: 'https://example.org/race' })).resolves.toBe(
       'value-list-id',
     );
+    expect(valueRepository.findTypedValueIdByExactValue).not.toHaveBeenCalled();
   });
 });

@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import type { TestingModule } from '@nestjs/testing';
 import { Test } from '@nestjs/testing';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -200,6 +203,95 @@ describe('OneDB typed values integration', () => {
     });
   });
 
+  it('stores, reuses, and reads text far above the btree index entry limit', async () => {
+    // Text that does not compress, so that only a btree-free uniqueness check can store it.
+    const longText = pseudoRandomText(100_000);
+    const firstValueListId = await valueStorageService!.storeValue({ type: 'string', value: longText });
+    const secondValueListId = await valueStorageService!.storeValue({ type: 'string', value: longText });
+
+    createdValueListIds.push(firstValueListId);
+
+    expect(secondValueListId).toBe(firstValueListId);
+    await expect(valueReadService!.readValue(firstValueListId)).resolves.toMatchObject({
+      dataType: 'dtString',
+      rawValue: longText,
+    });
+    const typedValueCount = await databaseService!.query<{ count: string }>(
+      'SELECT COUNT(*)::text AS "count" FROM "dtString" WHERE "value" = $1',
+      [longText],
+    );
+    expect(typedValueCount.rows[0]?.count).toBe('1');
+  });
+
+  it('stores, reuses, and reads binary values far above the btree index entry limit', async () => {
+    const bytes = pseudoRandomText(65_536, '0123456789ABCDEF').slice(0, 65_536);
+    const firstValueListId = await valueStorageService!.storeValue({ type: 'hexBinary', value: bytes });
+    const secondValueListId = await valueStorageService!.storeValue({ type: 'hexBinary', value: bytes });
+
+    createdValueListIds.push(firstValueListId);
+
+    expect(secondValueListId).toBe(firstValueListId);
+    await expect(valueReadService!.readValue(firstValueListId)).resolves.toMatchObject({
+      dataType: 'dtBinary',
+      rawValue: bytes,
+    });
+  });
+
+  it('returns the IDs of a batch in its order, for new, existing, and repeated values', async () => {
+    const longText = pseudoRandomText(20_000);
+    const existingId = await valueStorageService!.storeValue({ type: 'string', value: 'existing' });
+    const ids = await databaseService!.transaction((executor) =>
+      valueStorageService!.storeValuesInTransaction(executor, [
+        { type: 'string', value: 'new' },
+        { type: 'string', value: longText },
+        { type: 'string', value: 'existing' },
+        { type: 'string', value: longText },
+      ]),
+    );
+
+    createdValueListIds.push(...ids);
+
+    expect(ids[2]).toBe(existingId);
+    expect(ids[3]).toBe(ids[1]);
+    expect(new Set(ids).size).toBe(3);
+    await expect(valueReadService!.readValue(ids[0]!)).resolves.toMatchObject({ rawValue: 'new' });
+    await expect(valueReadService!.readValue(ids[1]!)).resolves.toMatchObject({ rawValue: longText });
+  });
+
+  it('keeps variable-length values unique with hash exclusion constraints, other values with btree', async () => {
+    const constraints = await databaseService!.query<{ name: string; type: string }>(
+      `SELECT "conname" AS "name", "contype" AS "type" FROM "pg_constraint"
+       WHERE "conname" LIKE 'uq_dt%' OR "conname" LIKE 'ex_dt%' ORDER BY "conname"`,
+    );
+    const byName = new Map(constraints.rows.map((row) => [row.name, row.type]));
+
+    for (const table of ['dtdecimal', 'dtinteger', 'dtstring', 'dtbinary']) {
+      expect(byName.get(`ex_${table}_value`), table).toBe('x');
+      expect(byName.has(`uq_${table}_value`), table).toBe(false);
+    }
+    for (const table of ['dtshort', 'dtint', 'dtlong', 'dtfloat', 'dtdouble', 'dtdate', 'dttime', 'dtdatetime', 'dtboolean']) {
+      expect(byName.get(`uq_${table}_value`), table).toBe('u');
+    }
+  });
+
+  it('replaces the btree constraint of a database from before, keeping its values', async () => {
+    const valueListId = await valueStorageService!.storeValue({ type: 'string', value: 'kept' });
+    createdValueListIds.push(valueListId);
+    // The state of a database from before the exclusion constraints.
+    await databaseService!.query(
+      'ALTER TABLE "dtString" DROP CONSTRAINT "ex_dtstring_value"; ALTER TABLE "dtString" ADD CONSTRAINT "uq_dtstring_value" UNIQUE ("value")',
+    );
+
+    await databaseService!.query(readFileSync(join(process.cwd(), 'sql', 'OneDB Postgres.sql'), 'utf8'));
+
+    const constraints = await databaseService!.query<{ name: string }>(
+      `SELECT "conname" AS "name" FROM "pg_constraint" WHERE "conname" IN ('uq_dtstring_value', 'ex_dtstring_value')`,
+    );
+    expect(constraints.rows.map((row) => row.name)).toEqual(['ex_dtstring_value']);
+    await expect(valueReadService!.readValue(valueListId)).resolves.toMatchObject({ rawValue: 'kept' });
+    await expect(valueStorageService!.storeValue({ type: 'string', value: 'kept' })).resolves.toBe(valueListId);
+  });
+
   it('reuses an existing valueList record when the same RDF-term is stored twice', async () => {
     const firstValueListId = await valueStorageService!.storeValue({
       type: 'uri',
@@ -227,3 +319,14 @@ describe('OneDB typed values integration', () => {
     expect(typedValueCount.rows[0]?.count).toBe('1');
   });
 });
+
+/** Deterministic text that does not compress well. */
+function pseudoRandomText(length: number, alphabet = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .,;'): string {
+  let seed = 20261009;
+  let text = '';
+  while (text.length < length) {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    text += alphabet[seed % alphabet.length];
+  }
+  return text;
+}

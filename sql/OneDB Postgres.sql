@@ -155,7 +155,11 @@ INSERT INTO "dataTypes" ("id", "value") VALUES
 ON CONFLICT ("id") DO UPDATE
 SET "value" = EXCLUDED."value";
 
--- Unique constraints support RDF-term reuse and minimize duplicate storage.
+-- Unique values support RDF-term reuse and minimize duplicate storage.
+-- Values of a fixed size use a unique btree constraint. Values of variable length (numeric,
+-- text, and binary) use an exclusion constraint over a hash index instead: a btree index entry
+-- is limited to 2704 bytes, which refused longer values, while a hash index stores only a hash
+-- code and still compares the values themselves.
 DO $$
 DECLARE
   dt_table_name text;
@@ -165,16 +169,12 @@ BEGIN
     'dtShort',
     'dtInt',
     'dtLong',
-    'dtDecimal',
-    'dtInteger',
     'dtFloat',
     'dtDouble',
     'dtDate',
     'dtTime',
     'dtDateTime',
-    'dtString',
-    'dtBoolean',
-    'dtBinary'
+    'dtBoolean'
   ]
   LOOP
     dt_constraint_name := 'uq_' || lower(dt_table_name) || '_value';
@@ -188,6 +188,42 @@ BEGIN
         'ALTER TABLE %I ADD CONSTRAINT %I UNIQUE ("value")',
         dt_table_name,
         dt_constraint_name
+      );
+    END IF;
+  END LOOP;
+
+  FOREACH dt_table_name IN ARRAY ARRAY[
+    'dtDecimal',
+    'dtInteger',
+    'dtString',
+    'dtBinary'
+  ]
+  LOOP
+    dt_constraint_name := 'ex_' || lower(dt_table_name) || '_value';
+
+    IF NOT EXISTS (
+      SELECT 1
+      FROM pg_constraint
+      WHERE conname = dt_constraint_name
+    ) THEN
+      EXECUTE format(
+        'ALTER TABLE %I ADD CONSTRAINT %I EXCLUDE USING hash ("value" WITH =)',
+        dt_table_name,
+        dt_constraint_name
+      );
+    END IF;
+
+    -- Databases from before the exclusion constraints: it replaces their btree constraint, in
+    -- this transaction, after it has checked that the stored values are unique.
+    IF EXISTS (
+      SELECT 1
+      FROM pg_constraint
+      WHERE conname = 'uq_' || lower(dt_table_name) || '_value'
+    ) THEN
+      EXECUTE format(
+        'ALTER TABLE %I DROP CONSTRAINT %I',
+        dt_table_name,
+        'uq_' || lower(dt_table_name) || '_value'
       );
     END IF;
   END LOOP;

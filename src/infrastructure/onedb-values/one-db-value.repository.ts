@@ -4,6 +4,31 @@ import { DatabaseService, type QueryExecutor } from '../db/database.service';
 import { normalizeOneDbDataTypeId, normalizeOneDbId } from './one-db-value.db.util';
 import type { OneDbValueMapping, OneDbWriteValue, StoredPrimitiveValue } from './one-db-value.types';
 
+/** The column type of each typed value table, for array parameters. */
+const VALUE_COLUMN_TYPES: Readonly<Record<string, string>> = {
+  dtShort: 'smallint',
+  dtInt: 'integer',
+  dtLong: 'bigint',
+  dtDecimal: 'numeric',
+  dtInteger: 'numeric',
+  dtFloat: 'real',
+  dtDouble: 'double precision',
+  dtDate: 'date',
+  dtTime: 'time',
+  dtDateTime: 'timestamp',
+  dtString: 'text',
+  dtBoolean: 'boolean',
+  dtBinary: 'bytea',
+};
+
+function valueColumnType(tableName: string): string {
+  const columnType = VALUE_COLUMN_TYPES[tableName];
+  if (!columnType) {
+    throw new Error(`Unknown typed value table ${tableName}`);
+  }
+  return columnType;
+}
+
 interface ValueListRow {
   id?: string;
   dataTypeId: number;
@@ -22,17 +47,17 @@ export class OneDbValueRepository {
     mapping: OneDbValueMapping,
     rawValue: OneDbWriteValue,
   ): Promise<string> {
-    const result = await executor.query<{ id: string | number | bigint }>(
-      `INSERT INTO "${mapping.tableName}" ("value")
-       VALUES ($1)
-       ON CONFLICT ("value") DO UPDATE SET "value" = EXCLUDED."value"
-       RETURNING "id"`,
-      [rawValue],
-    );
+    const [row] = await this.insertTypedValues(executor, mapping, [rawValue]);
 
-    return normalizeOneDbId(result.rows[0]?.id, `${mapping.tableName}.id`);
+    return normalizeOneDbId(row?.id, `${mapping.tableName}.id`);
   }
 
+  /**
+   * Stores typed values that are not stored yet and returns the ID of every value, in the order of
+   * `rawValues`. `ON CONFLICT DO NOTHING` serves both the unique constraints and the exclusion
+   * constraints of the variable-length tables (a conflict target would rule out the latter), and
+   * leaves stored values untouched. A second statement sees the new and the existing values.
+   */
   async insertTypedValues(
     executor: QueryExecutor,
     mapping: OneDbValueMapping,
@@ -40,12 +65,23 @@ export class OneDbValueRepository {
   ): Promise<Array<{ id: string; value: OneDbWriteValue }>> {
     if (rawValues.length === 0) return [];
     const placeholders = rawValues.map((_, index) => `($${index + 1})`);
-    const result = await executor.query<{ id: string | number | bigint; value: OneDbWriteValue }>(
+    await executor.query(
       `INSERT INTO "${mapping.tableName}" ("value") VALUES ${placeholders.join(', ')}
-       ON CONFLICT ("value") DO UPDATE SET "value" = EXCLUDED."value"
-       RETURNING "id", "value"`,
+       ON CONFLICT DO NOTHING`,
       rawValues,
     );
+    const result = await executor.query<{ id: string | number | bigint; value: OneDbWriteValue }>(
+      `SELECT "stored"."id", "stored"."value"
+       FROM unnest($1::${valueColumnType(mapping.tableName)}[]) WITH ORDINALITY AS "input"("value", "position")
+       INNER JOIN "${mapping.tableName}" AS "stored" ON "stored"."value" = "input"."value"
+       ORDER BY "input"."position"`,
+      [rawValues],
+    );
+    if (result.rows.length !== rawValues.length) {
+      throw new Error(
+        `Storing ${rawValues.length} values in ${mapping.tableName} found ${result.rows.length} IDs`,
+      );
+    }
     return result.rows.map((row) => ({
       id: normalizeOneDbId(row.id, `${mapping.tableName}.id`),
       value: row.value,

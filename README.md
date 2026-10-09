@@ -62,6 +62,8 @@ Gebruikte persistente schema-objecten:
 
 De kern-API voegt geen opslagstructuren toe. Nieuwe logica wordt opgelost in services, mapping en validatie.
 
+Elke waarde wordt per `dt*`-tabel één keer opgeslagen en hergebruikt. Waarden met een vaste grootte zijn uniek via een btree-constraint (`uq_<tabel>_value`). Waarden van variabele lengte (`dtDecimal`, `dtInteger`, `dtString`, `dtBinary`) zijn uniek via een exclusion-constraint over een hash-index (`ex_<tabel>_value`): een btree-indexregel is in PostgreSQL begrensd op 2704 bytes, waardoor langere teksten en binaire waarden met `500` werden geweigerd. Een hash-index bewaart alleen een hashcode en vergelijkt de waarden zelf, zodat lange waarden alleen nog door de requestbodylimiet worden begrensd. Het schema zet bestaande databases bij een herhaalde toepassing om; de waarden blijven behouden.
+
 ## Typed values
 
 De typed-value laag schrijft altijd via:
@@ -154,7 +156,8 @@ Alleen Violation blokkeert; Warning/Info staan apart in `warnings`.
 SPARQL, scripts, AF, imports en recursieve shapes worden geweigerd.
 `InvalidShapesGraph` (400) onderscheidt schemafouten van gegevensovertredingen.
 Workerfouten, timeout en triplelimiet geven herkenbare 503-codes en rollback,
-nooit een bypass. De worker cachet gecompileerde shapes op inhoudshash, geen data.
+nooit een bypass. Het foutantwoord bevat de code in `code` (`ValidationEngineFailure`,
+`ValidationTimeout`, `ValidationResourceLimit`) en `retryable`. De worker cachet gecompileerde shapes op inhoudshash, geen data.
 Standaard: 30 seconden engine-uitvoering per mutatie, 5 minuten voor een audit,
 250.000 opgeslagen triples en een worker-heaplimiet van 512 MiB.
 De eerste drie grenzen zijn configureerbaar via de SHACL-envvariabelen.

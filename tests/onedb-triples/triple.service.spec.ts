@@ -8,6 +8,9 @@ import type { ValueLookupService } from '../../src/infrastructure/onedb-values/v
 import type { ValueReadService } from '../../src/infrastructure/onedb-values/value-read.service';
 import type { ValueStorageService } from '../../src/infrastructure/onedb-values/value-storage.service';
 import type { SubjectShapeValidationService } from '../../src/validation/shacl/subject-shape-validation.service';
+import { stateHash, type CoreTriple } from '../../src/validation/shacl/core-dataset';
+import type { CoreValidationService } from '../../src/validation/shacl/core-validation.service';
+import { ValidationFailedException } from '../../src/validation/shacl/validation.exception';
 
 function createSubjectShapeValidationService(): SubjectShapeValidationService {
   return {
@@ -951,6 +954,153 @@ describe('TripleService', () => {
       expect((error as HttpException).getStatus()).toBe(422);
 
       return true;
+    });
+  });
+
+  describe('with the core validator', () => {
+    const S = 'https://example.org/Observation/core';
+    const P = 'https://example.org/hasStatus';
+    const XSD_STRING = 'http://www.w3.org/2001/XMLSchema#string';
+    const stored = (id: string, value: string): CoreTriple => ({
+      id,
+      subject: { type: 'iri', value: S },
+      predicate: { type: 'iri', value: P },
+      object: { type: 'literal', value, datatype: XSD_STRING },
+    });
+    const input = (value: string) => ({
+      subject: { type: 'uri' as const, value: S, rdfTermType: 'iri' as const },
+      predicate: { type: 'uri' as const, value: P, rdfTermType: 'iri' as const },
+      object: {
+        type: 'string' as const,
+        value,
+        rdfTermType: 'literal' as const,
+        rdfDatatype: 'xsd:string' as const,
+      },
+    });
+    const valid = { valid: true, errors: [], appliedShapeIds: [] };
+
+    function setup(validation: unknown = valid) {
+      const executor = { query: vi.fn().mockResolvedValue({ rows: [] }) } as unknown as QueryExecutor;
+      const databaseService = {
+        transaction: vi.fn(async (callback: (queryExecutor: QueryExecutor) => Promise<unknown>) =>
+          callback(executor),
+        ),
+      } as unknown as DatabaseService;
+      const tripleRepository = {
+        insertTriple: vi.fn().mockResolvedValue('2'),
+        insertTriples: vi.fn().mockResolvedValue([
+          { id: '1301', subjectValueListId: '901', predicateValueListId: '902', objectValueListId: '903' },
+        ]),
+        hasBySubject: vi.fn().mockResolvedValue(false),
+        findByIds: vi.fn(),
+      } as unknown as TripleRepository;
+      const valueStorageService = {
+        storeValueInTransaction: vi
+          .fn()
+          .mockResolvedValueOnce('901')
+          .mockResolvedValueOnce('902')
+          .mockResolvedValueOnce('903'),
+      } as unknown as ValueStorageService;
+      const read = vi
+        .fn()
+        .mockResolvedValueOnce([stored('1', 'old')])
+        .mockResolvedValueOnce([stored('2', 'new')]);
+      const core = {
+        datasets: { read },
+        config: { SHACL_MAX_DATA_TRIPLES: 1000 },
+        validate: vi.fn().mockResolvedValue(validation),
+        assertDatabase: vi.fn().mockResolvedValue(undefined),
+      } as unknown as CoreValidationService;
+      const subjectShapeValidationService = createSubjectShapeValidationService();
+      const service = new TripleService(
+        databaseService,
+        tripleRepository,
+        valueStorageService,
+        { findMatchingValueListIds: vi.fn().mockResolvedValue([]) } as unknown as ValueLookupService,
+        {} as ValueReadService,
+        subjectShapeValidationService,
+        core,
+      );
+      return { service, executor, tripleRepository, core, read, subjectShapeValidationService };
+    }
+
+    it('validates an all-or-nothing batch once, without lookups or graphs per subject', async () => {
+      const { service, tripleRepository, core, subjectShapeValidationService } = setup();
+      await expect(
+        service.createTripleBatch({
+          mode: 'all-or-nothing',
+          includeItems: false,
+          items: [{ input: input('final') }],
+        }),
+      ).resolves.toMatchObject({ succeeded: 1 });
+
+      expect(tripleRepository.hasBySubject).not.toHaveBeenCalled();
+      expect(subjectShapeValidationService.getSubjectValidationGraph).not.toHaveBeenCalled();
+      expect(subjectShapeValidationService.assertRelevantShapesForGraphs).not.toHaveBeenCalled();
+      expect(core.assertDatabase).toHaveBeenCalledOnce();
+    });
+
+    it('previews a transaction with one validation of the state after it, without writing', async () => {
+      const { service, tripleRepository, core, read } = setup();
+      const result = await service.mutateTriples({
+        deleteTripleIds: ['1'],
+        insert: [input('new')],
+        dryRun: true,
+      });
+
+      expect(result).toMatchObject({ dryRun: true, deletedCount: 1, insertedCount: 1, validation: valid });
+      expect(result.expectedStateHash).toBe(stateHash([stored('1', 'old')], [S, S]));
+      expect(read).toHaveBeenCalledOnce();
+      expect(core.validate).toHaveBeenCalledOnce();
+      expect(vi.mocked(core.validate).mock.calls[0]![0]).toEqual([
+        {
+          id: 'pending-0',
+          subject: { type: 'iri', value: S },
+          predicate: { type: 'iri', value: P },
+          object: { type: 'literal', value: 'new', datatype: XSD_STRING },
+        },
+      ]);
+      expect(tripleRepository.insertTriple).not.toHaveBeenCalled();
+    });
+
+    it('commits a transaction with one validation of the dataset as written', async () => {
+      const { service, executor, tripleRepository, core, read } = setup();
+      const expectedStateHash = stateHash([stored('1', 'old')], [S, S]);
+      const result = await service.mutateTriples({
+        deleteTripleIds: ['1'],
+        insert: [input('new')],
+        dryRun: false,
+        expectedStateHash,
+      });
+
+      expect(result).toMatchObject({ dryRun: false, deletedCount: 1, insertedCount: 1, validation: valid });
+      expect(executor.query).toHaveBeenCalledWith('DELETE FROM "Triples" WHERE "id" = ANY($1::bigint[])', [['1']]);
+      expect(tripleRepository.insertTriple).toHaveBeenCalledOnce();
+      // The dataset is read before the change and once after writing, and validated only then.
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(core.validate).toHaveBeenCalledOnce();
+      expect(vi.mocked(core.validate).mock.calls[0]![0]).toEqual([stored('2', 'new')]);
+      expect(core.assertDatabase).not.toHaveBeenCalled();
+    });
+
+    it('refuses a commit whose written dataset violates the shapes, which rolls it back', async () => {
+      const { service } = setup({ valid: false, errors: [{ code: 'MaxCountViolation' }], appliedShapeIds: [] });
+      const expectedStateHash = stateHash([stored('1', 'old')], [S, S]);
+      await expect(
+        service.mutateTriples({
+          deleteTripleIds: ['1'],
+          insert: [input('new')],
+          dryRun: false,
+          expectedStateHash,
+        }),
+      ).rejects.toBeInstanceOf(ValidationFailedException);
+    });
+
+    it('refuses to delete a triple that is not stored', async () => {
+      const { service } = setup();
+      await expect(
+        service.mutateTriples({ deleteTripleIds: ['7'], insert: [], dryRun: true }),
+      ).rejects.toThrow('Deleted triples are missing or duplicated');
     });
   });
 });

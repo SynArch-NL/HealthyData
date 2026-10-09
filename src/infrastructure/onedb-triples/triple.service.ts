@@ -78,17 +78,18 @@ export class TripleService {
       await executor.query(validationLock);
       const before = await this.core!.datasets.read(executor,this.core!.config.SHACL_MAX_DATA_TRIPLES);
       const deleted = new Set(request.deleteTripleIds);
-      if (deleted.size !== request.deleteTripleIds.length || request.deleteTripleIds.some(id => !before.some(t => t.id === id))) throw new ConflictException('Deleted triples are missing or duplicated');
+      const stored = new Set(before.map(t => t.id));
+      if (deleted.size !== request.deleteTripleIds.length || request.deleteTripleIds.some(id => !stored.has(id))) throw new ConflictException('Deleted triples are missing or duplicated');
       const inserts = request.insert.map((input,index) => inputTriple(input,'pending-'+index));
       const subjects = [...before.filter(t => deleted.has(t.id)).map(t => t.subject.value), ...inserts.map(t => t.subject.value)];
       const hash = stateHash(before,subjects);
       if (request.expectedStateHash && request.expectedStateHash !== hash) throw new ConflictException('Touched subject graphs have changed');
       if (!request.dryRun && !request.expectedStateHash) throw new BadRequestException('expectedStateHash is required; obtain it with dryRun first');
-      const after: CoreTriple[] = [...before.filter(t => !deleted.has(t.id)),...inserts];
-      const validation = await this.core!.validate(after);
-      const result = {dryRun:request.dryRun,expectedStateHash:hash,deletedCount:deleted.size,insertedCount:inserts.length,validation};
-      if (request.dryRun) return result;
-      if (!validation.valid) throw new ValidationFailedException(validation);
+      const counts = {dryRun:request.dryRun,expectedStateHash:hash,deletedCount:deleted.size,insertedCount:inserts.length};
+      if (request.dryRun) {
+        const after: CoreTriple[] = [...before.filter(t => !deleted.has(t.id)),...inserts];
+        return {...counts,validation:await this.core!.validate(after)};
+      }
       if (deleted.size) {
         await executor.query('DELETE FROM "Triples" WHERE "id" = ANY($1::bigint[])',[request.deleteTripleIds]);
         const annotations = new Set(request.deleteTripleIds.flatMap(id => ['subject','predicate','object'].map(component => getTripleComponentMetadataSubjectUri(id,component as 'subject'|'predicate'|'object'))));
@@ -97,8 +98,11 @@ export class TripleService {
       }
       const valueCache = new Map<string,string>();
       for (const input of request.insert) await this.createTripleInTransaction(input,executor,valueCache);
-      await this.core!.assertDatabase(executor);
-      return result;
+      // A commit validates once: the dataset as written, inside the transaction. A violation throws,
+      // which rolls the whole transaction back.
+      const validation = await this.core!.validate(await this.core!.datasets.read(executor,this.core!.config.SHACL_MAX_DATA_TRIPLES));
+      if (!validation.valid) throw new ValidationFailedException(validation);
+      return {...counts,validation};
     });
   }
 
@@ -353,10 +357,15 @@ export class TripleService {
         },
       }));
 
-      for (const { values: resolvedValues } of resolvedInputs) {
-        const subjectAlreadyExists = existingSubjects.get(resolvedValues.subjectValueListId)
-          ?? await this.tripleRepository.hasBySubject(resolvedValues.subjectValueListId, executor);
-        existingSubjects.set(resolvedValues.subjectValueListId, subjectAlreadyExists);
+      // The subject graphs serve only the legacy subject validation. The core validator checks the
+      // whole dataset once, so it needs neither the per-subject lookups nor the graphs.
+      const legacyValidation = !this.core;
+      if (legacyValidation) {
+        for (const { values: resolvedValues } of resolvedInputs) {
+          const subjectAlreadyExists = existingSubjects.get(resolvedValues.subjectValueListId)
+            ?? await this.tripleRepository.hasBySubject(resolvedValues.subjectValueListId, executor);
+          existingSubjects.set(resolvedValues.subjectValueListId, subjectAlreadyExists);
+        }
       }
       // PostgreSQL cannot upsert the same unique triple twice in one statement.
       // Keep the request-level result shape intact while issuing one write per unique triple.
@@ -381,8 +390,7 @@ export class TripleService {
           tripleId: createdRecord.id,
           ...resolvedValues,
         };
-        const subjectAlreadyExists = existingSubjects.get(resolvedValues.subjectValueListId)!;
-        if (!subjectAlreadyExists) {
+        if (legacyValidation && !existingSubjects.get(resolvedValues.subjectValueListId)) {
           appendNewSubjectGraphTriple(newSubjectGraphs, preparedInput, createdTriple);
         }
         createdTripleIds.push(createdTriple.tripleId);
@@ -390,19 +398,23 @@ export class TripleService {
       }
       for (const [index, input] of preparedInputs.entries()) await this.persistObjectSemantics(input, createdTripleIds[index]!, executor);
 
-      const graphs: SubjectValidationGraph[] = [];
-      for (const subjectValueListId of affectedSubjectValueListIds) {
-        const graph = newSubjectGraphs.get(subjectValueListId);
-        if (graph) {
-          graphs.push(graph);
-        } else {
-          graphs.push(await this.subjectShapeValidationService.getSubjectValidationGraph(
-            subjectValueListId,
-            executor,
-          ));
+      if (this.core) {
+        await this.core.assertDatabase(executor);
+      } else {
+        const graphs: SubjectValidationGraph[] = [];
+        for (const subjectValueListId of affectedSubjectValueListIds) {
+          const graph = newSubjectGraphs.get(subjectValueListId);
+          if (graph) {
+            graphs.push(graph);
+          } else {
+            graphs.push(await this.subjectShapeValidationService.getSubjectValidationGraph(
+              subjectValueListId,
+              executor,
+            ));
+          }
         }
+        await this.subjectShapeValidationService.assertRelevantShapesForGraphs(graphs, executor);
       }
-      await this.subjectShapeValidationService.assertRelevantShapesForGraphs(graphs, executor);
 
       return createdTripleIds;
     });

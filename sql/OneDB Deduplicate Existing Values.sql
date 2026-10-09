@@ -1,6 +1,6 @@
 -- Maintenance script for existing PostgreSQL OneDB databases that already contain
 -- duplicate typed values, duplicate valueList references or duplicate triples.
--- Run this script before applying the unique constraints from "OneDB Postgres.sql"
+-- Run this script before applying the unique and exclusion constraints from "OneDB Postgres.sql"
 -- on a populated database.
 
 BEGIN;

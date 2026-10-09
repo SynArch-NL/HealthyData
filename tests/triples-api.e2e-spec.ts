@@ -454,6 +454,44 @@ describe('Triples API', () => {
     expect(queryResponse.json().items).toHaveLength(1);
   });
 
+  it('stores and returns literals far above the btree index entry limit through /triples/batch', async () => {
+    let seed = 20261009;
+    const next = () => (seed = (seed * 1103515245 + 12345) % 2147483648);
+    const longText = Array.from({ length: 50_000 }, () => String.fromCharCode(33 + (next() % 90))).join('');
+    const bytes = Array.from({ length: 30_000 }, () => (next() % 256).toString(16).padStart(2, '0').toUpperCase()).join('');
+    const subject = 'https://example.org/Document/large-literals-api';
+    const response = await app.inject({
+      method: 'POST',
+      url: '/triples/batch',
+      payload: {
+        mode: 'all-or-nothing',
+        includeItems: false,
+        items: [
+          {
+            subject: { termType: 'iri', value: subject },
+            predicate: { termType: 'iri', value: 'https://example.org/text' },
+            object: { termType: 'literal', value: longText, datatype: 'xsd:string' },
+          },
+          {
+            subject: { termType: 'iri', value: subject },
+            predicate: { termType: 'iri', value: 'https://example.org/image' },
+            object: { termType: 'literal', value: bytes, datatype: 'xsd:hexBinary' },
+          },
+        ],
+      },
+    });
+
+    expect(response.statusCode).toBe(201);
+    const queryResponse = await app.inject({
+      method: 'GET',
+      url: '/triples',
+      query: { subjectType: 'uri', subjectValue: subject, includeMetadata: 'false' },
+    });
+    expect(queryResponse.statusCode).toBe(200);
+    const values = queryResponse.json().items.map((item: { object: { rawValue: unknown } }) => item.object.rawValue);
+    expect(values).toEqual(expect.arrayContaining([longText, bytes]));
+  });
+
   it('rolls back /triples/batch all-or-nothing mode when one item fails', async () => {
     const response = await app.inject({
       method: 'POST',

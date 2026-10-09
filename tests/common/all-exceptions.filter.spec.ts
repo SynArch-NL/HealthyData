@@ -32,6 +32,40 @@ describe('AllExceptionsFilter', () => {
     expect(errorSpy).not.toHaveBeenCalled();
   });
 
+  it('passes on the machine-readable code and retryability of a handled exception', () => {
+    vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const { host, send } = createHttpHost('POST', '/triples/batch');
+
+    new AllExceptionsFilter().catch(
+      new ServiceUnavailableException({
+        code: 'ValidationResourceLimit',
+        message: 'SHACL dataset triple limit exceeded',
+        retryable: false,
+      }),
+      host,
+    );
+
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        statusCode: 503,
+        message: 'SHACL dataset triple limit exceeded',
+        code: 'ValidationResourceLimit',
+        retryable: false,
+      }),
+    );
+  });
+
+  it('adds no code when the exception has none', () => {
+    vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const { host, send } = createHttpHost('GET', '/health');
+
+    new AllExceptionsFilter().catch(new ServiceUnavailableException('Database is unavailable'), host);
+
+    const payload = send.mock.calls[0]?.[0] as Record<string, unknown>;
+    expect(payload).not.toHaveProperty('code');
+    expect(payload).not.toHaveProperty('retryable');
+  });
+
   it('keeps logging unexpected non-HttpException failures as errors', () => {
     const warnSpy = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     const errorSpy = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);

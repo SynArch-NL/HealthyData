@@ -230,7 +230,7 @@ De globale exception filter vertaalt fouten naar een uniforme payload met onder 
 - `path`
 - `timestamp`
 
-Bij validatiefouten kunnen ook extra velden zoals `errors` en `appliedShapeIds` terugkomen. Voor clientsoftware is dit de aanbevolen foutvorm om op te integreren.
+Bij validatiefouten kunnen ook extra velden zoals `errors` en `appliedShapeIds` terugkomen. Een fout met een machineleesbare reden geeft die in `code` mee, eventueel met `retryable`; zo onderscheiden clients bijvoorbeeld een overschreden triplelimiet (`ValidationResourceLimit`) van een validatietimeout (`ValidationTimeout`) zonder op de meldingstekst te leunen. Voor clientsoftware is dit de aanbevolen foutvorm om op te integreren.
 
 ### Swagger En OpenAPI
 

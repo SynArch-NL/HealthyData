@@ -41,6 +41,12 @@ export class CoreDatasetRepository {
     return this.toCoreTriples(rows, rows, executor);
   }
 
+  /** The number of stored triples, annotations included, as a full read counts them. */
+  async count(executor: QueryExecutor = this.database): Promise<number> {
+    const { rows } = await executor.query<{ count: string }>('SELECT count(*)::text AS "count" FROM "Triples"');
+    return Number(rows[0]?.count ?? 0);
+  }
+
   /** The stored triples with the given IDs. */
   async readByIds(executor: QueryExecutor, ids: readonly string[]): Promise<CoreTriple[]> {
     if (ids.length === 0) return [];

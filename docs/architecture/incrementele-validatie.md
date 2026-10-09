@@ -44,6 +44,10 @@ De opgeslagen dataset conformeert vóór de write. Elke gevalideerde write en de
 
 **Vingerafdruk.** Of de shapes veranderd zijn, blijkt uit een vingerafdruk in de database: het aantal en het hoogste ID van de triples met zulke termen. Een volledige validatie leest de shapes opnieuw en onthoudt ze met die vingerafdruk. Ook een dry run doet dat, als de wijziging de shapes niet raakt.
 
+## Triplelimiet
+
+Een volledige validatie weigert een dataset boven `SHACL_MAX_DATA_TRIPLES` wanneer ze hem leest. Een incrementele validatie leest de dataset niet en telt daarom de opgeslagen triples. Een dry run telt de dataset die de wijziging zou geven. Boven de limiet volgt dezelfde 503 `ValidationResourceLimit`.
+
 ## Bewijs
 
 `tests/validation/incremental-equivalence.spec.ts` vergelijkt in 3.000 willekeurige gevallen de incrementele validatie met de volledige. Elk geval heeft:

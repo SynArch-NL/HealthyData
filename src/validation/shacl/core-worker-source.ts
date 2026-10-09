@@ -108,7 +108,7 @@ function serialize(result) {
   if (name === 'NodeKind') { extras.expectedNodeKind = parameter('nodeKind')?.replace(SH,'sh:'); extras.actualNodeKind = result.value?.term.termType === 'NamedNode' ? 'iri' : result.value?.term.termType === 'BlankNode' ? 'blank' : 'literal'; }
   return { code: codes[name] || name+'Violation', shapeId: result.shape.ptr.term.value, sourceShape: result.shape.ptr.term.value, subject: result.focusNode.term.value, focusNode: result.focusNode.term.value, constraintComponent: component, severity: result.severity.value, ...(path ? {path} : {}), ...extras, message: result.message.map(m => m.value).join('; ') || 'SHACL '+name+' constraint failed', details: result.results.map(serialize) };
 }
-parentPort.on('message', async ({ triples, explicitShapes, subject, inspect }) => {
+parentPort.on('message', async ({ triples, explicitShapes, subject, inspect, focus }) => {
   try {
     if (!factory) {
       const [model, datasets] = await Promise.all([import('@rdfjs/data-model'), import('@rdfjs/dataset')]);
@@ -126,18 +126,26 @@ parentPort.on('message', async ({ triples, explicitShapes, subject, inspect }) =
       cachedValidator = new Validator(factory.dataset(shapes.quads), { factory, details: true });
       cachedHash = hash;
     }
-    const report = await cachedValidator.validate({dataset:data});
     const { PathList } = await import('grapoi');
     const targetContext = { focusNode: new PathList({dataset:data,factory}) };
+    // With focus nodes (incremental validation), the data is a subgraph around them. Each shape
+    // validates only its targets among them, with everything that follows from them, such as the
+    // results of nested shapes, which name a value node as focus node.
+    const focusSet = focus ? new Set(focus) : undefined;
+    const counts = term => (!subject || term.value === subject) && (!focusSet || focusSet.has(term.value));
     const appliedShapeIds = [];
-    for (const shape of cachedValidator.shapes.values()) {
-      const targets = await shape.resolveTargets(targetContext);
-      if (!shape.deactivated && targets.terms.some(term => !subject || term.value === subject)) appliedShapeIds.push(shape.ptr.term.value);
+    const reportResults = [];
+    for (const shape of [...cachedValidator.shapes.values()]) {
+      const targets = (await shape.resolveTargets(targetContext)).terms.filter(counts);
+      if (shape.deactivated || targets.length === 0) continue;
+      appliedShapeIds.push(shape.ptr.term.value);
+      if (focusSet) reportResults.push(...(await cachedValidator.validate({dataset:data,terms:targets}, [shape.ptr])).results);
     }
-    const results = report.results.map(serialize);
+    if (!focusSet) reportResults.push(...(await cachedValidator.validate({dataset:data})).results);
+    const results = reportResults.map(serialize);
     const errors = results.filter(r => r.severity === SH+'Violation');
     const shapeSubjects = new Set(shapes.quads.map(q => q.subject.value));
-    parentPort.postMessage({ result: { valid: errors.length === 0, conforms: report.conforms, errors, warnings: results.filter(r => r.severity !== SH+'Violation'), appliedShapeIds, ...(inspect ? {shapeTriples:triples.filter(t => shapeSubjects.has(term(t.subject).value))} : {}) } });
+    parentPort.postMessage({ result: { valid: errors.length === 0, conforms: reportResults.length === 0, errors, warnings: results.filter(r => r.severity !== SH+'Violation'), appliedShapeIds, ...(inspect ? {shapeTriples:triples.filter(t => shapeSubjects.has(term(t.subject).value))} : {}) } });
   } catch (error) { parentPort.postMessage({ error: { code: error.code || 'ValidationEngineFailure', message: error.message } }); }
 });
 `;

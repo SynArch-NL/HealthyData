@@ -73,6 +73,10 @@ export class CoreValidationService implements OnModuleDestroy {
     if (!shapes || shapes.fingerprint !== fingerprint || !shapes.model.incremental || changed.some(triple => isShapeChange(triple, shapes.model))) {
       return planned ? this.validatePlannedFully(executor, change, fingerprint) : this.validateStored(executor, false, fingerprint);
     }
+    // A full validation refuses a dataset above the triple limit when it reads it; an incremental
+    // one does not read it, so it counts. A dry run counts the dataset that the change would give.
+    const count = await this.datasets.count(executor) + (planned ? change.inserted.length - change.deleted.length : 0);
+    if (count > this.config.SHACL_MAX_DATA_TRIPLES) throw new ServiceUnavailableException({ code:'ValidationResourceLimit',message:'SHACL dataset triple limit exceeded',retryable:false });
     const stored = this.datasets.reader(executor);
     const reader = planned ? plannedReader(stored, change) : stored;
     const focus = await affectedFocusNodes(shapes.model, change, reader);

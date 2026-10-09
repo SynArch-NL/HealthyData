@@ -34,7 +34,7 @@ Kort:
 - `docs/architecture/incrementele-validatie.md` (nieuw): het ontwerp, het bewijs en de metingen.
 - Tests:
   - `tests/validation/incremental-equivalence.spec.ts` (nieuw):
-    - 3.000 willekeurige gevallen, met één tot drie van zestien shape-sjablonen, een geldige dataset en een willekeurige wijziging; de incrementele validatie (geschreven en gepland) moet exact dezelfde fouten geven als de volledige;
+    - 3.000 willekeurige gevallen, met één tot drie van zeventien shape-sjablonen (ook een subklasse), een geldige dataset en een willekeurige wijziging; de incrementele validatie (geschreven en gepland) moet exact dezelfde fouten geven als de volledige;
     - een terugval bij onbegrensde paden;
     - een naamswijziging die zich niet verspreidt.
   - `tests/core-incremental.e2e-spec.ts` (nieuw), tegen PostgreSQL:

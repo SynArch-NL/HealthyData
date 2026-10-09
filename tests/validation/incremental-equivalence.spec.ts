@@ -9,7 +9,7 @@ import { CoreValidationService } from '../../src/validation/shacl/core-validatio
 import type { ShapeValidationResult } from '../../src/validation/shacl/validation.types';
 import { parseEnv } from '../../src/validation/env.schema';
 
-const prefixes = '@prefix ex: <https://incremental.test/>. @prefix sh: <http://www.w3.org/ns/shacl#>. @prefix xsd: <http://www.w3.org/2001/XMLSchema#>. @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>. ';
+const prefixes = '@prefix ex: <https://incremental.test/>. @prefix sh: <http://www.w3.org/ns/shacl#>. @prefix xsd: <http://www.w3.org/2001/XMLSchema#>. @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>. @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>. ';
 const EX = 'https://incremental.test/';
 const RDF_TYPE = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type';
 const XSD = 'http://www.w3.org/2001/XMLSchema#';
@@ -41,9 +41,11 @@ const SHAPES = [
   'ex:S14 a sh:NodeShape; sh:targetClass ex:A; sh:property [sh:path ex:p; sh:not [sh:class ex:C]].',
   'ex:S15 a sh:NodeShape; sh:targetClass ex:C; sh:property [sh:path ex:r; sh:or ([sh:class ex:A] [sh:class ex:B])].',
   'ex:S16 a sh:NodeShape; sh:targetClass ex:B; sh:property [sh:path ex:p; sh:property [sh:path ex:q; sh:minCount 1]].',
+  // A subclass: instances of ex:D are instances of ex:B for sh:class and sh:targetClass.
+  'ex:D rdfs:subClassOf ex:B. ex:S17 a sh:NodeShape; sh:targetClass ex:C; sh:property [sh:path ex:p; sh:class ex:B; sh:maxCount 1].',
 ];
 const NODES = ['n0', 'n1', 'n2', 'n3', 'n4', 'n5'].map((name) => EX + name);
-const CLASSES = ['A', 'B', 'C'].map((name) => EX + name);
+const CLASSES = ['A', 'B', 'C', 'D'].map((name) => EX + name);
 const PREDICATES = ['p', 'r', 'q', 's'].map((name) => EX + name);
 
 function random(seed: number) {

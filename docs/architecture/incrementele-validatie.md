@@ -48,7 +48,7 @@ De opgeslagen dataset conformeert vóór de write. Elke gevalideerde write en de
 
 `tests/validation/incremental-equivalence.spec.ts` vergelijkt in 3.000 willekeurige gevallen de incrementele validatie met de volledige. Elk geval heeft:
 
-- één tot drie van zestien shape-sjablonen, samen alle bovengenoemde constructies, ook genest op waardeknopen;
+- één tot drie van zeventien shape-sjablonen, samen alle bovengenoemde constructies, ook genest op waardeknopen en met een subklasse;
 - een geldige dataset;
 - een willekeurige wijziging.
 

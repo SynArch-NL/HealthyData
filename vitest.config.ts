@@ -1,6 +1,11 @@
+import swc from 'unplugin-swc';
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
+  // Vite's default esbuild transform emits no decorator metadata, so Nest's global ValidationPipe
+  // would see no DTO types and validate nothing. SWC reads experimentalDecorators and
+  // emitDecoratorMetadata from tsconfig.json, like the tsc production build.
+  plugins: [swc.vite({ module: { type: 'es6' } })],
   test: {
     environment: 'node',
     globals: true,

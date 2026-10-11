@@ -374,6 +374,12 @@ Reload the generic fixtures:
 npm run seed
 ```
 
+Continuous integration:
+
+- GitHub Actions (`.github/workflows/ci.yml`) runs on every pull request and on pushes to `main`.
+- On Node 22 it runs `npm ci`, `npm run typecheck`, `npm run build` and the full Vitest suite (`npx vitest run tests`).
+- The e2e suites run against a disposable `postgres:16-alpine` service container; `DB_*` is set in the workflow, as there is no `.env` in CI.
+
 Swagger:
 
 - UI: `/docs`

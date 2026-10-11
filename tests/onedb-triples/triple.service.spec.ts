@@ -437,26 +437,27 @@ describe('TripleService', () => {
       findMatchingValueListIds: vi.fn(),
     } as unknown as ValueLookupService;
     const valueReadService = {
-      readValue: vi
-        .fn()
-        .mockResolvedValueOnce({
+      readValues: vi.fn().mockResolvedValue([
+        {
           valueListId: '401',
           dataTypeId: 11,
           dataType: 'dtString',
           rawValue: 'https://example.org/Patient/8',
-        })
-        .mockResolvedValueOnce({
+        },
+        {
           valueListId: '402',
           dataTypeId: 11,
           dataType: 'dtString',
           rawValue: 'https://example.org/hasStatus',
-        })
-        .mockResolvedValueOnce({
+        },
+        {
           valueListId: '403',
           dataTypeId: 11,
           dataType: 'dtString',
           rawValue: 'final',
-        }),
+        },
+      ]),
+      readValue: vi.fn(),
     } as unknown as ValueReadService;
 
     const service = new TripleService(
@@ -504,6 +505,10 @@ describe('TripleService', () => {
     });
 
     expect(valueLookupService.findMatchingValueListIds).not.toHaveBeenCalled();
+    // Without metadata, the values of a page are read in one batch.
+    expect(valueReadService.readValues).toHaveBeenCalledTimes(1);
+    expect(valueReadService.readValues).toHaveBeenCalledWith(['401', '402', '403']);
+    expect(valueReadService.readValue).not.toHaveBeenCalled();
   });
 
   it('returns nextCursor and trims the lookahead row for cursor-based pagination', async () => {
@@ -533,44 +538,44 @@ describe('TripleService', () => {
       findMatchingValueListIds: vi.fn(),
     } as unknown as ValueLookupService;
     const valueReadService = {
-      readValue: vi
-        .fn()
-        .mockResolvedValueOnce({
+      readValues: vi.fn().mockResolvedValue([
+        {
           valueListId: '501',
           dataTypeId: 11,
           dataType: 'dtString',
           rawValue: 'https://example.org/Observation/cursor-1',
-        })
-        .mockResolvedValueOnce({
+        },
+        {
           valueListId: '502',
           dataTypeId: 11,
           dataType: 'dtString',
           rawValue: 'https://example.org/hasStatus',
-        })
-        .mockResolvedValueOnce({
+        },
+        {
           valueListId: '503',
           dataTypeId: 11,
           dataType: 'dtString',
           rawValue: 'draft',
-        })
-        .mockResolvedValueOnce({
+        },
+        {
           valueListId: '504',
           dataTypeId: 11,
           dataType: 'dtString',
           rawValue: 'https://example.org/Observation/cursor-1',
-        })
-        .mockResolvedValueOnce({
+        },
+        {
           valueListId: '505',
           dataTypeId: 11,
           dataType: 'dtString',
           rawValue: 'https://example.org/hasStatus',
-        })
-        .mockResolvedValueOnce({
+        },
+        {
           valueListId: '506',
           dataTypeId: 11,
           dataType: 'dtString',
           rawValue: 'review',
-        }),
+        },
+      ]),
     } as unknown as ValueReadService;
 
     const service = new TripleService(
@@ -648,7 +653,59 @@ describe('TripleService', () => {
       limit: 3,
       offset: 0,
     });
-    expect(valueReadService.readValue).toHaveBeenCalledTimes(6);
+    // The lookahead row is trimmed before its values are read.
+    expect(valueReadService.readValues).toHaveBeenCalledTimes(1);
+    expect(valueReadService.readValues).toHaveBeenCalledWith(['501', '502', '503', '504', '505', '506']);
+  });
+
+  it('expands a large page with metadata in chunks of at most 100 triples', async () => {
+    const tripleCount = 250;
+    const tripleRepository = {
+      findByFilters: vi.fn().mockResolvedValue(
+        Array.from({ length: tripleCount }, (_, index) => ({
+          id: String(1000 + index),
+          subjectValueListId: String(10000 + index),
+          predicateValueListId: '2',
+          objectValueListId: '3',
+        })),
+      ),
+    } as unknown as TripleRepository;
+    const valueLookupService = {
+      findMatchingValueListIds: vi.fn().mockResolvedValue([]),
+    } as unknown as ValueLookupService;
+    let pendingReads = 0;
+    let mostPendingReads = 0;
+    const valueReadService = {
+      readValue: vi.fn(async (valueListId: string) => {
+        pendingReads += 1;
+        mostPendingReads = Math.max(mostPendingReads, pendingReads);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        pendingReads -= 1;
+        return { valueListId, dataTypeId: 11, dataType: 'dtString', rawValue: `value-${valueListId}` };
+      }),
+    } as unknown as ValueReadService;
+
+    const service = new TripleService(
+      {} as DatabaseService,
+      tripleRepository,
+      {} as ValueStorageService,
+      valueLookupService,
+      valueReadService,
+      createSubjectShapeValidationService(),
+    );
+
+    const result = await service.findExpandedTriples({
+      includeMetadata: true,
+      limit: 1000,
+      offset: 0,
+    });
+
+    expect(result.items.map((item) => item.tripleId)).toEqual(
+      Array.from({ length: tripleCount }, (_, index) => String(1000 + index)),
+    );
+    expect(valueReadService.readValue).toHaveBeenCalledTimes(tripleCount * 3);
+    // Three values per triple, for at most 100 triples at a time.
+    expect(mostPendingReads).toBe(300);
   });
 
   it('creates duplicate items atomically in all-or-nothing batches while reusing the same triple', async () => {

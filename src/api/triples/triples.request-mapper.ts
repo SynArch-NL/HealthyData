@@ -83,7 +83,8 @@ export function toSubjectGraphSearchInput(dto: SubjectGraphSearchDto): TripleSub
     ...(cursor ? { cursor } : {}),
     includeMetadata: dto.includeMetadata ?? false,
     // The DTO validates the limit too, but only where decorator metadata is emitted (not under esbuild).
-    limit: resolveLimit(dto.limit as number | string | undefined),
+    // A JSON body may carry any value, so the limit is passed on unnarrowed.
+    limit: resolveLimit(dto.limit as unknown),
   };
 }
 
@@ -143,8 +144,9 @@ function toOptionalQueryValueInput(
   };
 }
 
-function resolveLimit(value: number | string | undefined): number {
-  if (value === undefined) {
+function resolveLimit(value: unknown): number {
+  // A JSON body may send null for an optional field; like a missing limit, it gives the default page.
+  if (value === undefined || value === null) {
     return TRIPLE_DEFAULT_LIMIT;
   }
 
@@ -171,13 +173,17 @@ function resolveOffset(value: number | string | undefined): number {
   return parsedValue;
 }
 
-function parseQueryInteger(value: number | string, fieldName: 'limit' | 'offset'): number {
+function parseQueryInteger(value: unknown, fieldName: 'limit' | 'offset'): number {
   if (typeof value === 'number') {
     if (!Number.isInteger(value)) {
       throw new BadRequestException(`${fieldName} must be an integer`);
     }
 
     return value;
+  }
+
+  if (typeof value !== 'string') {
+    throw new BadRequestException(`${fieldName} must be an integer`);
   }
 
   const normalizedValue = value.trim();

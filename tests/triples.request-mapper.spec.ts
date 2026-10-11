@@ -328,6 +328,22 @@ describe('triples request mapper', () => {
     expect(() => toSubjectGraphSearchInput({ patterns, limit: 0 })).toThrow(BadRequestException);
   });
 
+  it('gives the default page for a null limit in a body and refuses a limit that is not an integer', () => {
+    const patterns = [
+      {
+        predicate: { term: '<https://example.org/type>' },
+        objects: [{ term: '<https://example.org/Type/A>' }],
+      },
+    ];
+    expect(toSubjectGraphSearchInput({ patterns, limit: null as never })).toMatchObject({
+      limit: TRIPLE_DEFAULT_LIMIT,
+    });
+    expect(toSubjectGraphSearchInput({ patterns, limit: '1000' as never })).toMatchObject({ limit: 1000 });
+    for (const limit of [true, {}, [], 1.5, '1.5', 'many']) {
+      expect(() => toSubjectGraphSearchInput({ patterns, limit: limit as never })).toThrow(BadRequestException);
+    }
+  });
+
   it('validates the limit of both paged requests against TRIPLE_MAX_LIMIT', () => {
     const patterns = [
       {

@@ -390,7 +390,7 @@ describe('Triples API', () => {
     const tooLargeTriples = await app.inject({ method: 'GET', url: '/triples', query: query('1001') });
     expect(tooLargeTriples.statusCode).toBe(400);
 
-    const search = (limit?: number) =>
+    const search = (limit?: number | null) =>
       app.inject({
         method: 'POST',
         url: '/triples/subjects/search',
@@ -401,7 +401,7 @@ describe('Triples API', () => {
               objects: [{ type: 'uri', value: pagedType }],
             },
           ],
-          ...(limit ? { limit } : {}),
+          ...(limit === undefined ? {} : { limit }),
         },
       });
 
@@ -409,6 +409,12 @@ describe('Triples API', () => {
     expect(defaultSearch.statusCode).toBe(200);
     expect(defaultSearch.json()).toMatchObject({ limit: 50, nextCursor: expect.any(String) });
     expect(defaultSearch.json().items).toHaveLength(50);
+
+    // A null limit, like a missing one, gives the default page.
+    const nullSearch = await search(null);
+    expect(nullSearch.statusCode).toBe(200);
+    expect(nullSearch.json()).toMatchObject({ limit: 50, nextCursor: expect.any(String) });
+    expect(nullSearch.json().items).toHaveLength(50);
 
     const largeSearch = await search(1000);
     expect(largeSearch.statusCode).toBe(200);

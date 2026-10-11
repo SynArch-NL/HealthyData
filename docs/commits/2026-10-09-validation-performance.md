@@ -1,73 +1,73 @@
-# Snellere writes met volledige validatie
+# Faster writes with full validation
 
-## Samenvatting
+## Summary
 
-Elke write valideert de volledige dataset met SHACL. Gemeten op een dataset van 147.201 triples (WebArchi-modellen, kopie van een gevulde testomgeving) kost één volledige validatie ongeveer 6 s:
+Every write validates the complete dataset with SHACL. Measured on a dataset of 147,201 triples (WebArchi models, a copy of a populated test environment), one full validation takes about 6 s:
 
-| Stap | Tijd |
+| Step | Time |
 | --- | ---: |
-| `CoreDatasetRepository.read` (SQL van `Triples` 0,2–0,3 s, waarden 0,2 s, termen opbouwen) | 1,0–1,4 s |
-| kopie van de triples naar de worker (`postMessage`) | ~0,4 s |
-| RDF-dataset opbouwen in de worker | ~0,65 s |
-| `checkShapes` | ~0,3 s |
-| de SHACL-validatie zelf | 3,1–3,9 s |
-| `appliedShapeIds` (targets per shape) | ~0,45 s |
+| `CoreDatasetRepository.read` (SQL of `Triples` 0.2–0.3 s, values 0.2 s, building terms) | 1.0–1.4 s |
+| copying the triples to the worker (`postMessage`) | ~0.4 s |
+| building the RDF dataset in the worker | ~0.65 s |
+| `checkShapes` | ~0.3 s |
+| the SHACL validation itself | 3.1–3.9 s |
+| `appliedShapeIds` (targets per shape) | ~0.45 s |
 
-Drie stappen in de write-paden deden meer werk dan nodig:
+Three steps in the write paths did more work than necessary:
 
-1. **Een commit van `POST /triples/transaction` valideerde twee keer:**
-   - eerst de beoogde eindstand in het geheugen;
-   - na het schrijven nog eens de database (`assertDatabase`).
+1. **A commit of `POST /triples/transaction` validated twice:**
+   - first the intended end state in memory;
+   - after writing, the database once more (`assertDatabase`).
 
-   Een commit valideert nu één keer: de dataset zoals die binnen de transactie geschreven is. Een overtreding geeft net als voorheen 400 `ValidationFailedException` en rolt de hele transactie terug. De dry run valideert ongewijzigd de beoogde eindstand in het geheugen.
-2. **`mutateTriples` zocht elke te verwijderen ID op in alle triples van de dataset** (`before.some(...)` per ID), en `stateHash` zocht elke triple op in de lijst van geraakte subjecten (`includes`). Bij 7.000 verwijderingen in 147.000 triples kostte dat seconden. Beide lookups gebruiken nu een `Set`.
-3. **Een all-or-nothing-batch deed voor de legacy-subjectvalidatie per nieuw subject een query (`hasBySubject`) en bouwde subjectgrafen op.** Met de core-validator worden die grafen niet gebruikt: die valideert de hele database. Met de core-validator vervalt dat werk nu; zonder core-validator blijft het legacy-pad ongewijzigd.
+   A commit now validates once: the dataset as written within the transaction. As before, a violation returns 400 `ValidationFailedException` and rolls back the whole transaction. The dry run still validates the intended end state in memory, unchanged.
+2. **`mutateTriples` looked up every ID to be deleted in all triples of the dataset** (`before.some(...)` per ID), and `stateHash` looked up every triple in the list of affected subjects (`includes`). With 7,000 deletions in 147,000 triples that took seconds. Both lookups now use a `Set`.
+3. **For the legacy subject validation, an all-or-nothing batch ran a query per new subject (`hasBySubject`) and built subject graphs.** With the core validator those graphs are not used: it validates the whole database. With the core validator that work is now skipped; without the core validator the legacy path stays unchanged.
 
-Daarnaast is de heap van de validatieworker instelbaar met `SHACL_WORKER_MAX_OLD_GENERATION_MB`, standaard 512 zoals voorheen. Met 512 MiB raakte de worker rond 160.000 triples vol ("Worker terminated due to reaching memory limit"), ver onder de standaard `SHACL_MAX_DATA_TRIPLES` van 250.000. `GET /validation/capabilities` meldt de heap als `limits.workerMaxOldGenerationMb`; dat is een extra veld en dus backwards compatible.
+In addition, the heap of the validation worker is configurable with `SHACL_WORKER_MAX_OLD_GENERATION_MB`, default 512 as before. With 512 MiB the worker filled up at around 160,000 triples ("Worker terminated due to reaching memory limit"), far below the default `SHACL_MAX_DATA_TRIPLES` of 250,000. `GET /validation/capabilities` reports the heap as `limits.workerMaxOldGenerationMb`; that is an extra field and therefore backwards compatible.
 
-## Opgenomen wijzigingen
+## Changes included
 
-- `src/validation/env.schema.ts`, `.env.example`: `SHACL_WORKER_MAX_OLD_GENERATION_MB` (64–65536, standaard 512).
-- `src/validation/shacl/core-validation.service.ts`: de worker gebruikt de ingestelde heap, en `capabilities()` meldt die.
+- `src/validation/env.schema.ts`, `.env.example`: `SHACL_WORKER_MAX_OLD_GENERATION_MB` (64–65536, default 512).
+- `src/validation/shacl/core-validation.service.ts`: the worker uses the configured heap, and `capabilities()` reports it.
 - `src/infrastructure/onedb-triples/triple.service.ts`:
-  - `mutateTriples`: één validatie per commit, na het schrijven; de dry run blijft gelijk; de controle van de te verwijderen ID's gebruikt een `Set`;
-  - `createAllOrNothingBatch`: met de core-validator geen `hasBySubject` en geen subjectgrafen, maar direct `assertDatabase`.
-- `src/validation/shacl/core-dataset.ts`: `stateHash` zoekt geraakte subjecten op in een `Set`.
-- `README.md`: de heap en hoe een commit valideert.
+  - `mutateTriples`: one validation per commit, after writing; the dry run stays the same; the check of the IDs to be deleted uses a `Set`;
+  - `createAllOrNothingBatch`: with the core validator no `hasBySubject` and no subject graphs, but `assertDatabase` directly.
+- `src/validation/shacl/core-dataset.ts`: `stateHash` looks up affected subjects in a `Set`.
+- `README.md`: the heap and how a commit validates.
 - Tests:
-  - `tests/validation/worker-heap.spec.ts` (nieuw): de standaard, een eigen waarde, een te kleine waarde en de melding in `capabilities`;
+  - `tests/validation/worker-heap.spec.ts` (new): the default, a custom value, a value that is too small and the report in `capabilities`;
   - `tests/onedb-triples/triple.service.spec.ts`:
-    - een batch met de core-validator valideert één keer zonder werk per subject;
-    - een dry run valideert één keer de eindstand en schrijft niets;
-    - een commit leest de dataset na het schrijven en valideert alleen die;
-    - een ongeldige commit geeft `ValidationFailedException`;
-    - een onbekende delete-ID geeft 409.
+    - a batch with the core validator validates once without per-subject work;
+    - a dry run validates the end state once and writes nothing;
+    - a commit reads the dataset after writing and validates only that;
+    - an invalid commit returns `ValidationFailedException`;
+    - an unknown delete ID returns 409.
 
-## Verificatie
+## Verification
 
-- `npm run typecheck` en `npm run build`.
-- `npx vitest run tests` tegen een tijdelijke PostgreSQL 16 (`postgres:16-alpine`): 25 testbestanden, 195 tests geslaagd, ook `core-transaction.e2e-spec.ts`.
-- Vergelijking van `main` `45f1402` met deze branch, beide gebouwd (`node dist/src/main.js`) op dezelfde kopie van 147.201 triples:
+- `npm run typecheck` and `npm run build`.
+- `npx vitest run tests` against a temporary PostgreSQL 16 (`postgres:16-alpine`): 25 test files, 195 tests passed, including `core-transaction.e2e-spec.ts`.
+- Comparison of `main` `45f1402` with this branch, both built (`node dist/src/main.js`) on the same copy of 147,201 triples:
 
-  | Handeling | `main` | deze branch |
+  | Operation | `main` | this branch |
   | --- | ---: | ---: |
-  | kleine wijziging (1 triple weg, 1 erbij): dry run | 7,2–9,8 s | 7,3–8,8 s |
-  | kleine wijziging: commit | 13,0–18,3 s | 8,5–9,2 s |
-  | batch van 7.082 triples (all-or-nothing) | 17,2 s | 9,8 s |
-  | 7.082 triples verwijderen: dry run | 15,6 s | 7,9 s |
-  | 7.082 triples verwijderen: commit | 22,4 s | 8,6 s |
+  | small change (1 triple removed, 1 added): dry run | 7.2–9.8 s | 7.3–8.8 s |
+  | small change: commit | 13.0–18.3 s | 8.5–9.2 s |
+  | batch of 7,082 triples (all-or-nothing) | 17.2 s | 9.8 s |
+  | deleting 7,082 triples: dry run | 15.6 s | 7.9 s |
+  | deleting 7,082 triples: commit | 22.4 s | 8.6 s |
 
-## Indexen
+## Indexes
 
-Met `EXPLAIN ANALYZE` op dezelfde dataset onderzocht:
+Investigated with `EXPLAIN ANALYZE` on the same dataset:
 
-- **Het lezen van de dataset** voor de validatie is een volledige scan van `Triples` (0,2–0,3 s) plus waardelookups via primaire sleutels (0,2 s). Een index helpt daar niet.
-- **De subject-zoekroute** (`predicateId = ANY … AND objectId = ANY …`, met cursor) combineert de indexen op `predicateId` en `objectId` met een BitmapAnd. Voor een model van 2.525 resources kosten alle 25 pagina's samen 8,3 ms. Met een samengestelde index op `("predicateId", "objectId", "subjectId")` is dat 4,1 ms. De winst is klein tegenover de validatie, en de index kost onderhoud bij elke insert. Daarom is hij niet toegevoegd.
-- **Waardelookups op exacte waarde** gebruiken de hash-exclusion-index en de unieke index op `valueList` (< 0,1 ms).
+- **Reading the dataset** for validation is a full scan of `Triples` (0.2–0.3 s) plus value lookups through primary keys (0.2 s). An index does not help there.
+- **The subject search route** (`predicateId = ANY … AND objectId = ANY …`, with a cursor) combines the indexes on `predicateId` and `objectId` with a BitmapAnd. For a model of 2,525 resources all 25 pages together take 8.3 ms. With a composite index on `("predicateId", "objectId", "subjectId")` that is 4.1 ms. The gain is small compared to the validation, and the index costs maintenance on every insert. It was therefore not added.
+- **Value lookups by exact value** use the hash exclusion index and the unique index on `valueList` (< 0.1 ms).
 
-De tijd zit dus in de validatie van de volledige dataset, niet in de database.
+So the time goes into validating the complete dataset, not into the database.
 
-## Opmerkingen
+## Remarks
 
-- Een kleine wijziging kost op 147.000 triples nog ongeveer 8 s per stap: twee volledige validaties per wijziging, één in de dry run en één in de commit. Verdere winst vraagt incrementele validatie (alleen wat een write raakt, en wat daarvan afhangt) of een dataset die de worker tussen validaties bewaart. Dat volgt apart.
-- Een commit valideert nu wat de database bevat, niet meer ook de eindstand in het geheugen. De volgorde van fouten verandert alleen als een insert zelf faalt én de eindstand ongeldig zou zijn: dan komt nu de insertfout eerst.
+- On 147,000 triples a small change still takes about 8 s per step: two full validations per change, one in the dry run and one in the commit. Further gains require incremental validation (only what a write touches, and what depends on it) or a dataset that the worker keeps between validations. That follows separately.
+- A commit now validates what the database contains, no longer also the end state in memory. The order of errors changes only when an insert itself fails *and* the end state would be invalid: the insert error now comes first.

@@ -1,22 +1,22 @@
-# Triplelimiet bij incrementele validatie
+# Triple limit in incremental validation
 
-## Samenvatting
+## Summary
 
-Een volledige validatie weigert een dataset boven `SHACL_MAX_DATA_TRIPLES` wanneer ze de dataset leest (`ValidationResourceLimit`, 503). Een incrementele validatie (`SHACL_INCREMENTAL_VALIDATION=true`, pull request #23) leest de dataset niet, waardoor de limiet bij writes niet meer gold. Een incrementele validatie telt nu de opgeslagen triples (`SELECT count(*)`). Een dry run telt de dataset die de wijziging zou geven. Boven de limiet volgt dezelfde 503 als bij een volledige validatie.
+A full validation rejects a dataset above `SHACL_MAX_DATA_TRIPLES` when it reads the dataset (`ValidationResourceLimit`, 503). An incremental validation (`SHACL_INCREMENTAL_VALIDATION=true`, pull request #23) does not read the dataset, so the limit no longer applied to writes. An incremental validation now counts the stored triples (`SELECT count(*)`). A dry run counts the dataset the change would produce. Above the limit the same 503 follows as with a full validation.
 
-## Opgenomen wijzigingen
+## Changes included
 
 - `src/validation/shacl/core-dataset.ts`: `count(executor)`.
-- `src/validation/shacl/core-validation.service.ts`: de telling in het incrementele pad.
-- `docs/architecture/incrementele-validatie.md`: de limiet.
-- `tests/core-incremental-limit.e2e-spec.ts` (nieuw): met een limiet van 12 triples weigeren een batch en een dry run die erboven zouden komen, met `ValidationResourceLimit`. Een write tot de limiet lukt.
+- `src/validation/shacl/core-validation.service.ts`: the count in the incremental path.
+- `docs/architecture/incremental-validation.md`: the limit.
+- `tests/core-incremental-limit.e2e-spec.ts` (new): with a limit of 12 triples, a batch and a dry run that would exceed it are rejected with `ValidationResourceLimit`. A write up to the limit succeeds.
 
-## Verificatie
+## Verification
 
-- `npm run typecheck` en `npm run build`.
-- `npx vitest run tests` tegen een tijdelijke PostgreSQL 16: 28 testbestanden, 205 tests geslaagd.
-- De nieuwe test faalt zonder deze wijziging.
+- `npm run typecheck` and `npm run build`.
+- `npx vitest run tests` against a temporary PostgreSQL 16: 28 test files, 205 tests passed.
+- The new test fails without this change.
 
-## Opmerkingen
+## Remarks
 
-- Gevonden bij de WebArchi-kant van de incrementele validatie, kort na de merge van #23. Zonder de instelling verandert er niets.
+- Found on the WebArchi side of the incremental validation, shortly after the merge of #23. Without the setting nothing changes.

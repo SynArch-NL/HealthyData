@@ -1,69 +1,69 @@
-# Incrementele SHACL-validatie
+# Incremental SHACL validation
 
-## Samenvatting
+## Summary
 
-Met `SHACL_INCREMENTAL_VALIDATION=true` valideert een write niet meer de volledige dataset. Hij valideert de focusknopen waarvan het oordeel door de write kan veranderen, met alles wat hun validatie leest. Standaard staat het uit, zodat bestaande afnemers niets merken. Het ontwerp staat in `docs/architecture/incrementele-validatie.md`.
+With `SHACL_INCREMENTAL_VALIDATION=true` a write no longer validates the complete dataset. It validates the focus nodes whose verdict the write can change, together with everything their validation reads. It is off by default, so existing consumers notice nothing. The design is in `docs/architecture/incremental-validation.md`.
 
-Kort:
+In short:
 
-- **Leespatronen:** uit de shapes volgt wat het valideren van een focusknoop kan lezen. Dat zijn padstappen gevolgd door een gelezen predicaat: `sh:class` leest het type, geneste shapes hun eigen patronen, `sh:targetObjectsOf` de inkomende triples.
-- **Geraakte focusknopen:** de subjecten van de gewijzigde triples, plus de knopen die een patroon bereikt als je het vanaf een gewijzigde triple terugloopt.
-- **Deelgraaf:** hun triples en wat hun patronen bereiken. De worker valideert die tegen de bekende shapes, per shape alleen de geraakte targets, met alle resultaten die daaruit volgen.
-- **Terugval naar volledig:** bij onbekende of veranderde shapes, bij een write die shapes, lijsten of `rdfs:subClassOf` raakt, en bij shapes met onbegrensde paden. Of de shapes veranderd zijn, toont een vingerafdruk in de database (aantal en hoogste ID van de shape-triples).
+- **Read patterns:** the shapes determine what validating a focus node can read. These are path steps followed by a predicate that is read: `sh:class` reads the type, nested shapes their own patterns, `sh:targetObjectsOf` the incoming triples.
+- **Affected focus nodes:** the subjects of the changed triples, plus the nodes a pattern reaches when you walk it back from a changed triple.
+- **Subgraph:** their triples and what their patterns reach. The worker validates it against the known shapes, per shape only the affected targets, with all the results that follow from them.
+- **Fallback to full:** for unknown or changed shapes, for a write that touches shapes, lists or `rdfs:subClassOf`, and for shapes with unbounded paths. Whether the shapes have changed shows from a fingerprint in the database (the count and highest ID of the shape triples).
 
-## Opgenomen wijzigingen
+## Changes included
 
-- `src/validation/shacl/core-read-patterns.ts` (nieuw): `analyzeShapes` en `isShapeChange`.
-- `src/validation/shacl/core-incremental.ts` (nieuw):
+- `src/validation/shacl/core-read-patterns.ts` (new): `analyzeShapes` and `isShapeChange`.
+- `src/validation/shacl/core-incremental.ts` (new):
   - `affectedFocusNodes`, `focusSubgraph`;
-  - `plannedReader`, voor de dataset na een geplande wijziging (dry run);
-  - de interface `GraphReader`.
+  - `plannedReader`, for the dataset after a planned change (dry run);
+  - the `GraphReader` interface.
 - `src/validation/shacl/core-dataset.ts`:
-  - `readByIds`, `reader(executor)` (triples per subject en per object) en `shapeFingerprint`;
-  - de omzetting van rijen naar termen, met de RDF-annotaties, wordt gedeeld met `read()`, zodat gerichte en volledige reads dezelfde triples geven;
-  - zonder opgeslagen annotaties slaan gerichte reads het opzoeken per triple over.
+  - `readByIds`, `reader(executor)` (triples per subject and per object) and `shapeFingerprint`;
+  - the conversion of rows to terms, with the RDF annotations, is shared with `read()`, so targeted and full reads return the same triples;
+  - without stored annotations, targeted reads skip the per-triple lookup.
 - `src/validation/shacl/core-validation.service.ts`:
-  - `assertWritten` (na een write, in de transactie) en `validatePlanned` (dry run);
-  - een cache van de shapes met hun vingerafdruk, gevuld door elke volledige validatie, ook door de audit;
-  - `capabilities()` meldt `incrementalValidation`.
-- `src/validation/shacl/core-worker-source.ts`: met focusknopen valideert de worker per shape alleen de geraakte targets.
-- `src/infrastructure/onedb-triples/triple.service.ts`: de transactie, de all-or-nothing-batch en de losse create (ook best-effort-items) gebruiken `assertWritten` en `validatePlanned`.
-  - Met incrementele validatie leest een transactie alleen de te verwijderen triples en de grafen van de geraakte subjecten, ook voor de statehash, en niet de hele dataset.
-  - De statehash blijft dezelfde als zonder incrementele validatie.
-- `src/validation/env.schema.ts`, `.env.example`, `README.md`: de nieuwe instelling.
-- `docs/architecture/incrementele-validatie.md` (nieuw): het ontwerp, het bewijs en de metingen.
+  - `assertWritten` (after a write, within the transaction) and `validatePlanned` (dry run);
+  - a cache of the shapes with their fingerprint, filled by every full validation, including the audit;
+  - `capabilities()` reports `incrementalValidation`.
+- `src/validation/shacl/core-worker-source.ts`: with focus nodes, the worker validates only the affected targets per shape.
+- `src/infrastructure/onedb-triples/triple.service.ts`: the transaction, the all-or-nothing batch and the single create (including best-effort items) use `assertWritten` and `validatePlanned`.
+  - With incremental validation a transaction reads only the triples to be deleted and the graphs of the affected subjects, also for the state hash, and not the whole dataset.
+  - The state hash stays the same as without incremental validation.
+- `src/validation/env.schema.ts`, `.env.example`, `README.md`: the new setting.
+- `docs/architecture/incremental-validation.md` (new): the design, the evidence and the measurements.
 - Tests:
-  - `tests/validation/incremental-equivalence.spec.ts` (nieuw):
-    - 3.000 willekeurige gevallen, met één tot drie van zeventien shape-sjablonen (ook een subklasse), een geldige dataset en een willekeurige wijziging; de incrementele validatie (geschreven en gepland) moet exact dezelfde fouten geven als de volledige;
-    - een terugval bij onbegrensde paden;
-    - een naamswijziging die zich niet verspreidt.
-  - `tests/core-incremental.e2e-spec.ts` (nieuw), tegen PostgreSQL:
-    - de melding in `capabilities`;
-    - een indirect effect: een verwijderd `rdf:type` maakt een verwijzer ongeldig;
-    - een gewone wijziging zonder volledige read;
-    - de terugval bij een nieuwe shape die bestaande data overtreedt;
-    - het transactiecontract (409, 400 met rollback);
-    - de RDF-annotaties: een literal die op een IRI lijkt, blijft bij gerichte reads een literal. De test faalt als de annotaties niet worden toegepast.
-  - `tests/onedb-triples/triple.service.spec.ts`: de core-validator in de unittests is nu een echte `CoreValidationService` met een nep-dataset.
+  - `tests/validation/incremental-equivalence.spec.ts` (new):
+    - 3,000 random cases, with one to three of seventeen shape templates (including a subclass), a valid dataset and a random change; the incremental validation (written and planned) must give exactly the same errors as the full one;
+    - a fallback for unbounded paths;
+    - a label change that does not propagate.
+  - `tests/core-incremental.e2e-spec.ts` (new), against PostgreSQL:
+    - the flag in `capabilities`;
+    - an indirect effect: a removed `rdf:type` makes a referrer invalid;
+    - a regular change without a full read;
+    - the fallback for a new shape that existing data violates;
+    - the transaction contract (409, 400 with rollback);
+    - the RDF annotations: a literal that looks like an IRI stays a literal in targeted reads. The test fails if the annotations are not applied.
+  - `tests/onedb-triples/triple.service.spec.ts`: the core validator in the unit tests is now a real `CoreValidationService` with a fake dataset.
 
-## Verificatie
+## Verification
 
-- `npm run typecheck` en `npm run build`.
-- `npx vitest run tests` tegen een tijdelijke PostgreSQL 16: 27 testbestanden, 204 tests geslaagd.
-- **De gelijkwaardigheidstest vangt fouten in de motor.** Elf varianten met een opzettelijke fout zijn geprobeerd: in de analyse (`sh:node`, `sh:not`, `sh:or`, `sh:qualifiedValueShape`, `sh:property`, sequentie- en alternatieve paden, de eigen triples) en in de motor (inverse lezingen in de deelgraaf, de richting van het anker, de bereikte knopen). Elke variant liet de test falen.
-- **De test vond zelf een fout in het eerste ontwerp.** Resultaten van geneste shapes op waardeknopen noemen de waardeknoop als `focusNode`. Achteraf filteren op geraakte knopen verloor die resultaten; daarom valideert de worker nu per shape alleen de geraakte targets.
-- **Vergelijking op een kopie van 147.201 triples** (WebArchi-modellen), `main` `e2fc7be` tegen deze branch met de instelling aan, allebei als build:
+- `npm run typecheck` and `npm run build`.
+- `npx vitest run tests` against a temporary PostgreSQL 16: 27 test files, 204 tests passed.
+- **The equivalence test catches errors in the engine.** Eleven variants with a deliberate error were tried: in the analysis (`sh:node`, `sh:not`, `sh:or`, `sh:qualifiedValueShape`, `sh:property`, sequence and alternative paths, the own triples) and in the engine (inverse reads in the subgraph, the direction of the anchor, the nodes reached). Every variant made the test fail.
+- **The test itself found an error in the first design.** Results of nested shapes on value nodes name the value node as `focusNode`. Filtering on affected nodes afterwards lost those results; that is why the worker now validates only the affected targets per shape.
+- **Comparison on a copy of 147,201 triples** (WebArchi models), `main` `e2fc7be` against this branch with the setting on, both as a build:
 
-  | Handeling | `main` | incrementeel |
+  | Operation | `main` | incremental |
   | --- | ---: | ---: |
-  | kleine wijziging, dry run + commit (warme shapes) | 20–24 s | 0,23 s |
-  | batch van 7.082 triples | 9,5 s | 2,9 s |
-  | 7.082 triples verwijderen, dry run + commit | 16 s | 2,4 s |
+  | small change, dry run + commit (warm shapes) | 20–24 s | 0.23 s |
+  | batch of 7,082 triples | 9.5 s | 2.9 s |
+  | deleting 7,082 triples, dry run + commit | 16 s | 2.4 s |
 
-  De eerste write na de start valideert volledig om de shapes te leren kennen (8,4 s).
+  The first write after startup validates in full to learn the shapes (8.4 s).
 
-## Opmerkingen
+## Remarks
 
-- **Aanname:** incrementele validatie gaat ervan uit dat de opgeslagen dataset conformeert. SQL-writes buiten de API kunnen dat breken. Een write wordt dan alleen beoordeeld op wat hij raakt; `POST /validation/dataset` blijft volledig valideren.
-- **`appliedShapeIds`** van een incrementeel gevalideerde write noemt de shapes die op de geraakte knopen van toepassing zijn.
-- **Meerdere instanties:** draaien er meerdere HealthyData-instanties op één database, dan merkt elke instantie een shape-wijziging van een andere aan de vingerafdruk.
+- **Assumption:** incremental validation assumes that the stored dataset conforms. SQL writes outside the API can break that. A write is then judged only on what it touches; `POST /validation/dataset` keeps validating in full.
+- **`appliedShapeIds`** of an incrementally validated write names the shapes that apply to the affected nodes.
+- **Multiple instances:** when several HealthyData instances run on one database, each instance notices a shape change by another one from the fingerprint.

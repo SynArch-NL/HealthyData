@@ -1,29 +1,29 @@
 # RDF Term Metadata Triples
 
-## Samenvatting
+## Summary
 
-Deze wijzigingsset zorgt ervoor dat de API RDF-termsoort en literal-datatype persistent vastlegt binnen het bestaande OneDB PostgreSQL-schema, zonder nieuwe opslagtabellen toe te voegen.
+This change set makes the API record the RDF term kind and literal datatype persistently within the existing OneDB PostgreSQL schema, without adding new storage tables.
 
-Naast de hoofdtriple registreert de backend nu aanvullende metadata-triples in `Triples`, zodat `iri` versus `literal` en expliciete datatypes zoals `xsd:anyURI` of `xsd:dateTime` ook na opslag onderscheidbaar blijven.
+Besides the main triple, the backend now registers additional metadata triples in `Triples`, so `iri` versus `literal` and explicit datatypes such as `xsd:anyURI` or `xsd:dateTime` remain distinguishable after storage as well.
 
-## Opgenomen wijzigingen
+## Changes included
 
 - `src/api/triples/`
-  - RDF-native invoer verder uitgewerkt via Turtle-achtige `term` parsing en gestructureerde RDF input
-  - responsecontract uitgebreid met `rdfTermType`, optioneel `rdfDatatype` en `rdfTerm`
+  - RDF-native input further developed through Turtle-like `term` parsing and structured RDF input
+  - response contract extended with `rdfTermType`, optionally `rdfDatatype`, and `rdfTerm`
 - `src/infrastructure/onedb-triples/`
-  - triple-types uitgebreid met expliciete RDF-semantiek
-  - service schrijft nu aanvullende metadata-triples voor term-kind en datatype
-  - helper toegevoegd voor vaste metadata-predicaten en component-URI-conventies
+  - triple types extended with explicit RDF semantics
+  - the service now writes additional metadata triples for the term kind and datatype
+  - helper added for fixed metadata predicates and component URI conventions
 - `src/infrastructure/onedb-values/`
-  - bestaande typed-value infrastructuur blijft leidend voor opslag in `valueList` en `dt*`
-  - `dtDateTime` blijft ondersteund voor expliciete `xsd:dateTime` literals
+  - the existing typed-value infrastructure remains leading for storage in `valueList` and `dt*`
+  - `dtDateTime` remains supported for explicit `xsd:dateTime` literals
 - `tests/`
-  - unit- en e2e-tests uitgebreid voor metadata-triples, RDF-term round-tripping en API-responses
+  - unit and e2e tests extended for metadata triples, RDF term round-tripping and API responses
 - `README.md`
-  - documentatie bijgewerkt voor de metadata-triple conventie binnen het bestaande OneDB-schema
+  - documentation updated for the metadata triple convention within the existing OneDB schema
 
-## Gebruikte schema-objecten
+## Schema objects in use
 
 - `Triples`
 - `valueList`
@@ -41,26 +41,26 @@ Naast de hoofdtriple registreert de backend nu aanvullende metadata-triples in `
 - `dtNVarCharMax`
 - `dtBit`
 
-## Metadata-Conventie
+## Metadata Convention
 
-Voor nieuwe writes registreert de API extra triples bovenop de hoofdtriple:
+For new writes the API registers extra triples on top of the main triple:
 
-- component-URI -> `urn:healthydata:onedb:meta:rdf-term-kind` -> `urn:healthydata:onedb:meta:rdf-term-kind:iri|literal`
-- component-URI -> `urn:healthydata:onedb:meta:rdf-datatype` -> datatype-IRI zoals `http://www.w3.org/2001/XMLSchema#dateTime`
+- component URI -> `urn:healthydata:onedb:meta:rdf-term-kind` -> `urn:healthydata:onedb:meta:rdf-term-kind:iri|literal`
+- component URI -> `urn:healthydata:onedb:meta:rdf-datatype` -> datatype IRI such as `http://www.w3.org/2001/XMLSchema#dateTime`
 
-Ook deze metadata wordt uitsluitend opgeslagen via `Triples`, `valueList`, `dataTypes` en bestaande `dt*` tabellen.
+This metadata, too, is stored exclusively through `Triples`, `valueList`, `dataTypes` and the existing `dt*` tables.
 
-## Verificatie
+## Verification
 
-De volgende checks zijn lokaal uitgevoerd en geslaagd:
+The following checks were run locally and passed:
 
 - `npm run typecheck`
 - `npm run build`
 - `npm run test`
 - `npm run test:e2e`
 
-## Opmerkingen
+## Remarks
 
-- De persistente opslag blijft strikt binnen het bestaande OneDB PostgreSQL-schema.
-- De oplossing blijft Linux-compatibel: Node.js, TypeScript, NestJS, Fastify en PostgreSQL zonder zware ORM.
-- Oudere triples zonder deze metadata blijven leesbaar; de read-laag gebruikt daar een beperkte fallback-inferentie.
+- Persistent storage stays strictly within the existing OneDB PostgreSQL schema.
+- The solution stays Linux-compatible: Node.js, TypeScript, NestJS, Fastify and PostgreSQL without a heavy ORM.
+- Older triples without this metadata remain readable; the read layer uses a limited fallback inference for them.

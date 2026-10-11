@@ -3,7 +3,7 @@
     "_postman_id": "58d3150c-5dc8-4b68-9158-2d0907c82724",
     "name": "HealthyData OneDB Core API",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
-    "description": "Generieke requests voor de OneDB kern-API bovenop Triples, valueList, dataTypes en bestaande dt*-tabellen."
+    "description": "Generic requests for the OneDB core API on top of Triples, valueList, dataTypes and the existing dt* tables."
   },
   "item": [
     {

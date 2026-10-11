@@ -1,31 +1,31 @@
 # OneDB Deduplication And Maintenance Script Split
 
-## Samenvatting
+## Summary
 
-Deze wijzigingsset minimaliseert opslag van RDF-termen en triples binnen het bestaande OneDB PostgreSQL-schema en splitst onderhoudslogica los van de basisschemadefinitie.
+This change set minimizes the storage of RDF terms and triples within the existing OneDB PostgreSQL schema and splits maintenance logic off from the base schema definition.
 
-De write-path hergebruikt nu bestaande waarden uit `valueList` en de relevante `dt*`-tabellen, unieke constraints voorkomen nieuwe dubbelen, en race conditions vallen gecontroleerd terug op lookup. Tegelijk is het opschonen van historisch ontstane dubbelen verplaatst naar een apart onderhoudsscript, zodat `sql/OneDB Postgres.sql` alleen schema-opbouw, constraints en indexen bevat.
+The write path now reuses existing values from `valueList` and the relevant `dt*` tables, unique constraints prevent new duplicates, and race conditions fall back to a lookup in a controlled way. At the same time, cleaning up historically created duplicates has been moved to a separate maintenance script, so `sql/OneDB Postgres.sql` contains only the schema setup, constraints and indexes.
 
-## Opgenomen wijzigingen
+## Changes included
 
 - `sql/OneDB Postgres.sql`
-  - unieke constraints toegevoegd voor relevante `dt*`-tabellen, `valueList("dataTypeId", "valueId")` en `Triples("subjectId", "predicateId", "objectId")`
-  - deduplicatie van bestaande data verwijderd uit het basisschema
+  - unique constraints added for the relevant `dt*` tables, `valueList("dataTypeId", "valueId")` and `Triples("subjectId", "predicateId", "objectId")`
+  - deduplication of existing data removed from the base schema
 - `sql/OneDB Deduplicate Existing Values.sql`
-  - nieuw onderhoudsscript toegevoegd om eerder ontstane dubbelen in `dt*`, `valueList` en `Triples` te canoniseren en op te ruimen
+  - new maintenance script added to canonicalize and clean up previously created duplicates in `dt*`, `valueList` and `Triples`
 - `src/infrastructure/onedb-values/`
-  - lookup-first opslagpad toegevoegd voor hergebruik van bestaande RDF-termen
-  - insert-logica uitgebreid met conflictbestendige fallback bij unieke constraints
+  - lookup-first storage path added for reusing existing RDF terms
+  - insert logic extended with a conflict-resistant fallback on unique constraints
 - `src/infrastructure/onedb-triples/triple.repository.ts`
-  - triple-opslag gebruikt nu conflictbestendige upsert-semantiek om dubbele triples te voorkomen
+  - triple storage now uses conflict-resistant upsert semantics to prevent duplicate triples
 - `src/infrastructure/db/`
-  - SQLSTATE- en constraint-informatie blijft beschikbaar voor gerichte foutafhandeling
+  - SQLSTATE and constraint information remains available for targeted error handling
 - `tests/`
-  - unit- en e2e-tests uitgebreid voor hergebruik van bestaande waarden en triples
+  - unit and e2e tests extended for reusing existing values and triples
 - `README.md`
-  - documentatie toegevoegd over deduplicatiegaranties en de scheiding tussen schema en onderhoudsscripts
+  - documentation added on deduplication guarantees and the separation between the schema and maintenance scripts
 
-## Gebruikte schema-objecten
+## Schema objects in use
 
 - `Triples`
 - `valueList`
@@ -49,17 +49,17 @@ De write-path hergebruikt nu bestaande waarden uit `valueList` en de relevante `
 - `dtBinary`
 - `dtVarBinary`
 
-## Verificatie
+## Verification
 
-De volgende checks zijn lokaal uitgevoerd en geslaagd:
+The following checks were run locally and passed:
 
 - `npm run typecheck`
 - `npm run build`
 - `npm run test`
 - `npm run test:e2e`
 
-## Opmerkingen
+## Remarks
 
-- Persistente opslag blijft strikt beperkt tot het bestaande OneDB-opslagmodel.
-- Voor bestaande databases met historische dubbelen moet eerst het onderhoudsscript worden uitgevoerd en daarna pas de schema-update met unieke constraints.
-- De kern-API blijft semantisch neutraal; de opslagoptimalisatie introduceert geen domeinspecifieke routes of extra opslagstructuren.
+- Persistent storage stays strictly limited to the existing OneDB storage model.
+- For existing databases with historical duplicates, the maintenance script must be run first, and only then the schema update with unique constraints.
+- The core API stays semantically neutral; the storage optimization introduces no domain-specific routes or extra storage structures.

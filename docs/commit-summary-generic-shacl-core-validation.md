@@ -1,47 +1,47 @@
-# Generieke SHACL Core-validatie vanuit OneDB
+# Generic SHACL Core validation from OneDB
 
 ## Scope
 
-Vervang het beperkte productie-validatiepad door een gepinde RDFJS/SHACL Core
-adapter. OneDB blijft de enige bron voor gegevens en regels; geen extra tabellen,
-schemaregister of Scheduler-specifieke code/standaardinhoud.
+Replace the limited production validation path with a pinned RDFJS/SHACL Core
+adapter. OneDB remains the only source for data and rules; no extra tables,
+schema registry or Scheduler-specific code/default content.
 
-## Wijzigingen
+## Changes
 
-- `shacl-engine@1.1.2` in een begrensde, herbruikbare worker, compiled-shape cache
-  op inhoudshash, gebundelde snapshotreads met RDF-componentsemantiek.
-- Volledige eindgraph-validatie bij losse writes, atomische batches en ieder
-  best-effort-item; advisory transaction lock voor concurrente API-mutaties.
-- Exacte triple-transactie met apart token, optimistic subject-graph hash,
-  dry-run, gezamenlijke validatie, rollback en veilige annotatie-opruiming.
-- Capabilities, volledige audit, adapters voor bestaande subjectroutes en
-  uitgebreide rapporten inclusief warnings, details en complete shape-inspectie.
-- Syntax/unsupported-construct guards; geen SPARQL, JS, AF, imports of recursive
-  shapes. Timeout/workerfalen/triplelimiet blokkeert zonder bypass.
-- Documentatie en env-voorbeelden voor configuratie, beveiliging en opslaggrenzen.
-- 35 Core-adaptertests plus transactie/concurrentie/indirecte effecten en bestaande
-  API-regressies. Twee domeinfixtures bewijzen onafhankelijkheid van domeincode.
+- `shacl-engine@1.1.2` in a bounded, reusable worker, a compiled-shape cache
+  keyed by content hash, bundled snapshot reads with RDF component semantics.
+- Full final-graph validation for single writes, atomic batches and every
+  best-effort item; an advisory transaction lock for concurrent API mutations.
+- Exact triple transaction with a separate token, optimistic subject graph hash,
+  dry run, combined validation, rollback and safe annotation cleanup.
+- Capabilities, full audit, adapters for the existing subject routes and
+  extended reports including warnings, details and complete shape inspection.
+- Syntax/unsupported-construct guards; no SPARQL, JS, AF, imports or recursive
+  shapes. Timeout/worker failure/triple limit blocks without a bypass.
+- Documentation and env examples for configuration, security and storage limits.
+- 35 Core adapter tests plus transaction/concurrency/indirect effects and existing
+  API regressions. Two domain fixtures prove independence from domain code.
 
-## Validatie
+## Validation
 
-- `npm run typecheck` en `npm run build`: geslaagd.
-- `npm run test:integration`: 176 tests / 24 bestanden geslaagd, met geïsoleerde
-  testdatabase `onedb_schema_test_codex` op de disposable fco-smoke PostgreSQL (5433).
-- Scheduler standaardinstallatie en lege installatie op fco-smoke: geslaagd.
-- Volledige relevante Scheduler smoke-suite: 19 scenario's geslaagd, inclusief
-  730 diensten / 1.825 persoon- en teamtoewijzingen en idempotente herhaling;
-  binnen de bestaande 15-minutenlimiet. Desktop/mobiele wacht- en foutstate geslaagd.
-- Geen lint-script in deze repository. Scheduler heeft eigen lint/typechecks/build.
-- `npm audit`: bestaande afhankelijkheidsadvisories blijven aanwezig; geen
-  ongeplande framework-majorupgrade. De engine gebruikt gepinde lodash 4.18.1.
+- `npm run typecheck` and `npm run build`: passed.
+- `npm run test:integration`: 176 tests / 24 files passed, with the isolated
+  test database `onedb_schema_test_codex` on the disposable fco-smoke PostgreSQL (5433).
+- Scheduler default installation and empty installation on fco-smoke: passed.
+- Full relevant Scheduler smoke suite: 19 scenarios passed, including
+  730 shifts / 1,825 person and team assignments and idempotent repetition;
+  within the existing 15-minute limit. Desktop/mobile waiting and error states passed.
+- No lint script in this repository. Scheduler has its own lint/typechecks/build.
+- `npm audit`: existing dependency advisories remain; no
+  unplanned framework major upgrade. The engine uses the pinned lodash 4.18.1.
 
-## Grenzen en vervolg
+## Limits and follow-up
 
-- Geen volledige nieuwe RDF-opslag: native blank nodes/taal-tags, arbitraire
-  literaltypen en oorspronkelijke genormaliseerde lexical forms blijven beperkt.
-- De standaard timeouts begrenzen worker-uitvoering; database-I/O is afzonderlijk
-  van deze engine-timeout. Directe SQL-writers moeten dezelfde lock respecteren.
-- De oude JSON-shape/summary-subset blijft als compatibiliteitsadapter bestaan;
-  zij is niet de productie-validatiebron. Geen volledige W3C-certificering geclaimd.
-- Preview-migratie gebeurt na GitHub-merge via gecontroleerde dry-run en exact
-  atomisch vervangen van Scheduler-owned shape-triples, zonder database-reset.
+- No complete new RDF storage: native blank nodes/language tags, arbitrary
+  literal types and original normalized lexical forms remain limited.
+- The default timeouts bound worker execution; database I/O is separate
+  from this engine timeout. Direct SQL writers must respect the same lock.
+- The old JSON shape/summary subset remains as a compatibility adapter;
+  it is not the production validation source. No full W3C certification is claimed.
+- Preview migration happens after the GitHub merge through a controlled dry run and exact
+  atomic replacement of Scheduler-owned shape triples, without a database reset.

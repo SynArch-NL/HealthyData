@@ -1,28 +1,28 @@
 # E2E Bootstrap Hardening
 
-## Samenvatting
+## Summary
 
-Deze wijzigingsset maakt de OneDB e2e-testdatabase en schema-bootstrap robuuster voor herhaalde runs op Linux en in CI, zonder het bestaande PostgreSQL-opslagmodel uit te breiden.
+This change set makes the OneDB e2e test database and schema bootstrap more robust for repeated runs on Linux and in CI, without extending the existing PostgreSQL storage model.
 
-De testhelpers zorgen nu expliciet dat de testdatabase bestaat, passen daarna het bestaande `sql/OneDB Postgres.sql` idempotent toe en valideren dat de kern van het OneDB-schema beschikbaar is voordat tests resetten of schrijven.
+The test helpers now explicitly ensure that the test database exists, then apply the existing `sql/OneDB Postgres.sql` idempotently, and validate that the core of the OneDB schema is available before tests reset or write.
 
-## Opgenomen wijzigingen
+## Changes included
 
 - `tests/onedb-test-db.ts`
-  - Linux-compatibele bootstrap toegevoegd die via `pg` eerst de testdatabase aanmaakt als die ontbreekt
-  - fallback naar maintenance databases `postgres` en `template1` toegevoegd voor CI-omgevingen
-  - idempotente schema-applicatie uitgebreid met een guard op `dataTypes`, `valueList` en `Triples`
-  - reset-logica houdt `dataTypes` als referentiedata in stand en reset alleen mutabele OneDB-tabellen
+  - Linux-compatible bootstrap added that first creates the test database through `pg` if it is missing
+  - fallback to the maintenance databases `postgres` and `template1` added for CI environments
+  - idempotent schema application extended with a guard on `dataTypes`, `valueList` and `Triples`
+  - the reset logic keeps `dataTypes` as reference data and resets only the mutable OneDB tables
 - `tests/onedb-values.e2e-spec.ts`
-  - e2e-suite bootstrapt nu expliciet eerst de testdatabase
+  - the e2e suite now explicitly bootstraps the test database first
 - `tests/onedb-triples.e2e-spec.ts`
-  - e2e-suite bootstrapt nu expliciet eerst de testdatabase
+  - the e2e suite now explicitly bootstraps the test database first
 - `tests/triples-api.e2e-spec.ts`
-  - e2e-suite bootstrapt nu expliciet eerst de testdatabase
+  - the e2e suite now explicitly bootstraps the test database first
 - `README.md`
-  - documentatie toegevoegd over de herhaalbare e2e-bootstrap en de gebruikte schema-objecten
+  - documentation added on the repeatable e2e bootstrap and the schema objects in use
 
-## Gebruikte schema-objecten
+## Schema objects in use
 
 - `dataTypes`
 - `valueList`
@@ -45,15 +45,15 @@ De testhelpers zorgen nu expliciet dat de testdatabase bestaat, passen daarna he
 - `dtBinary`
 - `dtVarBinary`
 
-## Verificatie
+## Verification
 
-De volgende checks zijn lokaal uitgevoerd en geslaagd:
+The following checks were run locally and passed:
 
 - `npm run typecheck`
 - `npm run test:e2e`
 - `npm run test`
 
-## Opmerkingen
+## Remarks
 
-- Er zijn geen nieuwe opslagtabellen of migraties toegevoegd; persistente opslag blijft strikt binnen het bestaande OneDB-schema.
-- De bootstrap gebruikt alleen Node.js, TypeScript en PostgreSQL-verbindingen via `pg`, en blijft daarmee Linux-compatibel.
+- No new storage tables or migrations were added; persistent storage stays strictly within the existing OneDB schema.
+- The bootstrap uses only Node.js, TypeScript and PostgreSQL connections through `pg`, and therefore stays Linux-compatible.

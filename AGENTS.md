@@ -1,0 +1,66 @@
+# AGENTS.md
+
+Instructions for coding agents (Claude Code, Codex) working in this repository. This file is the single source: `CLAUDE.md` only imports it, so make changes here.
+
+## What this is
+
+A generic NestJS + Fastify API over a fixed PostgreSQL "OneDB" schema that stores RDF-like triples with typed values, plus SHACL Core validation on every write. For depth, read `docs/architecture/core-api-boundaries.md` (scope rules), `docs/api/api-layer.md` (HTTP contracts and request flow) and `docs/architecture/incremental-validation.md`.
+
+## Commands
+
+```bash
+npm run dev                 # tsx watch src/main.ts (needs DB_* env, see .env.example)
+npm run build               # tsc -p tsconfig.build.json -> dist/src/main.js (excludes tests)
+npm run typecheck           # tsc --noEmit over src, scripts and tests
+npm test                    # vitest run (all tests in tests/**)
+npm run test:integration    # same suite, with DB env defaults for a local Postgres
+npm run seed                # apply sql/fixtures/*.sql (idempotent)
+npm run smoke:triple-batch-performance
+docker compose up --build   # Postgres 16 + API on :3000; `docker compose down -v` resets
+```
+
+To run one file or one test: `npx vitest run tests/validation/core-validation.spec.ts` or `npx vitest run -t "test name"`. There is no linter configured.
+
+### Tests and the database
+
+- `*.spec.ts` are unit tests with mocked executors. `*.e2e-spec.ts` need a real PostgreSQL. `tests/onedb-test-db.ts` is the shared DB bootstrap helper.
+- The DB-backed suites create the database if it is missing, apply `sql/OneDB Postgres.sql`, and **TRUNCATE all OneDB tables** before and after tests. The DB name defaults to `onedb_schema_test_codex`, but `tests/setup.ts` loads `.env` first and its `DB_*` values win. Don't point `.env` at a database whose data you need while running tests.
+- The older e2e suites skip themselves when Postgres is unreachable. `tests/core-transaction.e2e-spec.ts`, `tests/core-incremental.e2e-spec.ts` and `tests/core-incremental-limit.e2e-spec.ts` fail instead.
+- Vitest runs strictly serially (`singleFork`) because all suites share one database.
+
+## Architecture
+
+### Storage model (the hard constraint)
+
+Persistence is limited to `dataTypes`, `valueList`, `Triples` and the 13 `dt*` tables (`dtShort` … `dtBinary`). **No new tables, views or other persistent structures.** New behavior belongs in services, mapping or validation. `sql/OneDB Postgres.sql` is the source of truth. It is re-applied to existing databases by the Docker init and by the test bootstrap, so schema changes in it must be idempotent migrations.
+
+- Each literal or IRI is stored once in its `dt*` table and deduplicated (reuse lookup, then upsert). `valueList(dataTypeId, valueId)` points to it polymorphically, and `Triples.subjectId/predicateId/objectId` reference `valueList.id`. `valueList.valueId` can't have a foreign key, so read paths check integrity at runtime.
+- `xsd:anyURI`/IRIs and strings share `dtString`. When primitive storage would lose the RDF term kind or datatype, the write path stores annotation triples whose subject is `urn:healthydata:onedb:meta:triple:<tripleId>:<component>` (`src/infrastructure/onedb-triples/triple-rdf-metadata.ts`). Readers merge these back. Deleting a triple must also delete its annotations.
+- Bulk SQL passes lists as one array parameter each (`unnest($1::…[]) WITH ORDINALITY`, `= ANY($1::bigint[])`). Never expand per-row placeholders: PostgreSQL allows at most 65,535 parameters per statement.
+
+### Layers
+
+- `src/api/**`: controllers, class-validator DTOs (`*.contracts.ts`) and request mappers. The mappers normalize the two input styles, legacy `{type, value}` and RDF `{term}` / `{termType, datatype}`, into an internal `TripleCreateInput` (`triple-rdf-term-parser.ts`, `triple-rdf-lexical-parsers.ts`).
+- `src/infrastructure/onedb-values`: typed-value mapping (`one-db-value.mapping.ts`, which maps API/XSD types to `dataTypeId` and `dt*` tables) plus the storage, lookup and read services.
+- `src/infrastructure/onedb-triples`: `TripleService` holds the write and read orchestration (single, batch `all-or-nothing`/`best-effort`, the exact-replace `mutateTriples`). `TripleRepository` holds the SQL. Note that this orchestration lives in infrastructure; `src/application/services` only holds health.
+- `src/domain/**`: pure RDF/XSD lexical and datatype helpers with no Nest or DB code.
+- `DatabaseService.transaction()` passes `HttpException`s through and wraps any other error as a 500. Query errors carry the SQLSTATE in `code` (helpers in `sql-state.util.ts`).
+
+### SHACL validation (`src/validation/shacl`)
+
+- `CoreValidationService` is the production validator. It runs `shacl-engine` in a single `worker_threads` worker with a serialized queue. The worker code is an inline plain-JS string (`core-worker-source.ts`), which keeps native ESM imports working in the CommonJS build. On timeout or a crash, the worker is terminated and recreated.
+- Every mutating path takes `pg_advisory_xact_lock(184702, 1)` (`validationLock` in `core-dataset.ts`). Shapes are just triples in the same store as the data.
+- A write validates once, after writing and before commit (`assertWritten`); a dry run validates the planned end state in memory (`validatePlanned`). By default this reads **the entire `Triples` table** (data and shapes as one graph, capped at `SHACL_MAX_DATA_TRIPLES`; the worker heap is `SHACL_WORKER_MAX_OLD_GENERATION_MB`). With `SHACL_INCREMENTAL_VALIDATION=true` it validates only the focus nodes the change can affect (`core-read-patterns.ts`, `core-incremental.ts`), and falls back to a full validation when the shapes are unknown, have changed or are touched by the write. `tests/validation/incremental-equivalence.spec.ts` checks that both modes give the same errors; keep it passing when changing either.
+- The older pragmatic-subset classes (`ValidationService`, `ShapeRepository`, `ShapeResolutionService`, `SubjectShapeValidationService`, behind the `ShapeCatalog` and `SubjectGraphRepository` ports) are kept as legacy adapters. When `CoreValidationService` is injected, they delegate to it.
+- Errors: `InvalidShapesGraph` → 400. `ValidationEngineFailure`, `ValidationTimeout` and `ValidationResourceLimit` → 503 with `code` and `retryable`. Only `Violation` blocks a write; warnings and info go in `warnings`.
+- `POST /triples/transaction` is gated by the `x-triple-mutation-token` header against `TRIPLE_MUTATION_TOKEN` (disabled when empty). A `dryRun` returns a SHA-256 of the touched subject graphs, and the commit must send it back as `expectedStateHash` (409 if it has gone stale).
+
+## Conventions
+
+- **Constructor injection always uses an explicit `@Inject(Token)`**. tsx and Vitest compile with esbuild, which does not emit decorator metadata.
+- For the same reason, the global `ValidationPipe` validates no body or query DTO under `npm run dev` and in tests; only the `tsc` build enforces the class-validator rules. Request mappers therefore re-check the rules that matter (for example `resolveLimit`), and DTO rules are tested directly with `class-validator`.
+- The TypeScript settings are `strict` with `noUncheckedIndexedAccess` and `exactOptionalPropertyTypes`. To include optional fields, use conditional spreads (`...(x ? { k: x } : {})`) rather than assigning `undefined`.
+- Env config is validated by zod in `src/validation/env.schema.ts`. Add new variables there and in `.env.example`.
+- Keep the API generic: no domain-specific, screen-oriented or `/dataset`/`/mapping`/`/specification` endpoint families, and no SQL outside infrastructure repositories and adapters.
+- Write documentation, commit notes and OpenAPI descriptions in English.
+- Commit messages use Conventional Commits (`feat:`, `fix:`, `perf:`, `docs:`). Per `CONTRIBUTING.md`, every code commit includes a Markdown note `docs/commits/YYYY-MM-DD-<topic>.md` with the sections Summary, Changes included, Verification and Remarks. Update `docs/api/api-layer.md` and the README when API behavior changes.

@@ -1,99 +1,99 @@
-# API-laag Beschrijving
+# API Layer Description
 
-Dit document beschrijft de publieke API-laag van HealthyData OneDB Core API. Het is bedoeld als technisch uitgangspunt voor andere projecten die op deze backend willen aansluiten of dezelfde opzet willen hergebruiken.
+This document describes the public API layer of the HealthyData OneDB Core API. It is intended as a technical starting point for other projects that want to connect to this backend or reuse the same setup.
 
-Voor de positionering van de kern-API binnen de totale architectuur blijft [docs/architecture/core-api-boundaries.md](../architecture/core-api-boundaries.md) leidend. Dit document zoomt juist in op de HTTP-laag, contracten, requestflow en integratieafspraken voor afnemende software.
+For the position of the core API within the overall architecture, [docs/architecture/core-api-boundaries.md](../architecture/core-api-boundaries.md) remains authoritative. This document zooms in on the HTTP layer, the contracts, the request flow and the integration agreements for consuming software.
 
-## Rol Van Dit Document
+## Role Of This Document
 
-| Document | Doel |
+| Document | Purpose |
 | --- | --- |
-| `README.md` | instappunt: projectdoel, setup, lokale run, testflow, globale API-context |
-| `docs/api/api-layer.md` | verdiepende beschrijving van de API-laag voor softwareontwikkeling en integratie |
-| `docs/architecture/core-api-boundaries.md` | architecturale afbakening: wat wel en niet in de generieke kern-API hoort |
+| `README.md` | entry point: project goal, setup, local run, test flow, overall API context |
+| `docs/api/api-layer.md` | in-depth description of the API layer for software development and integration |
+| `docs/architecture/core-api-boundaries.md` | architectural boundaries: what does and does not belong in the generic core API |
 
-Daarmee blijft `README.md` compact genoeg voor onboarding, terwijl deze pagina de stabielere referentie vormt voor teams die clients, adapters of bovenliggende services bouwen.
+This keeps `README.md` compact enough for onboarding, while this page is the more stable reference for teams that build clients, adapters or higher-level services.
 
-## Doel Van De API-laag
+## Purpose Of The API Layer
 
-De API-laag biedt een generieke HTTP-schil bovenop de interne triple- en validatielogica. De laag:
+The API layer offers a generic HTTP shell on top of the internal triple and validation logic. The layer:
 
-- publiceert stabiele HTTP-routes
-- valideert request-invoer vroeg
-- vertaalt input naar interne use-case invoer
-- houdt HTTP-details weg uit repository- en opslagcode
-- geeft responses terug in een uniforme contractvorm
+- publishes stable HTTP routes
+- validates request input early
+- translates input into internal use-case input
+- keeps HTTP details out of repository and storage code
+- returns responses in a uniform contract shape
 
-De API-laag is nadrukkelijk niet de plek waar domeinspecifieke schermmodellen, datasets of workflow-endpoints ontstaan. De publieke contracten blijven semantisch neutraal en draaien om triples, typed values en shape-validatie.
+The API layer is explicitly not the place where domain-specific screen models, datasets or workflow endpoints arise. The public contracts stay semantically neutral and revolve around triples, typed values and shape validation.
 
-## Plaats In De Codebase
+## Place In The Codebase
 
-De API-laag zit in [`src/api`](../../src/api/) en is opgesplitst per endpointfamilie:
+The API layer lives in [`src/api`](../../src/api/) and is split per endpoint family:
 
-- [`src/api/health`](../../src/api/health/) voor technische beschikbaarheid
-- [`src/api/triples`](../../src/api/triples/) voor generieke triple write/read-contracten
-- [`src/api/validation`](../../src/api/validation/) voor pragmatische SHACL-validatie en shape-inspectie
+- [`src/api/health`](../../src/api/health/) for technical availability
+- [`src/api/triples`](../../src/api/triples/) for generic triple write/read contracts
+- [`src/api/validation`](../../src/api/validation/) for pragmatic SHACL validation and shape inspection
 
-De opbouw van boven naar beneden is:
+From top to bottom the structure is:
 
-| Laag | Verantwoordelijkheid | Belangrijkste locatie |
+| Layer | Responsibility | Main location |
 | --- | --- | --- |
-| HTTP API | routes, DTO's, Swagger-decorators, request mapping | `src/api/**` |
-| Application / orchestratie | health-use-case en validatie-orkestratie | `src/application/services`, `src/validation/shacl` |
-| Infrastructuur | SQL, database-transacties, OneDB-repositories, value-opslag | `src/infrastructure/**` |
+| HTTP API | routes, DTOs, Swagger decorators, request mapping | `src/api/**` |
+| Application / orchestration | health use case and validation orchestration | `src/application/services`, `src/validation/shacl` |
+| Infrastructure | SQL, database transactions, OneDB repositories, value storage | `src/infrastructure/**` |
 
-## Modules En Routing
+## Modules And Routing
 
-De rootmodule importeert drie API-modules via [`src/app.module.ts`](../../src/app.module.ts):
+The root module imports three API modules through [`src/app.module.ts`](../../src/app.module.ts):
 
 - `HealthModule`
 - `TriplesModule`
 - `ValidationApiModule`
 
-Publieke routegroepen:
+Public route groups:
 
-| Routegroep | Doel |
+| Route group | Purpose |
 | --- | --- |
-| `GET /health` | eenvoudige healthcheck van de service |
-| `POST /triples` | generieke opslag van een enkele triple |
-| `POST /triples/batch` | batch write, met `all-or-nothing` of `best-effort` |
-| `GET /triples` | generieke query op triples via ids, semantische filters en paginatie |
-| `GET /triples/:tripleId` | uitlezen van een specifieke triple |
-| `GET /triples/subjects/:subjectValueListId` | expanded triples voor exact een subject |
-| `GET /triples/subjects/:subjectValueListId/predicates/:predicateValueListId` | expanded triples voor exact een subject-predicate combinatie |
-| `POST /validation/subjects/:subjectValueListId` | valideren tegen expliciet aangeleverde shape |
-| `POST /validation/subjects/:subjectValueListId/resolved` | valideren tegen automatisch geresolveerde shapes |
-| `GET /validation/subjects/:subjectValueListId/shapes` | inspecteren welke shapes op een subject van toepassing zijn |
+| `GET /health` | simple health check of the service |
+| `POST /triples` | generic storage of a single triple |
+| `POST /triples/batch` | batch write, with `all-or-nothing` or `best-effort` |
+| `GET /triples` | generic query on triples through IDs, semantic filters and pagination |
+| `GET /triples/:tripleId` | reading a specific triple |
+| `GET /triples/subjects/:subjectValueListId` | expanded triples for exactly one subject |
+| `GET /triples/subjects/:subjectValueListId/predicates/:predicateValueListId` | expanded triples for exactly one subject-predicate combination |
+| `POST /validation/subjects/:subjectValueListId` | validating against an explicitly supplied shape |
+| `POST /validation/subjects/:subjectValueListId/resolved` | validating against automatically resolved shapes |
+| `GET /validation/subjects/:subjectValueListId/shapes` | inspecting which shapes apply to a subject |
 
-## Requestflow
+## Request Flow
 
-Elke request doorloopt in grote lijnen dezelfde keten:
+Every request broadly goes through the same chain:
 
-1. Routering naar een controller in `src/api/**`.
-2. DTO-validatie via de globale `ValidationPipe`.
-3. Eventuele omzetting van HTTP-invoer naar interne inputmodellen in een request-mapper.
-4. Orkestratie in een service.
-5. Persistente reads/writes via infrastructuurservices en repositories.
-6. Serialisatie naar response DTO's.
-7. Uniforme foutvertaling via de globale exception filter.
+1. Routing to a controller in `src/api/**`.
+2. DTO validation through the global `ValidationPipe`.
+3. Any conversion of HTTP input into internal input models in a request mapper.
+4. Orchestration in a service.
+5. Persistent reads/writes through infrastructure services and repositories.
+6. Serialization to response DTOs.
+7. Uniform error translation through the global exception filter.
 
-Concreet betekent dat:
+In concrete terms:
 
-- controllers houden zich bezig met HTTP-gedrag en niet met SQL
-- request-mappers vangen API-specifieke invoervarianten af
-- services bewaken transacties, validatie en consistente read-back
-- repositories en storage-services kennen het OneDB-schema
+- controllers deal with HTTP behavior, not with SQL
+- request mappers handle API-specific input variants
+- services guard transactions, validation and consistent read-back
+- repositories and storage services know the OneDB schema
 
-## Invoerconventies
+## Input Conventions
 
-### Triple-invoer
+### Triple input
 
-De triple-API ondersteunt twee invoervormen naast elkaar:
+The triple API supports two input forms side by side:
 
-1. Legacy velden: `type` + `value`
-2. RDF-gerichte invoer: `term` of `termType` + optioneel `datatype`
+1. Legacy fields: `type` + `value`
+2. RDF-oriented input: `term`, or `termType` + optionally `datatype`
 
-Voorbeeld legacy:
+Legacy example:
 
 ```json
 {
@@ -103,7 +103,7 @@ Voorbeeld legacy:
 }
 ```
 
-Voorbeeld RDF-gerichter:
+More RDF-oriented example:
 
 ```json
 {
@@ -113,84 +113,84 @@ Voorbeeld RDF-gerichter:
 }
 ```
 
-De API-laag normaliseert beide vormen naar een intern `TripleCreateInput`, zodat onderliggende services niet hoeven te weten welke HTTP-vorm de client gebruikte.
+The API layer normalizes both forms into an internal `TripleCreateInput`, so the underlying services do not need to know which HTTP form the client used.
 
-### Query-invoer
+### Query input
 
-`GET /triples` ondersteunt drie filterstijlen:
+`GET /triples` supports three filter styles:
 
-- exacte `Triple.id`
-- exacte `valueList.id` voor subject, predicate of object
-- semantische filters zoals `subjectType + subjectValue`
+- exact `Triple.id`
+- exact `valueList.id` for subject, predicate or object
+- semantic filters such as `subjectType + subjectValue`
 
-Belangrijke regels:
+Key rules:
 
-- `subjectType` en `subjectValue` moeten samen worden meegegeven
-- hetzelfde geldt voor `predicateType + predicateValue` en `objectType + objectValue`
-- `cursor` en `offset` zijn wederzijds exclusief
-- `limit` ligt tussen `1` en `1000`; zonder `limit` bevat een pagina `50` triples
-- `POST /triples/subjects/search` pagineert op dezelfde manier met `cursor` en `limit` (tussen `1` en `1000`, standaard `50`); daar telt `limit` subjects, elk met al hun triples
-- `includeMetadata=false` maakt collectie-reads lichter
+- `subjectType` and `subjectValue` must be supplied together
+- the same applies to `predicateType + predicateValue` and `objectType + objectValue`
+- `cursor` and `offset` are mutually exclusive
+- `limit` is between `1` and `1000`; without `limit` a page contains `50` triples
+- `POST /triples/subjects/search` paginates the same way with `cursor` and `limit` (between `1` and `1000`, default `50`); there `limit` counts subjects, each with all of its triples
+- `includeMetadata=false` makes collection reads lighter
 
-## Responseconventies
+## Response Conventions
 
-De triple-responses gebruiken een expanded vorm. Naast ids worden subject, predicate en object teruggegeven als uitgewerkte values met:
+The triple responses use an expanded form. Besides IDs, the subject, predicate and object are returned as expanded values with:
 
 - `valueListId`
 - `dataTypeId`
 - `dataType`
 - `rawValue`
-- optioneel `rdfTermType`
-- optioneel `rdfDatatype`
-- optioneel `rdfTerm`
+- optionally `rdfTermType`
+- optionally `rdfDatatype`
+- optionally `rdfTerm`
 
-Deze vorm is belangrijk voor bovenliggende projecten, omdat:
+This form matters for higher-level projects, because:
 
-- ids bruikbaar zijn voor vervolgaanroepen
-- `rawValue` bruikbaar is voor businesslogica
-- RDF-metadata bruikbaar is voor semantische verwerking
-- `includeMetadata=false` beschikbaar blijft voor lichtere leesstromen
+- the IDs can be used for follow-up calls
+- `rawValue` can be used for business logic
+- the RDF metadata can be used for semantic processing
+- `includeMetadata=false` remains available for lighter read flows
 
-## Schrijfgedrag Van `POST /triples`
+## Write Behavior Of `POST /triples`
 
-De write-flow is functioneel:
+Functionally, the write flow is:
 
-1. API-invoer wordt gevalideerd en gemapt.
-2. De service slaat subject, predicate en object op via de juiste `dt*`-tabel en `valueList`.
-3. Daarna wordt de daadwerkelijke `Triples`-record geschreven.
-4. Voor het geraakte subject wordt gecontroleerd of relevante shapes bestaan.
-5. Als shapes bestaan, wordt de geprojecteerde subject-graph gevalideerd.
-6. Bij succes wordt de nieuw geschreven triple opnieuw uitgelezen en expanded teruggegeven.
+1. The API input is validated and mapped.
+2. The service stores subject, predicate and object through the correct `dt*` table and `valueList`.
+3. Then the actual `Triples` record is written.
+4. For the affected subject, it checks whether relevant shapes exist.
+5. If shapes exist, the projected subject graph is validated.
+6. On success, the newly written triple is read back and returned in expanded form.
 
-Hierdoor krijgen clients direct het definitieve opslagresultaat terug, inclusief gegenereerde ids en semantische metadata.
+This way clients immediately get back the final storage result, including generated IDs and semantic metadata.
 
-## Batchgedrag Van `POST /triples/batch`
+## Batch Behavior Of `POST /triples/batch`
 
-De API-laag ondersteunt twee expliciete modi:
+The API layer supports two explicit modes:
 
 - `all-or-nothing`
 - `best-effort`
 
-Betekenis:
+Meaning:
 
-- `all-or-nothing`: een fout in input, opslag of validatie rolt de hele batch terug
-- `best-effort`: elk item wordt afzonderlijk verwerkt en fouten worden per item gerapporteerd
+- `all-or-nothing`: an error in input, storage or validation rolls back the whole batch
+- `best-effort`: each item is processed separately and errors are reported per item
 
-Voor andere projecten is dit een belangrijk integratiepunt. Wie strikte consistentie nodig heeft kiest `all-or-nothing`; wie importstromen met gedeeltelijk succes accepteert kiest `best-effort`.
+For other projects this is an important integration point. Those who need strict consistency choose `all-or-nothing`; those who accept partial success in import flows choose `best-effort`.
 
-Het aantal triples per batch is alleen begrensd door de requestbodylimiet (`HTTP_BODY_LIMIT_BYTES`) en de validatielimieten. De opslag geeft waarden, valueList-regels en triples per kolom als één arrayparameter door, zodat de grens van PostgreSQL van 65.535 parameters per statement geen batchgrens is.
+The number of triples per batch is limited only by the request body limit (`HTTP_BODY_LIMIT_BYTES`) and the validation limits. Storage passes values, valueList rows and triples as one array parameter per column, so PostgreSQL's limit of 65,535 parameters per statement is not a batch limit.
 
-Batchwrites geven standaard per succesvolle invoer de expanded triple terug. Een client die alleen de transactietelling nodig heeft, kan `includeItems: false` meesturen. Daarmee worden succesvolle tripleprojecties niet opgebouwd of teruggestuurd; `total`, `succeeded` en `failed` blijven altijd beschikbaar. In `best-effort` blijven foutitems beschikbaar, zodat gedeeltelijke fouten traceerbaar zijn. Het veld is optioneel en standaard `true`, waardoor bestaande clients compatibel blijven.
+By default, batch writes return the expanded triple for each successful input. A client that only needs the transaction count can send `includeItems: false`. Successful triple projections are then neither built nor returned; `total`, `succeeded` and `failed` always remain available. In `best-effort`, error items remain available, so partial failures stay traceable. The field is optional and defaults to `true`, which keeps existing clients compatible.
 
-## Validatie-API
+## Validation API
 
-De validation-routes zijn generiek en draaien niet om domeinobjecten, maar om:
+The validation routes are generic and do not revolve around domain objects, but around:
 
-- een bestaand `subjectValueListId`
-- shape-definities
-- een pragmatische subset van SHACL
+- an existing `subjectValueListId`
+- shape definitions
+- a pragmatic subset of SHACL
 
-Ondersteunde constraintfamilies in de huidige API-opzet:
+Supported constraint families in the current API setup:
 
 - `sh:targetClass`
 - `sh:path`
@@ -201,31 +201,31 @@ Ondersteunde constraintfamilies in de huidige API-opzet:
 - `sh:minCount`
 - `sh:maxCount`
 
-Voor integrerende projecten betekent dit:
+For integrating projects this means:
 
-- shape-validatie kan expliciet worden aangeroepen
-- triple writes profiteren automatisch van dezelfde validatielaag
-- shape-resolutie kan uit code/config of triples komen zonder dat clients een andere route hoeven te gebruiken
+- shape validation can be called explicitly
+- triple writes automatically benefit from the same validation layer
+- shapes can be resolved from code/config or triples without clients having to use a different route
 
-## Cross-cutting Gedrag
+## Cross-cutting Behavior
 
-### DTO-validatie
+### DTO validation
 
-De applicatie gebruikt een globale `ValidationPipe` met:
+The application uses a global `ValidationPipe` with:
 
 - `transform: true`
 - `whitelist: true`
 - `forbidNonWhitelisted: true`
 
-Gevolg voor clients:
+Consequences for clients:
 
-- bekende query- en bodyvelden worden getypeerd omgezet
-- onbekende velden worden geweigerd
-- foutieve input wordt vroeg als `400 Bad Request` teruggegeven
+- known query and body fields are converted to their types
+- unknown fields are rejected
+- invalid input is returned early as `400 Bad Request`
 
-### Foutafhandeling
+### Error handling
 
-De globale exception filter vertaalt fouten naar een uniforme payload met onder meer:
+The global exception filter translates errors into a uniform payload with, among others:
 
 - `statusCode`
 - `message`
@@ -233,39 +233,39 @@ De globale exception filter vertaalt fouten naar een uniforme payload met onder 
 - `path`
 - `timestamp`
 
-Bij validatiefouten kunnen ook extra velden zoals `errors` en `appliedShapeIds` terugkomen. Een fout met een machineleesbare reden geeft die in `code` mee, eventueel met `retryable`; zo onderscheiden clients bijvoorbeeld een overschreden triplelimiet (`ValidationResourceLimit`) van een validatietimeout (`ValidationTimeout`) zonder op de meldingstekst te leunen. Voor clientsoftware is dit de aanbevolen foutvorm om op te integreren.
+Validation errors can also return extra fields such as `errors` and `appliedShapeIds`. An error with a machine-readable reason returns it in `code`, possibly with `retryable`; this lets clients distinguish, for example, an exceeded triple limit (`ValidationResourceLimit`) from a validation timeout (`ValidationTimeout`) without relying on the message text. For client software this is the recommended error shape to integrate against.
 
-### Swagger En OpenAPI
+### Swagger And OpenAPI
 
-De API-laag publiceert zijn contract via Swagger:
+The API layer publishes its contract through Swagger:
 
 - UI: `/docs`
 - JSON: `/docs/openapi.json`
 
-Andere projecten kunnen deze OpenAPI-beschrijving gebruiken voor:
+Other projects can use this OpenAPI description for:
 
-- clientgeneratie
-- contracttesten
-- mockservers
-- documentatie in integratieportalen
+- client generation
+- contract testing
+- mock servers
+- documentation in integration portals
 
-## Richtlijnen Voor Hergebruik In Andere Projecten
+## Guidelines For Reuse In Other Projects
 
-Wanneer deze API als basis dient voor andere software, zijn dit de belangrijkste ontwerpafspraken om te behouden:
+When this API serves as the basis for other software, these are the main design agreements to keep:
 
-- houd de publieke routes generiek en triple-georiënteerd
-- plaats domeinspecifieke interpretatie boven de kern-API, niet erin
-- laat controllers alleen HTTP-contracten en mapping beheren
-- centraliseer inputnormalisatie in request-mappers
-- houd opslagdetails in infrastructuurservices en repositories
-- gebruik dezelfde foutvorm en OpenAPI-publicatie als contract voor clients
+- keep the public routes generic and triple-oriented
+- place domain-specific interpretation above the core API, not inside it
+- let controllers manage only HTTP contracts and mapping
+- centralize input normalization in request mappers
+- keep storage details in infrastructure services and repositories
+- use the same error shape and OpenAPI publication as the contract for clients
 
-## Aanbevolen Verhouding Tot `README.md`
+## Recommended Relationship To `README.md`
 
-De beste verhouding in deze repository is:
+The best relationship in this repository is:
 
-- `README.md` blijft de korte ingang voor nieuwe ontwikkelaars
-- `docs/api/api-layer.md` wordt de inhoudelijke referentie voor clientbouwers en integraties
-- `docs/architecture/core-api-boundaries.md` blijft de bron voor architecturale grenzen en scopebewaking
+- `README.md` remains the short entry point for new developers
+- `docs/api/api-layer.md` becomes the substantive reference for client builders and integrations
+- `docs/architecture/core-api-boundaries.md` remains the source for architectural boundaries and scope control
 
-Praktisch betekent dit dat `README.md` hiernaar moet verwijzen, maar de endpoint- en flowbeschrijving niet volledig moet dupliceren. Zo blijft het overzicht in de README leesbaar, terwijl deze pagina stabiel genoeg is om als naslagwerk te dienen.
+In practice this means that `README.md` should refer to this page, but should not fully duplicate the endpoint and flow description. That keeps the README overview readable, while this page is stable enough to serve as a reference.

@@ -1,30 +1,30 @@
 # Triple RDF Shared Refactor
 
-## Samenvatting
+## Summary
 
-Deze wijzigingsset centraliseert gedeelde RDF- en lexical-logica voor de generieke OneDB-triples API, volledig binnen het bestaande OneDB PostgreSQL-schema en zonder nieuwe opslagtabellen toe te voegen.
+This change set centralizes shared RDF and lexical logic for the generic OneDB triples API, entirely within the existing OneDB PostgreSQL schema and without adding new storage tables.
 
-De `dateTime`-normalisatie en absolute URI-validatie lopen nu via gedeelde helpers, zodat de API-parser en de OneDB write-mapping exact hetzelfde gedrag gebruiken. Daarnaast is de RDF-datatype-registry, default-semantiek en RDF-term-rendering uit losse duplicatie gehaald en samengebracht in gedeelde modules. De grote `triple-rdf-term.ts` is daarbij opgesplitst in kleinere parser- en lexical modules met behoud van het bestaande publieke contract.
+`dateTime` normalization and absolute URI validation now go through shared helpers, so the API parser and the OneDB write mapping use exactly the same behavior. In addition, the RDF datatype registry, default semantics and RDF term rendering have been taken out of scattered duplication and brought together in shared modules. The large `triple-rdf-term.ts` has been split into smaller parser and lexical modules while keeping the existing public contract.
 
-## Opgenomen wijzigingen
+## Changes included
 
 - `src/domain/lexical/`
-  - gedeelde helpers toegevoegd voor `xsd:dateTime`-validatie, UTC-normalisatie en absolute URI-validatie
+  - shared helpers added for `xsd:dateTime` validation, UTC normalization and absolute URI validation
 - `src/domain/rdf/`
-  - centrale RDF-datatype-registry, default-semantiek en RDF-term-rendering toegevoegd
+  - central RDF datatype registry, default semantics and RDF term rendering added
 - `src/api/triples/`
-  - `triple-rdf-term.ts` teruggebracht tot compatibele façade
-  - parserlogica opgesplitst naar kleinere modules voor lexical parsing en RDF-term parsing
+  - `triple-rdf-term.ts` reduced to a compatible facade
+  - parser logic split into smaller modules for lexical parsing and RDF term parsing
 - `src/infrastructure/onedb-values/one-db-value.mapping.ts`
-  - gedeelde `dateTime`- en URI-validatie geïntegreerd in het OneDB write-pad
+  - shared `dateTime` and URI validation integrated into the OneDB write path
 - `src/infrastructure/onedb-triples/`
-  - triple-service gebruikt nu de gedeelde RDF-semantiek en RDF-rendering
-  - `rdfDatatype`-typering aangescherpt op de ondersteunde XSD-set
+  - the triple service now uses the shared RDF semantics and RDF rendering
+  - `rdfDatatype` typing tightened to the supported XSD set
 - `tests/`
-  - mapper-, service- en value-mapping tests uitgebreid voor canonical UTC-normalisatie en gedeelde URI-validatie
-  - nieuwe directe tests toegevoegd voor de gedeelde lexical- en RDF-modules
+  - mapper, service and value-mapping tests extended for canonical UTC normalization and shared URI validation
+  - new direct tests added for the shared lexical and RDF modules
 
-## Gebruikte schema-objecten
+## Schema objects in use
 
 - `dataTypes`
 - `valueList`
@@ -43,15 +43,15 @@ De `dateTime`-normalisatie en absolute URI-validatie lopen nu via gedeelde helpe
 - `dtBoolean`
 - `dtBinary`
 
-## Verificatie
+## Verification
 
-De volgende checks zijn lokaal uitgevoerd en geslaagd:
+The following checks were run locally and passed:
 
 - `npm run typecheck`
 - `npm test`
 
-## Opmerkingen
+## Remarks
 
-- Persistente opslag blijft strikt binnen het bestaande OneDB-schema; er zijn geen nieuwe opslagtabellen of migraties toegevoegd.
-- `dtDateTime` blijft `timestamp without time zone`, dus correcte UTC-normalisatie in code blijft essentieel.
-- De eerstvolgende logische stap is contract-level cross-field validatie en robuustere e2e-bootstrap voor omgevingen zonder PostgreSQL.
+- Persistent storage stays strictly within the existing OneDB schema; no new storage tables or migrations were added.
+- `dtDateTime` remains `timestamp without time zone`, so correct UTC normalization in code remains essential.
+- The next logical step is contract-level cross-field validation and a more robust e2e bootstrap for environments without PostgreSQL.

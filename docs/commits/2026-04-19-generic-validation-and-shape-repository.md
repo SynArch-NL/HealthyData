@@ -1,45 +1,45 @@
 # Generic Validation And Shape Repository
 
-## Samenvatting
+## Summary
 
-Deze wijzigingsset breidt de generieke OneDB kern-API verder uit met generieke validatie- en retrievalpatronen, zonder het bestaande PostgreSQL-opslagmodel uit te breiden.
+This change set further extends the generic OneDB core API with generic validation and retrieval patterns, without extending the existing PostgreSQL storage model.
 
-De backend ondersteunt nu expliciete validation-endpoints voor subject-graphs, expanded retrieval-routes op `subject` en `subject + predicate`, en een eerste `ShapeRepository`-abstractie die shape-definities kan combineren uit code/config en uit triples. Daarmee blijft de kernlogica opslag-agnostisch, terwijl de architectuur voorbereid is op een volgende stap waarin SHACL-shapes volledig als triples beheerd en geresolved kunnen worden.
+The backend now supports explicit validation endpoints for subject graphs, expanded retrieval routes on `subject` and `subject + predicate`, and a first `ShapeRepository` abstraction that can combine shape definitions from code/config and from triples. This keeps the core logic storage-agnostic, while the architecture is prepared for a next step in which SHACL shapes can be fully managed and resolved as triples.
 
-Ondersteund in deze iteratie:
+Supported in this iteration:
 
-- generieke subjectvalidatie tegen een expliciet meegegeven shape-definitie
-- generieke subjectvalidatie tegen geresolveerde shapes
-- generieke shape-inspectie voor een subject
-- expanded retrieval op `subject`
-- expanded retrieval op `subject + predicate`
-- triple-backed shape-uitleeslogica voor de pragmatische SHACL-subset
-- `sh:nodeKind` en `sh:in` binnen dezelfde pragmatische SHACL-MVP
+- generic subject validation against an explicitly supplied shape definition
+- generic subject validation against resolved shapes
+- generic shape inspection for a subject
+- expanded retrieval on `subject`
+- expanded retrieval on `subject + predicate`
+- triple-backed shape read logic for the pragmatic SHACL subset
+- `sh:nodeKind` and `sh:in` within the same pragmatic SHACL MVP
 
-## Opgenomen wijzigingen
+## Changes included
 
 - `src/api/validation/`
-  - nieuwe generieke NestJS validation-controller en DTO-contracten toegevoegd
-  - publieke routes toegevoegd voor expliciete validatie, resolved validatie en shape-inspectie
+  - new generic NestJS validation controller and DTO contracts added
+  - public routes added for explicit validation, resolved validation and shape inspection
 - `src/api/triples/`
-  - generieke expanded retrieval-routes toegevoegd voor `subject` en `subject + predicate`
-  - Swagger-contracten uitgebreid voor de nieuwe retrievalpatronen
+  - generic expanded retrieval routes added for `subject` and `subject + predicate`
+  - Swagger contracts extended for the new retrieval patterns
 - `src/validation/`
-  - validatiemodule uitgebreid zodat de validation-API onderdeel is van de kern-architectuur
-  - `ShapeRepository` toegevoegd als generieke shape-abstractie boven code/config en triples
-  - shape-resolutie omgezet naar repository-gebaseerde lookup
-  - subject-validatieservice uitgebreid voor expliciete validatie, resolved validatie en graph-opbouw
-  - pragmatische ondersteuning toegevoegd voor `sh:nodeKind` en `sh:in`
+  - validation module extended so the validation API is part of the core architecture
+  - `ShapeRepository` added as a generic shape abstraction over code/config and triples
+  - shape resolution switched to repository-based lookup
+  - subject validation service extended for explicit validation, resolved validation and graph building
+  - pragmatic support added for `sh:nodeKind` and `sh:in`
 - `src/infrastructure/onedb-triples/`
-  - write-validatie blijft generiek aangesloten op relevante geresolveerde shapes
+  - write validation stays generically connected to relevant resolved shapes
 - `README.md`
-  - documentatie uitgebreid met generieke validation-routes, triple-backed shapes, architectuurkeuzes en een expliciet vervolgpunt voor de bekende health-log
+  - documentation extended with the generic validation routes, triple-backed shapes, architectural choices and an explicit follow-up point for the known health log
 - `tests/`
-  - e2e-dekking toegevoegd voor expanded retrieval en validation-endpoints
-  - unit-tests toegevoegd voor de repository-gebaseerde shape-uitleeslogica
-  - bestaande SHACL-tests uitgebreid voor `sh:nodeKind` en `sh:in`
+  - e2e coverage added for expanded retrieval and validation endpoints
+  - unit tests added for the repository-based shape read logic
+  - existing SHACL tests extended for `sh:nodeKind` and `sh:in`
 
-## Gebruikte schema-objecten
+## Schema objects in use
 
 - `Triples`
 - `valueList`
@@ -58,15 +58,15 @@ Ondersteund in deze iteratie:
 - `dtDateTime`
 - `dtBinary`
 
-## Verificatie
+## Verification
 
-De volgende checks zijn lokaal uitgevoerd en geslaagd:
+The following checks were run locally and passed:
 
 - `npm run typecheck`
 - `npm run test`
 - `npm run build`
 
-Gerichte dekking toegevoegd of uitgebreid voor:
+Targeted coverage added or extended for:
 
 - `tests/triples-api.e2e-spec.ts`
 - `tests/triples-validation.e2e-spec.ts`
@@ -74,10 +74,10 @@ Gerichte dekking toegevoegd of uitgebreid voor:
 - `tests/validation/shape-resolution.service.spec.ts`
 - `tests/validation/shape.repository.spec.ts`
 
-## Opmerkingen
+## Remarks
 
-- Persistente opslag blijft strikt binnen het bestaande OneDB-schema; er zijn geen nieuwe opslagtabellen, migraties of extra metadata-tabellen toegevoegd.
-- De kern-API blijft generiek: geen domeinspecifieke datasets, view-assemblers of schermmodellen.
-- `ShapeRepository` abstraheert de bron van shapes, zodat validatielogica niet hoeft te weten of een shape uit code, config of triples komt.
-- De triple-backed shape-uitleeslaag blijft bewust pragmatisch: geen volledige SHACL-parser, geen inferentie en geen RDF-list parser voor `sh:in`.
-- De bekende negatieve health-test logt nog steeds een verwachte `503 ServiceUnavailableException` als `"Unhandled exception"` via `AllExceptionsFilter`; dit is als expliciet vervolgpunt in de hoofd-documentatie opgenomen.
+- Persistent storage stays strictly within the existing OneDB schema; no new storage tables, migrations or extra metadata tables were added.
+- The core API stays generic: no domain-specific datasets, view assemblers or screen models.
+- `ShapeRepository` abstracts the source of shapes, so the validation logic does not need to know whether a shape comes from code, config or triples.
+- The triple-backed shape read layer stays deliberately pragmatic: no full SHACL parser, no inference and no RDF list parser for `sh:in`.
+- The known negative health test still logs an expected `503 ServiceUnavailableException` as `"Unhandled exception"` through `AllExceptionsFilter`; this has been recorded as an explicit follow-up point in the main documentation.

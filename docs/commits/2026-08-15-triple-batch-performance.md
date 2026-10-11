@@ -1,38 +1,38 @@
 # Triple Batch Performance
 
-## Samenvatting
+## Summary
 
-Deze wijziging versnelt de generieke `POST /triples/batch` write-route zonder domeinspecifieke endpoints, opslag of terminologie toe te voegen. Clients kunnen succesvolle tripleprojecties optioneel overslaan wanneer zij alleen de transactie-uitkomst nodig hebben.
+This change speeds up the generic `POST /triples/batch` write route without adding domain-specific endpoints, storage or terminology. Clients can optionally skip successful triple projections when they only need the transaction outcome.
 
-## Opgenomen wijzigingen
+## Changes included
 
-- `src/api/triples/` en `docs/api/api-layer.md`
-  - optionele, backwards-compatible `includeItems` responseprojectie voor batchwrites gedocumenteerd en via OpenAPI aangeboden
-  - standaardgedrag blijft succesvolle expanded triples teruggeven
-  - bij `includeItems: false` blijven tellingen en best-effort foutitems beschikbaar
-- `src/infrastructure/onedb-triples/` en `src/validation/shacl/`
-  - batch-lokale value-hergebruik vermindert herhaalde opslaglookups
-  - nieuwe subjects worden voor de triple-write vastgesteld, zodat de finale batchgraph direct generiek kan worden gevalideerd
-  - compacte responses slaan de kostbare succesvolle readback over in beide batchmodi
+- `src/api/triples/` and `docs/api/api-layer.md`
+  - optional, backwards-compatible `includeItems` response projection for batch writes documented and offered through OpenAPI
+  - the default behavior keeps returning successful expanded triples
+  - with `includeItems: false`, counts and best-effort error items remain available
+- `src/infrastructure/onedb-triples/` and `src/validation/shacl/`
+  - batch-local value reuse reduces repeated storage lookups
+  - new subjects are determined before the triple write, so the final batch graph can be validated generically right away
+  - compact responses skip the expensive successful read-back in both batch modes
 - `scripts/triple-batch-performance.ts`
-  - reproduceerbare generieke smoke voor 50 en 500 triples, met vijf warme runs en p95-grenzen
+  - reproducible generic smoke test for 50 and 500 triples, with five warm runs and p95 limits
 - `tests/`
-  - regressiedekking voor standaard- en compacte responses, value-hergebruik, subjectstatus, opslagbehoud en requestmapping
+  - regression coverage for default and compact responses, value reuse, subject status, storage preservation and request mapping
 - `.gitignore`
-  - tijdelijke lokale log- en JSON-artefacten worden niet meer als wijzigingen aangeboden
+  - temporary local log and JSON artifacts are no longer offered as changes
 
-## Verificatie
+## Verification
 
-Geslaagd:
+Passed:
 
 - `npm run typecheck`
 - `npm run build`
 - `npm run test` - 126 tests
 - `HEALTHYDATA_API_BASE_URL=http://127.0.0.1:3001 npm run smoke:triple-batch-performance`
-  - 50 triples: p95 165,5 ms, grens 1.000 ms
-  - 500 triples: p95 1.276,5 ms, grens 5.000 ms
+  - 50 triples: p95 165.5 ms, limit 1,000 ms
+  - 500 triples: p95 1,276.5 ms, limit 5,000 ms
 
-## Opmerkingen
+## Remarks
 
-- Er zijn geen nieuwe tabellen, views, cachelagen of Scheduler-specifieke contracten toegevoegd.
-- Atomische batchsemantiek, SHACL-validatie en de standaardresponse voor bestaande clients blijven behouden.
+- No new tables, views, cache layers or Scheduler-specific contracts were added.
+- Atomic batch semantics, SHACL validation and the default response for existing clients are preserved.

@@ -1,41 +1,41 @@
 # Core API Reliability Refactor
 
-## Samenvatting
+## Summary
 
-Deze wijzigingsset voert een technische review-refactor uit op de generieke OneDB kern-API zonder functionele scope-uitbreiding en zonder het bestaande PostgreSQL-opslagmodel uit te breiden.
+This change set performs a technical review refactor of the generic OneDB core API without extending the functional scope and without extending the existing PostgreSQL storage model.
 
-De focus ligt op betrouwbaarheid, onderhoudbaarheid en duidelijkere architectuurscheiding binnen dezelfde generieke triple-gebaseerde runtime.
+The focus is on reliability, maintainability and a clearer architectural separation within the same generic triple-based runtime.
 
-## Opgenomen wijzigingen
+## Changes included
 
 - `src/common/filters/all-exceptions.filter.ts`
-  - handled `HttpException` responses met `5xx` worden nu als handled warnings gelogd in plaats van als unhandled crashes
-  - onverwachte exceptions blijven error-logging houden
+  - handled `HttpException` responses with `5xx` are now logged as handled warnings instead of as unhandled crashes
+  - unexpected exceptions keep error logging
 - `src/common/errors/http-error.util.ts`
-  - gedeelde helper toegevoegd voor consistente extractie van HTTP error messages en statuscodes
+  - shared helper added for consistent extraction of HTTP error messages and status codes
 - `src/infrastructure/onedb-triples/triple-rdf-semantics.util.ts`
-  - gedeelde RDF metadata-resolutie toegevoegd voor triple reads en subject-graph reads
+  - shared RDF metadata resolution added for triple reads and subject graph reads
 - `src/infrastructure/onedb-triples/triple.service.ts`
-  - duplicatie in batch error-mapping verwijderd
-  - duplicatie in RDF metadata-uitlezing verwijderd
+  - duplication in batch error mapping removed
+  - duplication in RDF metadata reading removed
 - `src/validation/shacl/onedb-subject-graph.repository.ts`
-  - gebruikt nu dezelfde gedeelde RDF metadata-helper als de triple-read laag
+  - now uses the same shared RDF metadata helper as the triple read layer
 - `src/infrastructure/onedb-triples/triple.repository.ts`
-  - typing van SQL parameters voor `limit` en `offset` aangescherpt naar numerieke waarden
+  - typing of the SQL parameters for `limit` and `offset` tightened to numeric values
 - `src/api/validation/validation.request-mapper.ts`
-  - shape inputvalidatie aangescherpt zodat `minCount` niet groter mag zijn dan `maxCount`
+  - shape input validation tightened so `minCount` may not exceed `maxCount`
 - `README.md`
-  - betrouwbaarheid, consistentierisico’s en runtime-grenzen explicieter vastgelegd
+  - reliability, consistency risks and runtime boundaries recorded more explicitly
 - `docs/architecture/core-api-boundaries.md`
-  - verantwoordelijkheden van de kern-API verder aangescherpt
-  - expliciet vastgelegd wat de kern-API juist niet oplost binnen het bestaande OneDB-model
+  - responsibilities of the core API further tightened
+  - explicitly recorded what the core API deliberately does not solve within the existing OneDB model
 - `tests/`
-  - regressietests toegevoegd voor exception-logging, shape count-validatie en batch failure statuscode-behoud
-  - repository-tests aangepast aan aangescherpte typing
+  - regression tests added for exception logging, shape count validation and preserving the status code of batch failures
+  - repository tests adapted to the tightened typing
 
-## Gebruikte schema-objecten
+## Schema objects in use
 
-Deze iteratie blijft strikt binnen dezelfde OneDB schema-objecten:
+This iteration stays strictly within the same OneDB schema objects:
 
 - `dataTypes`
 - `valueList`
@@ -54,16 +54,16 @@ Deze iteratie blijft strikt binnen dezelfde OneDB schema-objecten:
 - `dtBoolean`
 - `dtBinary`
 
-## Verificatie
+## Verification
 
-Lokaal uitgevoerd en geslaagd:
+Run locally and passed:
 
 - `npm run typecheck`
 - `npm run build`
 - `npm run test`
 
-## Opmerkingen
+## Remarks
 
-- Er zijn geen nieuwe opslagtabellen, views of projection-lagen toegevoegd.
-- De kern-API blijft generiek en opslag-agnostisch in opzet; OneDB/PostgreSQL blijft alleen de concrete adapter in deze repository.
-- Integriteitsborging tussen `valueList.valueId` en de relevante `dt*`-tabel blijft door het polymorfe model deels een runtime-verantwoordelijkheid van read-, service- en validatielogica.
+- No new storage tables, views or projection layers were added.
+- The core API stays generic and storage-agnostic by design; OneDB/PostgreSQL remains only the concrete adapter in this repository.
+- Because of the polymorphic model, integrity between `valueList.valueId` and the relevant `dt*` table remains partly a runtime responsibility of the read, service and validation logic.

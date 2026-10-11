@@ -1,40 +1,40 @@
-# Grotere pagina's bij triple-reads
+# Larger pages for triple reads
 
-## Samenvatting
+## Summary
 
-`GET /triples` en `POST /triples/subjects/search` gaven hoogstens 100 items per pagina. Een client die een grote samenhangende set leest, had daardoor veel opeenvolgende pagina's nodig. De aanleiding komt uit WebArchi (iteratie 8, meting van het openen van een view van 500 objecten): het lezen van die view kostte ongeveer twaalf opeenvolgende subject-graphpagina's van elk ongeveer 0,2 s.
+`GET /triples` and `POST /triples/subjects/search` returned at most 100 items per page. A client reading a large coherent set therefore needed many consecutive pages. The trigger comes from WebArchi (iteration 8, measuring the opening of a view of 500 objects): reading that view took about twelve consecutive subject graph pages of about 0.2 s each.
 
-Een client mag nu om pagina's van hoogstens `1000` items vragen (`TRIPLE_MAX_LIMIT`). Zonder `limit` bevat een pagina, zoals voorheen, `50` items (`TRIPLE_DEFAULT_LIMIT`). De wijziging is backwards compatible:
+A client may now ask for pages of at most `1000` items (`TRIPLE_MAX_LIMIT`). Without `limit` a page contains `50` items, as before (`TRIPLE_DEFAULT_LIMIT`). The change is backwards compatible:
 
-- elk verzoek dat eerder geldig was, geeft hetzelfde antwoord;
-- alleen een `limit` tussen `101` en `1000`, die eerder `400` gaf, wordt nu uitgevoerd;
-- een `limit` boven `1000` geeft `400`, zoals eerder een `limit` boven `100`.
+- every request that was valid before returns the same response;
+- only a `limit` between `101` and `1000`, which used to return `400`, is now executed;
+- a `limit` above `1000` returns `400`, as a `limit` above `100` used to.
 
-## Opgenomen wijzigingen
+## Changes included
 
-- `src/infrastructure/onedb-triples/triple.types.ts`: `TRIPLE_MAX_LIMIT = 1000`, naast `TRIPLE_DEFAULT_LIMIT = 50`.
-- `src/api/triples/triples.contracts.ts`: `TripleQueryDto` en `SubjectGraphSearchDto` valideren `limit` tegen `TRIPLE_MAX_LIMIT`. De OpenAPI-beschrijving noemt `TRIPLE_DEFAULT_LIMIT` als standaard en `TRIPLE_MAX_LIMIT` als maximum.
-- `src/api/triples/triples.request-mapper.ts`: `resolveLimit` gebruikt dezelfde grens en noemt hem in de foutmelding. `toSubjectGraphSearchInput` controleert de limiet nu ook met `resolveLimit`, zoals `toTripleFilterInput` al deed.
-  - In de productiebuild weigert de DTO een te grote limiet al. Die controle hangt af van decorator-metadata, en esbuild (tsx en Vitest) geeft die niet mee. In de tests gaf `POST /triples/subjects/search` met `limit` `1001` daardoor `200`.
-  - Voor productie verandert er daarmee niets.
-- `docs/api/api-layer.md`: de grens en de standaard van beide routes; bij `POST /triples/subjects/search` telt `limit` subjects.
+- `src/infrastructure/onedb-triples/triple.types.ts`: `TRIPLE_MAX_LIMIT = 1000`, next to `TRIPLE_DEFAULT_LIMIT = 50`.
+- `src/api/triples/triples.contracts.ts`: `TripleQueryDto` and `SubjectGraphSearchDto` validate `limit` against `TRIPLE_MAX_LIMIT`. The OpenAPI description names `TRIPLE_DEFAULT_LIMIT` as the default and `TRIPLE_MAX_LIMIT` as the maximum.
+- `src/api/triples/triples.request-mapper.ts`: `resolveLimit` uses the same limit and names it in the error message. `toSubjectGraphSearchInput` now also checks the limit with `resolveLimit`, as `toTripleFilterInput` already did.
+  - In the production build the DTO already rejects a limit that is too large. That check depends on decorator metadata, and esbuild (tsx and Vitest) does not emit it. In the tests, `POST /triples/subjects/search` with `limit` `1001` therefore returned `200`.
+  - Nothing changes for production as a result.
+- `docs/api/api-layer.md`: the limit and the default of both routes; for `POST /triples/subjects/search`, `limit` counts subjects.
 - Tests:
   - `tests/triples.request-mapper.spec.ts`:
-    - de mapper geeft zonder `limit` de standaardpagina;
-    - de mapper accepteert `101` en `1000`;
-    - de mappers van beide routes weigeren `0` en `1001`;
-    - de DTO's van beide routes valideren dezelfde grenzen.
-  - `tests/triples-api.e2e-spec.ts`: met 120 subjects geven beide routes zonder `limit` 50 items en een `nextCursor`. Met `limit` `1000` geven ze alle 120 zonder `nextCursor`, en met `1001` geven ze `400`.
+    - without `limit` the mapper returns the default page;
+    - the mapper accepts `101` and `1000`;
+    - the mappers of both routes reject `0` and `1001`;
+    - the DTOs of both routes validate the same limits.
+  - `tests/triples-api.e2e-spec.ts`: with 120 subjects, both routes return 50 items and a `nextCursor` without `limit`. With `limit` `1000` they return all 120 without a `nextCursor`, and with `1001` they return `400`.
 
-## Verificatie
+## Verification
 
-- `npm run typecheck` en `npm run build`.
-- `npx vitest run tests` tegen een tijdelijke PostgreSQL 16 (`postgres:16-alpine`, na afloop verwijderd): 28 testbestanden, 208 tests geslaagd.
-  - In de eerste run liep `tests/core-incremental-limit.e2e-spec.ts` eenmaal tegen zijn timeout van 5 s aan. Die test raakt de paginering niet.
-  - In de volgende run slaagde hij in ongeveer 1 s.
-- De drie nieuwe tests falen met de grens van `main` `a896b3c` (`100`) en slagen met deze wijziging.
+- `npm run typecheck` and `npm run build`.
+- `npx vitest run tests` against a temporary PostgreSQL 16 (`postgres:16-alpine`, removed afterwards): 28 test files, 208 tests passed.
+  - In the first run, `tests/core-incremental-limit.e2e-spec.ts` hit its 5 s timeout once. That test does not touch pagination.
+  - In the next run it passed in about 1 s.
+- The three new tests fail with the limit of `main` `a896b3c` (`100`) and pass with this change.
 
-## Opmerkingen
+## Remarks
 
-- `GET /triples` leest de waarden van elke triple apart, ook met `includeMetadata=false`. Een pagina van 1000 triples kost dus naar verhouding meer queries dan een subject-graphpagina, die de waarden in één keer leest zonder metadata. Dezelfde gebundelde lezing voor `GET /triples` met `includeMetadata=false` is een mogelijke vervolgstap; die valt buiten deze wijziging.
-- De grens is vast, niet configureerbaar. Een client kiest zelf een pagina tussen `1` en `1000`.
+- `GET /triples` reads the values of each triple separately, even with `includeMetadata=false`. A page of 1000 triples therefore costs proportionally more queries than a subject graph page, which reads the values in one go without metadata. The same bundled read for `GET /triples` with `includeMetadata=false` is a possible next step; it falls outside this change.
+- The limit is fixed, not configurable. A client chooses a page between `1` and `1000` itself.

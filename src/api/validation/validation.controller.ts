@@ -42,13 +42,13 @@ export class ValidationController {
   @ApiOperation({
     summary: 'Validate a subject graph against an explicit shape definition',
     description:
-      'Legacy JSON-shape adapter naar dezelfde SHACL Core-engine. Voor volledige Core-constructies worden opgeslagen RDF-shapes gebruikt.',
+      'Legacy JSON shape adapter to the same SHACL Core engine. Complete Core constructs use stored RDF shapes.',
   })
-  @ApiParam({ name: 'subjectValueListId', description: 'Exact valueList.id van het subject.' })
+  @ApiParam({ name: 'subjectValueListId', description: 'Exact valueList.id of the subject.' })
   @ApiOkResponse({ type: ShapeValidationResponseDto })
   @ApiBadRequestResponse({
     description:
-      'Ongeldige shape-definitie, onbestaand subject of validatie-invoer buiten de ondersteunde pragmatische SHACL-subset.',
+      'Invalid shape definition, nonexistent subject or validation input outside the supported pragmatic SHACL subset.',
   })
   async validateSubjectAgainstShape(
     @Param('subjectValueListId') subjectValueListId: string,
@@ -67,9 +67,9 @@ export class ValidationController {
   @ApiOperation({
     summary: 'Validate a subject graph against resolved shapes',
     description:
-      'Valideert de volledige OneDB-graph met opgeslagen RDF-shapes en retourneert de resultaten voor dit subject.',
+      'Validates the complete OneDB graph with stored RDF shapes and returns the results for this subject.',
   })
-  @ApiParam({ name: 'subjectValueListId', description: 'Exact valueList.id van het subject.' })
+  @ApiParam({ name: 'subjectValueListId', description: 'Exact valueList.id of the subject.' })
   @ApiOkResponse({ type: ShapeValidationResponseDto })
   async validateSubjectAgainstResolvedShapes(
     @Param('subjectValueListId') subjectValueListId: string,
@@ -85,9 +85,9 @@ export class ValidationController {
   @ApiOperation({
     summary: 'Resolve relevant shapes for a subject graph',
     description:
-      'Geeft de generiek geresolveerde shapes terug voor een subject op basis van de huidige subject-graph. Dit maakt de architectuur inspecteerbaar zonder domeinspecifieke compositielogica toe te voegen.',
+      'Returns the generically resolved shapes for a subject based on the current subject graph. This makes the architecture inspectable without adding domain-specific composition logic.',
   })
-  @ApiParam({ name: 'subjectValueListId', description: 'Exact valueList.id van het subject.' })
+  @ApiParam({ name: 'subjectValueListId', description: 'Exact valueList.id of the subject.' })
   @ApiOkResponse({ type: ResolvedShapeCollectionResponseDto })
   async getResolvedShapesForSubject(
     @Param('subjectValueListId') subjectValueListId: string,

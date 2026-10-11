@@ -1,30 +1,30 @@
 # Generic OneDB Triple API
 
-## Samenvatting
+## Summary
 
-Deze wijzigingsset werkt de generieke OneDB kern-API verder uit met publieke triple-endpoints bovenop het bestaande PostgreSQL-schema, zonder nieuwe opslagtabellen toe te voegen.
+This change set further develops the generic OneDB core API with public triple endpoints on top of the existing PostgreSQL schema, without adding new storage tables.
 
-De API exposeert nu generieke create/read-operaties via `POST /triples`, `GET /triples` en `GET /triples/:tripleId`, met semantisch neutrale DTO's, optionele filters en OpenAPI-documentatie. Persistente opslag blijft strikt beperkt tot `Triples`, `valueList`, `dataTypes` en bestaande `dt*`-tabellen.
+The API now exposes generic create/read operations through `POST /triples`, `GET /triples` and `GET /triples/:tripleId`, with semantically neutral DTOs, optional filters and OpenAPI documentation. Persistent storage stays strictly limited to `Triples`, `valueList`, `dataTypes` and the existing `dt*` tables.
 
-## Opgenomen wijzigingen
+## Changes included
 
 - `src/api/triples/`
-  - nieuwe NestJS module, controller, DTO-contracten en request-mapping voor generieke triple-endpoints
+  - new NestJS module, controller, DTO contracts and request mapping for generic triple endpoints
 - `src/app.setup.ts`
-  - gedeelde HTTP-configuratie toegevoegd voor `ValidationPipe`, foutafhandeling en Swagger-registratie
+  - shared HTTP configuration added for `ValidationPipe`, error handling and Swagger registration
 - `src/main.ts`
-  - app-bootstrap laat nu de gedeelde HTTP-configuratie en OpenAPI-registratie uitvoeren
+  - the app bootstrap now runs the shared HTTP configuration and OpenAPI registration
 - `src/infrastructure/onedb-triples/`
-  - generieke filterondersteuning toegevoegd voor reads op `Triples`
-  - service uitgebreid met create/read-operaties voor neutrale triple-query's
+  - generic filter support added for reads on `Triples`
+  - service extended with create/read operations for neutral triple queries
 - `src/infrastructure/onedb-values/`
-  - exact-value lookup toegevoegd zodat semantische filters via bestaand `valueList` + `dt*` opslagmodel werken
+  - exact-value lookup added so semantic filters work through the existing `valueList` + `dt*` storage model
 - `README.md`
-  - documentatie toegevoegd over de generieke triple-routes, gebruikte schema-objecten, Linux-compatibiliteit en waarom er bewust geen `/specification`, `/mapping` of `/data` routes zijn
+  - documentation added on the generic triple routes, the schema objects in use, Linux compatibility and why there are deliberately no `/specification`, `/mapping` or `/data` routes
 - `tests/`
-  - unit- en e2e-tests toegevoegd voor generieke triple-filters, API-contracten en endpointgedrag
+  - unit and e2e tests added for generic triple filters, API contracts and endpoint behavior
 
-## Gebruikte schema-objecten
+## Schema objects in use
 
 - `Triples`
 - `valueList`
@@ -41,24 +41,24 @@ De API exposeert nu generieke create/read-operaties via `POST /triples`, `GET /t
 - `dtNVarCharMax`
 - `dtBit`
 
-## Waarom Geen Aparte Specificatie-, Mapping- En Data-Routes
+## Why No Separate Specification, Mapping And Data Routes
 
-- de kern-API moet semantisch neutraal blijven en triples niet via routenamen inhoudelijk interpreteren
-- dezelfde triples kunnen afhankelijk van context als specificatie, mapping of data gelezen worden
-- contextuele typing van `openEHR:value` hoort in SHACL of shape-achtige validatie bovenop de kern-API
-- schermgerichte of use-case-specifieke composities horen in een aparte compositie-API of applicatielaag
+- the core API must stay semantically neutral and must not interpret triples substantively through route names
+- the same triples can be read as specification, mapping or data depending on context
+- contextual typing of `openEHR:value` belongs in SHACL or shape-like validation on top of the core API
+- screen-oriented or use-case-specific compositions belong in a separate composition API or application layer
 
-## Verificatie
+## Verification
 
-De volgende checks zijn lokaal uitgevoerd en geslaagd:
+The following checks were run locally and passed:
 
 - `npm run typecheck`
 - `npm run build`
 - `npm run test`
 - `npm run test:e2e`
 
-## Opmerkingen
+## Remarks
 
-- De persistente opslag blijft strikt binnen het bestaande OneDB PostgreSQL-schema.
-- De runtime-keuzes blijven Linux-compatibel: Node.js, TypeScript, NestJS, Fastify en PostgreSQL zonder zware ORM.
-- De generieke filters werken via exacte waarde- en `valueList`-selectie en introduceren geen nieuwe persistente structuren.
+- Persistent storage stays strictly within the existing OneDB PostgreSQL schema.
+- The runtime choices stay Linux-compatible: Node.js, TypeScript, NestJS, Fastify and PostgreSQL without a heavy ORM.
+- The generic filters work through exact value and `valueList` selection and introduce no new persistent structures.

@@ -42,12 +42,12 @@ export class TriplesController {
   @ApiOperation({
     summary: 'Create a generic OneDB triple',
     description:
-      'Slaat een triple generiek op via Triples, valueList en bestaande dt*-tabellen. De kern-API gebruikt bewust geen aparte /specification, /mapping of /data routes, omdat die interpretaties bovenop dezelfde triples horen. Wanneer voor het subject relevante SHACL-shapes beschikbaar zijn, wordt de geprojecteerde subject-graph gevalideerd via een pragmatische SHACL-subset.',
+      'Stores a triple generically through Triples, valueList and the existing dt* tables. The core API deliberately uses no separate /specification, /mapping or /data routes, because those interpretations belong on top of the same triples. When relevant SHACL shapes are available for the subject, the projected subject graph is validated through a pragmatic SHACL subset.',
   })
   @ApiCreatedResponse({ type: TripleResponseDto })
   @ApiBadRequestResponse({
     description:
-      'Ongeldig datatype, ongeldige waarde, niet-toegestane extra velden of een SHACL-validatiefout binnen de pragmatische validatiesubset.',
+      'Invalid datatype, invalid value, disallowed extra fields or a SHACL validation error within the pragmatic validation subset.',
   })
   async createTriple(@Body() body: CreateTripleDto): Promise<TripleResponseDto> {
     const createdTriple = await this.tripleService.createTriple(toCreateTripleInput(body));
@@ -59,12 +59,12 @@ export class TriplesController {
   @ApiOperation({
     summary: 'Create generic OneDB triples in batch',
     description:
-      'Verwerkt meerdere generieke triples bovenop hetzelfde OneDB-schema. all-or-nothing gebruikt een transactie voor de hele batch, inclusief SHACL-validatie op de uiteindelijke subject-graph per geraakt subject; best-effort verwerkt items afzonderlijk en rapporteert fouten per item zonder extra opslagstructuren.',
+      'Processes multiple generic triples on top of the same OneDB schema. all-or-nothing uses one transaction for the whole batch, including SHACL validation on the final subject graph per affected subject; best-effort processes items separately and reports errors per item without extra storage structures.',
   })
   @ApiCreatedResponse({ type: TripleBatchResponseDto })
   @ApiBadRequestResponse({
     description:
-      'Ongeldige batchmodus, lege items-lijst, foutieve triple-invoer of een SHACL-validatiefout binnen de pragmatische validatiesubset.',
+      'Invalid batch mode, empty items list, faulty triple input or a SHACL validation error within the pragmatic validation subset.',
   })
   async createTripleBatch(@Body() body: CreateTripleBatchDto): Promise<TripleBatchResponseDto> {
     const result = await this.tripleService.createTripleBatch(toCreateTripleBatchInput(body));
@@ -76,11 +76,11 @@ export class TriplesController {
   @ApiOperation({
     summary: 'Find generic subject graphs by RDF patterns',
     description:
-      'Zoekt subjects die aan alle opgegeven predicate/object-patronen voldoen en levert per subject de volledige expanded graph terug. Dit blijft een generieke RDF-retrieval zonder domeinspecifieke resource- of proceslogica.',
+      'Finds subjects that match all given predicate/object patterns and returns the complete expanded graph per subject. This remains generic RDF retrieval without domain-specific resource or process logic.',
   })
   @HttpCode(HttpStatus.OK)
   @ApiOkResponse({ type: SubjectGraphCollectionResponseDto })
-  @ApiBadRequestResponse({ description: 'Ongeldig patroon, lege objectset of ongeldige limiet.' })
+  @ApiBadRequestResponse({ description: 'Invalid pattern, empty object set or invalid limit.' })
   async findSubjectGraphs(@Body() body: SubjectGraphSearchDto): Promise<SubjectGraphCollectionResponseDto> {
     const input = toSubjectGraphSearchInput(body);
     const result = await this.tripleService.findExpandedSubjectGraphs(input);
@@ -100,11 +100,11 @@ export class TriplesController {
   @ApiOperation({
     summary: 'Read one generic OneDB triple',
     description:
-      'Leest een triple via Triples en resolveert subject, predicate en object terug naar valueList en de bijbehorende dt*-waarden.',
+      'Reads a triple through Triples and resolves subject, predicate and object back to valueList and the corresponding dt* values.',
   })
   @ApiParam({ name: 'tripleId', description: 'Exact Triple.id record.' })
   @ApiOkResponse({ type: TripleResponseDto })
-  @ApiNotFoundResponse({ description: 'Triple niet gevonden.' })
+  @ApiNotFoundResponse({ description: 'Triple not found.' })
   async getTripleById(@Param('tripleId') tripleId: string): Promise<TripleResponseDto> {
     const triple = await this.tripleService.getExpandedTripleById(tripleId);
 
@@ -115,9 +115,9 @@ export class TriplesController {
   @ApiOperation({
     summary: 'Read expanded triples for one subject',
     description:
-      'Leest generiek alle expanded triples voor exact Ã©Ã©n subject `valueList.id`. Dit is een retrievalpatroon bovenop dezelfde generieke triple-opslag en voegt geen domeinspecifieke viewlogica toe.',
+      'Reads all expanded triples for exactly one subject `valueList.id` generically. This is a retrieval pattern on top of the same generic triple storage and adds no domain-specific view logic.',
   })
-  @ApiParam({ name: 'subjectValueListId', description: 'Exact valueList.id van het subject.' })
+  @ApiParam({ name: 'subjectValueListId', description: 'Exact valueList.id of the subject.' })
   @ApiOkResponse({ type: TripleCollectionResponseDto })
   async getTriplesBySubject(
     @Param('subjectValueListId') subjectValueListId: string,
@@ -140,10 +140,10 @@ export class TriplesController {
   @ApiOperation({
     summary: 'Read expanded triples for one subject and predicate',
     description:
-      'Leest generiek expanded triples voor exact Ã©Ã©n combinatie van subject `valueList.id` en predicate `valueList.id`, zonder de triples inhoudelijk als datasets of schermmodellen te interpreteren.',
+      'Reads expanded triples generically for exactly one combination of subject `valueList.id` and predicate `valueList.id`, without interpreting the triples substantively as datasets or screen models.',
   })
-  @ApiParam({ name: 'subjectValueListId', description: 'Exact valueList.id van het subject.' })
-  @ApiParam({ name: 'predicateValueListId', description: 'Exact valueList.id van het predicate.' })
+  @ApiParam({ name: 'subjectValueListId', description: 'Exact valueList.id of the subject.' })
+  @ApiParam({ name: 'predicateValueListId', description: 'Exact valueList.id of the predicate.' })
   @ApiOkResponse({ type: TripleCollectionResponseDto })
   async getTriplesBySubjectAndPredicate(
     @Param('subjectValueListId') subjectValueListId: string,
@@ -168,10 +168,10 @@ export class TriplesController {
   @ApiOperation({
     summary: 'Query generic OneDB triples',
     description:
-      'Filtert triples generiek via Triple.id, valueList.id of exacte semantische waardeparen zoals subjectType+subjectValue, zonder aparte endpointfamilies per interpretatie. Met includeMetadata=false blijft de collectie-respons lichter doordat optionele RDF-metadata niet wordt geexpandeerd.',
+      'Filters triples generically through Triple.id, valueList.id or exact semantic value pairs such as subjectType+subjectValue, without separate endpoint families per interpretation. With includeMetadata=false the collection response stays lighter because optional RDF metadata is not expanded.',
   })
   @ApiOkResponse({ type: TripleCollectionResponseDto })
-  @ApiBadRequestResponse({ description: 'Ongeldige filtercombinatie of niet-parsebare filterwaarde.' })
+  @ApiBadRequestResponse({ description: 'Invalid filter combination or unparseable filter value.' })
   async findTriples(@Query() query: TripleQueryDto): Promise<TripleCollectionResponseDto> {
     const filters = toTripleFilterInput(query);
     const collection = await this.tripleService.findExpandedTriples(filters);

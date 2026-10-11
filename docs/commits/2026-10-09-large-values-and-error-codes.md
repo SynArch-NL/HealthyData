@@ -1,61 +1,61 @@
-# Grote waarden en foutcodes
+# Large values and error codes
 
-## Samenvatting
+## Summary
 
-Deze wijziging bevat twee generieke verbeteringen voor alle afnemers.
+This change contains two generic improvements for all consumers.
 
-**Grote waarden.** Teksten en binaire waarden die opgeslagen groter zijn dan ongeveer 2,7 KB werden met `500 Database query failed` geweigerd. Oorzaak:
+**Large values.** Texts and binary values larger than about 2.7 KB when stored were rejected with `500 Database query failed`. Cause:
 
-- elke `dt*`-tabel had een `UNIQUE ("value")`-constraint;
-- PostgreSQL begrenst een btree-indexregel op 2704 bytes (`index row size … exceeds btree version 4 maximum 2704`).
+- every `dt*` table had a `UNIQUE ("value")` constraint;
+- PostgreSQL limits a btree index entry to 2704 bytes (`index row size … exceeds btree version 4 maximum 2704`).
 
-Gemeten op `main` `e4bbfa1`:
+Measured on `main` `e4bbfa1`:
 
-- willekeurige tekst van 2700 bytes en binaire data van 3000 bytes werden geweigerd;
-- 100.000 tekens lopende tekst ook;
-- daarmee waren afbeeldingen en lange documentatie niet op te slaan.
+- random text of 2700 bytes and binary data of 3000 bytes were rejected;
+- so was 100,000 characters of running text;
+- as a result, images and long documentation could not be stored.
 
-De variabele-lengtetabellen (`dtDecimal`, `dtInteger`, `dtString`, `dtBinary`) houden hun waarden nu uniek met een exclusion-constraint over een hash-index (`ex_<tabel>_value`):
+The variable-length tables (`dtDecimal`, `dtInteger`, `dtString`, `dtBinary`) now keep their values unique with an exclusion constraint over a hash index (`ex_<table>_value`):
 
-- een hash-index bewaart alleen een hashcode en vergelijkt de waarden zelf;
-- uniciteit blijft dus exact, zonder botsingsrisico en zonder groottegrens;
-- tabellen met waarden van een vaste grootte houden hun btree-constraint.
+- a hash index stores only a hash code and compares the values themselves;
+- uniqueness therefore stays exact, without a collision risk and without a size limit;
+- tables with fixed-size values keep their btree constraint.
 
-**Foutcodes.** Een 503 van de validatie (`ValidationEngineFailure`, `ValidationTimeout`, `ValidationResourceLimit`) gaf alleen een meldingstekst terug, omdat de exception filter de `code` wegliet. Het foutantwoord bevat nu `code` en `retryable` wanneer de exception die heeft. Dat is backwards compatible: het zijn alleen extra velden.
+**Error codes.** A 503 from validation (`ValidationEngineFailure`, `ValidationTimeout`, `ValidationResourceLimit`) returned only a message text, because the exception filter dropped the `code`. The error response now contains `code` and `retryable` when the exception has them. This is backwards compatible: they are only extra fields.
 
-## Opgenomen wijzigingen
+## Changes included
 
 - `sql/OneDB Postgres.sql`
-  - btree-constraints alleen nog voor `dtShort`, `dtInt`, `dtLong`, `dtFloat`, `dtDouble`, `dtDate`, `dtTime`, `dtDateTime` en `dtBoolean`;
-  - `EXCLUDE USING hash ("value" WITH =)` voor de vier variabele-lengtetabellen;
-  - bestaande databases worden bij de idempotente schematoepassing omgezet. Eerst komt de exclusion-constraint, die de opgeslagen waarden op uniciteit controleert, daarna verdwijnt de oude btree-constraint, in één transactie. De gegevens blijven behouden.
+  - btree constraints only for `dtShort`, `dtInt`, `dtLong`, `dtFloat`, `dtDouble`, `dtDate`, `dtTime`, `dtDateTime` and `dtBoolean`;
+  - `EXCLUDE USING hash ("value" WITH =)` for the four variable-length tables;
+  - existing databases are converted during the idempotent schema application. First the exclusion constraint is added, which checks the stored values for uniqueness, then the old btree constraint is dropped, in one transaction. The data is preserved.
 - `src/infrastructure/onedb-values/one-db-value.repository.ts`
-  - `insertTypedValues` schrijft met `ON CONFLICT DO NOTHING`. Een conflict target is niet mogelijk met exclusion-constraints, en een bestaande waarde blijft zo onaangeroerd.
-  - Een tweede statement zoekt de ID's op via `unnest(…) WITH ORDINALITY`. Dat statement ziet nieuwe en bestaande waarden, en de ID's komen gegarandeerd in de volgorde van de invoer, waar de opslagservice op rekent.
-  - `insertTypedValue` gebruikt dezelfde weg.
+  - `insertTypedValues` writes with `ON CONFLICT DO NOTHING`. A conflict target is not possible with exclusion constraints, and this way an existing value stays untouched.
+  - A second statement looks up the IDs through `unnest(…) WITH ORDINALITY`. That statement sees new and existing values, and the IDs are guaranteed to come back in input order, which the storage service relies on.
+  - `insertTypedValue` uses the same path.
 - `src/infrastructure/onedb-values/value-storage.service.ts`
-  - de terugval op een unique violation voor getypeerde waarden is vervallen, omdat de repository bestaande waarden zelf hergebruikt;
-  - de terugval voor `valueList` blijft.
-- `src/common/filters/all-exceptions.filter.ts`: geeft `code` (tekst) en `retryable` (boolean) door uit de exception-respons.
-- `README.md` en `docs/api/api-layer.md`: de uniciteit per tabel, het vervallen van de grens van 2704 bytes en de nieuwe foutvelden.
-- `sql/OneDB Deduplicate Existing Values.sql`: commentaar noemt ook de exclusion-constraints.
+  - the fallback on a unique violation for typed values has been removed, because the repository reuses existing values itself;
+  - the fallback for `valueList` remains.
+- `src/common/filters/all-exceptions.filter.ts`: passes `code` (text) and `retryable` (boolean) through from the exception response.
+- `README.md` and `docs/api/api-layer.md`: the uniqueness per table, the removal of the 2704-byte limit and the new error fields.
+- `sql/OneDB Deduplicate Existing Values.sql`: the comment also mentions the exclusion constraints.
 
-## Verificatie
+## Verification
 
-- `npm run typecheck` en `npm run build`.
-- `npx vitest run` tegen een tijdelijke PostgreSQL 16 (`postgres:16-alpine`): 24 testbestanden, 184 tests geslaagd. Nieuw:
-  - tekst van 100.000 en binaire data van 32.768 bytes worden opgeslagen, hergebruikt en exact teruggelezen;
-  - via `POST /triples/batch` worden een literal van 50.000 tekens en een `xsd:hexBinary` van 30.000 bytes opgeslagen en via `GET /triples` teruggegeven;
-  - een batch met nieuwe, bestaande en herhaalde waarden geeft de ID's in invoervolgorde;
-  - de constraints per tabel kloppen;
-  - een database met de oude btree-constraint wordt omgezet met behoud van zijn waarden;
-  - de exception filter geeft `code` en `retryable` door, en voegt niets toe zonder code.
-- Handmatig met `psql`:
-  - een database met het schema van `main` en bestaande waarden is met het nieuwe schema omgezet, en het nieuwe schema is daarna nogmaals toegepast;
-  - de waarden bleven behouden, een dubbele waarde werd niet opnieuw opgeslagen, en een waarde van 64.000 tekens werd opgeslagen.
-- De aanleiding en de metingen komen uit WebArchi (iteratie 4, werkset 5): de opslag van modellen met afbeeldingen en lange documentatie.
+- `npm run typecheck` and `npm run build`.
+- `npx vitest run` against a temporary PostgreSQL 16 (`postgres:16-alpine`): 24 test files, 184 tests passed. New:
+  - text of 100,000 and binary data of 32,768 bytes are stored, reused and read back exactly;
+  - through `POST /triples/batch` a literal of 50,000 characters and an `xsd:hexBinary` of 30,000 bytes are stored and returned through `GET /triples`;
+  - a batch with new, existing and repeated values returns the IDs in input order;
+  - the constraints per table are correct;
+  - a database with the old btree constraint is converted while keeping its values;
+  - the exception filter passes `code` and `retryable` through, and adds nothing without a code.
+- Manually with `psql`:
+  - a database with the schema of `main` and existing values was converted with the new schema, and the new schema was then applied once more;
+  - the values were preserved, a duplicate value was not stored again, and a value of 64,000 characters was stored.
+- The trigger and the measurements come from WebArchi (iteration 4, work set 5): storing models with images and long documentation.
 
-## Opmerkingen
+## Remarks
 
-- Een hash-index ondersteunt alleen gelijkheid. De opslag zoekt waarden uitsluitend op gelijkheid op, dus er is geen route die een bereik over tekst of binaire waarden nodig heeft.
-- De requestbodylimiet (`HTTP_BODY_LIMIT_BYTES`) blijft de grens voor de grootte van één write.
+- A hash index supports only equality. Storage looks up values exclusively by equality, so there is no route that needs a range over text or binary values.
+- The request body limit (`HTTP_BODY_LIMIT_BYTES`) remains the limit on the size of one write.

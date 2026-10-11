@@ -32,14 +32,14 @@ The API layer lives in [`src/api`](../../src/api/) and is split per endpoint fam
 
 - [`src/api/health`](../../src/api/health/) for technical availability
 - [`src/api/triples`](../../src/api/triples/) for generic triple write/read contracts
-- [`src/api/validation`](../../src/api/validation/) for pragmatic SHACL validation and shape inspection
+- [`src/api/validation`](../../src/api/validation/) for SHACL validation capabilities, the dataset audit and the legacy subject validation and shape inspection
 
 From top to bottom the structure is:
 
 | Layer | Responsibility | Main location |
 | --- | --- | --- |
 | HTTP API | routes, DTOs, Swagger decorators, request mapping | `src/api/**` |
-| Application / orchestration | health use case and validation orchestration | `src/application/services`, `src/validation/shacl` |
+| Orchestration | triple writes and reads (`TripleService`), SHACL validation (`CoreValidationService`), health | `src/infrastructure/onedb-triples`, `src/validation/shacl`, `src/application/services` |
 | Infrastructure | SQL, database transactions, OneDB repositories, value storage | `src/infrastructure/**` |
 
 ## Modules And Routing
@@ -57,13 +57,17 @@ Public route groups:
 | `GET /health` | simple health check of the service |
 | `POST /triples` | generic storage of a single triple |
 | `POST /triples/batch` | batch write, with `all-or-nothing` or `best-effort` |
+| `POST /triples/transaction` | deleting and inserting exact triples atomically, with a dry run and an optimistic state hash; requires the `x-triple-mutation-token` header |
 | `GET /triples` | generic query on triples through IDs, semantic filters and pagination |
 | `GET /triples/:tripleId` | reading a specific triple |
 | `GET /triples/subjects/:subjectValueListId` | expanded triples for exactly one subject |
 | `GET /triples/subjects/:subjectValueListId/predicates/:predicateValueListId` | expanded triples for exactly one subject-predicate combination |
-| `POST /validation/subjects/:subjectValueListId` | validating against an explicitly supplied shape |
-| `POST /validation/subjects/:subjectValueListId/resolved` | validating against automatically resolved shapes |
-| `GET /validation/subjects/:subjectValueListId/shapes` | inspecting which shapes apply to a subject |
+| `POST /triples/subjects/search` | subjects that match all given predicate/object patterns, each with its complete expanded graph |
+| `GET /validation/capabilities` | validation engine, profile, `incrementalValidation` and runtime limits |
+| `POST /validation/dataset` | full, non-mutating SHACL audit of the stored dataset |
+| `POST /validation/subjects/:subjectValueListId` | legacy: validating a subject against a JSON shape in the request |
+| `POST /validation/subjects/:subjectValueListId/resolved` | legacy: the results of a full validation for one subject |
+| `GET /validation/subjects/:subjectValueListId/shapes` | legacy: summaries of the stored shapes that target a subject |
 
 ## Request Flow
 
@@ -156,11 +160,11 @@ This form matters for higher-level projects, because:
 Functionally, the write flow is:
 
 1. The API input is validated and mapped.
-2. The service stores subject, predicate and object through the correct `dt*` table and `valueList`.
-3. Then the actual `Triples` record is written.
-4. For the affected subject, it checks whether relevant shapes exist.
-5. If shapes exist, the projected subject graph is validated.
-6. On success, the newly written triple is read back and returned in expanded form.
+2. The service opens a transaction and takes the validation lock, which serializes all validated writes.
+3. It stores subject, predicate and object through the correct `dt*` table and `valueList`, reusing existing values.
+4. Then the actual `Triples` record is written, plus annotation triples when OneDB storage would otherwise lose the RDF term kind or datatype of the object.
+5. The result is validated with SHACL Core against the stored shapes: the complete dataset, or with `SHACL_INCREMENTAL_VALIDATION=true` only what the write can affect. A violation returns `400` and rolls back the transaction.
+6. After the commit, the newly written triple is read back and returned in expanded form.
 
 This way clients immediately get back the final storage result, including generated IDs and semantic metadata.
 
@@ -173,8 +177,8 @@ The API layer supports two explicit modes:
 
 Meaning:
 
-- `all-or-nothing`: an error in input, storage or validation rolls back the whole batch
-- `best-effort`: each item is processed separately and errors are reported per item
+- `all-or-nothing`: the whole batch is written in one transaction and validated once before the commit; an error in input, storage or validation rolls back the whole batch
+- `best-effort`: each item is written and validated in its own transaction, like a single `POST /triples`, and errors are reported per item
 
 For other projects this is an important integration point. Those who need strict consistency choose `all-or-nothing`; those who accept partial success in import flows choose `best-effort`.
 
@@ -182,30 +186,25 @@ The number of triples per batch is limited only by the request body limit (`HTTP
 
 By default, batch writes return the expanded triple for each successful input. A client that only needs the transaction count can send `includeItems: false`. Successful triple projections are then neither built nor returned; `total`, `succeeded` and `failed` always remain available. In `best-effort`, error items remain available, so partial failures stay traceable. The field is optional and defaults to `true`, which keeps existing clients compatible.
 
+## Exact Replacement With `POST /triples/transaction`
+
+`POST /triples/transaction` deletes exact triples by ID and inserts new ones in one transaction: `{deleteTripleIds, insert, expectedStateHash, dryRun}`. It is meant for managing data and shapes, and requires the `x-triple-mutation-token` header to match `TRIPLE_MUTATION_TOKEN`; without that configuration the route answers `403`.
+
+1. Send the change with `dryRun: true`. The response contains `expectedStateHash` (a SHA-256 of the exact graphs of all affected subjects), the counts and the validation report of the intended end state. Nothing is written.
+2. Send the same change with `dryRun: false` and that hash. If an ID to delete is missing or duplicated, or the affected graphs have changed since the dry run, the route answers `409`. A violation answers `400` and rolls back the whole transaction.
+
+Only the designated triples and their annotation triples are deleted; shared values and other graphs stay.
+
 ## Validation API
 
-The validation routes are generic and do not revolve around domain objects, but around:
+Writes are validated with SHACL Core (`shacl-engine`) against shapes that are stored as triples in the same store; see the README for the supported constructs and how to store shapes. The validation routes are:
 
-- an existing `subjectValueListId`
-- shape definitions
-- a pragmatic subset of SHACL
+- `GET /validation/capabilities`: the engine, the profile, the unsupported features, whether incremental validation is on, and the limits (`mutationTimeoutMs`, `auditTimeoutMs`, `maxDataTriples`, `workerMaxOldGenerationMb`).
+- `POST /validation/dataset`: validates the complete stored dataset without changing anything. Use it after SQL writes outside the API, or to check a dataset that predates a shape change.
 
-Supported constraint families in the current API setup:
+Validation reports contain `valid`, `errors` and `warnings` (`shapeId`, `subject`, `path`, `message`, `focusNode`, `sourceShape`, `constraintComponent`, `severity` and nested `details`) and `appliedShapeIds`. Only results with severity Violation block a write.
 
-- `sh:targetClass`
-- `sh:path`
-- `sh:class`
-- `sh:nodeKind`
-- `sh:datatype`
-- `sh:in`
-- `sh:minCount`
-- `sh:maxCount`
-
-For integrating projects this means:
-
-- shape validation can be called explicitly
-- triple writes automatically benefit from the same validation layer
-- shapes can be resolved from code/config or triples without clients having to use a different route
+The routes under `/validation/subjects/:subjectValueListId` are legacy adapters to the same engine. Their JSON shape format can only express `sh:targetClass`, `sh:path`, `sh:class`, `sh:nodeKind`, `sh:datatype`, `sh:in`, `sh:minCount` and `sh:maxCount`, and the shape summaries they return are not the validation source.
 
 ## Cross-cutting Behavior
 
@@ -223,6 +222,8 @@ Consequences for clients:
 - unknown fields are rejected
 - invalid input is returned early as `400 Bad Request`
 
+This applies to the `tsc` build that runs in production (`npm run build`, `npm start`). Under `npm run dev` and in the tests the code is compiled by esbuild, which emits no decorator metadata, so the `ValidationPipe` does not validate the DTOs there. The request mappers repeat the checks that matter, such as the page limit.
+
 ### Error handling
 
 The global exception filter translates errors into a uniform payload with, among others:
@@ -232,6 +233,17 @@ The global exception filter translates errors into a uniform payload with, among
 - `method`
 - `path`
 - `timestamp`
+
+The status codes clients should handle:
+
+| Status | Meaning |
+| --- | --- |
+| `400` | invalid input, a SHACL violation (`errors`, `appliedShapeIds`) or an invalid shapes graph (`code: InvalidShapesGraph`) |
+| `403` | `POST /triples/transaction` without a valid `x-triple-mutation-token` |
+| `404` | a triple or `valueList` record that does not exist |
+| `409` | `POST /triples/transaction` with missing or duplicated delete IDs, or a stale `expectedStateHash` |
+| `413` | a request body above `HTTP_BODY_LIMIT_BYTES` |
+| `503` | validation could not complete (`code`: `ValidationEngineFailure`, `ValidationTimeout` or `ValidationResourceLimit`); nothing is written |
 
 Validation errors can also return extra fields such as `errors` and `appliedShapeIds`. An error with a machine-readable reason returns it in `code`, possibly with `retryable`; this lets clients distinguish, for example, an exceeded triple limit (`ValidationResourceLimit`) from a validation timeout (`ValidationTimeout`) without relying on the message text. For client software this is the recommended error shape to integrate against.
 

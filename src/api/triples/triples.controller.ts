@@ -42,12 +42,12 @@ export class TriplesController {
   @ApiOperation({
     summary: 'Create a generic OneDB triple',
     description:
-      'Stores a triple generically through Triples, valueList and the existing dt* tables. The core API deliberately uses no separate /specification, /mapping or /data routes, because those interpretations belong on top of the same triples. When relevant SHACL shapes are available for the subject, the projected subject graph is validated through a pragmatic SHACL subset.',
+      'Stores a triple generically through Triples, valueList and the existing dt* tables. The core API deliberately uses no separate /specification, /mapping or /data routes, because those interpretations belong on top of the same triples. Before the commit the write is validated with SHACL Core against the stored shapes; a violation returns 400 and stores nothing.',
   })
   @ApiCreatedResponse({ type: TripleResponseDto })
   @ApiBadRequestResponse({
     description:
-      'Invalid datatype, invalid value, disallowed extra fields or a SHACL validation error within the pragmatic validation subset.',
+      'Invalid datatype, invalid value, disallowed extra fields, a SHACL violation or an invalid shapes graph.',
   })
   async createTriple(@Body() body: CreateTripleDto): Promise<TripleResponseDto> {
     const createdTriple = await this.tripleService.createTriple(toCreateTripleInput(body));
@@ -59,12 +59,12 @@ export class TriplesController {
   @ApiOperation({
     summary: 'Create generic OneDB triples in batch',
     description:
-      'Processes multiple generic triples on top of the same OneDB schema. all-or-nothing uses one transaction for the whole batch, including SHACL validation on the final subject graph per affected subject; best-effort processes items separately and reports errors per item without extra storage structures.',
+      'Processes multiple generic triples on top of the same OneDB schema. all-or-nothing writes the whole batch in one transaction and validates the result once with SHACL Core before the commit; best-effort writes and validates each item in its own transaction and reports errors per item.',
   })
   @ApiCreatedResponse({ type: TripleBatchResponseDto })
   @ApiBadRequestResponse({
     description:
-      'Invalid batch mode, empty items list, faulty triple input or a SHACL validation error within the pragmatic validation subset.',
+      'Invalid batch mode, empty items list, faulty triple input, a SHACL violation or an invalid shapes graph.',
   })
   async createTripleBatch(@Body() body: CreateTripleBatchDto): Promise<TripleBatchResponseDto> {
     const result = await this.tripleService.createTripleBatch(toCreateTripleBatchInput(body));

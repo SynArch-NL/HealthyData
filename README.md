@@ -23,12 +23,13 @@ The API explicitly remains a service layer:
 
 ```text
 src/
-  api/                    HTTP controllers and DTOs
-  application/services/   use-case services
-  infrastructure/db/      PostgreSQL connection and explicit SQL
-  infrastructure/onedb-values/
-  infrastructure/onedb-triples/
-  validation/             environment validation and pragmatic SHACL validation
+  api/                    HTTP controllers, DTOs and request mappers
+  application/services/   health use case
+  domain/                 RDF and XSD lexical helpers, without Nest or database code
+  infrastructure/db/      PostgreSQL connection and transactions
+  infrastructure/onedb-values/   typed-value mapping, storage and reads
+  infrastructure/onedb-triples/  triple orchestration (TripleService) and SQL
+  validation/             environment validation and SHACL Core validation (validation/shacl)
 tests/
 sql/
 ```
@@ -102,11 +103,16 @@ Key choices:
 
 The core API deliberately exposes triples only through generic routes:
 
-- `POST /triples`
-- `GET /triples`
+- `POST /triples`: store one triple
+- `POST /triples/batch`: store several triples, `all-or-nothing` or `best-effort`
+- `POST /triples/transaction`: delete and insert exact triples atomically (see SHACL Core validation)
+- `GET /triples`: query by IDs or exact values, with `limit` (`1` to `1000`, default `50`) and `cursor` or `offset`
 - `GET /triples/:tripleId`
 - `GET /triples/subjects/:subjectValueListId`
 - `GET /triples/subjects/:subjectValueListId/predicates/:predicateValueListId`
+- `POST /triples/subjects/search`: subjects matching all given predicate/object patterns, each with its complete graph, paged by `cursor` and `limit` (`1` to `1000` subjects, default `50`)
+
+[docs/api/api-layer.md](./docs/api/api-layer.md) describes the input forms, filters and responses.
 
 The HTTP request body limit is configurable through `HTTP_BODY_LIMIT_BYTES` (default `8388608`, i.e. 8 MiB; at most 64 MiB). It applies to all routes, including the transactional `POST /triples/batch`; a body above the configured limit returns `413` before any processing or storage starts.
 
@@ -136,7 +142,7 @@ best-effort judges each individual write as its own transaction.
 A PostgreSQL transaction lock serializes these writes. Direct SQL writes
 outside the API must respect the same lock; they are not covered by API validation.
 
-New routes:
+Routes:
 
 - `GET /validation/capabilities`: engine, supported profile, `incrementalValidation` and runtime limits (`limits`: `mutationTimeoutMs`, `auditTimeoutMs`, `maxDataTriples` and `workerMaxOldGenerationMb`).
 - `POST /validation/dataset`: full, non-mutating audit.
@@ -150,10 +156,9 @@ New routes:
   transaction. A dry run validates the intended end state in memory. Only exactly designated triples and their internal RDF annotations are
   deleted; shared values and other graphs are preserved.
 
-The existing subject routes remain adapters. JSON shapes are a legacy
-input format; complete Core shapes are stored as RDF. The GET shapes route
-keeps the legacy summaries and, with `includeGraph=true`, also returns the complete
-`shapeTriples`; the summaries are not the validation source.
+The subject routes under `/validation/subjects` are legacy adapters to the same engine (see
+[Legacy JSON shape adapters](#legacy-json-shape-adapters)); complete Core shapes are stored as RDF
+(see [Storing shapes](#storing-shapes)).
 Reports keep `errors`, `shapeId`, `subject`, `path` and `message`, with
 `focusNode`, `sourceShape`, `constraintComponent`, `severity` and nested `details`.
 Only Violation blocks; Warning/Info are listed separately in `warnings`.
@@ -180,99 +185,55 @@ read; new writes store them when primitive storage would lose the RDF term kind 
 the datatype. Legacy semantics that were not preserved cannot be
 reconstructed afterwards. Shapes must follow the concrete storage contract.
 
-## Historical SHACL subset (legacy adapters)
+## Storing shapes
 
-The description below documents the older JSON/summary adapters; it
-does **not** define the production validation behavior, which is described above.
+Shapes are ordinary triples in the same store as the data, written through the same routes. Because they follow the OneDB storage contract, a few rules apply:
 
-The backend contains a separate validation layer for a pragmatic SHACL subset. This is explicitly application/service logic on top of the same generic triple storage; no extra storage tables or schema extensions have been added.
+- Write a complete shape set in one `all-or-nothing` batch or one `POST /triples/transaction`, so validation never sees half a shape set. A write that touches the shapes validates the whole dataset against the new shapes.
+- OneDB has no blank nodes. Give node shapes, property shapes, RDF list nodes and path nodes an IRI. The adapter treats the subjects of `rdf:first`, `rdf:rest` and the path operators (`sh:inversePath`, `sh:alternativePath`, `sh:zeroOrMorePath`, `sh:oneOrMorePath`, `sh:zeroOrOnePath`) as blank nodes.
+- `sh:in`, `sh:and`, `sh:or`, `sh:xone`, `sh:languageIn`, `sh:ignoredProperties` and sequence and alternative paths take an RDF list: an `rdf:first`/`rdf:rest` chain that ends in `rdf:nil`. A repeated `sh:in` without a list is rejected with `InvalidShapesGraph`.
+- Counts and lengths (`sh:minCount`, `sh:maxCount`, `sh:minLength`, `sh:maxLength`, `sh:qualifiedMinCount`, `sh:qualifiedMaxCount`) are `xsd:integer` literals, `sh:pattern` and `sh:flags` are `xsd:string`, and `sh:closed`, `sh:deactivated`, `sh:uniqueLang` and `sh:qualifiedValueShapesDisjoint` are `xsd:boolean`. `sh:class`, `sh:datatype`, `sh:nodeKind`, `sh:targetClass`, `sh:targetSubjectsOf` and `sh:targetObjectsOf` take an IRI.
+- `rdfs:subClassOf` triples in the store count for `sh:targetClass` and `sh:class`, as SHACL Core defines.
+- Literal values in shapes (`sh:in`, `sh:hasValue`, the range constraints) must match how OneDB stores values; OneDB normalizes some lexical forms, for example `xsd:dateTime` to UTC.
 
-Supported in this iteration:
+For example, an observation must have exactly one status, `final` or `amended`. In Turtle, with every node an IRI:
 
-- `sh:targetClass`
-- `sh:path`
-- `sh:class`
-- `sh:nodeKind`
-- `sh:datatype`
-- `sh:in`
-- `sh:minCount`
-- `sh:maxCount`
+```turtle
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix ex: <https://example.org/> .
 
-Key limits of this MVP:
+ex:ObservationShape a sh:NodeShape ;
+  sh:targetClass ex:Observation ;
+  sh:property ex:ObservationShape-status .
 
-- it is not a complete SHACL engine
-- shape definitions can be passed explicitly to the validation API
-- the architecture now uses a `ShapeRepository` as a generic abstraction between the validation logic and the source of shapes
-- `ShapeRepository` combines a code/config source with a first triple-backed read path for supported SHACL shapes
-- shape resolution remains generic and works on triples and target classes, without domain-specific mapping
-- `sh:nodeKind` is validated pragmatically against the RDF term kind of the supplied value
-- `sh:in` is validated pragmatically against a list of allowed values
-- `sh:class` works pragmatically through explicit `rdf:type` triples; there is no RDFS/OWL inference
-- blank-node variants of `sh:nodeKind` can be read and evaluated, but the current core API itself writes only IRI and literal terms
-- validation uses the same existing OneDB storage: `Triples`, `valueList`, `dataTypes` and the relevant `dt*` tables
+ex:ObservationShape-status sh:path ex:status ;
+  sh:minCount 1 ;
+  sh:maxCount 1 ;
+  sh:in ex:ObservationShape-status-in-1 .
 
-Write path behavior:
+ex:ObservationShape-status-in-1 rdf:first "final" ; rdf:rest ex:ObservationShape-status-in-2 .
+ex:ObservationShape-status-in-2 rdf:first "amended" ; rdf:rest rdf:nil .
+```
 
-- `POST /triples` validates the projected subject graph when relevant shapes are available for the subject
-- `POST /triples/batch` in `all-or-nothing` mode validates the final transaction state per affected subject
-- when no relevant shapes are available, the generic triple write is simply allowed
+Each statement becomes one item of the batch, with full IRIs in the `term` input form, for example `{ "subject": { "term": "<https://example.org/ObservationShape-status>" }, "predicate": { "term": "<http://www.w3.org/ns/shacl#minCount>" }, "object": { "term": "1" } }`.
 
-Public generic validation routes:
+## Legacy JSON shape adapters
 
-- `POST /validation/subjects/:subjectValueListId`
-  - validates an existing subject against an explicitly supplied shape definition
-- `POST /validation/subjects/:subjectValueListId/resolved`
-  - validates an existing subject against shapes resolved through `ShapeRepository`
-- `GET /validation/subjects/:subjectValueListId/shapes`
-  - returns the relevant resolved shapes and can optionally also show the current subject graph
+Three older routes remain for existing clients. They run on the same SHACL Core engine; the JSON shape format itself can only express `sh:targetClass`, `sh:path`, `sh:class`, `sh:nodeKind`, `sh:datatype`, `sh:in`, `sh:minCount` and `sh:maxCount`.
 
-Why this stays generic:
+- `POST /validation/subjects/:subjectValueListId` validates an existing subject against a JSON shape in the request. The shape is converted to RDF with the subject as `sh:targetNode`; a subject without the shape's `targetClass` as `rdf:type` returns a `TargetClassMismatch` error in the report.
+- `POST /validation/subjects/:subjectValueListId/resolved` validates the whole dataset against the stored shapes and returns the results for this subject.
+- `GET /validation/subjects/:subjectValueListId/shapes` returns summaries of the stored shapes whose `sh:targetClass` matches an `rdf:type` of the subject, in the JSON shape format. Constructs the format cannot express are left out, so the summaries are not the validation source. With `includeGraph=true` the response also contains the subject graph and the complete stored shape graph (`shapeTriples`).
 
-- the core API exposes no domain-specific datasets, screen models or use-case assemblers
-- the validation endpoints work on `valueList.id`, triples and shape definitions, not on domain objects
-- the expanded retrieval routes return only generic triple expansion for `subject` and `subject + predicate`
-- the shape source is abstracted; the validation logic does not know whether a shape comes from code, config or triples
-- the runtime uses generic contracts such as `ShapeCatalog` and `SubjectGraphRepository` for this, so the validation orchestration is not tied directly to OneDB/PostgreSQL SQL
-
-## Triple-backed shapes
-
-The first triple-backed shape read step supports a pragmatic pattern in which shapes themselves can be stored as generic triples:
-
-- `ShapeIRI rdf:type sh:NodeShape`
-- `ShapeIRI sh:targetClass ClassIRI`
-- `ShapeIRI sh:property PropertyShapeIRI`
-- `PropertyShapeIRI sh:path PredicateIRI`
-- optionally:
-  - `PropertyShapeIRI sh:class ClassIRI`
-  - `PropertyShapeIRI sh:nodeKind NodeKindIRI`
-  - `PropertyShapeIRI sh:datatype DatatypeIRI`
-  - repeated `PropertyShapeIRI sh:in AllowedValue`
-  - `PropertyShapeIRI sh:minCount IntegerLiteral`
-  - `PropertyShapeIRI sh:maxCount IntegerLiteral`
-
-This keeps storage entirely within the same OneDB schema:
-
-- `Triples`
-- `valueList`
-- `dataTypes`
-- `dtString` for shape, predicate, class and datatype IRIs
-- `dtString` and the other existing literal tables for `sh:in` values
-- the relevant numeric `dt*` tables for `sh:minCount` and `sh:maxCount`
-
-Key pragmatic choice:
-
-- in the triple-backed MVP, `sh:in` is read as repeated `sh:in` triples on a property shape, not with a full RDF collection/list parser
-
-This step is deliberately limited to the supported SHACL subset. A next iteration can build on it with more constraint types and richer shape resolution, without making the core API domain-specific.
+The summaries come from `ShapeRepository`, behind the `ShapeCatalog` port, and the subject graphs from `OneDbSubjectGraphRepository`, behind the `SubjectGraphRepository` port.
 
 ## Reliability and consistency
 
-This iteration further tightens the core API without extending its functional scope:
-
-- handled `HttpException` responses with `5xx` are now logged as handled warnings, while genuinely unexpected errors keep error logging
-- shared RDF metadata resolution for triple reads and subject graph reads now lives in one place, so semantic interpretation stays consistent
+- handled `HttpException` responses with `5xx` are logged as handled warnings, while genuinely unexpected errors keep error logging
+- RDF metadata resolution for triple reads and subject graph reads lives in one place, so semantic interpretation stays consistent
 - batch error mapping uses one shared helper, so request mapping and runtime processing follow the same status and message rules
-- explicit shape input now also guards that `minCount` may not exceed `maxCount`
+- explicit shape input guards that `minCount` may not exceed `maxCount`
 
 Remaining risk inherent to the existing OneDB schema:
 
@@ -282,7 +243,11 @@ Remaining risk inherent to the existing OneDB schema:
 
 ### RDF semantics
 
-The core API no longer writes extra internal metadata triples to enforce RDF semantics. Applications that want to record namespace, prefix or other RDF conventions explicitly can store those triples themselves through the same generic endpoints.
+OneDB stores values by datatype table, not by RDF term. A read derives the RDF term from the stored value: a value in `dtString` that is an absolute IRI reads as an IRI, any other `dtString` value as an `xsd:string` literal, and each other `dt*` table as its own XSD datatype.
+
+When that derivation would give a different term than the one written, for example a string literal that looks like an IRI or an `xsd:anyURI` literal, the write stores annotation triples about the object of the triple. Their subject is `urn:healthydata:onedb:meta:triple:<tripleId>:object`; the predicates are `urn:healthydata:onedb:meta:rdf-term-kind` and, for a literal, `urn:healthydata:onedb:meta:rdf-datatype`. Reads and SHACL validation apply these annotations, and deleting the triple through `POST /triples/transaction` deletes them too. Other writes store no extra triples.
+
+Applications that want to record namespace, prefix or other RDF conventions explicitly can store those triples themselves through the same generic endpoints.
 
 Supported RDF literal datatypes:
 
@@ -533,6 +498,8 @@ curl -X POST http://localhost:3000/triples \
 docker compose exec api npm run test:integration
 ```
 
+The `api` container sets `DB_NAME=onedb`, so the tests run against the development database and empty it. Reload the fixtures afterwards with `docker compose exec api npm run seed`.
+
 ## Test bootstrap
 
 The e2e tests stay Linux- and CI-friendly:
@@ -541,6 +508,8 @@ The e2e tests stay Linux- and CI-friendly:
 - they apply the schema idempotently
 - they reset only the mutable OneDB tables between tests
 - they rely exclusively on `dataTypes`, `valueList`, `Triples` and the active `dt*` tables
+
+Run them only against a disposable database: they empty the mutable OneDB tables of the database that `DB_*` points to. The database name defaults to `onedb_schema_test_codex` and is created if it is missing, but values from `.env` take precedence. Without a reachable PostgreSQL most e2e suites skip themselves; `tests/core-transaction.e2e-spec.ts`, `tests/core-incremental.e2e-spec.ts` and `tests/core-incremental-limit.e2e-spec.ts` fail.
 
 ## Out of scope
 

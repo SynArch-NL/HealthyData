@@ -31,7 +31,7 @@ export class ShapePropertyDefinitionDto {
 
   @ApiPropertyOptional({
     enum: SUPPORTED_RDF_LITERAL_DATATYPES,
-    description: 'Optional sh:datatype within the supported pragmatic SHACL subset.',
+    description: 'Optional sh:datatype.',
   })
   @IsOptional()
   @IsString()
@@ -40,7 +40,7 @@ export class ShapePropertyDefinitionDto {
   @ApiPropertyOptional({
     enum: SUPPORTED_SHACL_NODE_KINDS,
     description:
-      'Optional sh:nodeKind within the pragmatic SHACL subset. Blank-node variants are read and validated, but the current core API itself writes only iri and literal terms.',
+      'Optional sh:nodeKind. Blank-node variants are accepted, but the core API itself writes only iri and literal terms.',
   })
   @IsOptional()
   @IsString()

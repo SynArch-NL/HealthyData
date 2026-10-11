@@ -1025,6 +1025,49 @@ describe('Triples API', () => {
     });
   });
 
+  it('rejects invalid DTOs in the global ValidationPipe before a request mapper runs', async () => {
+    // The request mappers word a limit error differently and ignore unknown fields,
+    // so these responses can only come from class-validator in the ValidationPipe.
+    const tooLargeLimit = await app.inject({ method: 'GET', url: '/triples', query: { limit: '1001' } });
+    expect(tooLargeLimit.statusCode).toBe(400);
+    expect(tooLargeLimit.json()).toMatchObject({
+      statusCode: 400,
+      message: 'limit must not be greater than 1000',
+    });
+
+    const unknownQueryField = await app.inject({ method: 'GET', url: '/triples', query: { graph: 'default' } });
+    expect(unknownQueryField.statusCode).toBe(400);
+    expect(unknownQueryField.json()).toMatchObject({
+      statusCode: 400,
+      message: 'property graph should not exist',
+    });
+
+    const triple = {
+      subject: { type: 'uri', value: 'https://example.org/Patient/whitelist' },
+      predicate: { type: 'uri', value: 'https://example.org/openEHR/value' },
+      object: { type: 'string', value: 'final' },
+    };
+    const unknownBodyFields = await app.inject({
+      method: 'POST',
+      url: '/triples',
+      payload: {
+        ...triple,
+        object: { ...triple.object, language: 'en' },
+        graph: 'https://example.org/graph/default',
+      },
+    });
+    expect(unknownBodyFields.statusCode).toBe(400);
+    expect(unknownBodyFields.json()).toMatchObject({
+      statusCode: 400,
+      message: 'property graph should not exist; object.property language should not exist',
+    });
+
+    const storedTriples = await databaseService.query<{ count: string }>(
+      'SELECT count(*)::text AS count FROM "Triples"',
+    );
+    expect(storedTriples.rows[0]?.count).toBe('0');
+  });
+
   it('rejects a non-numeric triple cursor as a bad request', async () => {
     const response = await app.inject({
       method: 'GET',

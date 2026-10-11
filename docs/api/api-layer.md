@@ -222,7 +222,9 @@ Consequences for clients:
 - unknown fields are rejected
 - invalid input is returned early as `400 Bad Request`
 
-This applies to the `tsc` build that runs in production (`npm run build`, `npm start`). Under `npm run dev` and in the tests the code is compiled by esbuild, which emits no decorator metadata, so the `ValidationPipe` does not validate the DTOs there. The request mappers repeat the checks that matter, such as the page limit.
+The pipe finds the DTO of a route through decorator metadata. The `tsc` build (`npm run build`, `npm start`), `npm run dev` (`@swc-node/register`) and the tests (SWC through `unplugin-swc`) all emit it, so the same rules apply everywhere. An invalid DTO is rejected before a request mapper runs; the e2e test `rejects invalid DTOs in the global ValidationPipe before a request mapper runs` and `tests/dto-validation-metadata.spec.ts` guard this.
+
+The request mappers still check what matters, such as the page limit, as a second line. They turn `limit: null`, which `@IsOptional()` lets through, into the default page, and stay correct for a caller without the pipe.
 
 ### Error handling
 

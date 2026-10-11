@@ -82,8 +82,9 @@ export function toSubjectGraphSearchInput(dto: SubjectGraphSearchDto): TripleSub
     })),
     ...(cursor ? { cursor } : {}),
     includeMetadata: dto.includeMetadata ?? false,
-    // The DTO validates the limit too, but only where decorator metadata is emitted (not under esbuild).
-    // A JSON body may carry any value, so the limit is passed on unnarrowed.
+    // The ValidationPipe checks the DTO limit first; this check stays for null, which @IsOptional()
+    // lets through, and for a caller without the pipe. A JSON body may carry any value, so the limit
+    // is passed on unnarrowed.
     limit: resolveLimit(dto.limit as unknown),
   };
 }

@@ -31,10 +31,20 @@ export class ValidationController {
   ) {}
 
   @Get('capabilities')
+  @ApiOperation({
+    summary: 'Report the SHACL validation engine, profile and limits',
+    description:
+      'Returns the engine and its version, the supported profile, the unsupported features, whether incremental validation is on (incrementalValidation) and the runtime limits (mutationTimeoutMs, auditTimeoutMs, maxDataTriples, workerMaxOldGenerationMb).',
+  })
   capabilities() { return this.core.capabilities(); }
 
   @Post('dataset')
   @HttpCode(200)
+  @ApiOperation({
+    summary: 'Audit the complete stored dataset',
+    description:
+      'Validates the complete stored dataset against the stored shapes without changing anything, for example after SQL writes outside the API or after a shape change.',
+  })
   audit() { return this.core.audit(); }
 
   @Post('subjects/:subjectValueListId')
@@ -42,13 +52,13 @@ export class ValidationController {
   @ApiOperation({
     summary: 'Validate a subject graph against an explicit shape definition',
     description:
-      'Legacy JSON-shape adapter naar dezelfde SHACL Core-engine. Voor volledige Core-constructies worden opgeslagen RDF-shapes gebruikt.',
+      'Legacy JSON shape adapter to the same SHACL Core engine: the shape is applied to this subject as sh:targetNode. Complete Core constructs use stored RDF shapes.',
   })
-  @ApiParam({ name: 'subjectValueListId', description: 'Exact valueList.id van het subject.' })
+  @ApiParam({ name: 'subjectValueListId', description: 'Exact valueList.id of the subject.' })
   @ApiOkResponse({ type: ShapeValidationResponseDto })
   @ApiBadRequestResponse({
     description:
-      'Ongeldige shape-definitie, onbestaand subject of validatie-invoer buiten de ondersteunde pragmatische SHACL-subset.',
+      'Invalid shape definition, or input that the legacy JSON shape format does not support.',
   })
   async validateSubjectAgainstShape(
     @Param('subjectValueListId') subjectValueListId: string,
@@ -67,9 +77,9 @@ export class ValidationController {
   @ApiOperation({
     summary: 'Validate a subject graph against resolved shapes',
     description:
-      'Valideert de volledige OneDB-graph met opgeslagen RDF-shapes en retourneert de resultaten voor dit subject.',
+      'Validates the complete OneDB graph with stored RDF shapes and returns the results for this subject.',
   })
-  @ApiParam({ name: 'subjectValueListId', description: 'Exact valueList.id van het subject.' })
+  @ApiParam({ name: 'subjectValueListId', description: 'Exact valueList.id of the subject.' })
   @ApiOkResponse({ type: ShapeValidationResponseDto })
   async validateSubjectAgainstResolvedShapes(
     @Param('subjectValueListId') subjectValueListId: string,
@@ -85,9 +95,9 @@ export class ValidationController {
   @ApiOperation({
     summary: 'Resolve relevant shapes for a subject graph',
     description:
-      'Geeft de generiek geresolveerde shapes terug voor een subject op basis van de huidige subject-graph. Dit maakt de architectuur inspecteerbaar zonder domeinspecifieke compositielogica toe te voegen.',
+      'Legacy adapter. Returns summaries, in the JSON shape format, of the stored shapes whose sh:targetClass matches an rdf:type of the subject. The summaries are not the validation source; with includeGraph=true the response also contains the subject graph and the complete stored shape graph (shapeTriples).',
   })
-  @ApiParam({ name: 'subjectValueListId', description: 'Exact valueList.id van het subject.' })
+  @ApiParam({ name: 'subjectValueListId', description: 'Exact valueList.id of the subject.' })
   @ApiOkResponse({ type: ResolvedShapeCollectionResponseDto })
   async getResolvedShapesForSubject(
     @Param('subjectValueListId') subjectValueListId: string,

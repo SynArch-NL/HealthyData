@@ -29,9 +29,9 @@ export function configureHttpApp(
         .setTitle('HealthyData OneDB Core API')
         .setDescription(
           [
-            'Generieke OneDB kern-API bovenop het bestaande PostgreSQL-schema.',
-            'Persistente opslag loopt uitsluitend via Triples, valueList, dataTypes en bestaande dt*-tabellen.',
-            'Er zijn bewust geen afzonderlijke /specification, /mapping of /data endpointfamilies: de kern-API behandelt triples semantisch neutraal.',
+            'Generic OneDB core API on top of the existing PostgreSQL schema.',
+            'Persistent storage goes exclusively through Triples, valueList, dataTypes and the existing dt* tables.',
+            'There are deliberately no separate /specification, /mapping or /data endpoint families: the core API treats triples semantically neutrally.',
           ].join(' '),
         )
         .setVersion('0.1.0')

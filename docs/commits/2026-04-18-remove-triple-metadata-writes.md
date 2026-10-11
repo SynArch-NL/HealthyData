@@ -1,60 +1,60 @@
 # Remove Triple Metadata Writes
 
-## Datum
+## Date
 
 2026-04-18
 
-## Samenvatting
+## Summary
 
-De generieke OneDB API schrijft geen interne RDF metadata-triples meer weg bij het aanmaken van triples. De write-path slaat nu alleen nog de hoofdtriple op via `Triples`, `valueList` en de bestaande `dt*`-tabellen.
+The generic OneDB API no longer writes internal RDF metadata triples when triples are created. The write path now stores only the main triple through `Triples`, `valueList` and the existing `dt*` tables.
 
-## Aanleiding
+## Motivation
 
-We hebben de architectuurgrens aangescherpt:
+We have tightened the architectural boundary:
 
-- de kern-API bewaakt technische opslagconsistentie
-- de kern-API dwingt geen inhoudelijke RDF-semantiek meer af via automatisch aangemaakte metadata-triples
-- applicaties bovenop de API mogen zulke semantische triples zelf opslaan wanneer dat nodig is
+- the core API guards technical storage consistency
+- the core API no longer enforces substantive RDF semantics through automatically created metadata triples
+- applications on top of the API may store such semantic triples themselves when needed
 
-## Belangrijkste wijzigingen
+## Main changes
 
-1. De write-side metadata-creatie is verwijderd uit `TripleService`.
-   - `createTripleInTransaction(...)` schrijft nu alleen de hoofdtriple.
-   - `persistTripleComponentMetadata(...)` is verwijderd.
+1. Write-side metadata creation has been removed from `TripleService`.
+   - `createTripleInTransaction(...)` now writes only the main triple.
+   - `persistTripleComponentMetadata(...)` has been removed.
 
-2. De e2e-tests zijn aangepast aan het nieuwe contract.
-   - herhaalde creates controleren nog steeds deduplicatie van hoofdtriples
-   - nieuwe writes moeten nu expliciet géén `meta:rdf-term-kind` of `meta:rdf-datatype` triples toevoegen
+2. The e2e tests have been adapted to the new contract.
+   - repeated creates still check deduplication of main triples
+   - new writes must now explicitly add *no* `meta:rdf-term-kind` or `meta:rdf-datatype` triples
 
-3. De documentatie is bijgewerkt.
-   - README beschrijft nu expliciet dat RDF-semantiek primair bij de applicatielaag ligt
-   - Swagger-teksten claimen niet langer dat nieuwe writes automatisch metadata-triples registreren
+3. The documentation has been updated.
+   - the README now states explicitly that RDF semantics lie primarily with the application layer
+   - the Swagger texts no longer claim that new writes automatically register metadata triples
 
-## Gebruikte OneDB-schema-objecten
+## OneDB schema objects in use
 
-Deze wijziging blijft volledig binnen het bestaande schema:
+This change stays entirely within the existing schema:
 
 - `Triples`
 - `valueList`
 - `dataTypes`
-- de bestaande `dt*`-tabellen, waaronder `dtString`, `dtBoolean`, `dtDateTime` en de overige ondersteunde typed-value tabellen
+- the existing `dt*` tables, including `dtString`, `dtBoolean`, `dtDateTime` and the other supported typed-value tables
 
-Er zijn geen nieuwe tabellen of andere opslagstructuren toegevoegd.
+No new tables or other storage structures were added.
 
-## Functioneel effect
+## Functional effect
 
-- `POST /triples` en `POST /triples/batch` schrijven alleen nog de triples die de caller zelf aanbiedt
-- de API maakt geen interne RDF metadata-triples meer aan
-- applicaties kunnen zulke triples nog steeds zelf opslaan via dezelfde generieke endpoints
+- `POST /triples` and `POST /triples/batch` now write only the triples the caller supplies
+- the API no longer creates internal RDF metadata triples
+- applications can still store such triples themselves through the same generic endpoints
 
-## Verificatie
+## Verification
 
-Uitgevoerd en groen:
+Run and green:
 
 - `npm run typecheck`
 - `npx vitest run tests/triples-api.e2e-spec.ts tests/onedb-triples.e2e-spec.ts`
 - `npm test`
 
-## Aandachtspunt
+## Point of attention
 
-De read-path kan RDF-semantiek nog steeds afleiden of uit bestaande metadata lezen. Deze commit verandert alleen het automatische toevoegen van metadata bij writes. Een volgende iteratie kan de resterende RDF-specifieke read/output-logica verder versimpelen als we die architectuurlijn volledig willen doortrekken.
+The read path can still derive RDF semantics or read them from existing metadata. This commit only changes the automatic addition of metadata on writes. A next iteration can further simplify the remaining RDF-specific read/output logic if we want to carry this architectural line through completely.

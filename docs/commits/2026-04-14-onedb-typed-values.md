@@ -1,37 +1,37 @@
 # OneDB Typed Values Infrastructure
 
-## Samenvatting
+## Summary
 
-Deze wijzigingsset voegt een typed-value infrastructuurlaag toe bovenop het bestaande OneDB PostgreSQL-schema, zonder nieuwe opslagtabellen te introduceren.
+This change set adds a typed-value infrastructure layer on top of the existing OneDB PostgreSQL schema, without introducing new storage tables.
 
-De backend kan nu primitieve waarden opslaan en teruglezen via de bestaande OneDB-structuren `dataTypes`, `valueList` en de relevante `dt*`-tabellen. De keuze van de onderliggende `dt*`-tabel is gecentraliseerd in code, zodat de rest van de applicatie niet direct aan een specifieke opslagtafel gekoppeld hoeft te zijn.
+The backend can now store and read back primitive values through the existing OneDB structures `dataTypes`, `valueList` and the relevant `dt*` tables. The choice of the underlying `dt*` table is centralized in code, so the rest of the application does not need to be coupled directly to a specific storage table.
 
-## Opgenomen wijzigingen
+## Changes included
 
 - `src/infrastructure/db/database.service.ts`
-  - expliciete transacties toegevoegd voor write-paden
+  - explicit transactions added for write paths
 - `src/infrastructure/onedb-values/`
-  - nieuwe module, mapping, types, repository en read/write-services voor OneDB typed values
+  - new module, mapping, types, repository and read/write services for OneDB typed values
 - `src/app.module.ts`
-  - typed-values module geregistreerd in de applicatie
+  - typed-values module registered in the application
 - `README.md`
-  - documentatie toegevoegd over datatype-mapping, gebruikte schema-objecten en voorbeeldgebruik
+  - documentation added on datatype mapping, the schema objects in use and example usage
 - `tests/onedb-values/`
-  - unit tests toegevoegd voor mapping en services
+  - unit tests added for mapping and services
 - `tests/onedb-values.e2e-spec.ts`
-  - integratietest toegevoegd tegen het bestaande OneDB-schema
+  - integration test added against the existing OneDB schema
 
-## Verificatie
+## Verification
 
-De volgende checks zijn lokaal uitgevoerd en geslaagd:
+The following checks were run locally and passed:
 
 - `npm run typecheck`
 - `npm run build`
 - `npm run test`
 - `npm run test:e2e`
 
-## Opmerkingen
+## Remarks
 
-- De persistente opslag blijft strikt binnen het bestaande OneDB-schema.
-- De huidige mapping ondersteunt `integer`, `string`, `uri` en `boolean` via `dtInt`, `dtVarChar`, `dtNVarCharMax` en `dtBit`.
-- `Triples` is in deze iteratie bewust niet uitgebreid; de volgende stap ligt bij semantische koppeling van `valueList`-records via triples.
+- Persistent storage stays strictly within the existing OneDB schema.
+- The current mapping supports `integer`, `string`, `uri` and `boolean` through `dtInt`, `dtVarChar`, `dtNVarCharMax` and `dtBit`.
+- `Triples` is deliberately not extended in this iteration; the next step is the semantic linking of `valueList` records through triples.

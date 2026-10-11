@@ -1,12 +1,12 @@
 # SHACL Validation MVP
 
-## Samenvatting
+## Summary
 
-Deze wijzigingsset voegt een aparte generieke validatielaag toe bovenop de bestaande OneDB-triple-opslag, zonder het PostgreSQL-opslagmodel uit te breiden.
+This change set adds a separate generic validation layer on top of the existing OneDB triple storage, without extending the PostgreSQL storage model.
 
-De backend ondersteunt nu een pragmatische SHACL-subset voor validatie van subject-graphs. De MVP richt zich bewust op een beperkt en uitbreidbaar code-model voor shape-definities, in plaats van op een volledige SHACL-parser of extra persistente metadata-structuren. Wanneer voor een subject relevante shapes beschikbaar zijn, wordt de geprojecteerde graph tijdens writes gevalideerd. Als er geen shapes beschikbaar zijn, blijft de generieke triple-write toegestaan.
+The backend now supports a pragmatic SHACL subset for validating subject graphs. The MVP deliberately focuses on a limited and extensible code model for shape definitions, rather than on a full SHACL parser or extra persistent metadata structures. When relevant shapes are available for a subject, the projected graph is validated during writes. When no shapes are available, the generic triple write remains allowed.
 
-Ondersteund in deze iteratie:
+Supported in this iteration:
 
 - `sh:targetClass`
 - `sh:path`
@@ -15,34 +15,34 @@ Ondersteund in deze iteratie:
 - `sh:minCount`
 - `sh:maxCount`
 
-## Opgenomen wijzigingen
+## Changes included
 
 - `src/validation/`
-  - nieuwe `ValidationModule` toegevoegd voor SHACL-gerelateerde application/service-logica
-  - pragmatische `ShapeDefinition`- en validatietypes toegevoegd
-  - `ValidationService` toegevoegd voor expliciete validatie van een subject-graph tegen een shape-definitie
-  - `ShapeResolutionService` toegevoegd om relevante shapes te vinden op basis van `rdf:type` en `sh:targetClass`
-  - `SubjectShapeValidationService` toegevoegd als integratielaag tussen OneDB-triples en SHACL-validatie
-  - provider-interface toegevoegd zodat shape-definities later ook uit triples kunnen worden gematerialiseerd
-  - gestructureerde `ValidationFailedException` toegevoegd voor API-foutteruggave
+  - new `ValidationModule` added for SHACL-related application/service logic
+  - pragmatic `ShapeDefinition` and validation types added
+  - `ValidationService` added for explicit validation of a subject graph against a shape definition
+  - `ShapeResolutionService` added to find relevant shapes based on `rdf:type` and `sh:targetClass`
+  - `SubjectShapeValidationService` added as the integration layer between OneDB triples and SHACL validation
+  - provider interface added so shape definitions can later also be materialized from triples
+  - structured `ValidationFailedException` added for API error responses
 - `src/infrastructure/onedb-triples/`
-  - `TripleService` valideert nu writes tegen relevante SHACL-shapes wanneer die beschikbaar zijn
-  - `all-or-nothing` batchverwerking valideert op de uiteindelijke transactiestand per geraakt subject
-  - triples module importeert nu expliciet de validatiemodule
+  - `TripleService` now validates writes against relevant SHACL shapes when they are available
+  - `all-or-nothing` batch processing validates the final transaction state per affected subject
+  - the triples module now explicitly imports the validation module
 - `src/infrastructure/onedb-values/`
-  - readpad transaction-aware gemaakt zodat validatie ook ongecommitte subject-graphs binnen dezelfde transactie kan beoordelen
+  - read path made transaction-aware so validation can also judge uncommitted subject graphs within the same transaction
 - `src/common/filters/all-exceptions.filter.ts`
-  - API-fouten kunnen nu naast `message` ook gestructureerde `errors` en `appliedShapeIds` teruggeven
+  - API errors can now return structured `errors` and `appliedShapeIds` besides `message`
 - `src/api/triples/`
-  - Swagger-teksten bijgewerkt voor SHACL-validatie op create- en batchwrites
+  - Swagger texts updated for SHACL validation on create and batch writes
 - `README.md`
-  - documentatie toegevoegd over de pragmatische SHACL-subset, de architectuurgrenzen en het write-path gedrag
+  - documentation added on the pragmatic SHACL subset, the architectural boundaries and the write path behavior
 - `tests/`
-  - unit-tests toegevoegd voor shape-validatie en shape-resolutie
-  - e2e-tests toegevoegd voor SHACL-validatie op `/triples` en `/triples/batch`
-  - bestaande `TripleService`-tests bijgewerkt voor de nieuwe validatie-afhankelijkheid
+  - unit tests added for shape validation and shape resolution
+  - e2e tests added for SHACL validation on `/triples` and `/triples/batch`
+  - existing `TripleService` tests updated for the new validation dependency
 
-## Gebruikte schema-objecten
+## Schema objects in use
 
 - `Triples`
 - `valueList`
@@ -61,24 +61,24 @@ Ondersteund in deze iteratie:
 - `dtDateTime`
 - `dtBinary`
 
-## Verificatie
+## Verification
 
-De volgende checks zijn lokaal uitgevoerd en geslaagd:
+The following checks were run locally and passed:
 
 - `npm run typecheck`
 - `npm run test`
 - `npm run build`
 
-Gerichte dekking toegevoegd voor:
+Targeted coverage added for:
 
 - `tests/validation/shacl-validation.service.spec.ts`
 - `tests/validation/shape-resolution.service.spec.ts`
 - `tests/triples-validation.e2e-spec.ts`
 
-## Opmerkingen
+## Remarks
 
-- Persistente opslag blijft strikt binnen het bestaande OneDB-schema; er zijn geen nieuwe opslagtabellen, migraties of extra metadata-tabellen toegevoegd.
-- Dit is bewust een pragmatische SHACL-MVP en geen volledige SHACL-engine.
-- `sh:class` werkt in deze iteratie op expliciete `rdf:type`-triples; er is geen RDFS/OWL-inferentie.
-- De architectuur is voorbereid op een latere `ShapeDefinitionProvider` die shape-definities dynamisch uit triples leest, maar automatische triple-backed shape-resolutie is nog geen actieve runtimefunctie.
-- De verwachte foutlog uit `health.e2e-spec.ts` bij de negatieve health-case blijft zichtbaar in de testoutput, maar is geen falende test.
+- Persistent storage stays strictly within the existing OneDB schema; no new storage tables, migrations or extra metadata tables were added.
+- This is deliberately a pragmatic SHACL MVP and not a full SHACL engine.
+- In this iteration `sh:class` works on explicit `rdf:type` triples; there is no RDFS/OWL inference.
+- The architecture is prepared for a later `ShapeDefinitionProvider` that reads shape definitions dynamically from triples, but automatic triple-backed shape resolution is not yet an active runtime feature.
+- The expected error log from `health.e2e-spec.ts` in the negative health case remains visible in the test output, but is not a failing test.

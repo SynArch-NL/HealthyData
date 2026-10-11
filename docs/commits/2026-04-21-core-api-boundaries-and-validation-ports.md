@@ -1,33 +1,33 @@
 # Core API Boundaries And Validation Ports
 
-## Samenvatting
+## Summary
 
-Deze wijzigingsset scherpt de architectonische grens van de generieke OneDB kern-API verder aan, zonder het bestaande PostgreSQL-opslagmodel uit te breiden.
+This change set further tightens the architectural boundary of the generic OneDB core API, without extending the existing PostgreSQL storage model.
 
-De documentatie legt nu expliciet vast welke verantwoordelijkheden wel en niet in de kern-API horen. Daarnaast gebruikt de validatielaag generieke contracten voor shape-catalogi en subject-graph toegang, zodat de orchestratie conceptueel losser komt te staan van de concrete OneDB/PostgreSQL-implementatie.
+The documentation now records explicitly which responsibilities do and do not belong in the core API. In addition, the validation layer uses generic contracts for shape catalogs and subject graph access, so the orchestration becomes conceptually more loosely coupled to the concrete OneDB/PostgreSQL implementation.
 
-## Opgenomen wijzigingen
+## Changes included
 
 - `docs/architecture/`
-  - nieuwe architectuurdocumentatie toegevoegd die de grenzen van de generieke kern-API expliciet vastlegt
-  - helder beschreven welke verantwoordelijkheden binnen de kern vallen en welke expliciet erbuiten blijven
+  - new architecture documentation added that explicitly records the boundaries of the generic core API
+  - clear description of which responsibilities fall within the core and which explicitly stay outside it
 - `README.md`
-  - hoofd-documentatie uitgebreid met verwijzing naar de architectuurgrenzen
-  - generieke runtime-grenzen van de kern-API explicieter gemaakt
+  - main documentation extended with a reference to the architectural boundaries
+  - generic runtime boundaries of the core API made more explicit
 - `src/validation/shacl/`
-  - `ShapeCatalog` contract toegevoegd voor generieke shape-resolutie
-  - `SubjectGraphRepository` contract toegevoegd voor generieke subject-graph toegang en class-checks
-  - nieuwe `OneDbSubjectGraphRepository` toegevoegd als concrete OneDB/PostgreSQL-adapter
-  - `ShapeResolutionService` omgezet naar afhankelijkheid van het generieke shape-cataloguscontract
-  - `SubjectShapeValidationService` omgezet naar afhankelijkheid van een generiek subject-graph repository-contract
+  - `ShapeCatalog` contract added for generic shape resolution
+  - `SubjectGraphRepository` contract added for generic subject graph access and class checks
+  - new `OneDbSubjectGraphRepository` added as the concrete OneDB/PostgreSQL adapter
+  - `ShapeResolutionService` switched to depend on the generic shape catalog contract
+  - `SubjectShapeValidationService` switched to depend on a generic subject graph repository contract
 - `src/validation/validation.module.ts`
-  - dependency wiring uitgebreid zodat generieke contracten via NestJS tokens aan concrete adapters worden gekoppeld
+  - dependency wiring extended so generic contracts are bound to concrete adapters through NestJS tokens
 - `tests/validation/`
-  - unit-tests toegevoegd voor de nieuwe OneDB subject-graph adapter
-  - unit-tests toegevoegd voor de contractgedreven validatie-orchestratie
-  - shape-resolutietest aangepast aan het nieuwe cataloguscontract
+  - unit tests added for the new OneDB subject graph adapter
+  - unit tests added for the contract-driven validation orchestration
+  - shape resolution test adapted to the new catalog contract
 
-## Gebruikte schema-objecten
+## Schema objects in use
 
 - `Triples`
 - `valueList`
@@ -46,23 +46,23 @@ De documentatie legt nu expliciet vast welke verantwoordelijkheden wel en niet i
 - `dtBoolean`
 - `dtBinary`
 
-## Verificatie
+## Verification
 
-De volgende checks zijn lokaal uitgevoerd en geslaagd:
+The following checks were run locally and passed:
 
 - `npm run typecheck`
 - `npm run build`
 - `npm run test`
 
-Gerichte dekking toegevoegd of uitgebreid voor:
+Targeted coverage added or extended for:
 
 - `tests/validation/shape-resolution.service.spec.ts`
 - `tests/validation/onedb-subject-graph.repository.spec.ts`
 - `tests/validation/subject-shape-validation.service.spec.ts`
 
-## Opmerkingen
+## Remarks
 
-- Persistente opslag blijft strikt binnen het bestaande OneDB-schema; er zijn geen nieuwe tabellen of andere opslagstructuren toegevoegd.
-- De kern-API blijft generiek: geen schermgerichte endpoints, geen view assemblers en geen domeinspecifieke runtime-use-cases.
-- De validatielaag is nu explicieter opgebouwd rond generieke poorten, terwijl de concrete OneDB/PostgreSQL-uitlezing geïsoleerd blijft in een adapter.
-- De bekende health-lognuance rond `AllExceptionsFilter` bestaat nog steeds en is in deze iteratie bewust niet meegenomen.
+- Persistent storage stays strictly within the existing OneDB schema; no new tables or other storage structures were added.
+- The core API stays generic: no screen-oriented endpoints, no view assemblers and no domain-specific runtime use cases.
+- The validation layer is now built more explicitly around generic ports, while the concrete OneDB/PostgreSQL reading stays isolated in an adapter.
+- The known health log nuance around `AllExceptionsFilter` still exists and was deliberately left out of this iteration.

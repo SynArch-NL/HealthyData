@@ -20,18 +20,18 @@ import type {
 } from '../../validation/shacl/validation.types';
 
 export class ShapePropertyDefinitionDto {
-  @ApiProperty({ description: 'sh:path als absolute IRI.' })
+  @ApiProperty({ description: 'sh:path as an absolute IRI.' })
   @IsString()
   path!: string;
 
-  @ApiPropertyOptional({ description: 'Optionele sh:class als absolute IRI.' })
+  @ApiPropertyOptional({ description: 'Optional sh:class as an absolute IRI.' })
   @IsOptional()
   @IsString()
   class?: string;
 
   @ApiPropertyOptional({
     enum: SUPPORTED_RDF_LITERAL_DATATYPES,
-    description: 'Optionele sh:datatype binnen de ondersteunde pragmatische SHACL-subset.',
+    description: 'Optional sh:datatype.',
   })
   @IsOptional()
   @IsString()
@@ -40,7 +40,7 @@ export class ShapePropertyDefinitionDto {
   @ApiPropertyOptional({
     enum: SUPPORTED_SHACL_NODE_KINDS,
     description:
-      'Optionele sh:nodeKind binnen de pragmatische SHACL-subset. Blank-node varianten worden wel gelezen en gevalideerd, maar de huidige kern-API schrijft zelf alleen iri- en literal-termen.',
+      'Optional sh:nodeKind. Blank-node variants are accepted, but the core API itself writes only iri and literal terms.',
   })
   @IsOptional()
   @IsString()
@@ -50,7 +50,7 @@ export class ShapePropertyDefinitionDto {
     type: () => ShapeAllowedValueDto,
     isArray: true,
     description:
-      'Optionele sh:in-waardenlijst. Deze gebruikt dezelfde generieke RDF-term invoervorm als de triple-API.',
+      'Optional sh:in value list. It uses the same generic RDF term input form as the triple API.',
   })
   @IsOptional()
   @IsArray()
@@ -58,14 +58,14 @@ export class ShapePropertyDefinitionDto {
   @Type(() => ShapeAllowedValueDto)
   in?: ShapeAllowedValueDto[];
 
-  @ApiPropertyOptional({ minimum: 0, description: 'Optionele sh:minCount.' })
+  @ApiPropertyOptional({ minimum: 0, description: 'Optional sh:minCount.' })
   @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(0)
   minCount?: number;
 
-  @ApiPropertyOptional({ minimum: 0, description: 'Optionele sh:maxCount.' })
+  @ApiPropertyOptional({ minimum: 0, description: 'Optional sh:maxCount.' })
   @IsOptional()
   @Type(() => Number)
   @IsInt()
@@ -77,14 +77,14 @@ export class ShapeAllowedValueDto {
   @ApiPropertyOptional({
     oneOf: [{ type: 'boolean' }, { type: 'number' }, { type: 'string' }],
     description:
-      'Legacy waardeveld of gestructureerde RDF lexical form voor een toegestane waarde binnen sh:in.',
+      'Legacy value field or structured RDF lexical form for an allowed value within sh:in.',
   })
   @IsOptional()
   value?: boolean | number | string;
 
   @ApiPropertyOptional({
     description:
-      'Turtle-achtige RDF-term voor een toegestane sh:in-waarde. Voorbeelden: <https://example.org/status/final>, "final", 2, true',
+      'Turtle-like RDF term for an allowed sh:in value. Examples: <https://example.org/status/final>, "final", 2, true',
   })
   @IsOptional()
   @IsString()
@@ -92,14 +92,14 @@ export class ShapeAllowedValueDto {
 
   @ApiPropertyOptional({
     enum: ['iri', 'literal'],
-    description: 'Gestructureerde RDF-vorm voor een toegestane sh:in-waarde.',
+    description: 'Structured RDF form for an allowed sh:in value.',
   })
   @IsOptional()
   @IsString()
   termType?: 'iri' | 'literal';
 
   @ApiPropertyOptional({
-    description: 'Optioneel RDF datatype voor gestructureerde literal-invoer binnen sh:in.',
+    description: 'Optional RDF datatype for structured literal input within sh:in.',
   })
   @IsOptional()
   @IsString()
@@ -124,7 +124,7 @@ export class ShapeAllowedValueDto {
       'uri',
     ],
     description:
-      'Legacy datatypeveld voor een toegestane sh:in-waarde. Voor nieuwe clients heeft RDF-term invoer via term of termType de voorkeur.',
+      'Legacy datatype field for an allowed sh:in value. For new clients, RDF term input through term or termType is preferred.',
   })
   @IsOptional()
   @IsString()
@@ -132,11 +132,11 @@ export class ShapeAllowedValueDto {
 }
 
 export class ShapeDefinitionDto {
-  @ApiProperty({ description: 'Generieke identifier van de shape-definitie.' })
+  @ApiProperty({ description: 'Generic identifier of the shape definition.' })
   @IsString()
   id!: string;
 
-  @ApiProperty({ description: 'sh:targetClass als absolute IRI.' })
+  @ApiProperty({ description: 'sh:targetClass as an absolute IRI.' })
   @IsString()
   targetClass!: string;
 
@@ -147,7 +147,7 @@ export class ShapeDefinitionDto {
   properties!: ShapePropertyDefinitionDto[];
 
   @ApiPropertyOptional({
-    description: 'Optionele bronindicatie voor de caller, bijvoorbeeld code of triples.',
+    description: 'Optional source indication for the caller, for example code or triples.',
   })
   @IsOptional()
   @IsString()
@@ -236,7 +236,7 @@ export class ShapeValidationResponseDto {
 export class ResolvedShapeQueryDto {
   @ApiPropertyOptional({
     description:
-      'Wanneer true wordt ook de actuele subject-graph meegegeven, zodat callers generieke validatiecontext kunnen inspecteren.',
+      'When true, the current subject graph is also returned, so callers can inspect the generic validation context.',
     default: false,
   })
   @IsOptional()

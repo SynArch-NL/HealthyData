@@ -36,7 +36,7 @@ export class TripleComponentDto {
   @ApiPropertyOptional({
     enum: TRIPLE_RAW_DATATYPES,
     description:
-      'Legacy datatypeveld voor de bestaande API-vorm. Voor nieuwe clients heeft RDF-term invoer via term of termType de voorkeur.',
+      'Legacy datatype field for the existing API form. For new clients, RDF term input through term or termType is preferred.',
   })
   @IsOptional()
   @IsIn(TRIPLE_RAW_DATATYPES)
@@ -45,14 +45,14 @@ export class TripleComponentDto {
   @ApiPropertyOptional({
     oneOf: [{ type: 'boolean' }, { type: 'number' }, { type: 'string' }],
     description:
-      'Legacy waardeveld of gestructureerde RDF lexical form. Voor expliciete RDF-typed literals kan dit samen met termType="literal" en datatype worden gebruikt.',
+      'Legacy value field or structured RDF lexical form. For explicit RDF typed literals this can be used together with termType="literal" and datatype.',
   })
   @IsOptional()
   value?: boolean | number | string;
 
   @ApiPropertyOptional({
     description:
-      'Turtle-achtige RDF-term. Voorbeelden: <https://example.org/Patient/1>, 2, true, "tekst", "2026-04-15T13:45:00Z"^^xsd:dateTime',
+      'Turtle-like RDF term. Examples: <https://example.org/Patient/1>, 2, true, "text", "2026-04-15T13:45:00Z"^^xsd:dateTime',
   })
   @IsOptional()
   @IsString()
@@ -60,7 +60,7 @@ export class TripleComponentDto {
 
   @ApiPropertyOptional({
     enum: RDF_TERM_TYPES,
-    description: 'Gestructureerde RDF-vorm: iri of literal.',
+    description: 'Structured RDF form: iri or literal.',
   })
   @IsOptional()
   @IsIn(RDF_TERM_TYPES)
@@ -68,7 +68,7 @@ export class TripleComponentDto {
 
   @ApiPropertyOptional({
     description:
-      `Optioneel RDF datatype voor gestructureerde literal-invoer. Ondersteunde prefixed namen: ${SUPPORTED_RDF_LITERAL_DATATYPES.join(', ')}. De volledige XSD datatype-IRI in <...>-vorm is ook toegestaan.`,
+      `Optional RDF datatype for structured literal input. Supported prefixed names: ${SUPPORTED_RDF_LITERAL_DATATYPES.join(', ')}. The full XSD datatype IRI in <...> form is also allowed.`,
   })
   @IsOptional()
   @IsString()
@@ -97,7 +97,7 @@ export class CreateTripleBatchDto {
     enum: TRIPLE_BATCH_MODES,
     default: 'all-or-nothing',
     description:
-      'Batchmodus. all-or-nothing rolt de hele batch terug bij de eerste fout; best-effort verwerkt elk item afzonderlijk en rapporteert fouten per item.',
+      'Batch mode. all-or-nothing rolls back the whole batch on the first error; best-effort processes each item separately and reports errors per item.',
   })
   @IsOptional()
   @IsIn(TRIPLE_BATCH_MODES)
@@ -106,7 +106,7 @@ export class CreateTripleBatchDto {
   @ApiPropertyOptional({
     default: true,
     description:
-      'Neem succesvolle uitgeschreven triples op in de response. Bij false blijven tellingen en eventuele best-effort fouten beschikbaar, maar worden succesvolle tripleprojecties overgeslagen.',
+      'Include successfully written triples in the response. With false, counts and any best-effort errors remain available, but successful triple projections are skipped.',
   })
   @IsOptional()
   @IsBoolean()
@@ -121,12 +121,12 @@ export class CreateTripleBatchDto {
 }
 
 export class SubjectGraphPatternDto {
-  @ApiProperty({ type: TripleComponentDto, description: 'Predicate dat op hetzelfde subject moet voorkomen.' })
+  @ApiProperty({ type: TripleComponentDto, description: 'Predicate that must occur on the same subject.' })
   @ValidateNested()
   @Type(() => TripleComponentDto)
   predicate!: TripleComponentDto;
 
-  @ApiProperty({ type: TripleComponentDto, isArray: true, description: 'Een of meer toegestane objectwaarden voor dit predicate.' })
+  @ApiProperty({ type: TripleComponentDto, isArray: true, description: 'One or more allowed object values for this predicate.' })
   @IsArray()
   @ArrayMinSize(1)
   @ValidateNested({ each: true })
@@ -135,7 +135,7 @@ export class SubjectGraphPatternDto {
 }
 
 export class SubjectGraphSearchDto {
-  @ApiProperty({ type: SubjectGraphPatternDto, isArray: true, description: 'Alle patronen moeten op hetzelfde subject matchen.' })
+  @ApiProperty({ type: SubjectGraphPatternDto, isArray: true, description: 'All patterns must match on the same subject.' })
   @IsArray()
   @ArrayMinSize(1)
   @ValidateNested({ each: true })
@@ -150,14 +150,14 @@ export class SubjectGraphSearchDto {
   @Max(TRIPLE_MAX_LIMIT)
   limit?: number;
 
-  @ApiPropertyOptional({ description: 'Cursor van de vorige subject-graphpagina.' })
+  @ApiPropertyOptional({ description: 'Cursor from the previous subject graph page.' })
   @IsOptional()
   @IsString()
   @IsNotEmpty()
   @Matches(/^[1-9]\d*$/, { message: 'cursor must be a positive numeric database id' })
   cursor?: string;
 
-  @ApiPropertyOptional({ default: false, description: 'Neem RDF-termmetadata mee wanneer die voor de client nodig is.' })
+  @ApiPropertyOptional({ default: false, description: 'Include RDF term metadata when the client needs it.' })
   @IsOptional()
   @IsBoolean()
   includeMetadata?: boolean;
@@ -170,19 +170,19 @@ export class TripleQueryDto {
   @IsNotEmpty()
   tripleId?: string;
 
-  @ApiPropertyOptional({ description: 'Exact valueList.id filter voor subject.' })
+  @ApiPropertyOptional({ description: 'Exact valueList.id filter for subject.' })
   @IsOptional()
   @IsString()
   @IsNotEmpty()
   subjectId?: string;
 
-  @ApiPropertyOptional({ description: 'Exact valueList.id filter voor predicate.' })
+  @ApiPropertyOptional({ description: 'Exact valueList.id filter for predicate.' })
   @IsOptional()
   @IsString()
   @IsNotEmpty()
   predicateId?: string;
 
-  @ApiPropertyOptional({ description: 'Exact valueList.id filter voor object.' })
+  @ApiPropertyOptional({ description: 'Exact valueList.id filter for object.' })
   @IsOptional()
   @IsString()
   @IsNotEmpty()
@@ -191,13 +191,13 @@ export class TripleQueryDto {
   @ApiPropertyOptional({
     enum: TRIPLE_RAW_DATATYPES,
     description:
-      'Optioneel semantisch datatype voor exacte subjectwaarde-filtering. Gebruik altijd samen met subjectValue.',
+      'Optional semantic datatype for exact subject value filtering. Always use together with subjectValue.',
   })
   @IsOptional()
   @IsIn(TRIPLE_RAW_DATATYPES)
   subjectType?: TripleRawDatatype;
 
-  @ApiPropertyOptional({ description: 'Exacte ruwe subjectwaarde. Gebruik altijd samen met subjectType.' })
+  @ApiPropertyOptional({ description: 'Exact raw subject value. Always use together with subjectType.' })
   @IsOptional()
   @IsString()
   subjectValue?: string;
@@ -205,13 +205,13 @@ export class TripleQueryDto {
   @ApiPropertyOptional({
     enum: TRIPLE_RAW_DATATYPES,
     description:
-      'Optioneel semantisch datatype voor exacte predicatewaarde-filtering. Gebruik altijd samen met predicateValue.',
+      'Optional semantic datatype for exact predicate value filtering. Always use together with predicateValue.',
   })
   @IsOptional()
   @IsIn(TRIPLE_RAW_DATATYPES)
   predicateType?: TripleRawDatatype;
 
-  @ApiPropertyOptional({ description: 'Exacte ruwe predicatewaarde. Gebruik altijd samen met predicateType.' })
+  @ApiPropertyOptional({ description: 'Exact raw predicate value. Always use together with predicateType.' })
   @IsOptional()
   @IsString()
   predicateValue?: string;
@@ -219,13 +219,13 @@ export class TripleQueryDto {
   @ApiPropertyOptional({
     enum: TRIPLE_RAW_DATATYPES,
     description:
-      'Optioneel semantisch datatype voor exacte objectwaarde-filtering. Gebruik altijd samen met objectValue.',
+      'Optional semantic datatype for exact object value filtering. Always use together with objectValue.',
   })
   @IsOptional()
   @IsIn(TRIPLE_RAW_DATATYPES)
   objectType?: TripleRawDatatype;
 
-  @ApiPropertyOptional({ description: 'Exacte ruwe objectwaarde. Gebruik altijd samen met objectType.' })
+  @ApiPropertyOptional({ description: 'Exact raw object value. Always use together with objectType.' })
   @IsOptional()
   @IsString()
   objectValue?: string;
@@ -247,7 +247,7 @@ export class TripleQueryDto {
 
   @ApiPropertyOptional({
     description:
-      'Cursorvariant voor oplopende Triple.id paging. Geeft records terug met een hogere Triple.id dan de opgegeven cursor. Gebruik niet samen met offset.',
+      'Cursor variant for ascending Triple.id paging. Returns records with a higher Triple.id than the given cursor. Do not use together with offset.',
   })
   @IsOptional()
   @IsString()
@@ -258,7 +258,7 @@ export class TripleQueryDto {
   @ApiPropertyOptional({
     default: true,
     description:
-      'Wanneer false worden rdfTermType, rdfDatatype en rdfTerm niet meegeëxpandeerd in de collectie-respons, zodat de read path lichter blijft.',
+      'When false, rdfTermType, rdfDatatype and rdfTerm are not expanded in the collection response, which keeps the read path lighter.',
   })
   @IsOptional()
   @Transform(({ value }) => {
@@ -342,18 +342,18 @@ export class TripleValueResponseDto {
   @ApiPropertyOptional({
     enum: RDF_TERM_TYPES,
     description:
-      'RDF-termsoort wanneer die uit opgeslagen metadata-triples kan worden afgeleid of uit de opgeslagen waarde kan worden geinferreerd. Kan ontbreken wanneer een collectie-read met includeMetadata=false is opgevraagd.',
+      'RDF term kind when it can be derived from stored metadata triples or inferred from the stored value. May be missing when a collection read was requested with includeMetadata=false.',
   })
   rdfTermType?: RdfTermType;
 
   @ApiPropertyOptional({
     description:
-      `Optioneel RDF datatype voor literals wanneer dat uit opgeslagen metadata-triples kan worden afgeleid. Ondersteunde waarden: ${SUPPORTED_RDF_LITERAL_DATATYPES.join(', ')}.`,
+      `Optional RDF datatype for literals when it can be derived from stored metadata triples. Supported values: ${SUPPORTED_RDF_LITERAL_DATATYPES.join(', ')}.`,
   })
   rdfDatatype?: string;
 
   @ApiPropertyOptional({
-    description: 'Canonieke RDF-termweergave van de component in Turtle-achtige notatie.',
+    description: 'Canonical RDF term representation of the component in Turtle-like notation.',
   })
   rdfTerm?: string;
 }
@@ -393,7 +393,7 @@ export class TripleCollectionResponseDto {
 
   @ApiPropertyOptional({
     description:
-      'Cursor voor de volgende pagina wanneer cursor-based pagination is gebruikt en er meer records beschikbaar zijn.',
+      'Cursor for the next page when cursor-based pagination is used and more records are available.',
   })
   nextCursor?: string;
 }
@@ -416,7 +416,7 @@ export class SubjectGraphCollectionResponseDto {
   @ApiProperty()
   limit!: number;
 
-  @ApiPropertyOptional({ description: 'Cursor voor de volgende pagina wanneer er meer subjects beschikbaar zijn.' })
+  @ApiPropertyOptional({ description: 'Cursor for the next page when more subjects are available.' })
   nextCursor?: string;
 }
 
@@ -424,7 +424,7 @@ export class ExpandedTripleRetrievalQueryDto {
   @ApiPropertyOptional({
     default: true,
     description:
-      'Wanneer false worden rdfTermType, rdfDatatype en rdfTerm niet meegeÃ«xpandeerd in de respons.',
+      'When false, rdfTermType, rdfDatatype and rdfTerm are not expanded in the response.',
   })
   @IsOptional()
   @Transform(({ value }) => {

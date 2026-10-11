@@ -1,10 +1,10 @@
 # OneDB XSD Datatype Table Renaming
 
-## Samenvatting
+## Summary
 
-Deze wijzigingsset brengt de OneDB PostgreSQL-variant en de generieke API in lijn met een nieuwe XSD-gebaseerde `dt*`-naamgeving, zonder het persistente opslagmodel uit te breiden.
+This change set aligns the OneDB PostgreSQL variant and the generic API with a new XSD-based `dt*` naming, without extending the persistent storage model.
 
-De backend gebruikt nu de actieve datatypefamilie:
+The backend now uses the active datatype family:
 
 - `dtShort`
 - `dtInt`
@@ -20,34 +20,34 @@ De backend gebruikt nu de actieve datatypefamilie:
 - `dtBoolean`
 - `dtBinary`
 
-Daarbij is de API-code volledig herijkt op deze nieuwe tabelnamen en `dataTypes`-ids, zodat reads, writes, RDF-term parsing en tests weer consistent op hetzelfde OneDB-schema werken.
+The API code has been fully realigned to these new table names and `dataTypes` IDs, so reads, writes, RDF term parsing and tests work consistently on the same OneDB schema again.
 
-## Opgenomen wijzigingen
+## Changes included
 
 - `sql/OneDB Postgres.sql`
-  - actieve `dt*`-tabellen vervangen door de nieuwe XSD-gebaseerde naamset
-  - `dataTypes` seed aangepast naar ids `1..13`
-  - bootstrap robuuster gemaakt voor bestaande databases door datatype-rows en kolomtypes te normaliseren
+  - active `dt*` tables replaced by the new XSD-based set of names
+  - `dataTypes` seed changed to IDs `1..13`
+  - bootstrap made more robust for existing databases by normalizing datatype rows and column types
 - `sql/OneDB Deduplicate Existing Values.sql`
-  - onderhoudslijst aangepast naar de nieuwe actieve `dt*`-tabellen
+  - maintenance list changed to the new active `dt*` tables
 - `src/infrastructure/onedb-values/`
-  - centrale typed-value mapping herwerkt naar de nieuwe `dt*`-familie
-  - string/uri-opslag geconsolideerd op `dtString`
-  - boolean-opslag geconsolideerd op `dtBoolean`
-  - ondersteuning toegevoegd voor `short`, `int`, `long`, `decimal` en `time`
+  - central typed-value mapping reworked to the new `dt*` family
+  - string/uri storage consolidated on `dtString`
+  - boolean storage consolidated on `dtBoolean`
+  - support added for `short`, `int`, `long`, `decimal` and `time`
 - `src/infrastructure/onedb-triples/`
-  - triple datatype-set uitgebreid met de nieuwe expliciete integerfamilie en `time`
-  - RDF-semantiek en fallback-inferentie aangepast aan `dtShort`, `dtInteger`, `dtString`, `dtBoolean`, enzovoort
+  - triple datatype set extended with the new explicit integer family and `time`
+  - RDF semantics and fallback inference adapted to `dtShort`, `dtInteger`, `dtString`, `dtBoolean`, and so on
 - `src/api/triples/`
-  - RDF parser en OpenAPI-contract uitgebreid naar `xsd:short`, `xsd:int`, `xsd:long`, `xsd:decimal` en `xsd:time`
-  - ambigue string-literals geven nu ook expliciete fouten voor time-achtige lexical forms
+  - RDF parser and OpenAPI contract extended to `xsd:short`, `xsd:int`, `xsd:long`, `xsd:decimal` and `xsd:time`
+  - ambiguous string literals now also return explicit errors for time-like lexical forms
 - `tests/`
-  - unit- en e2e-tests bijgewerkt naar de nieuwe datatype-ids, tabelnamen en round-trip verwachtingen
-  - testbootstrap reset nu uitsluitend de nieuwe actieve `dt*`-tabellen
+  - unit and e2e tests updated to the new datatype IDs, table names and round-trip expectations
+  - the test bootstrap now resets only the new active `dt*` tables
 - `README.md`
-  - documentatie herschreven zodat de repositorybeschrijving overeenkomt met de nieuwe schema-variant
+  - documentation rewritten so the repository description matches the new schema variant
 
-## Gebruikte schema-objecten
+## Schema objects in use
 
 - `Triples`
 - `valueList`
@@ -66,16 +66,16 @@ Daarbij is de API-code volledig herijkt op deze nieuwe tabelnamen en `dataTypes`
 - `dtBoolean`
 - `dtBinary`
 
-## Verificatie
+## Verification
 
-De volgende checks zijn lokaal uitgevoerd en geslaagd:
+The following checks were run locally and passed:
 
 - `npm run typecheck`
 - `npm run test`
 - `npm run build`
 
-## Opmerkingen
+## Remarks
 
-- Deze wijziging migreert de actieve schema-definitie en applicatielaag, maar introduceert geen nieuwe opslagtabellen.
-- `dtString` wordt nu gedeeld door gewone strings, IRI-opslag en `xsd:anyURI`-literals; RDF-termsoort en datatype blijven onderscheiden via triples.
-- `dtTime` gebruikt PostgreSQL `time`, dus timezone-informatie wordt daar bewust niet persistent opgeslagen.
+- This change migrates the active schema definition and the application layer, but introduces no new storage tables.
+- `dtString` is now shared by plain strings, IRI storage and `xsd:anyURI` literals; the RDF term kind and datatype remain distinguished through triples.
+- `dtTime` uses PostgreSQL `time`, so time zone information is deliberately not stored persistently there.

@@ -1,42 +1,42 @@
 # OneDB PostgreSQL DateTime2 Removal
 
-## Samenvatting
+## Summary
 
-Deze wijzigingsset verwijdert `dtDateTime2` uit de PostgreSQL-variant van het OneDB-schema.
+This change set removes `dtDateTime2` from the PostgreSQL variant of the OneDB schema.
 
-De oorspronkelijke T-SQL-port hield zowel `datetime` als `datetime2` aan, maar in deze PostgreSQL-implementatie kwamen beide uit op `timestamp without time zone`. Daardoor was `dtDateTime2` functioneel dubbel naast `dtDateTime`. De backend gebruikt voortaan alleen `dtDateTime` als actieve datetime-opslag.
+The original T-SQL port kept both `datetime` and `datetime2`, but in this PostgreSQL implementation both ended up as `timestamp without time zone`. That made `dtDateTime2` functionally redundant next to `dtDateTime`. From now on the backend uses only `dtDateTime` as the active datetime storage.
 
-## Opgenomen wijzigingen
+## Changes included
 
 - `sql/OneDB Postgres.sql`
-  - `dtDateTime2` tabeldefinitie verwijderd
-  - `dataTypes` seed voor `dtDateTime2` verwijderd
-  - unieke-constraint loop opgeschoond zodat `dtDateTime2` niet meer als actief schema-object wordt behandeld
-  - type-commentaar aangepast van `datetime/datetime2` naar alleen `datetime`
+  - `dtDateTime2` table definition removed
+  - `dataTypes` seed for `dtDateTime2` removed
+  - unique-constraint loop cleaned up so `dtDateTime2` is no longer treated as an active schema object
+  - type comment changed from `datetime/datetime2` to only `datetime`
 - `sql/OneDB Deduplicate Existing Values.sql`
-  - `dtDateTime2` verwijderd uit de onderhoudslijst met actieve `dt*`-tabellen
-  - bijbehorende `dataTypeId`-mapping opgeschoond
+  - `dtDateTime2` removed from the maintenance list of active `dt*` tables
+  - the corresponding `dataTypeId` mapping cleaned up
 - `tests/onedb-test-db.ts`
-  - test-reset opgeschoond zodat er niet meer naar `dtDateTime2` wordt verwezen
+  - test reset cleaned up so it no longer refers to `dtDateTime2`
 
-## Gebruikte schema-objecten
+## Schema objects in use
 
 - `dataTypes`
 - `dtDateTime`
 - `valueList`
 - `Triples`
 
-## Verificatie
+## Verification
 
-De volgende checks zijn lokaal uitgevoerd:
+The following checks were run locally:
 
 - `npm run typecheck` ✅
 - `npm run build` ✅
-- `npm run test` ⚠️ niet volledig groen; suite geeft inconsistente e2e-failures buiten de directe scope van deze wijziging
-- `npm run test:e2e` ⚠️ niet volledig groen; suite geeft een bestaande/inconsistente testfailure buiten de directe scope van deze wijziging
+- `npm run test` ⚠️ not fully green; the suite shows inconsistent e2e failures outside the direct scope of this change
+- `npm run test:e2e` ⚠️ not fully green; the suite shows an existing/inconsistent test failure outside the direct scope of this change
 
-## Opmerkingen
+## Remarks
 
-- De persistente opslag blijft strikt binnen het bestaande OneDB PostgreSQL-schema.
-- Er zijn geen nieuwe opslagtabellen toegevoegd.
-- De NestJS/Fastify runtimecode gebruikte al uitsluitend `dtDateTime`, waardoor deze wijziging vooral een schema- en referentie-opschoning is.
+- Persistent storage stays strictly within the existing OneDB PostgreSQL schema.
+- No new storage tables were added.
+- The NestJS/Fastify runtime code already used `dtDateTime` exclusively, which makes this change mainly a schema and reference cleanup.

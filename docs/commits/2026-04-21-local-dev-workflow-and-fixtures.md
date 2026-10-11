@@ -1,35 +1,35 @@
 # Local Dev Workflow And Fixtures
 
-## Samenvatting
+## Summary
 
-Deze wijzigingsset voegt een eenvoudige en reproduceerbare lokale ontwikkelworkflow toe voor de generieke OneDB kern-API.
+This change set adds a simple and reproducible local development workflow for the generic OneDB core API.
 
-De repository bevat nu een compacte Docker Compose setup met PostgreSQL en de API, een schema-init pad voor het bestaande OneDB PostgreSQL-schema, generieke seed/fixture scripts, npm scripts voor ontwikkelen en integratietests, en een eenvoudige Postman collection om de generieke API-flow lokaal direct te kunnen testen.
+The repository now contains a compact Docker Compose setup with PostgreSQL and the API, a schema init path for the existing OneDB PostgreSQL schema, generic seed/fixture scripts, npm scripts for development and integration tests, and a simple Postman collection to test the generic API flow locally right away.
 
-## Opgenomen wijzigingen
+## Changes included
 
 - `docker-compose.yml`
-  - compacte ontwikkelstack toegevoegd met alleen `postgres` en `api`
-  - healthchecks en volume-mounts toegevoegd voor reproduceerbare lokale starts
+  - compact development stack added with only `postgres` and `api`
+  - health checks and volume mounts added for reproducible local starts
 - `Dockerfile`
-  - lichte Node.js runtime toegevoegd voor de API-container
+  - lightweight Node.js runtime added for the API container
 - `docker/postgres/initdb/`
-  - init-script toegevoegd dat het bestaande `sql/OneDB Postgres.sql` schema toepast
+  - init script added that applies the existing `sql/OneDB Postgres.sql` schema
 - `sql/fixtures/`
-  - idempotente generieke fixtures toegevoegd voor minimale datatype-catalogus, generieke URI-values en generieke triples
+  - idempotent generic fixtures added for a minimal datatype catalog, generic URI values and generic triples
 - `scripts/`
-  - `seed.ts` toegevoegd om fixtures in een bestaande OneDB database te laden
-  - `run-integration-tests.ts` toegevoegd als eenvoudige integration-test runner
+  - `seed.ts` added to load fixtures into an existing OneDB database
+  - `run-integration-tests.ts` added as a simple integration test runner
 - `package.json`
-  - npm scripts toegevoegd voor `dev`, `seed`, `test` en `test:integration`
+  - npm scripts added for `dev`, `seed`, `test` and `test:integration`
 - `postman/`
-  - eenvoudige collection en local environment toegevoegd voor de generieke API-flow
+  - simple collection and local environment added for the generic API flow
 - `README.md`
-  - lokale opstartstappen, reset-stappen, seed-flow en directe generieke API-proefstappen toegevoegd
+  - local startup steps, reset steps, the seed flow and direct generic API trial steps added
 - `tsconfig.json`
-  - scriptbestanden meegenomen in TypeScript typecheck
+  - script files included in the TypeScript typecheck
 
-## Gebruikte schema-objecten
+## Schema objects in use
 
 - `dataTypes`
 - `valueList`
@@ -48,11 +48,11 @@ De repository bevat nu een compacte Docker Compose setup met PostgreSQL en de AP
 - `dtBoolean`
 - `dtBinary`
 
-De fixtures zelf schrijven generieke ontwikkeldata via het bestaande OneDB-schema en voegen geen nieuwe opslagstructuren toe.
+The fixtures themselves write generic development data through the existing OneDB schema and add no new storage structures.
 
-## Verificatie
+## Verification
 
-De volgende checks zijn lokaal uitgevoerd en geslaagd:
+The following checks were run locally and passed:
 
 - `npm run typecheck`
 - `npm run build`
@@ -60,11 +60,11 @@ De volgende checks zijn lokaal uitgevoerd en geslaagd:
 - `npm run test:integration`
 - `npm run seed`
 
-Daarnaast zijn de Postman JSON-bestanden syntactisch gevalideerd.
+In addition, the Postman JSON files were validated syntactically.
 
-## Opmerkingen
+## Remarks
 
-- De Docker Compose workflow blijft bewust klein en bevat geen extra infra buiten PostgreSQL en de API.
-- Het PostgreSQL init-pad gebruikt het bestaande OneDB schema ongewijzigd.
-- De fixturedata blijft generiek en introduceert geen schermgerichte of domeinspecifieke modellen.
-- Zoals gebruikelijk bij de officiële PostgreSQL image wordt het init-script alleen automatisch uitgevoerd bij een verse datavolume.
+- The Docker Compose workflow deliberately stays small and contains no extra infrastructure beyond PostgreSQL and the API.
+- The PostgreSQL init path uses the existing OneDB schema unchanged.
+- The fixture data stays generic and introduces no screen-oriented or domain-specific models.
+- As usual with the official PostgreSQL image, the init script only runs automatically on a fresh data volume.

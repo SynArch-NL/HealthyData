@@ -1,43 +1,43 @@
 # Triples Cursor Pagination And Batch Create
 
-## Samenvatting
+## Summary
 
-Deze wijzigingsset breidt de generieke OneDB-triples API verder uit zonder het bestaande PostgreSQL-opslagmodel te wijzigen.
+This change set further extends the generic OneDB triples API without changing the existing PostgreSQL storage model.
 
-Voor collectie-reads ondersteunt `GET /triples` nu naast `limit/offset` ook cursor-based pagination op oplopende `Triples.id`. De eerste pagina kan zonder cursor worden opgevraagd en retourneert, wanneer er meer resultaten zijn, een `nextCursor` voor de vervolgaanvraag. De bestaande offset-flow blijft beschikbaar, maar `cursor` en `offset` mogen niet tegelijk worden gebruikt.
+For collection reads, `GET /triples` now supports cursor-based pagination on ascending `Triples.id` besides `limit/offset`. The first page can be requested without a cursor and, when there are more results, returns a `nextCursor` for the follow-up request. The existing offset flow remains available, but `cursor` and `offset` may not be used together.
 
-Daarnaast is een generiek batch-endpoint toegevoegd via `POST /triples/batch`. Dit endpoint ondersteunt twee modi: `all-or-nothing`, waarbij de volledige batch in één transactie wordt verwerkt en volledig wordt teruggedraaid bij een fout, en `best-effort`, waarbij elk item afzonderlijk wordt verwerkt en successen en fouten per item worden gerapporteerd. Deduplicatie blijft volledig leunen op de bestaande OneDB unique constraints en hergebruik van `valueList`- en `Triples`-records.
+In addition, a generic batch endpoint has been added through `POST /triples/batch`. This endpoint supports two modes: `all-or-nothing`, in which the whole batch is processed in one transaction and fully rolled back on an error, and `best-effort`, in which each item is processed separately and successes and errors are reported per item. Deduplication continues to rely fully on the existing OneDB unique constraints and the reuse of `valueList` and `Triples` records.
 
-## Opgenomen wijzigingen
+## Changes included
 
 - `src/api/triples/`
-  - querycontract uitgebreid met `cursor` en `nextCursor`
-  - request-mapper uitgebreid met expliciete parsing en validatie voor cursor-based pagination
-  - mapper wijst combinatie `cursor + offset` nu deterministisch af
-  - batchcontracten toegevoegd voor `POST /triples/batch`
-  - controller uitgebreid met batch-endpoint en responsemapping voor batchresultaten
+  - query contract extended with `cursor` and `nextCursor`
+  - request mapper extended with explicit parsing and validation for cursor-based pagination
+  - the mapper now rejects the combination `cursor + offset` deterministically
+  - batch contracts added for `POST /triples/batch`
+  - controller extended with the batch endpoint and response mapping for batch results
 - `src/infrastructure/onedb-triples/`
-  - filtertypes uitgebreid met cursor-support
-  - repository-querypad ondersteunt nu paging via `WHERE "id" > $cursor ORDER BY "id" ASC LIMIT ...`
-  - service retourneert collectiegegevens met optionele `nextCursor`
-  - service ondersteunt nu transactionele batch-creatie en best-effort batchverwerking
-  - readback van meerdere aangemaakte triples toegevoegd voor batchresponses
+  - filter types extended with cursor support
+  - the repository query path now supports paging through `WHERE "id" > $cursor ORDER BY "id" ASC LIMIT ...`
+  - the service returns collection data with an optional `nextCursor`
+  - the service now supports transactional batch creation and best-effort batch processing
+  - read-back of multiple created triples added for batch responses
 - `src/validation/mutually-exclusive-fields.validator.ts`
-  - herbruikbare validator toegevoegd voor wederzijds uitsluitende velden
+  - reusable validator added for mutually exclusive fields
 - `tests/`
-  - mapper-, repository-, service- en API-tests uitgebreid voor cursor-pagination
-  - regressietests toegevoegd voor stabiele paging over oplopende `Triples.id`
-  - batchtests toegevoegd voor:
-    - `all-or-nothing` rollback bij fouten
-    - `best-effort` foutterugkoppeling per item
-    - deduplicatie binnen een batch
+  - mapper, repository, service and API tests extended for cursor pagination
+  - regression tests added for stable paging over ascending `Triples.id`
+  - batch tests added for:
+    - `all-or-nothing` rollback on errors
+    - `best-effort` error feedback per item
+    - deduplication within a batch
 
-## Gebruikte schema-objecten
+## Schema objects in use
 
 - `Triples`
 - `valueList`
 - `dataTypes`
-- de bestaande `dt*`-tabellen die al door de typed-value en triple-laag worden gebruikt, waaronder:
+- the existing `dt*` tables already used by the typed-value and triple layer, including:
   - `dtString`
   - `dtBoolean`
   - `dtInteger`
@@ -45,21 +45,21 @@ Daarnaast is een generiek batch-endpoint toegevoegd via `POST /triples/batch`. D
   - `dtTime`
   - `dtBinary`
 
-## Verificatie
+## Verification
 
-De volgende checks zijn lokaal uitgevoerd en geslaagd:
+The following checks were run locally and passed:
 
 - `npm run typecheck`
 - `npm test`
-- gerichte suites voor:
+- targeted suites for:
   - `tests/triples.request-mapper.spec.ts`
   - `tests/onedb-triples/triple.repository.spec.ts`
   - `tests/onedb-triples/triple.service.spec.ts`
   - `tests/triples-api.e2e-spec.ts`
 
-## Opmerkingen
+## Remarks
 
-- Persistente opslag blijft strikt binnen het bestaande OneDB-schema; er zijn geen nieuwe opslagtabellen, migraties of batchspecifieke persistentiestructuren toegevoegd.
-- Cursor-pagination is bewust gebaseerd op oplopende `Triples.id` en niet op een semantische sortering.
-- Batch-creatie gebruikt dezelfde generieke triple-writepaden als losse `POST /triples` requests en respecteert bestaande deduplicatie van `valueList`- en `Triples`-records.
-- De verwachte foutlog uit `health.e2e-spec.ts` bij de negatieve health-case blijft zichtbaar in de testoutput, maar is geen falende test.
+- Persistent storage stays strictly within the existing OneDB schema; no new storage tables, migrations or batch-specific persistence structures were added.
+- Cursor pagination is deliberately based on ascending `Triples.id` and not on a semantic ordering.
+- Batch creation uses the same generic triple write paths as single `POST /triples` requests and respects the existing deduplication of `valueList` and `Triples` records.
+- The expected error log from `health.e2e-spec.ts` in the negative health case remains visible in the test output, but is not a failing test.

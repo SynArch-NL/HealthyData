@@ -1,34 +1,34 @@
 # OneDB Additional Datatypes
 
-## Samenvatting
+## Summary
 
-Deze wijzigingsset breidt de generieke OneDB API uit met aanvullende expliciete literal-datatypen, volledig binnen het bestaande OneDB PostgreSQL-schema en zonder nieuwe opslagtabellen toe te voegen.
+This change set extends the generic OneDB API with additional explicit literal datatypes, entirely within the existing OneDB PostgreSQL schema and without adding new storage tables.
 
-De backend ondersteunt nu naast de bestaande `boolean`, `integer`, `numeric`, `dateTime`, `string` en `uri` ook expliciete `double`, `float`, `date` en `hexBinary` literals. Tegelijk is `dtVarBinary` verwijderd uit de actieve PostgreSQL-variant van het schema en uit de API-code, zodat binaire literals uitsluitend via `dtBinary` lopen.
+Besides the existing `boolean`, `integer`, `numeric`, `dateTime`, `string` and `uri`, the backend now also supports explicit `double`, `float`, `date` and `hexBinary` literals. At the same time `dtVarBinary` has been removed from the active PostgreSQL variant of the schema and from the API code, so binary literals go exclusively through `dtBinary`.
 
-## Opgenomen wijzigingen
+## Changes included
 
 - `sql/OneDB Postgres.sql`
-  - `dtVarBinary` verwijderd uit de actieve PostgreSQL-schema-opbouw
-  - `dataTypes` seed en unieke-constraint loop opgeschoond
+  - `dtVarBinary` removed from the active PostgreSQL schema setup
+  - `dataTypes` seed and unique-constraint loop cleaned up
 - `sql/OneDB Deduplicate Existing Values.sql`
-  - onderhoudslijst opgeschoond zodat `dtVarBinary` niet meer als actief schema-object wordt behandeld
+  - maintenance list cleaned up so `dtVarBinary` is no longer treated as an active schema object
 - `src/infrastructure/onedb-values/`
-  - typed-value mapping uitgebreid met `dtFloat`, `dtReal`, `dtDate` en `dtBinary`
-  - validatie en normalisatie toegevoegd voor `double`, `float`, `date` en `hexBinary`
-  - read-laag uitgebreid voor correcte round-trip van `dtDate` en `dtBinary`
+  - typed-value mapping extended with `dtFloat`, `dtReal`, `dtDate` and `dtBinary`
+  - validation and normalization added for `double`, `float`, `date` and `hexBinary`
+  - read layer extended for a correct round trip of `dtDate` and `dtBinary`
 - `src/infrastructure/onedb-triples/`
-  - triple-typen en semantische defaults uitgebreid voor de extra literal-datatypen
-  - expliciete RDF-datatype-metadata blijft via triples vastgelegd
+  - triple types and semantic defaults extended for the extra literal datatypes
+  - explicit RDF datatype metadata remains recorded through triples
 - `src/api/triples/`
-  - RDF parser en OpenAPI-contract uitgebreid met `xsd:double`, `xsd:float`, `xsd:date` en `xsd:hexBinary`
-  - ambigue literal-invoer geeft nu expliciete fouten voor datum- en niet-integer numerieke vormen
+  - RDF parser and OpenAPI contract extended with `xsd:double`, `xsd:float`, `xsd:date` and `xsd:hexBinary`
+  - ambiguous literal input now returns explicit errors for date and non-integer numeric forms
 - `tests/`
-  - unit- en e2e-tests uitgebreid voor de nieuwe datatypefamilies en voor de `dtVarBinary`-opschoning
+  - unit and e2e tests extended for the new datatype families and for the `dtVarBinary` cleanup
 - `README.md`
-  - documentatie bijgewerkt voor de nieuwe datatype-mapping en het verwijderen van `dtVarBinary`
+  - documentation updated for the new datatype mapping and the removal of `dtVarBinary`
 
-## Gebruikte schema-objecten
+## Schema objects in use
 
 - `Triples`
 - `valueList`
@@ -50,16 +50,16 @@ De backend ondersteunt nu naast de bestaande `boolean`, `integer`, `numeric`, `d
 - `dtBit`
 - `dtBinary`
 
-## Verificatie
+## Verification
 
-De volgende checks zijn lokaal uitgevoerd en geslaagd:
+The following checks were run locally and passed:
 
 - `npm run typecheck`
 - `npm run test`
 - `npm run build`
 
-## Opmerkingen
+## Remarks
 
-- `xsd:dateTime` bleef al actief ondersteund via `dtDateTime`; deze wijziging bouwt daarop voort en documenteert dat explicieter.
-- `xsd:decimal` blijft bewust beperkt door `dtNumeric numeric(18,0)` en accepteert daarom nog steeds alleen gehele getallen.
-- Binaire literals lopen in deze PostgreSQL-variant nu uitsluitend via `dtBinary`; `dtVarBinary` wordt niet meer gebruikt.
+- `xsd:dateTime` was already actively supported through `dtDateTime`; this change builds on that and documents it more explicitly.
+- `xsd:decimal` remains deliberately limited by `dtNumeric numeric(18,0)` and therefore still accepts only whole numbers.
+- In this PostgreSQL variant binary literals now go exclusively through `dtBinary`; `dtVarBinary` is no longer used.

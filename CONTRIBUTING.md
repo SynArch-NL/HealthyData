@@ -1,24 +1,26 @@
 # Contributing
 
-## Commitnotities
+## Commit notes
 
-Bij elke codewijziging die in een commit wordt opgenomen, hoort ook een korte Markdown-samenvatting van die commit in de repository.
+Every code change included in a commit comes with a short Markdown summary of that commit in the repository.
 
-Gebruik hiervoor de map `docs/commits/`.
+Use the `docs/commits/` folder for this.
 
-## Werkwijze
+## Workflow
 
-1. Maak voor de commit een nieuw Markdownbestand aan onder `docs/commits/`.
-2. Gebruik een bestandsnaam die datum en onderwerp herkenbaar maakt, bijvoorbeeld `2026-04-14-workstation-test-enablement.md`.
-3. Beschrijf minimaal:
-   - de samenvatting van de wijziging
-   - de opgenomen bestanden of wijzigingsgebieden
-   - de uitgevoerde verificatie of tests
-   - relevante opmerkingen of lokale aandachtspunten
-4. Neem dit Markdownbestand mee in dezelfde commit als de codewijzigingen waarop het betrekking heeft.
+1. Create a new Markdown file under `docs/commits/` for the commit.
+2. Use a file name that makes the date and topic recognizable, for example `2026-04-14-workstation-test-enablement.md`.
+3. Describe at least:
+   - the summary of the change
+   - the files or areas of change included
+   - the verification or tests performed
+   - relevant remarks or local points of attention
+4. Include this Markdown file in the same commit as the code changes it relates to.
 
-## Lokale configuratie
+Write documentation and commit notes in English.
 
-- Lokale `.env` bestanden horen niet in Git thuis.
-- Gebruik `.env.example` als uitgangspunt voor lokale configuratie.
-- Tijdelijke lokale log- of testartefacten horen genegeerd te worden via `.gitignore`.
+## Local configuration
+
+- Local `.env` files do not belong in Git.
+- Use `.env.example` as the starting point for local configuration.
+- Temporary local log or test artifacts should be ignored through `.gitignore`.

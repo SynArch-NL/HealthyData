@@ -1,47 +1,48 @@
 # HealthyData OneDB API MVP
 
-Dit project levert een generieke backend-API bovenop een OneDB-gebaseerd EPD-concept, met PostgreSQL als database en zonder uitbreiding van het opslagmodel buiten het bestaande OneDB-schema.
+This project provides a generic backend API on top of a OneDB-based EHR concept, with PostgreSQL as the database and without extending the storage model beyond the existing OneDB schema.
 
-## Uitgangspunten
+## Principles
 
 - `Node.js + TypeScript`
-- `NestJS` met `Fastify`
-- `pg` voor controleerbare SQL, zonder zware ORM
+- `NestJS` with `Fastify`
+- `pg` for auditable SQL, without a heavy ORM
 - `PostgreSQL`
 - `OpenAPI/Swagger`
-- Linux-vriendelijke runtime- en testkeuzes
+- Linux-friendly runtime and test choices
 
-De API blijft nadrukkelijk een service-laag:
+The API explicitly remains a service layer:
 
-- geen directe database-exposure
-- geen extra opslagtabellen buiten het OneDB-schema
-- geen domeinspecifieke dataset-endpoints in de kern-API
-- triples, typed values en validatie worden in code afgehandeld
-- inhoudelijke RDF-semantiek blijft primair een verantwoordelijkheid van de applicatielaag bovenop deze generieke API
+- no direct database exposure
+- no extra storage tables beyond the OneDB schema
+- no domain-specific dataset endpoints in the core API
+- triples, typed values and validation are handled in code
+- substantive RDF semantics remain primarily the responsibility of the application layer on top of this generic API
 
-## Architectuur
+## Architecture
 
 ```text
 src/
-  api/                    HTTP controllers en DTO's
-  application/services/   use-case services
-  infrastructure/db/      PostgreSQL connectie en expliciete SQL
-  infrastructure/onedb-values/
-  infrastructure/onedb-triples/
-  validation/             environment-validatie en pragmatische SHACL-validatie
+  api/                    HTTP controllers, DTOs and request mappers
+  application/services/   health use case
+  domain/                 RDF and XSD lexical helpers, without Nest or database code
+  infrastructure/db/      PostgreSQL connection and transactions
+  infrastructure/onedb-values/   typed-value mapping, storage and reads
+  infrastructure/onedb-triples/  triple orchestration (TripleService) and SQL
+  validation/             environment validation and SHACL Core validation (validation/shacl)
 tests/
 sql/
 ```
 
-Architecturale afbakening van de generieke kern-API staat expliciet beschreven in [docs/architecture/core-api-boundaries.md](./docs/architecture/core-api-boundaries.md).
+The architectural boundaries of the generic core API are described explicitly in [docs/architecture/core-api-boundaries.md](./docs/architecture/core-api-boundaries.md).
 
-Voor een uitgeschreven beschrijving van de publieke API-laag, requestflow en integratieafspraken voor andere projecten, zie [docs/api/api-layer.md](./docs/api/api-layer.md). De README blijft het instappunt; de API-beschrijving is het verdiepende naslagwerk.
+For a written description of the public API layer, the request flow and the integration agreements for other projects, see [docs/api/api-layer.md](./docs/api/api-layer.md). The README remains the entry point; the API description is the in-depth reference.
 
-## OneDB-schema
+## OneDB schema
 
-De bron van waarheid is [`sql/OneDB Postgres.sql`](./sql/OneDB%20Postgres.sql).
+The source of truth is [`sql/OneDB Postgres.sql`](./sql/OneDB%20Postgres.sql).
 
-Gebruikte persistente schema-objecten:
+Persistent schema objects in use:
 
 - `dataTypes`
 - `valueList`
@@ -60,21 +61,21 @@ Gebruikte persistente schema-objecten:
 - `dtBoolean`
 - `dtBinary`
 
-De kern-API voegt geen opslagstructuren toe. Nieuwe logica wordt opgelost in services, mapping en validatie.
+The core API adds no storage structures. New logic is handled in services, mapping and validation.
 
-Elke waarde wordt per `dt*`-tabel één keer opgeslagen en hergebruikt. Waarden met een vaste grootte zijn uniek via een btree-constraint (`uq_<tabel>_value`). Waarden van variabele lengte (`dtDecimal`, `dtInteger`, `dtString`, `dtBinary`) zijn uniek via een exclusion-constraint over een hash-index (`ex_<tabel>_value`): een btree-indexregel is in PostgreSQL begrensd op 2704 bytes, waardoor langere teksten en binaire waarden met `500` werden geweigerd. Een hash-index bewaart alleen een hashcode en vergelijkt de waarden zelf, zodat lange waarden alleen nog door de requestbodylimiet worden begrensd. Het schema zet bestaande databases bij een herhaalde toepassing om; de waarden blijven behouden.
+Each value is stored once per `dt*` table and reused. Fixed-size values are unique through a btree constraint (`uq_<table>_value`). Variable-length values (`dtDecimal`, `dtInteger`, `dtString`, `dtBinary`) are unique through an exclusion constraint over a hash index (`ex_<table>_value`): a btree index entry in PostgreSQL is limited to 2704 bytes, which caused longer texts and binary values to be rejected with `500`. A hash index stores only a hash code and compares the values themselves, so long values are now limited only by the request body limit. Re-applying the schema converts existing databases; the values are preserved.
 
 ## Typed values
 
-De typed-value laag schrijft altijd via:
+The typed-value layer always writes through:
 
-1. de juiste `dt*`-tabel
+1. the correct `dt*` table
 2. `valueList(dataTypeId, valueId)`
-3. optioneel `Triples` wanneer de waarde onderdeel is van een triple
+3. optionally `Triples`, when the value is part of a triple
 
 ### Mapping
 
-| API/RDF input | `dataTypeId` | Tabel |
+| API/RDF input | `dataTypeId` | Table |
 | --- | ---: | --- |
 | `short` / `xsd:short` | `1` | `dtShort` |
 | `int` / `xsd:int` | `2` | `dtInt` |
@@ -90,201 +91,165 @@ De typed-value laag schrijft altijd via:
 | `boolean` / `xsd:boolean` | `12` | `dtBoolean` |
 | `hexBinary` / `xsd:hexBinary` | `13` | `dtBinary` |
 
-Belangrijke keuzes:
+Key choices:
 
-- `integer` routeert niet meer naar de kleinst passende integertabel; expliciete `short`, `int` en `long` bestaan nu naast `integer`.
-- `decimal` en legacy `numeric` landen beide op `dtDecimal`.
-- `string` en `uri` delen `dtString`; eventuele extra semantische afspraken kunnen applicaties zelf als triples modelleren.
-- `dateTime` wordt naar UTC genormaliseerd voordat de waarde in `dtDateTime` wordt opgeslagen.
-- `time` wordt opgeslagen zonder timezone, passend bij `time` in PostgreSQL.
+- `integer` no longer routes to the smallest fitting integer table; explicit `short`, `int` and `long` now exist alongside `integer`.
+- `decimal` and legacy `numeric` both land in `dtDecimal`.
+- `string` and `uri` share `dtString`; applications can model any additional semantic conventions as triples themselves.
+- `dateTime` is normalized to UTC before the value is stored in `dtDateTime`.
+- `time` is stored without a time zone, matching `time` in PostgreSQL.
 
-## Generieke triples
+## Generic triples
 
-De kern-API exposeert triples bewust alleen via generieke routes:
+The core API deliberately exposes triples only through generic routes:
 
-- `POST /triples`
-- `GET /triples`
+- `POST /triples`: store one triple
+- `POST /triples/batch`: store several triples, `all-or-nothing` or `best-effort`
+- `POST /triples/transaction`: delete and insert exact triples atomically (see SHACL Core validation)
+- `GET /triples`: query by IDs or exact values, with `limit` (`1` to `1000`, default `50`) and `cursor` or `offset`
 - `GET /triples/:tripleId`
 - `GET /triples/subjects/:subjectValueListId`
 - `GET /triples/subjects/:subjectValueListId/predicates/:predicateValueListId`
+- `POST /triples/subjects/search`: subjects matching all given predicate/object patterns, each with its complete graph, paged by `cursor` and `limit` (`1` to `1000` subjects, default `50`)
 
-De HTTP-requestbodylimiet is generiek configureerbaar via `HTTP_BODY_LIMIT_BYTES` (standaard `8388608`, oftewel 8 MiB; maximaal 64 MiB). Dit geldt voor alle routes, waaronder transactionele `POST /triples/batch`; een body boven de ingestelde grens retourneert `413` voordat verwerking of opslag begint.
+[docs/api/api-layer.md](./docs/api/api-layer.md) describes the input forms, filters and responses.
 
-Alle triple-opslag gebruikt uitsluitend:
+The HTTP request body limit is configurable through `HTTP_BODY_LIMIT_BYTES` (default `8388608`, i.e. 8 MiB; at most 64 MiB). It applies to all routes, including the transactional `POST /triples/batch`; a body above the configured limit returns `413` before any processing or storage starts.
+
+All triple storage uses only:
 
 - `Triples`
 - `valueList`
 - `dataTypes`
-- bestaande `dt*`-tabellen
+- the existing `dt*` tables
 
-`subjectId`, `predicateId` en `objectId` verwijzen altijd naar `valueList.id`.
+`subjectId`, `predicateId` and `objectId` always refer to `valueList.id`.
 
-## SHACL Core-validatie
+## SHACL Core validation
 
-De productie-write-path gebruikt `shacl-engine@1.1.2` rechtstreeks op RDF uit
-OneDB. Eén snapshot bevat gegevens en opgeslagen shapes, inclusief RDF-lijsten,
-geneste shapes, logische combinaties, Core-targets, property paths en
-`rdfs:subClassOf`-semantiek. Er is geen schemaregister, extra tabel of standaard
-domeininhoud. Installeer een complete shape-set in één atomische batch.
+The production write path runs `shacl-engine@1.1.2` directly on RDF from
+OneDB. A single snapshot contains the data and the stored shapes, including RDF lists,
+nested shapes, logical combinations, Core targets, property paths and
+`rdfs:subClassOf` semantics. There is no schema registry, extra table or default
+domain content. Install a complete shape set in one atomic batch.
 
-Losse writes en beide batchmodi valideren de volledige uiteindelijke graph,
-ook indirect geraakte resources. Met `SHACL_INCREMENTAL_VALIDATION=true` valideert een
-write alleen de focusknopen waarvan het oordeel door de write kan veranderen, met alles
-wat hun validatie leest; een write die de shapes raakt valideert nog steeds volledig
-(zie `docs/architecture/incrementele-validatie.md`). Standaard staat dat uit. All-or-nothing commit alles of niets;
-best-effort beoordeelt iedere afzonderlijke write als eigen transactie.
-Een PostgreSQL-transactielock serialiseert deze writes. Rechtstreekse SQL-writes
-buiten de API moeten dezelfde lock respecteren; zij vallen niet onder API-validatie.
+Single writes and both batch modes validate the complete resulting graph,
+including indirectly affected resources. With `SHACL_INCREMENTAL_VALIDATION=true` a
+write validates only the focus nodes whose verdict the write can change, together with
+everything their validation reads; a write that touches the shapes still validates in full
+(see `docs/architecture/incremental-validation.md`). It is off by default. All-or-nothing commits everything or nothing;
+best-effort judges each individual write as its own transaction.
+A PostgreSQL transaction lock serializes these writes. Direct SQL writes
+outside the API must respect the same lock; they are not covered by API validation.
 
-Nieuwe routes:
+Routes:
 
-- `GET /validation/capabilities`: engine, ondersteund profiel, `incrementalValidation` en runtimegrenzen (`limits`: `mutationTimeoutMs`, `auditTimeoutMs`, `maxDataTriples` en `workerMaxOldGenerationMb`).
-- `POST /validation/dataset`: volledige, niet-mutërende audit.
+- `GET /validation/capabilities`: engine, supported profile, `incrementalValidation` and runtime limits (`limits`: `mutationTimeoutMs`, `auditTimeoutMs`, `maxDataTriples` and `workerMaxOldGenerationMb`).
+- `POST /validation/dataset`: full, non-mutating audit.
 - `POST /triples/transaction`: `{deleteTripleIds, insert, expectedStateHash, dryRun}`.
-  Beveiligd door `x-triple-mutation-token` en `TRIPLE_MUTATION_TOKEN`; zonder
-  configuratie gesloten. Begin met `dryRun: true`: het antwoord bevat de
-  SHA-256-hash van de exact geraakte subject-graphs, aantallen en validatierapport.
-  Gebruik die hash voor commit. Ontbrekende delete-IDs of een verouderde hash
-  geven 409. Een commit schrijft binnen de transactie en valideert daarna één keer
-  de dataset zoals die geschreven is; een overtreding geeft 400 en rolt de hele
-  transactie terug. Een dry run valideert de beoogde eindstand in het geheugen. Alleen exact aangewezen triples en hun interne RDF-annotaties worden
-  verwijderd; gedeelde values en andere graphs blijven behouden.
+  Protected by `x-triple-mutation-token` and `TRIPLE_MUTATION_TOKEN`; closed
+  when unconfigured. Start with `dryRun: true`: the response contains the
+  SHA-256 hash of the exactly affected subject graphs, counts and the validation report.
+  Use that hash for the commit. Missing delete IDs or a stale hash
+  return 409. A commit writes within the transaction and then validates
+  the dataset as written once; a violation returns 400 and rolls back the whole
+  transaction. A dry run validates the intended end state in memory. Only exactly designated triples and their internal RDF annotations are
+  deleted; shared values and other graphs are preserved.
 
-De bestaande subjectroutes blijven adapters. JSON-shapes zijn een legacy
-invoervorm; volledige Core-shapes worden als RDF opgeslagen. De GET-shapesroute
-behoudt legacy samenvattingen en geeft met `includeGraph=true` ook de volledige
-`shapeTriples` terug; de samenvattingen zijn niet de validatiebron.
-Rapporten behouden `errors`, `shapeId`, `subject`, `path` en `message`, met
-`focusNode`, `sourceShape`, `constraintComponent`, `severity` en geneste `details`.
-Alleen Violation blokkeert; Warning/Info staan apart in `warnings`.
+The subject routes under `/validation/subjects` are legacy adapters to the same engine (see
+[Legacy JSON shape adapters](#legacy-json-shape-adapters)); complete Core shapes are stored as RDF
+(see [Storing shapes](#storing-shapes)).
+Reports keep `errors`, `shapeId`, `subject`, `path` and `message`, with
+`focusNode`, `sourceShape`, `constraintComponent`, `severity` and nested `details`.
+Only Violation blocks; Warning/Info are listed separately in `warnings`.
 
-SPARQL, scripts, AF, imports en recursieve shapes worden geweigerd.
-`InvalidShapesGraph` (400) onderscheidt schemafouten van gegevensovertredingen.
-Workerfouten, timeout en triplelimiet geven herkenbare 503-codes en rollback,
-nooit een bypass. Het foutantwoord bevat de code in `code` (`ValidationEngineFailure`,
-`ValidationTimeout`, `ValidationResourceLimit`) en `retryable`. De worker cachet gecompileerde shapes op inhoudshash, geen data.
-Standaard: 30 seconden engine-uitvoering per mutatie, 5 minuten voor een audit,
-250.000 opgeslagen triples en een worker-heaplimiet van 512 MiB.
-Alle vier zijn configureerbaar via de SHACL-envvariabelen; de heap via
-`SHACL_WORKER_MAX_OLD_GENERATION_MB`. Een validatie houdt de hele dataset in het
-geheugen van de worker. Met 512 MiB raakt die rond 160.000 triples vol, dus een
-hogere `SHACL_MAX_DATA_TRIPLES` vraagt een grotere heap.
-`GET /validation/capabilities` meldt alle vier onder `limits`
-(`workerMaxOldGenerationMb` voor de heap).
+SPARQL, scripts, AF, imports and recursive shapes are rejected.
+`InvalidShapesGraph` (400) distinguishes schema errors from data violations.
+Worker errors, timeouts and the triple limit return recognizable 503 codes and a rollback,
+never a bypass. The error response carries the code in `code` (`ValidationEngineFailure`,
+`ValidationTimeout`, `ValidationResourceLimit`) and `retryable`. The worker caches compiled shapes by content hash, never data.
+Defaults: 30 seconds of engine execution per mutation, 5 minutes for an audit,
+250,000 stored triples and a worker heap limit of 512 MiB.
+All four are configurable through the SHACL environment variables; the heap through
+`SHACL_WORKER_MAX_OLD_GENERATION_MB`. A validation holds the whole dataset in the
+worker's memory. With 512 MiB it fills up at around 160,000 triples, so a
+higher `SHACL_MAX_DATA_TRIPLES` needs a larger heap.
+`GET /validation/capabilities` reports all four under `limits`
+(`workerMaxOldGenerationMb` for the heap).
 
-Opslaggrenzen blijven bestaan: geen native blank nodes of taal-tags, geen
-willekeurige literal-datatypen, en OneDB kan numerieke/datum-lexicale vormen
-normaliseren. Skolemized RDF-lijsten en path-nodes worden in de adapter als
-structurele blank nodes behandeld. Bestaande RDF-componentannotaties worden
-gelezen; nieuwe writes bewaren ze wanneer primitive opslag de RDF-termsoort of
-het datatype zou verliezen. Legacy niet-bewaarde semantiek kan niet achteraf
-worden gereconstrueerd. Shapes moeten het concrete opslagcontract volgen.
+Storage limits remain: no native blank nodes or language tags, no
+arbitrary literal datatypes, and OneDB may normalize numeric/date lexical
+forms. Skolemized RDF lists and path nodes are treated as structural
+blank nodes in the adapter. Existing RDF component annotations are
+read; new writes store them when primitive storage would lose the RDF term kind or
+the datatype. Legacy semantics that were not preserved cannot be
+reconstructed afterwards. Shapes must follow the concrete storage contract.
 
-## Historische SHACL-subset (legacy adapters)
+## Storing shapes
 
-Onderstaande beschrijving documenteert de oudere JSON/summary-adapters; zij
-bepaalt **niet** het productie-validatiegedrag, dat hierboven staat.
+Shapes are ordinary triples in the same store as the data, written through the same routes. Because they follow the OneDB storage contract, a few rules apply:
 
-De backend bevat nu een aparte validatielaag voor een pragmatische SHACL-subset. Dit is nadrukkelijk application/service-logica bovenop dezelfde generieke triple-opslag; er zijn geen extra opslagtabellen of schema-uitbreidingen toegevoegd.
+- Write a complete shape set in one `all-or-nothing` batch or one `POST /triples/transaction`, so validation never sees half a shape set. A write that touches the shapes validates the whole dataset against the new shapes.
+- OneDB has no blank nodes. Give node shapes, property shapes, RDF list nodes and path nodes an IRI. The adapter treats the subjects of `rdf:first`, `rdf:rest` and the path operators (`sh:inversePath`, `sh:alternativePath`, `sh:zeroOrMorePath`, `sh:oneOrMorePath`, `sh:zeroOrOnePath`) as blank nodes.
+- `sh:in`, `sh:and`, `sh:or`, `sh:xone`, `sh:languageIn`, `sh:ignoredProperties` and sequence and alternative paths take an RDF list: an `rdf:first`/`rdf:rest` chain that ends in `rdf:nil`. A repeated `sh:in` without a list is rejected with `InvalidShapesGraph`.
+- Counts and lengths (`sh:minCount`, `sh:maxCount`, `sh:minLength`, `sh:maxLength`, `sh:qualifiedMinCount`, `sh:qualifiedMaxCount`) are `xsd:integer` literals, `sh:pattern` and `sh:flags` are `xsd:string`, and `sh:closed`, `sh:deactivated`, `sh:uniqueLang` and `sh:qualifiedValueShapesDisjoint` are `xsd:boolean`. `sh:class`, `sh:datatype`, `sh:nodeKind`, `sh:targetClass`, `sh:targetSubjectsOf` and `sh:targetObjectsOf` take an IRI.
+- `rdfs:subClassOf` triples in the store count for `sh:targetClass` and `sh:class`, as SHACL Core defines.
+- Literal values in shapes (`sh:in`, `sh:hasValue`, the range constraints) must match how OneDB stores values; OneDB normalizes some lexical forms, for example `xsd:dateTime` to UTC.
 
-Ondersteund in deze iteratie:
+For example, an observation must have exactly one status, `final` or `amended`. In Turtle, with every node an IRI:
 
-- `sh:targetClass`
-- `sh:path`
-- `sh:class`
-- `sh:nodeKind`
-- `sh:datatype`
-- `sh:in`
-- `sh:minCount`
-- `sh:maxCount`
+```turtle
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix ex: <https://example.org/> .
 
-Belangrijke grenzen van deze MVP:
+ex:ObservationShape a sh:NodeShape ;
+  sh:targetClass ex:Observation ;
+  sh:property ex:ObservationShape-status .
 
-- het is geen volledige SHACL-engine
-- shape-definities kunnen expliciet worden meegegeven aan de validation-API
-- de architectuur gebruikt nu een `ShapeRepository` als generieke abstractie tussen validatielogica en de bron van shapes
-- `ShapeRepository` combineert een code/config-bron met een eerste triple-backed leespad voor ondersteunde SHACL-shapes
-- shape-resolutie blijft generiek en werkt op basis van triples en target classes, zonder domeinspecifieke mapping
-- `sh:nodeKind` wordt pragmatisch gevalideerd tegen de RDF-termsoort van de aangeboden waarde
-- `sh:in` wordt pragmatisch gevalideerd tegen een toegestane waardenlijst
-- `sh:class` werkt pragmatisch via expliciete `rdf:type`-triples; er is geen RDFS/OWL-inferentie
-- blank-node varianten van `sh:nodeKind` kunnen wel gelezen en beoordeeld worden, maar de huidige kern-API schrijft zelf alleen IRI- en literal-termen
-- validatie gebruikt dezelfde bestaande OneDB-opslag: `Triples`, `valueList`, `dataTypes` en de relevante `dt*`-tabellen
+ex:ObservationShape-status sh:path ex:status ;
+  sh:minCount 1 ;
+  sh:maxCount 1 ;
+  sh:in ex:ObservationShape-status-in-1 .
 
-Write-path gedrag:
+ex:ObservationShape-status-in-1 rdf:first "final" ; rdf:rest ex:ObservationShape-status-in-2 .
+ex:ObservationShape-status-in-2 rdf:first "amended" ; rdf:rest rdf:nil .
+```
 
-- `POST /triples` valideert de geprojecteerde subject-graph wanneer er relevante shapes voor het subject beschikbaar zijn
-- `POST /triples/batch` valideert in `all-or-nothing` modus op de uiteindelijke transactiestand per geraakt subject
-- wanneer er geen relevante shapes beschikbaar zijn, blijft de generieke triple-write gewoon toegestaan
+Each statement becomes one item of the batch, with full IRIs in the `term` input form, for example `{ "subject": { "term": "<https://example.org/ObservationShape-status>" }, "predicate": { "term": "<http://www.w3.org/ns/shacl#minCount>" }, "object": { "term": "1" } }`.
 
-Publieke generieke validation-routes:
+## Legacy JSON shape adapters
 
-- `POST /validation/subjects/:subjectValueListId`
-  - valideert een bestaand subject tegen een expliciet meegegeven shape-definitie
-- `POST /validation/subjects/:subjectValueListId/resolved`
-  - valideert een bestaand subject tegen shapes die via `ShapeRepository` zijn geresolved
-- `GET /validation/subjects/:subjectValueListId/shapes`
-  - geeft de relevante geresolveerde shapes terug en kan optioneel ook de huidige subject-graph tonen
+Three older routes remain for existing clients. They run on the same SHACL Core engine; the JSON shape format itself can only express `sh:targetClass`, `sh:path`, `sh:class`, `sh:nodeKind`, `sh:datatype`, `sh:in`, `sh:minCount` and `sh:maxCount`.
 
-Waarom dit generiek blijft:
+- `POST /validation/subjects/:subjectValueListId` validates an existing subject against a JSON shape in the request. The shape is converted to RDF with the subject as `sh:targetNode`; a subject without the shape's `targetClass` as `rdf:type` returns a `TargetClassMismatch` error in the report.
+- `POST /validation/subjects/:subjectValueListId/resolved` validates the whole dataset against the stored shapes and returns the results for this subject.
+- `GET /validation/subjects/:subjectValueListId/shapes` returns summaries of the stored shapes whose `sh:targetClass` matches an `rdf:type` of the subject, in the JSON shape format. Constructs the format cannot express are left out, so the summaries are not the validation source. With `includeGraph=true` the response also contains the subject graph and the complete stored shape graph (`shapeTriples`).
 
-- de kern-API exposeert geen domeinspecifieke datasets, schermmodellen of use-case assemblers
-- validation-endpoints werken op `valueList.id`, triples en shape-definities, niet op domeinobjecten
-- expanded retrieval-routes geven alleen generieke triple-expansie terug voor `subject` en `subject + predicate`
-- de shape-bron is geabstraheerd; validatielogica weet niet of een shape uit code, config of triples komt
-- de runtime gebruikt hiervoor generieke contracten zoals `ShapeCatalog` en `SubjectGraphRepository`, zodat validatie-orchestratie niet direct aan OneDB/PostgreSQL-SQL vastzit
+The summaries come from `ShapeRepository`, behind the `ShapeCatalog` port, and the subject graphs from `OneDbSubjectGraphRepository`, behind the `SubjectGraphRepository` port.
 
-## Triple-backed shapes
+## Reliability and consistency
 
-De eerste triple-backed shape-uitleesstap ondersteunt een pragmatisch patroon waarbij shapes zelf als generieke triples kunnen worden opgeslagen:
+- handled `HttpException` responses with `5xx` are logged as handled warnings, while genuinely unexpected errors keep error logging
+- RDF metadata resolution for triple reads and subject graph reads lives in one place, so semantic interpretation stays consistent
+- batch error mapping uses one shared helper, so request mapping and runtime processing follow the same status and message rules
+- explicit shape input guards that `minCount` may not exceed `maxCount`
 
-- `ShapeIRI rdf:type sh:NodeShape`
-- `ShapeIRI sh:targetClass ClassIRI`
-- `ShapeIRI sh:property PropertyShapeIRI`
-- `PropertyShapeIRI sh:path PredicateIRI`
-- optioneel:
-  - `PropertyShapeIRI sh:class ClassIRI`
-  - `PropertyShapeIRI sh:nodeKind NodeKindIRI`
-  - `PropertyShapeIRI sh:datatype DatatypeIRI`
-  - herhaalde `PropertyShapeIRI sh:in AllowedValue`
-  - `PropertyShapeIRI sh:minCount IntegerLiteral`
-  - `PropertyShapeIRI sh:maxCount IntegerLiteral`
+Remaining risk inherent to the existing OneDB schema:
 
-Daarmee blijft de opslag volledig binnen hetzelfde OneDB-schema:
+- because of the polymorphic design, `valueList.valueId` cannot be enforced with an ordinary foreign key to all `dt*` tables at once
+- read-time integrity checks therefore remain necessary to surface dangling combinations between `valueList` and the relevant `dt*` table early
+- `Triples.subjectId`, `Triples.predicateId` and `Triples.objectId` are foreign keys to `valueList`, but the semantic correctness of those references remains a responsibility of the service and validation layer
 
-- `Triples`
-- `valueList`
-- `dataTypes`
-- `dtString` voor shape-, predicate-, class- en datatype-IRI's
-- `dtString` en de overige bestaande literal-tabellen voor `sh:in`-waarden
-- de relevante numerieke `dt*`-tabellen voor `sh:minCount` en `sh:maxCount`
+### RDF semantics
 
-Belangrijke pragmatische keuze:
+OneDB stores values by datatype table, not by RDF term. A read derives the RDF term from the stored value: a value in `dtString` that is an absolute IRI reads as an IRI, any other `dtString` value as an `xsd:string` literal, and each other `dt*` table as its own XSD datatype.
 
-- `sh:in` wordt in de triple-backed MVP gelezen als herhaalde `sh:in`-triples op een property-shape, niet als volledige RDF-collectie/lijstparser
+When that derivation would give a different term than the one written, for example a string literal that looks like an IRI or an `xsd:anyURI` literal, the write stores annotation triples about the object of the triple. Their subject is `urn:healthydata:onedb:meta:triple:<tripleId>:object`; the predicates are `urn:healthydata:onedb:meta:rdf-term-kind` and, for a literal, `urn:healthydata:onedb:meta:rdf-datatype`. Reads and SHACL validation apply these annotations, and deleting the triple through `POST /triples/transaction` deletes them too. Other writes store no extra triples.
 
-Deze stap is bewust beperkt tot de ondersteunde SHACL-subset. Een volgende iteratie kan hierop voortbouwen met uitgebreidere constrainttypen en rijkere shape-resolutie, zonder de kern-API domeinspecifiek te maken.
+Applications that want to record namespace, prefix or other RDF conventions explicitly can store those triples themselves through the same generic endpoints.
 
-## Betrouwbaarheid en consistentie
-
-Deze iteratie scherpt de kern-API verder aan zonder de functionele scope uit te breiden:
-
-- handled `HttpException`-responses met `5xx` worden nu als handled warnings gelogd, terwijl echte onverwachte fouten error-logging houden
-- gedeelde RDF metadata-resolutie voor triple reads en subject-graph reads zit nu op één plek, zodat semantische interpretatie consistent blijft
-- batch error-mapping gebruikt één gedeelde helper, zodat request-mapping en runtime-verwerking dezelfde status- en message-regels volgen
-- expliciete shape-invoer bewaakt nu ook dat `minCount` niet groter mag zijn dan `maxCount`
-
-Resterend schema-inherent risico binnen het bestaande OneDB-model:
-
-- `valueList.valueId` kan door het polymorfe ontwerp niet met een gewone foreign key naar alle `dt*`-tabellen tegelijk worden afgedwongen
-- daardoor blijven read-time integriteitschecks nodig om dangling combinaties tussen `valueList` en de relevante `dt*`-tabel vroeg zichtbaar te maken
-- `Triples.subjectId`, `Triples.predicateId` en `Triples.objectId` zijn wel foreign keys naar `valueList`, maar de semantische juistheid van die verwijzingen blijft een verantwoordelijkheid van de service- en validatielaag
-
-### RDF-semantiek
-
-De kern-API schrijft geen extra interne metadata-triples meer weg om RDF-semantiek af te dwingen. Applicaties die namespace-, prefix- of andere RDF-afspraken expliciet willen vastleggen, kunnen die triples zelf opslaan via dezelfde generieke endpoints.
-
-Ondersteunde RDF literal-datatypes:
+Supported RDF literal datatypes:
 
 - `xsd:string`
 - `xsd:boolean`
@@ -301,9 +266,9 @@ Ondersteunde RDF literal-datatypes:
 - `xsd:dateTime`
 - `xsd:hexBinary`
 
-## Voorbeelden
+## Examples
 
-Legacy create-vorm:
+Legacy create form:
 
 ```json
 {
@@ -313,7 +278,7 @@ Legacy create-vorm:
 }
 ```
 
-Turtle-achtige create-vorm:
+Turtle-like create form:
 
 ```json
 {
@@ -359,21 +324,21 @@ Expanded output:
 }
 ```
 
-## Ontwikkelen
+## Development
 
-Installeren:
+Install:
 
 ```bash
 npm install
 ```
 
-Ontwikkelserver:
+Development server:
 
 ```bash
 npm run start:dev
 ```
 
-Of korter:
+Or shorter:
 
 ```bash
 npm run dev
@@ -397,13 +362,13 @@ Tests:
 npm run test
 ```
 
-Integratietests tegen een lokale PostgreSQL-instance:
+Integration tests against a local PostgreSQL instance:
 
 ```bash
 npm run test:integration
 ```
 
-Generieke fixtures opnieuw inladen:
+Reload the generic fixtures:
 
 ```bash
 npm run seed
@@ -414,21 +379,21 @@ Swagger:
 - UI: `/docs`
 - OpenAPI JSON: `/docs/openapi.json`
 
-## Lokale Docker workflow
+## Local Docker workflow
 
-Voor een reproduceerbare ontwikkelstart vanuit een schone omgeving:
+For a reproducible development start from a clean environment:
 
-1. Start de stack:
+1. Start the stack:
 
 ```bash
 docker compose up --build
 ```
 
-2. Wacht tot beide services healthy zijn:
-   - PostgreSQL op `localhost:5432`
-   - API op `http://localhost:3000`
+2. Wait until both services are healthy:
+   - PostgreSQL on `localhost:5432`
+   - API on `http://localhost:3000`
 
-3. Test direct de generieke API-flow:
+3. Test the generic API flow right away:
    - Swagger UI: `http://localhost:3000/docs`
    - Health: `curl http://localhost:3000/health`
    - Query seeded triples:
@@ -437,21 +402,21 @@ docker compose up --build
 curl "http://localhost:3000/triples?subjectType=uri&subjectValue=https://example.org/resources/observation-1"
 ```
 
-4. Reset naar een volledig schone lokale staat wanneer nodig:
+4. Reset to a completely clean local state when needed:
 
 ```bash
 docker compose down -v
 ```
 
-Deze workflow blijft bewust klein:
+This workflow deliberately stays small:
 
-- `postgres` initialiseert het bestaande OneDB schema via `docker/postgres/initdb/10-onedb-schema.sh`
-- `api` start NestJS + Fastify en draait idempotent `npm run seed` voor generieke fixtures
-- er zijn geen extra infra-services, projecties of schermspecifieke helperlagen
+- `postgres` initializes the existing OneDB schema through `docker/postgres/initdb/10-onedb-schema.sh`
+- `api` starts NestJS + Fastify and runs `npm run seed` idempotently for the generic fixtures
+- there are no extra infrastructure services, projections or screen-specific helper layers
 
-## Generieke fixtures
+## Generic fixtures
 
-De seed-flow gebruikt alleen bestaande OneDB-opslagobjecten:
+The seed flow uses only existing OneDB storage objects:
 
 - `dataTypes`
 - `valueList`
@@ -470,52 +435,52 @@ De seed-flow gebruikt alleen bestaande OneDB-opslagobjecten:
 - `dtBoolean`
 - `dtBinary`
 
-De fixtures bestaan uit:
+The fixtures consist of:
 
 - `sql/fixtures/10-minimal-datatype-catalog.sql`
 - `sql/fixtures/20-generic-uri-values.sql`
 - `sql/fixtures/30-generic-triples.sql`
 
-Ze zijn idempotent en blijven generiek:
+They are idempotent and stay generic:
 
-- minimale datatype-catalogus
-- generieke URI-values
-- generieke triples voor ontwikkel- en testdoeleinden
+- a minimal datatype catalog
+- generic URI values
+- generic triples for development and testing
 
-Er worden bewust geen schermmodellen, use-case-specifieke composities of domeinspecifieke datasets geseed.
+Screen models, use-case-specific compositions and domain-specific datasets are deliberately not seeded.
 
-## API Collection
+## API collection
 
-Er is een eenvoudige Postman-collection toegevoegd:
+A simple Postman collection is included:
 
 - collection: [postman/HealthyData OneDB Core API.postman_collection.json](./postman/HealthyData%20OneDB%20Core%20API.postman_collection.json)
 - environment: [postman/HealthyData Local.postman_environment.json](./postman/HealthyData%20Local.postman_environment.json)
 
-Daarmee kun je direct:
+With it you can immediately:
 
 - `GET /health`
 - `GET /docs/openapi.json`
-- een seeded subject generiek opvragen via `GET /triples`
-- een generieke triple schrijven via `POST /triples`
-- een batch schrijven via `POST /triples/batch`
+- query a seeded subject generically through `GET /triples`
+- write a generic triple through `POST /triples`
+- write a batch through `POST /triples/batch`
 
-## Snelle generieke API-flow
+## Quick generic API flow
 
-Na `docker compose up --build` kun je meteen deze flow lopen:
+After `docker compose up --build` you can walk through this flow right away:
 
-1. Controleer health:
+1. Check health:
 
 ```bash
 curl http://localhost:3000/health
 ```
 
-2. Lees seeded generieke triples:
+2. Read seeded generic triples:
 
 ```bash
 curl "http://localhost:3000/triples?subjectType=uri&subjectValue=https://example.org/resources/observation-1"
 ```
 
-3. Schrijf een nieuwe generieke triple:
+3. Write a new generic triple:
 
 ```bash
 curl -X POST http://localhost:3000/triples \
@@ -527,40 +492,44 @@ curl -X POST http://localhost:3000/triples \
   }'
 ```
 
-4. Draai integratietests tegen dezelfde lokale PostgreSQL-server:
+4. Run the integration tests against the same local PostgreSQL server:
 
 ```bash
 docker compose exec api npm run test:integration
 ```
 
-## Testbootstrap
+The `api` container sets `DB_NAME=onedb`, so the tests run against the development database and empty it. Reload the fixtures afterwards with `docker compose exec api npm run seed`.
 
-De e2e-tests blijven Linux- en CI-vriendelijk:
+## Test bootstrap
 
-- ze gebruiken alleen PostgreSQL en de schemafile uit `sql/`
-- ze passen het schema idempotent toe
-- ze resetten alleen de mutabele OneDB-tabellen tussen tests
-- ze vertrouwen uitsluitend op `dataTypes`, `valueList`, `Triples` en de actieve `dt*`-tabellen
+The e2e tests stay Linux- and CI-friendly:
 
-## Niet in scope
+- they use only PostgreSQL and the schema file from `sql/`
+- they apply the schema idempotently
+- they reset only the mutable OneDB tables between tests
+- they rely exclusively on `dataTypes`, `valueList`, `Triples` and the active `dt*` tables
 
-- domeinspecifieke EPD-endpoints in de kern-API
-- schermmodellen of compositie-endpoints
-- uitbreiding van het opslagmodel met extra tabellen
-- zware ORM-abstrahering over OneDB heen
+Run them only against a disposable database: they empty the mutable OneDB tables of the database that `DB_*` points to. The database name defaults to `onedb_schema_test_codex` and is created if it is missing, but values from `.env` take precedence. Without a reachable PostgreSQL most e2e suites skip themselves; `tests/core-transaction.e2e-spec.ts`, `tests/core-incremental.e2e-spec.ts` and `tests/core-incremental-limit.e2e-spec.ts` fail.
 
-## Kern-API grenzen
+## Out of scope
 
-Wat in de kern-API hoort:
+- domain-specific EHR endpoints in the core API
+- screen models or composition endpoints
+- extending the storage model with extra tables
+- heavy ORM abstraction over OneDB
 
-- generieke triple-opslag en -uitlezing boven `Triples`, `valueList`, `dataTypes` en de bestaande `dt*`-tabellen
-- generieke mapping van RDF-achtige termen naar typed values
-- generieke validatie- en shape-resolutiepatronen
-- OpenAPI-contracten voor generieke endpoints
+## Core API boundaries
 
-Wat erbuiten valt:
+What belongs in the core API:
 
-- schermgerichte endpoints
+- generic triple storage and retrieval over `Triples`, `valueList`, `dataTypes` and the existing `dt*` tables
+- generic mapping of RDF-like terms to typed values
+- generic validation and shape resolution patterns
+- OpenAPI contracts for generic endpoints
+
+What falls outside it:
+
+- screen-oriented endpoints
 - view assemblers
-- domeinspecifieke runtime-use-cases
-- aparte endpointfamilies voor inhoudelijke interpretaties zoals datasets, specificaties of mappings
+- domain-specific runtime use cases
+- separate endpoint families for substantive interpretations such as datasets, specifications or mappings

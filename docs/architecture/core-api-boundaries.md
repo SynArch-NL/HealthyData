@@ -1,10 +1,10 @@
-# Kern-API Boundaries
+# Core API Boundaries
 
-Deze iteratie scherpt expliciet af wat de generieke OneDB kern-API wel en niet hoort te doen. De kern blijft een opslag-agnostische service-laag bovenop een triples-georiënteerd model. De concrete implementatie in deze repository gebruikt PostgreSQL en het bestaande OneDB-schema, maar de API-concepten zelf horen niet vast te zitten aan precies die runtime.
+This document defines what the generic OneDB core API should and should not do. The core remains a storage-agnostic service layer on top of a triple-oriented model. The concrete implementation in this repository uses PostgreSQL and the existing OneDB schema, but the API concepts themselves should not be tied to exactly that runtime.
 
-## Gebruikte OneDB schema-objecten
+## OneDB schema objects in use
 
-Persistente opslag in deze repository blijft strikt beperkt tot de bestaande OneDB-tabellen:
+Persistent storage in this repository remains strictly limited to the existing OneDB tables:
 
 - `dataTypes`
 - `valueList`
@@ -23,65 +23,67 @@ Persistente opslag in deze repository blijft strikt beperkt tot de bestaande One
 - `dtBoolean`
 - `dtBinary`
 
-Er worden in deze iteratie geen nieuwe opslagtabellen, materialized views of domeinspecifieke opslagstructuren toegevoegd.
+The core API adds no new storage tables, materialized views or domain-specific storage structures.
 
-## Verantwoordelijkheden van de kern-API
+## Responsibilities of the core API
 
-De volgende verantwoordelijkheden horen expliciet in de generieke kern-API thuis:
+The following responsibilities explicitly belong in the generic core API:
 
-1. Generieke HTTP-contracten aanbieden voor triples en generieke validatie.
-2. RDF-achtige termen mappen naar opslag in `valueList` plus de relevante `dt*`-tabel.
-3. Triple writes en reads uitvoeren via `Triples`, zonder domeinmodellen hard te coderen.
-4. Generieke query-, filter- en paginatiepatronen aanbieden boven triples.
-5. Shape-achtige validatie uitvoeren op basis van generieke triples en generieke shape-definities.
-6. Shapes kunnen resolven uit verschillende bronnen, zolang de validatielaag alleen een generiek cataloguscontract kent.
-7. Subject-graphs en class-checks leveren via repository-achtige contracten, zodat validatie-orchestratie geen directe SQL hoeft te bevatten.
-8. Transactiegrenzen bewaken voor samengestelde writes over `dt*`, `valueList` en `Triples`.
-9. Read-time integriteitschecks uitvoeren wanneer `valueList`- of `Triples`-referenties niet meer consistent naar de bestaande OneDB-tabellen wijzen.
-10. Fouten en logging generiek vertalen zonder HTTP-observability te laten lekken als opslagdetails.
-11. OpenAPI/Swagger-contracten publiceren voor de generieke endpoints.
-12. Persistente keuzes afbakenen tot het bestaande OneDB-schema en semantische interpretatie verder boven de kern laten plaatsvinden.
+1. Offering generic HTTP contracts for triples and generic validation.
+2. Mapping RDF-like terms to storage in `valueList` plus the relevant `dt*` table.
+3. Performing triple writes and reads through `Triples`, without hard-coding domain models.
+4. Offering generic query, filter and pagination patterns over triples.
+5. Validating every write with SHACL Core against shapes that are stored as triples in the same store, without domain-specific shapes or a schema registry.
+6. Offering a non-mutating audit of the complete dataset and the capabilities and limits of the validation.
+7. Keeping the legacy JSON shape adapters working on the same engine, with shape summaries and subject graphs supplied through repository-like contracts.
+8. Guarding transaction boundaries for composite writes across `dt*`, `valueList` and `Triples`.
+9. Performing read-time integrity checks when `valueList` or `Triples` references no longer point consistently to the existing OneDB tables.
+10. Translating errors and logging generically, without leaking storage details into HTTP observability.
+11. Publishing OpenAPI/Swagger contracts for the generic endpoints.
+12. Limiting persistence choices to the existing OneDB schema and leaving semantic interpretation to the layers above the core.
 
-## Wat expliciet buiten de kern-API valt
+## What explicitly falls outside the core API
 
-De volgende verantwoordelijkheden vallen expliciet buiten deze generieke kern-API:
+The following responsibilities explicitly fall outside this generic core API:
 
-1. Schermgerichte endpoints of UI-geoptimaliseerde payloads.
-2. View assemblers, read models of schermcomposities.
-3. Domeinspecifieke runtime-use-cases zoals patientjourneys, intakeflows of EPD-schermen.
-4. Aparte endpointfamilies voor `specification`, `mapping`, `dataset` of andere inhoudelijk geduide triple-verzamelingen.
-5. Dwingende domeintyping in generieke predicates; contextuele typing hoort in SHACL of shape-achtige validatie.
-6. Volledige SHACL-, RDFS- of OWL-inferentie-engines.
-7. Workflow- of procesorkestratie boven meerdere schermen, gebruikersrollen of use-case-specifieke transacties.
-8. Nieuwe persistente hulplagen zoals metadata-tabellen, projection-tabellen of cache-tabellen.
+1. Screen-oriented endpoints or UI-optimized payloads.
+2. View assemblers, read models or screen compositions.
+3. Domain-specific runtime use cases such as patient journeys, intake flows or EHR screens.
+4. Separate endpoint families for `specification`, `mapping`, `dataset` or other substantively interpreted triple collections.
+5. Mandatory domain typing in generic predicates; contextual typing belongs in SHACL or shape-like validation.
+6. Validation beyond SHACL Core (SHACL-SPARQL, SHACL-JS, SHACL-AF, imports, recursive shapes) and RDFS or OWL inference beyond the `rdfs:subClassOf` semantics that SHACL Core itself uses.
+7. Workflow or process orchestration across multiple screens, user roles or use-case-specific transactions.
+8. New persistent helper layers such as metadata tables, projection tables or cache tables.
 
-## Runtime-grenzen
+## Runtime boundaries
 
-De codebase hanteert in deze iteratie de volgende grensvlakken:
+The codebase maintains the following interfaces:
 
-- Controllers blijven generiek en spreken alleen in termen van triples, shapes en validatie.
-- Validatie- en resolutieservices spreken tegen generieke contracten zoals `ShapeCatalog` en `SubjectGraphRepository`.
-- OneDB/PostgreSQL-specifieke SQL blijft in concrete adapters en repositories.
-- Gedeelde RDF metadata-uitlezing voor reads hoort in een herbruikbare infrastructuurhelper, niet gedupliceerd in meerdere services of repositories.
-- De API-logica mag weten dat zij met triples en typed values werkt, maar hoeft niet te weten dat alleen PostgreSQL mogelijk is.
+- Controllers stay generic and speak only in terms of triples, shapes and validation.
+- `CoreValidationService` validates RDF terms (`CoreTriple`); it does not know OneDB tables. `CoreDatasetRepository` is the adapter that reads OneDB rows into RDF terms, including the RDF annotation triples, for both full and targeted reads.
+- The legacy validation services talk to generic contracts such as `ShapeCatalog` and `SubjectGraphRepository`.
+- OneDB/PostgreSQL-specific SQL stays in concrete adapters and repositories.
+- Shared RDF metadata reading for reads belongs in a reusable infrastructure helper, not duplicated across several services or repositories.
+- The API logic may know that it works with triples and typed values, but does not need to know that only PostgreSQL is possible.
 
-## Concreet toegevoegde contracten
+## Validation contracts
 
-Om deze grens in runtime-code zichtbaarder te maken, gebruikt de validatielaag nu expliciete contracten:
+- `CoreDatasetRepository` (`src/validation/shacl/core-dataset.ts`)
+  - supplies the stored dataset, or a targeted part of it for incremental validation, as RDF terms
+  - computes the shape fingerprint; the same module computes the state hash of affected subject graphs for `POST /triples/transaction`
+- `ShapeCatalog` (legacy adapters)
+  - supplies shape summaries in the JSON shape format to the shape resolution layer
+  - can be implemented by code/config, triple-backed storage or another source
+- `SubjectGraphRepository` (legacy adapters)
+  - supplies subject graphs and generic class checks to the legacy validation orchestration
+  - shields the OneDB/PostgreSQL read details from that logic
 
-- `ShapeCatalog`
-  - levert shape-definities aan de shape-resolutielaag
-  - kan door code/config, triple-backed opslag of een andere bron worden ingevuld
-- `SubjectGraphRepository`
-  - levert subject-graphs en generieke class-checks aan de validatie-orchestratie
-  - schermt de OneDB/PostgreSQL-uitleesdetails af van de kernvalidatielogica
+The concrete implementations in this repository read exclusively from `Triples`, `valueList`, `dataTypes` and the existing `dt*` tables.
 
-De concrete implementaties in deze repository lezen nog steeds uitsluitend uit `Triples`, `valueList`, `dataTypes` en de bestaande `dt*`-tabellen.
+## What the core API explicitly does not solve
 
-## Wat de kern-API nadrukkelijk niet oplost
+The generic core API does not repair the polymorphic storage model with new storage structures. Therefore:
 
-De generieke kern-API repareert het polymorfe opslagmodel niet met nieuwe opslagstructuren. Daardoor geldt expliciet:
-
-- er worden geen extra tabellen toegevoegd om `valueList.valueId` alsnog relationeel te normaliseren
-- integriteitsborging tussen `valueList` en de relevante `dt*`-tabel blijft daarom deels een runtime-verantwoordelijkheid van de read- en validatielaag
-- use-case-specifieke herstelacties, cleanup-jobs of domeinspecifieke consistentieregels vallen buiten deze kernlaag
+- no extra tables are added to normalize `valueList.valueId` relationally after all
+- integrity between `valueList` and the relevant `dt*` table therefore remains partly a runtime responsibility of the read and validation layer
+- use-case-specific repair actions, cleanup jobs or domain-specific consistency rules fall outside this core layer

@@ -1,27 +1,27 @@
 # OneDB Triple Repository And Service
 
-## Samenvatting
+## Summary
 
-Deze wijzigingsset voegt een generieke triple-infrastructuur toe bovenop het bestaande OneDB PostgreSQL-schema, zonder nieuwe opslagtabellen te introduceren.
+This change set adds a generic triple infrastructure on top of the existing OneDB PostgreSQL schema, without introducing new storage tables.
 
-De backend kan nu RDF-achtige triples opslaan in `Triples`, waarbij `subjectId`, `predicateId` en `objectId` altijd verwijzen naar `valueList.id`. De onderliggende typed values blijven opgeslagen in de bestaande `dt*`-tabellen via de al aanwezige typed-value infrastructuur.
+The backend can now store RDF-like triples in `Triples`, where `subjectId`, `predicateId` and `objectId` always refer to `valueList.id`. The underlying typed values remain stored in the existing `dt*` tables through the typed-value infrastructure that is already in place.
 
-## Opgenomen wijzigingen
+## Changes included
 
 - `src/infrastructure/onedb-triples/`
-  - nieuwe module, types, repository en service voor generieke OneDB-triples
+  - new module, types, repository and service for generic OneDB triples
 - `src/infrastructure/onedb-values/value-storage.service.ts`
-  - transactioneel hergebruik toegevoegd zodat triple-creatie atomair `valueList`- en `Triples`-writes kan uitvoeren
+  - transactional reuse added so triple creation can perform `valueList` and `Triples` writes atomically
 - `src/app.module.ts`
-  - triples module geregistreerd in de applicatie
+  - triples module registered in the application
 - `README.md`
-  - documentatie toegevoegd over gebruikte schema-objecten, expanded triples en index-advies
+  - documentation added on the schema objects in use, expanded triples and index advice
 - `tests/onedb-triples/`
-  - unit tests toegevoegd voor repository- en servicelogica
+  - unit tests added for repository and service logic
 - `tests/onedb-triples.e2e-spec.ts`
-  - integratietests toegevoegd voor writes, reads en expanded triple-resolutie tegen het bestaande OneDB-schema
+  - integration tests added for writes, reads and expanded triple resolution against the existing OneDB schema
 
-## Gebruikte schema-objecten
+## Schema objects in use
 
 - `Triples`
 - `valueList`
@@ -38,17 +38,17 @@ De backend kan nu RDF-achtige triples opslaan in `Triples`, waarbij `subjectId`,
 - `dtNVarCharMax`
 - `dtBit`
 
-## Verificatie
+## Verification
 
-De volgende checks zijn lokaal uitgevoerd en geslaagd:
+The following checks were run locally and passed:
 
 - `npm run typecheck`
 - `npm run build`
 - `npm run test`
 - `npm run test:e2e`
 
-## Opmerkingen
+## Remarks
 
-- De persistente opslag blijft strikt binnen het bestaande OneDB-schema.
-- De opslaglaag blijft generiek en maakt geen aannames over openEHR-runtime-semantiek.
-- Zowel literals als resource-achtige URI-waarden kunnen als triple-object worden opgeslagen en expanded teruggelezen.
+- Persistent storage stays strictly within the existing OneDB schema.
+- The storage layer stays generic and makes no assumptions about openEHR runtime semantics.
+- Both literals and resource-like URI values can be stored as a triple object and read back in expanded form.

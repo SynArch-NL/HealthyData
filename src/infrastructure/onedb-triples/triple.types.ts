@@ -19,6 +19,8 @@ export const TRIPLE_RAW_DATATYPES = [
   'uri',
 ] as const;
 export const TRIPLE_DEFAULT_LIMIT = 50;
+// The largest page a client may ask for; without a limit, a page holds TRIPLE_DEFAULT_LIMIT items.
+export const TRIPLE_MAX_LIMIT = 1000;
 export const TRIPLE_DEFAULT_OFFSET = 0;
 export const RDF_TERM_TYPES = ['iri', 'literal'] as const;
 export const TRIPLE_BATCH_MODES = ['all-or-nothing', 'best-effort'] as const;

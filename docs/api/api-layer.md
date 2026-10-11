@@ -128,7 +128,8 @@ Belangrijke regels:
 - `subjectType` en `subjectValue` moeten samen worden meegegeven
 - hetzelfde geldt voor `predicateType + predicateValue` en `objectType + objectValue`
 - `cursor` en `offset` zijn wederzijds exclusief
-- `limit` ligt tussen `1` en `100`
+- `limit` ligt tussen `1` en `1000`; zonder `limit` bevat een pagina `50` triples
+- `POST /triples/subjects/search` pagineert op dezelfde manier met `cursor` en `limit` (tussen `1` en `1000`, standaard `50`); daar telt `limit` subjects, elk met al hun triples
 - `includeMetadata=false` maakt collectie-reads lichter
 
 ## Responseconventies

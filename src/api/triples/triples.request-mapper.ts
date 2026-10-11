@@ -10,7 +10,11 @@ import type {
   TripleSubjectGraphSearchInput,
   TripleValueInput,
 } from '../../infrastructure/onedb-triples/triple.types';
-import { TRIPLE_DEFAULT_LIMIT, TRIPLE_DEFAULT_OFFSET } from '../../infrastructure/onedb-triples/triple.types';
+import {
+  TRIPLE_DEFAULT_LIMIT,
+  TRIPLE_DEFAULT_OFFSET,
+  TRIPLE_MAX_LIMIT,
+} from '../../infrastructure/onedb-triples/triple.types';
 import { defaultRdfSemanticsForDatatype, parsePrimitiveValue, parseTripleBodyComponent } from './triple-rdf-term';
 import {
   CreateTripleBatchDto,
@@ -78,7 +82,8 @@ export function toSubjectGraphSearchInput(dto: SubjectGraphSearchDto): TripleSub
     })),
     ...(cursor ? { cursor } : {}),
     includeMetadata: dto.includeMetadata ?? false,
-    limit: dto.limit ?? TRIPLE_DEFAULT_LIMIT,
+    // The DTO validates the limit too, but only where decorator metadata is emitted (not under esbuild).
+    limit: resolveLimit(dto.limit as number | string | undefined),
   };
 }
 
@@ -145,8 +150,8 @@ function resolveLimit(value: number | string | undefined): number {
 
   const parsedValue = parseQueryInteger(value, 'limit');
 
-  if (parsedValue < 1 || parsedValue > 100) {
-    throw new BadRequestException('limit must be an integer between 1 and 100');
+  if (parsedValue < 1 || parsedValue > TRIPLE_MAX_LIMIT) {
+    throw new BadRequestException(`limit must be an integer between 1 and ${TRIPLE_MAX_LIMIT}`);
   }
 
   return parsedValue;

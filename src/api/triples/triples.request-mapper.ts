@@ -10,7 +10,11 @@ import type {
   TripleSubjectGraphSearchInput,
   TripleValueInput,
 } from '../../infrastructure/onedb-triples/triple.types';
-import { TRIPLE_DEFAULT_LIMIT, TRIPLE_DEFAULT_OFFSET } from '../../infrastructure/onedb-triples/triple.types';
+import {
+  TRIPLE_DEFAULT_LIMIT,
+  TRIPLE_DEFAULT_OFFSET,
+  TRIPLE_MAX_LIMIT,
+} from '../../infrastructure/onedb-triples/triple.types';
 import { defaultRdfSemanticsForDatatype, parsePrimitiveValue, parseTripleBodyComponent } from './triple-rdf-term';
 import {
   CreateTripleBatchDto,
@@ -78,7 +82,9 @@ export function toSubjectGraphSearchInput(dto: SubjectGraphSearchDto): TripleSub
     })),
     ...(cursor ? { cursor } : {}),
     includeMetadata: dto.includeMetadata ?? false,
-    limit: dto.limit ?? TRIPLE_DEFAULT_LIMIT,
+    // The DTO validates the limit too, but only where decorator metadata is emitted (not under esbuild).
+    // A JSON body may carry any value, so the limit is passed on unnarrowed.
+    limit: resolveLimit(dto.limit as unknown),
   };
 }
 
@@ -138,15 +144,16 @@ function toOptionalQueryValueInput(
   };
 }
 
-function resolveLimit(value: number | string | undefined): number {
-  if (value === undefined) {
+function resolveLimit(value: unknown): number {
+  // A JSON body may send null for an optional field; like a missing limit, it gives the default page.
+  if (value === undefined || value === null) {
     return TRIPLE_DEFAULT_LIMIT;
   }
 
   const parsedValue = parseQueryInteger(value, 'limit');
 
-  if (parsedValue < 1 || parsedValue > 100) {
-    throw new BadRequestException('limit must be an integer between 1 and 100');
+  if (parsedValue < 1 || parsedValue > TRIPLE_MAX_LIMIT) {
+    throw new BadRequestException(`limit must be an integer between 1 and ${TRIPLE_MAX_LIMIT}`);
   }
 
   return parsedValue;
@@ -166,13 +173,17 @@ function resolveOffset(value: number | string | undefined): number {
   return parsedValue;
 }
 
-function parseQueryInteger(value: number | string, fieldName: 'limit' | 'offset'): number {
+function parseQueryInteger(value: unknown, fieldName: 'limit' | 'offset'): number {
   if (typeof value === 'number') {
     if (!Number.isInteger(value)) {
       throw new BadRequestException(`${fieldName} must be an integer`);
     }
 
     return value;
+  }
+
+  if (typeof value !== 'string') {
+    throw new BadRequestException(`${fieldName} must be an integer`);
   }
 
   const normalizedValue = value.trim();

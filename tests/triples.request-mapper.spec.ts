@@ -1,12 +1,16 @@
 import { BadRequestException } from '@nestjs/common';
+import { plainToInstance } from 'class-transformer';
+import { validateSync } from 'class-validator';
 import { describe, expect, it } from 'vitest';
 
+import { SubjectGraphSearchDto, TripleQueryDto } from '../src/api/triples/triples.contracts';
 import {
   toCreateTripleBatchInput,
   toCreateTripleInput,
   toSubjectGraphSearchInput,
   toTripleFilterInput,
 } from '../src/api/triples/triples.request-mapper';
+import { TRIPLE_DEFAULT_LIMIT, TRIPLE_MAX_LIMIT } from '../src/infrastructure/onedb-triples/triple.types';
 
 describe('triples request mapper', () => {
   it('maps generic subject graph patterns with an any-of object set', () => {
@@ -298,5 +302,65 @@ describe('triples request mapper', () => {
         offset: '2' as never,
       }),
     ).toThrow(BadRequestException);
+  });
+
+  it('accepts pages of up to TRIPLE_MAX_LIMIT items and keeps the default page without a limit', () => {
+    expect(TRIPLE_MAX_LIMIT).toBe(1000);
+    expect(toTripleFilterInput({})).toMatchObject({ limit: TRIPLE_DEFAULT_LIMIT });
+    expect(toTripleFilterInput({ limit: '101' as never })).toMatchObject({ limit: 101 });
+    expect(toTripleFilterInput({ limit: '1000' as never })).toMatchObject({ limit: 1000 });
+    expect(() => toTripleFilterInput({ limit: '1001' as never })).toThrow(
+      'limit must be an integer between 1 and 1000',
+    );
+    expect(() => toTripleFilterInput({ limit: '0' as never })).toThrow(BadRequestException);
+
+    const patterns = [
+      {
+        predicate: { term: '<https://example.org/type>' },
+        objects: [{ term: '<https://example.org/Type/A>' }],
+      },
+    ];
+    expect(toSubjectGraphSearchInput({ patterns })).toMatchObject({ limit: TRIPLE_DEFAULT_LIMIT });
+    expect(toSubjectGraphSearchInput({ patterns, limit: 1000 })).toMatchObject({ limit: 1000 });
+    expect(() => toSubjectGraphSearchInput({ patterns, limit: 1001 })).toThrow(
+      'limit must be an integer between 1 and 1000',
+    );
+    expect(() => toSubjectGraphSearchInput({ patterns, limit: 0 })).toThrow(BadRequestException);
+  });
+
+  it('gives the default page for a null limit in a body and refuses a limit that is not an integer', () => {
+    const patterns = [
+      {
+        predicate: { term: '<https://example.org/type>' },
+        objects: [{ term: '<https://example.org/Type/A>' }],
+      },
+    ];
+    expect(toSubjectGraphSearchInput({ patterns, limit: null as never })).toMatchObject({
+      limit: TRIPLE_DEFAULT_LIMIT,
+    });
+    expect(toSubjectGraphSearchInput({ patterns, limit: '1000' as never })).toMatchObject({ limit: 1000 });
+    for (const limit of [true, {}, [], 1.5, '1.5', 'many']) {
+      expect(() => toSubjectGraphSearchInput({ patterns, limit: limit as never })).toThrow(BadRequestException);
+    }
+  });
+
+  it('validates the limit of both paged requests against TRIPLE_MAX_LIMIT', () => {
+    const patterns = [
+      {
+        predicate: { term: '<https://example.org/type>' },
+        objects: [{ term: '<https://example.org/Type/A>' }],
+      },
+    ];
+    const limitErrors = (dtoClass: new () => object, plain: object): string[] =>
+      validateSync(plainToInstance(dtoClass, plain))
+        .filter((error) => error.property === 'limit')
+        .flatMap((error) => Object.keys(error.constraints ?? {}));
+
+    expect(limitErrors(TripleQueryDto, {})).toEqual([]);
+    expect(limitErrors(TripleQueryDto, { limit: '1000' })).toEqual([]);
+    expect(limitErrors(TripleQueryDto, { limit: '1001' })).toEqual(['max']);
+    expect(limitErrors(SubjectGraphSearchDto, { patterns })).toEqual([]);
+    expect(limitErrors(SubjectGraphSearchDto, { patterns, limit: 1000 })).toEqual([]);
+    expect(limitErrors(SubjectGraphSearchDto, { patterns, limit: 1001 })).toEqual(['max']);
   });
 });

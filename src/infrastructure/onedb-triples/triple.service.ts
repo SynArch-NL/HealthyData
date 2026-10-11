@@ -54,6 +54,11 @@ import type {
   TripleRecord,
 } from './triple.types';
 
+// Expanding a triple with its RDF metadata takes several queries per triple. A page is expanded in
+// chunks of this many triples, so a large page never queues more of them at once on the pool than
+// a page of the earlier maximum of 100 triples did.
+const METADATA_EXPANSION_CHUNK = 100;
+
 @Injectable()
 export class TripleService {
   constructor(
@@ -206,9 +211,9 @@ export class TripleService {
 
     const hasMore = shouldResolveNextCursor && triples.length > filters.limit;
     const pageTriples = hasMore ? triples.slice(0, filters.limit) : triples;
-    const items = await Promise.all(
-      pageTriples.map((triple) => this.expandTriple(triple, filters.includeMetadata)),
-    );
+    const items = filters.includeMetadata
+      ? await this.expandTriplesWithMetadata(pageTriples)
+      : await this.expandTriplesWithoutMetadata(pageTriples);
 
     if (hasMore && pageTriples.length > 0) {
       return {
@@ -253,7 +258,7 @@ export class TripleService {
     const pageSubjectValueListIds = hasMore ? subjectValueListIds.slice(0, input.limit) : subjectValueListIds;
     const triples = await this.tripleRepository.findBySubjects(pageSubjectValueListIds);
     const expandedTriples = input.includeMetadata
-      ? await Promise.all(triples.map((triple) => this.expandTriple(triple, true)))
+      ? await this.expandTriplesWithMetadata(triples)
       : await this.expandTriplesWithoutMetadata(triples);
     const triplesBySubject = new Map<string, ExpandedTriple[]>();
     for (const triple of expandedTriples) {
@@ -292,6 +297,17 @@ export class TripleService {
       predicate,
       object,
     };
+  }
+
+  private async expandTriplesWithMetadata(triples: readonly TripleRecord[]): Promise<ExpandedTriple[]> {
+    const expandedTriples: ExpandedTriple[] = [];
+
+    for (let start = 0; start < triples.length; start += METADATA_EXPANSION_CHUNK) {
+      const chunk = triples.slice(start, start + METADATA_EXPANSION_CHUNK);
+      expandedTriples.push(...(await Promise.all(chunk.map((triple) => this.expandTriple(triple, true)))));
+    }
+
+    return expandedTriples;
   }
 
   private async expandTriplesWithoutMetadata(triples: readonly TripleRecord[]): Promise<ExpandedTriple[]> {

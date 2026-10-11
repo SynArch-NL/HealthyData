@@ -21,7 +21,12 @@ import type {
   TripleBatchResultItem,
   TripleRawDatatype,
 } from '../../infrastructure/onedb-triples/triple.types';
-import { TRIPLE_BATCH_MODES, TRIPLE_RAW_DATATYPES } from '../../infrastructure/onedb-triples/triple.types';
+import {
+  TRIPLE_BATCH_MODES,
+  TRIPLE_DEFAULT_LIMIT,
+  TRIPLE_MAX_LIMIT,
+  TRIPLE_RAW_DATATYPES,
+} from '../../infrastructure/onedb-triples/triple.types';
 import type { OneDbDataTypeName, SupportedPrimitiveValue } from '../../infrastructure/onedb-values/one-db-value.types';
 import { AreFieldsMutuallyExclusive } from '../../validation/mutually-exclusive-fields.validator';
 import { IsOptionalFieldPairComplete } from '../../validation/optional-field-pair.validator';
@@ -137,12 +142,12 @@ export class SubjectGraphSearchDto {
   @Type(() => SubjectGraphPatternDto)
   patterns!: SubjectGraphPatternDto[];
 
-  @ApiPropertyOptional({ default: 50, minimum: 1, maximum: 100 })
+  @ApiPropertyOptional({ default: TRIPLE_DEFAULT_LIMIT, minimum: 1, maximum: TRIPLE_MAX_LIMIT })
   @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(1)
-  @Max(100)
+  @Max(TRIPLE_MAX_LIMIT)
   limit?: number;
 
   @ApiPropertyOptional({ description: 'Cursor van de vorige subject-graphpagina.' })
@@ -225,12 +230,12 @@ export class TripleQueryDto {
   @IsString()
   objectValue?: string;
 
-  @ApiPropertyOptional({ default: 50, minimum: 1, maximum: 100 })
+  @ApiPropertyOptional({ default: TRIPLE_DEFAULT_LIMIT, minimum: 1, maximum: TRIPLE_MAX_LIMIT })
   @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(1)
-  @Max(100)
+  @Max(TRIPLE_MAX_LIMIT)
   limit?: number;
 
   @ApiPropertyOptional({ default: 0, minimum: 0 })

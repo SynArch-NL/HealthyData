@@ -347,6 +347,85 @@ describe('Triples API', () => {
     expect(secondResponse.json().nextCursor).toBeUndefined();
   });
 
+  it('pages up to 1000 items when a client asks for it and 50 items without a limit', async () => {
+    const typePredicate = 'https://www.w3.org/1999/02/22-rdf-syntax-ns#type';
+    const pagedType = 'https://example.org/Type/Paged';
+    const subjectCount = 120;
+
+    const createResponse = await app.inject({
+      method: 'POST',
+      url: '/triples/batch',
+      payload: {
+        mode: 'all-or-nothing',
+        includeItems: false,
+        items: Array.from({ length: subjectCount }, (_, index) => ({
+          subject: { type: 'uri', value: `https://example.org/Resource/paged-${index}` },
+          predicate: { type: 'uri', value: typePredicate },
+          object: { type: 'uri', value: pagedType },
+        })),
+      },
+    });
+    expect(createResponse.statusCode).toBe(201);
+
+    const query = (limit?: string) => ({
+      predicateType: 'uri',
+      predicateValue: typePredicate,
+      objectType: 'uri',
+      objectValue: pagedType,
+      includeMetadata: 'false',
+      ...(limit ? { limit } : {}),
+    });
+
+    const defaultTriples = await app.inject({ method: 'GET', url: '/triples', query: query() });
+    expect(defaultTriples.statusCode).toBe(200);
+    expect(defaultTriples.json()).toMatchObject({ limit: 50, nextCursor: expect.any(String) });
+    expect(defaultTriples.json().items).toHaveLength(50);
+
+    const largeTriples = await app.inject({ method: 'GET', url: '/triples', query: query('1000') });
+    expect(largeTriples.statusCode).toBe(200);
+    expect(largeTriples.json().limit).toBe(1000);
+    expect(largeTriples.json().items).toHaveLength(subjectCount);
+    expect(largeTriples.json().nextCursor).toBeUndefined();
+
+    const tooLargeTriples = await app.inject({ method: 'GET', url: '/triples', query: query('1001') });
+    expect(tooLargeTriples.statusCode).toBe(400);
+
+    const search = (limit?: number | null) =>
+      app.inject({
+        method: 'POST',
+        url: '/triples/subjects/search',
+        payload: {
+          patterns: [
+            {
+              predicate: { type: 'uri', value: typePredicate },
+              objects: [{ type: 'uri', value: pagedType }],
+            },
+          ],
+          ...(limit === undefined ? {} : { limit }),
+        },
+      });
+
+    const defaultSearch = await search();
+    expect(defaultSearch.statusCode).toBe(200);
+    expect(defaultSearch.json()).toMatchObject({ limit: 50, nextCursor: expect.any(String) });
+    expect(defaultSearch.json().items).toHaveLength(50);
+
+    // A null limit, like a missing one, gives the default page.
+    const nullSearch = await search(null);
+    expect(nullSearch.statusCode).toBe(200);
+    expect(nullSearch.json()).toMatchObject({ limit: 50, nextCursor: expect.any(String) });
+    expect(nullSearch.json().items).toHaveLength(50);
+
+    const largeSearch = await search(1000);
+    expect(largeSearch.statusCode).toBe(200);
+    expect(largeSearch.json().limit).toBe(1000);
+    expect(largeSearch.json().items).toHaveLength(subjectCount);
+    expect(largeSearch.json().nextCursor).toBeUndefined();
+
+    const tooLargeSearch = await search(1001);
+    expect(tooLargeSearch.statusCode).toBe(400);
+  });
+
   it('creates duplicate triples atomically in /triples/batch all-or-nothing mode and reuses the same stored triple', async () => {
     const response = await app.inject({
       method: 'POST',

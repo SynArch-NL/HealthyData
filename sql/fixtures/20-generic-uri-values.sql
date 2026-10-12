@@ -15,7 +15,7 @@ inserted_strings AS (
   INSERT INTO "dtString" ("value")
   SELECT "value"
   FROM uri_values
-  ON CONFLICT ("value") DO NOTHING
+  ON CONFLICT DO NOTHING
   RETURNING "id", "value"
 ),
 resolved_strings AS (

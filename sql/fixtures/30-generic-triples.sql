@@ -8,7 +8,7 @@ inserted_strings AS (
   INSERT INTO "dtString" ("value")
   SELECT "value"
   FROM string_literals
-  ON CONFLICT ("value") DO NOTHING
+  ON CONFLICT DO NOTHING
   RETURNING "id", "value"
 ),
 resolved_strings AS (
@@ -34,7 +34,7 @@ inserted_booleans AS (
   INSERT INTO "dtBoolean" ("value")
   SELECT "value"
   FROM boolean_literals
-  ON CONFLICT ("value") DO NOTHING
+  ON CONFLICT DO NOTHING
   RETURNING "id", "value"
 ),
 resolved_booleans AS (

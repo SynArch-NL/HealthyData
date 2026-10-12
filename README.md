@@ -455,6 +455,8 @@ They are idempotent and stay generic:
 
 Screen models, use-case-specific compositions and domain-specific datasets are deliberately not seeded.
 
+The value inserts use `ON CONFLICT DO NOTHING` without a conflict target, so they work with both the unique constraints and the exclusion constraints of the `dt*` tables. `tests/seed-fixtures.e2e-spec.ts` applies the fixtures twice against the test database and fails when a fixture stops matching `sql/OneDB Postgres.sql`.
+
 ## API collection
 
 A simple Postman collection is included:

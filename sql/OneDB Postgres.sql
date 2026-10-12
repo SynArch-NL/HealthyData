@@ -94,19 +94,51 @@ CREATE TABLE IF NOT EXISTS "dtBinary" (
   PRIMARY KEY ("id")
 );
 
-ALTER TABLE "dtShort" ALTER COLUMN "value" TYPE smallint USING "value"::smallint;
-ALTER TABLE "dtInt" ALTER COLUMN "value" TYPE integer USING "value"::integer;
-ALTER TABLE "dtLong" ALTER COLUMN "value" TYPE bigint USING "value"::bigint;
-ALTER TABLE "dtDecimal" ALTER COLUMN "value" TYPE numeric USING "value"::numeric;
-ALTER TABLE "dtInteger" ALTER COLUMN "value" TYPE numeric USING "value"::numeric;
-ALTER TABLE "dtFloat" ALTER COLUMN "value" TYPE real USING "value"::real;
-ALTER TABLE "dtDouble" ALTER COLUMN "value" TYPE double precision USING "value"::double precision;
-ALTER TABLE "dtDate" ALTER COLUMN "value" TYPE date USING "value"::date;
-ALTER TABLE "dtTime" ALTER COLUMN "value" TYPE time USING "value"::time;
-ALTER TABLE "dtDateTime" ALTER COLUMN "value" TYPE timestamp without time zone USING "value"::timestamp without time zone;
-ALTER TABLE "dtString" ALTER COLUMN "value" TYPE text USING "value"::text;
-ALTER TABLE "dtBoolean" ALTER COLUMN "value" TYPE boolean USING "value"::boolean;
-ALTER TABLE "dtBinary" ALTER COLUMN "value" TYPE bytea USING "value"::bytea;
+-- Databases from an earlier schema get the value type of each dt table. A column that has it
+-- already is left alone: ALTER COLUMN ... TYPE drops the planner statistics of the column even when
+-- the type does not change, and this file is applied again to existing databases. Without those
+-- statistics, PostgreSQL estimates a lookup of a stored value at a fixed share of the table, and
+-- on a large dtString it scanned every value until the next autoanalyze.
+DO $$
+DECLARE
+  dt_column record;
+BEGIN
+  FOR dt_column IN
+    SELECT *
+    FROM (VALUES
+      ('dtShort', 'smallint'),
+      ('dtInt', 'integer'),
+      ('dtLong', 'bigint'),
+      ('dtDecimal', 'numeric'),
+      ('dtInteger', 'numeric'),
+      ('dtFloat', 'real'),
+      ('dtDouble', 'double precision'),
+      ('dtDate', 'date'),
+      ('dtTime', 'time'),
+      ('dtDateTime', 'timestamp without time zone'),
+      ('dtString', 'text'),
+      ('dtBoolean', 'boolean'),
+      ('dtBinary', 'bytea')
+    ) AS wanted (table_name, type_name)
+  LOOP
+    -- format_type gives the canonical name with any modifier, so that numeric(10,2) differs from
+    -- numeric and time equals time without time zone.
+    IF (
+      SELECT format_type(a.atttypid, a.atttypmod)
+      FROM pg_attribute AS a
+      WHERE a.attrelid = format('%I', dt_column.table_name)::regclass
+        AND a.attname = 'value'
+        AND NOT a.attisdropped
+    ) IS DISTINCT FROM format_type(dt_column.type_name::regtype, NULL) THEN
+      EXECUTE format(
+        'ALTER TABLE %I ALTER COLUMN "value" TYPE %s USING "value"::%s',
+        dt_column.table_name,
+        dt_column.type_name,
+        dt_column.type_name
+      );
+    END IF;
+  END LOOP;
+END $$;
 
 -- This table links values stored in the 'dt' tables to their corresponding data types.
 CREATE TABLE IF NOT EXISTS "valueList" (

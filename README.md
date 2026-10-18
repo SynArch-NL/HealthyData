@@ -541,3 +541,5 @@ What falls outside it:
 - view assemblers
 - domain-specific runtime use cases
 - separate endpoint families for substantive interpretations such as datasets, specifications or mappings
+
+Authentication and authorization follow [ADR 0001](docs/architecture/adr-0001-authentication-and-authorization.md): the API authenticates service clients and enforces coarse scopes; end-user authorization belongs to the application API that owns the data model. The implementation plan is in [`docs/architecture/authentication-implementation-plan.md`](docs/architecture/authentication-implementation-plan.md).

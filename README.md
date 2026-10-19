@@ -389,17 +389,25 @@ Swagger:
 
 For a reproducible development start from a clean environment:
 
-1. Start the stack:
+1. Set `CA_PROVISIONER_PASSWORD` in `.env` (see `.env.example`); Compose reads it from there and refuses to start without it. Generate a value with:
+
+```bash
+openssl rand -hex 32
+```
+
+2. Start the stack:
 
 ```bash
 docker compose up --build
 ```
 
-2. Wait until both services are healthy:
-   - PostgreSQL on `localhost:5432`
-   - API on `http://localhost:3000`
+3. Wait until the services are healthy:
+   - `ca`: the stack's certificate authority (step-ca)
+   - `postgres`: PostgreSQL with TLS; it publishes no port
+   - `api`: HD on `http://localhost:3000` (`HD_PUBLISHED_PORT` in `.env` chooses another port)
+   - `api-cert`, `postgres-cert`: the certificate sidecars
 
-3. Test the generic API flow right away:
+4. Test the generic API flow right away:
    - Swagger UI: `http://localhost:3000/docs`
    - Health: `curl http://localhost:3000/health`
    - Query seeded triples:
@@ -408,17 +416,23 @@ docker compose up --build
 curl "http://localhost:3000/triples?subjectType=uri&subjectValue=https://example.org/resources/observation-1"
 ```
 
-4. Reset to a completely clean local state when needed:
+5. Reset to a completely clean local state when needed (this also removes the CA):
 
 ```bash
 docker compose down -v
 ```
 
-This workflow deliberately stays small:
+The stack is laid out as if the CA, PostgreSQL and HD ran on separate hosts, which is phase 0 of the [authentication plan](docs/architecture/authentication-implementation-plan.md); [docs/operations/pki.md](docs/operations/pki.md) describes the pattern, which consuming applications copy for their own stacks:
 
-- `postgres` initializes the existing OneDB schema through `docker/postgres/initdb/10-onedb-schema.sh`
-- `api` starts NestJS + Fastify and runs `npm run seed` idempotently for the generic fixtures
-- there are no extra infrastructure services, projections or screen-specific helper layers
+- `ca` runs step-ca with its data in the `step_ca_data` volume. Every certificate holder has a sidecar (`postgres-cert`, `api-cert`) that fetches the root over the network, checks it against the CA's fingerprint, issues a 24-hour certificate and renews it. After the first start, pin the CA's fingerprint as `CA_FINGERPRINT` in `.env`; this prints it:
+
+```bash
+docker compose exec -T ca step certificate fingerprint certs/root_ca.crt
+```
+
+- `postgres` initializes the existing OneDB schema through `docker/postgres/initdb/10-onedb-schema.sh`, and writes a `pg_hba.conf` through `docker/postgres/initdb/30-pg-hba.sh` that accepts TCP connections only over TLS and only from the `api` network. Use `docker compose exec postgres psql -U onedb -d onedb` for database access. A data volume from before this layout keeps its old `pg_hba.conf`; `docs/operations/pki.md` shows how to replace it without touching data.
+- `api` starts NestJS + Fastify, connects to PostgreSQL over TLS (`DB_SSL=true`; certificate verification follows in phase 1b), and runs `npm run seed` idempotently for the generic fixtures. Its server certificate is mounted at `/certs` for the HTTPS listener of phase 1; until then it serves plain HTTP.
+- there are no projections or screen-specific helper layers
 
 ## Generic fixtures
 
@@ -500,7 +514,7 @@ curl -X POST http://localhost:3000/triples \
   }'
 ```
 
-4. Run the integration tests against the same local PostgreSQL server:
+4. Run the integration tests against the stack's PostgreSQL server:
 
 ```bash
 docker compose exec api npm run test:integration

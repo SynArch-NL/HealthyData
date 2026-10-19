@@ -1,22 +1,139 @@
+# Development stack, laid out as if the CA, PostgreSQL and HD ran on separate hosts
+# (docs/operations/pki.md). A host group is a process plus its certificate sidecar; its *_certs
+# volume is mounted by nobody else, and it reaches another host group only over a network.
+#
+#   ca                         step-ca, the stack's certificate authority (net-ca)
+#   postgres + postgres-cert   PostgreSQL with TLS (net-db); the sidecar reloads it with SIGHUP
+#   api + api-cert             HD (net-db to PostgreSQL, net-api to its callers)
+#
+# Set CA_PROVISIONER_PASSWORD in .env before the first `docker compose up --build`
+# (see .env.example). PostgreSQL and the CA publish no port.
+
 services:
+  ca:
+    image: smallstep/step-ca:0.30.2
+    environment:
+      DOCKER_STEPCA_INIT_NAME: HealthyData development CA
+      DOCKER_STEPCA_INIT_DNS_NAMES: ca.hd-dev.test,ca,localhost
+      DOCKER_STEPCA_INIT_PROVISIONER_NAME: healthydata
+      DOCKER_STEPCA_INIT_PASSWORD_FILE: /run/secrets/ca_provisioner_password
+    secrets:
+      - ca_provisioner_password
+    volumes:
+      - step_ca_data:/home/step
+    networks:
+      net-ca:
+        aliases: [ca.hd-dev.test]
+    healthcheck:
+      test: ["CMD", "step", "ca", "health", "--ca-url", "https://localhost:9000", "--root", "/home/step/certs/root_ca.crt"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+  # Reads the root's fingerprint inside the CA's host group and passes on only the fingerprint,
+  # the value an operator hands on out of band. The sidecars fetch the root over the network and
+  # check it against this value, and against CA_FINGERPRINT when that is pinned in .env.
+  ca-fingerprint:
+    image: smallstep/step-cli:0.31.0
+    user: root
+    depends_on:
+      ca:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - step certificate fingerprint /ca/certs/root_ca.crt > /fingerprint/root_ca.fingerprint.tmp
+        && mv /fingerprint/root_ca.fingerprint.tmp /fingerprint/root_ca.fingerprint
+        && cat /fingerprint/root_ca.fingerprint
+    volumes:
+      - step_ca_data:/ca:ro
+      - ca_fingerprint:/fingerprint
+    network_mode: none
+
   postgres:
     image: postgres:16-alpine
     environment:
       POSTGRES_DB: onedb
       POSTGRES_USER: onedb
       POSTGRES_PASSWORD: change-me
-    ports:
-      - "5432:5432"
+      # Read by docker/postgres/initdb/30-pg-hba.sh: TCP over TLS only, from net-db only. HD logs
+      # in with a password until phase 1b switches this line to client certificates.
+      API_HOST_CIDR: 10.231.1.0/24
+      # postgres: the maintenance database of the test bootstrap, for
+      # `docker compose exec api npm run test:integration`.
+      PG_HBA_DATABASE: onedb,postgres
+      PG_HBA_API_USER: onedb
+      PG_HBA_API_METHOD: scram-sha-256
+      PG_HBA_LOCAL_METHOD: trust
+    # postgres-cert joins this container's PID namespace, so Compose starts PostgreSQL first;
+    # PostgreSQL waits for the sidecar's files instead. The init is PID 1 of the shared namespace:
+    # it reaps what the sidecar leaves behind, which PostgreSQL as PID 1 would take for a crashed
+    # backend.
+    init: true
+    entrypoint: ["/bin/sh", "/pki/wait-for-files.sh", "/certs/tls.crt", "/certs/tls.key", "/certs/root_ca.crt", "--", "docker-entrypoint.sh"]
+    command:
+      - postgres
+      - -c
+      - ssl=on
+      - -c
+      - ssl_cert_file=/certs/tls.crt
+      - -c
+      - ssl_key_file=/certs/tls.key
+      - -c
+      - ssl_ca_file=/certs/root_ca.crt
+      - -c
+      - ssl_min_protocol_version=TLSv1.2
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - postgres_certs:/certs:ro
       - ./docker/postgres/initdb:/docker-entrypoint-initdb.d:ro
+      - ./scripts/pki:/pki:ro
       - ./sql:/workspace/sql:ro
+    networks:
+      net-db:
+        aliases: [postgres.hd-dev.test]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 5s
       timeout: 5s
       retries: 20
-      start_period: 5s
+      start_period: 10s
+
+  postgres-cert:
+    image: smallstep/step-cli:0.31.0
+    user: root
+    restart: unless-stopped
+    # Stands for `systemctl reload postgresql` on a host: SIGHUP to PostgreSQL after each renewal.
+    pid: "service:postgres"
+    depends_on:
+      ca-fingerprint:
+        condition: service_completed_successfully
+    entrypoint: ["/bin/sh", "/pki/issue-and-renew.sh"]
+    environment:
+      CA_URL: https://ca.hd-dev.test:9000
+      CA_FINGERPRINT: ${CA_FINGERPRINT:-}
+      CA_FINGERPRINT_FILE: /run/ca-fingerprint/root_ca.fingerprint
+      CA_PROVISIONER: healthydata
+      CERT_SUBJECT: postgres.hd-dev.test
+      CERT_SANS: postgres.hd-dev.test,postgres
+      CERT_DURATION: ${CERT_DURATION:-}
+      # The postgres user of the image; PostgreSQL refuses a key that others can read.
+      CERT_OWNER: "70:70"
+      RELOAD_PROCESS: postgres
+    secrets:
+      - ca_provisioner_password
+    volumes:
+      - postgres_certs:/certs
+      - ./scripts/pki:/pki:ro
+      - ca_fingerprint:/run/ca-fingerprint:ro
+    networks:
+      - net-ca
+    healthcheck:
+      test: ["CMD", "/bin/sh", "/pki/issue-and-renew.sh", "health"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
 
   api:
     build:
@@ -25,18 +142,22 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      api-cert:
+        condition: service_healthy
     working_dir: /app
     environment:
       NODE_ENV: development
       HOST: 0.0.0.0
       PORT: 3000
       LOG_LEVEL: log
-      DB_HOST: postgres
+      DB_HOST: postgres.hd-dev.test
       DB_PORT: 5432
       DB_NAME: onedb
       DB_USER: onedb
       DB_PASSWORD: change-me
-      DB_SSL: "false"
+      # Encrypted but not yet verified; verify-full against /certs/root_ca.crt arrives with
+      # DB_SSL_MODE in phase 1b.
+      DB_SSL: "true"
       DB_POOL_MAX: 10
       DB_IDLE_TIMEOUT_MS: 10000
     command: >
@@ -44,8 +165,14 @@ services:
     volumes:
       - .:/app
       - api_node_modules:/app/node_modules
+      # The server certificate for the HTTPS listener of phase 1, and the root HD trusts.
+      - api_certs:/certs:ro
+    networks:
+      net-db: {}
+      net-api:
+        aliases: [healthydata.hd-dev.test]
     ports:
-      - "3000:3000"
+      - "127.0.0.1:${HD_PUBLISHED_PORT:-3000}:3000"
     healthcheck:
       test:
         [
@@ -59,6 +186,60 @@ services:
       retries: 20
       start_period: 20s
 
+  api-cert:
+    image: smallstep/step-cli:0.31.0
+    user: root
+    restart: unless-stopped
+    depends_on:
+      ca-fingerprint:
+        condition: service_completed_successfully
+    entrypoint: ["/bin/sh", "/pki/issue-and-renew.sh"]
+    environment:
+      CA_URL: https://ca.hd-dev.test:9000
+      CA_FINGERPRINT: ${CA_FINGERPRINT:-}
+      CA_FINGERPRINT_FILE: /run/ca-fingerprint/root_ca.fingerprint
+      CA_PROVISIONER: healthydata
+      CERT_SUBJECT: healthydata.hd-dev.test
+      # localhost is the name the operator on this machine uses through the published port.
+      CERT_SANS: healthydata.hd-dev.test,api,localhost
+      CERT_DURATION: ${CERT_DURATION:-}
+    secrets:
+      - ca_provisioner_password
+    volumes:
+      - api_certs:/certs
+      - ./scripts/pki:/pki:ro
+      - ca_fingerprint:/run/ca-fingerprint:ro
+    networks:
+      - net-ca
+    healthcheck:
+      test: ["CMD", "/bin/sh", "/pki/issue-and-renew.sh", "health"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+
+networks:
+  # The sidecars to the CA, nothing else.
+  net-ca:
+    internal: true
+  # HD to PostgreSQL. The fixed subnet is API_HOST_CIDR in pg_hba.conf, so the network and the
+  # database rule restrict the same hop.
+  net-db:
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.231.1.0/24
+  # HD to its callers; also the way out for `npm ci` and the published port.
+  net-api: {}
+
+secrets:
+  ca_provisioner_password:
+    environment: CA_PROVISIONER_PASSWORD
+
 volumes:
+  step_ca_data:
+  ca_fingerprint:
   postgres_data:
+  postgres_certs:
   api_node_modules:
+  api_certs:

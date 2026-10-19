@@ -1,6 +1,6 @@
 # ADR 0001: Authentication, authorization and transport security
 
-- Status: proposed
+- Status: accepted (2026-10-19, with phase 0)
 - Date: 2026-10-18
 - Related: `core-api-boundaries.md`, `authentication-implementation-plan.md`
 - Sources consulted: OWASP API Security Top 10 2023 (API2), OWASP Microservices Security Cheat Sheet, NIST SP 800-204B, IETF RFC 8705, PostgreSQL 16 `cert` authentication, step-ca documentation

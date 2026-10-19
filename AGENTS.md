@@ -4,7 +4,7 @@ Instructions for coding agents (Claude Code, Codex) working in this repository. 
 
 ## What this is
 
-A generic NestJS + Fastify API over a fixed PostgreSQL "OneDB" schema that stores RDF-like triples with typed values, plus SHACL Core validation on every write. For depth, read `docs/architecture/core-api-boundaries.md` (scope rules), `docs/api/api-layer.md` (HTTP contracts and request flow) and `docs/architecture/incremental-validation.md`.
+A generic NestJS + Fastify API over a fixed PostgreSQL "OneDB" schema that stores RDF-like triples with typed values, plus SHACL Core validation on every write. For depth, read `docs/architecture/core-api-boundaries.md` (scope rules), `docs/api/api-layer.md` (HTTP contracts and request flow), `docs/architecture/incremental-validation.md` and `docs/architecture/adr-0001-authentication-and-authorization.md` (who authenticates whom; the plan is in `authentication-implementation-plan.md`).
 
 ## Commands
 

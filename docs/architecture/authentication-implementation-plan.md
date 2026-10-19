@@ -1,0 +1,331 @@
+# Authentication, authorization and transport security: implementation plan
+
+Implements [ADR 0001](adr-0001-authentication-and-authorization.md). The plan is written so that each phase can be picked up as a pull request without further design work: every phase lists its configuration, code, tests, documentation, order of work and acceptance criteria. Phase 0 is a precondition for everything else; phase 1 and 2 are independent of each other; phase 1b builds on 0 and 1; phase 3 is optional.
+
+Throughout the plan, HD, PostgreSQL and the consuming application API are treated as **three processes that may run on three different hosts**. The test and preview stacks run everything in Docker on one machine, but **as if on separate hosts**: every process and its certificate sidecar form a "host group" with its own Docker network per hop, trust is obtained from the CA over the network and never through a shared volume, and the only things a host group shares with another are a network connection and the CA fingerprint. The configuration of a stack and of a real multi-host deployment is therefore the same text with different host names and address ranges; see "Stacks as if on separate hosts" under the rollout section.
+
+## Summary of the decisions
+
+| Decision | Choice |
+| --- | --- |
+| Transport to HD | TLS mandatory; HD terminates TLS itself (no plain-HTTP listener in production) |
+| Transport HD → PostgreSQL | TLS with `verify-full`; client certificate authentication (`cert`) once the CA exists, no database password |
+| Service identity, phase 1 | `Authorization: Bearer <clientId>.<secret>` with hashed secrets and scopes |
+| Service identity, phase 1b | mTLS: a client certificate whose CN is the client id; bearer and certificate are two credential types of one `AUTH_CLIENTS` entry |
+| Certificate authority | step-ca, one CA per environment, 24-hour leaf certificates with automatic renewal; `openssl` only for the throw-away test database |
+| Hardware-bound keys (TPM) | not now; the extension point when a concrete device scenario arrives |
+| Not chosen | service mesh, SPIFFE/SPIRE, CRL/OCSP, an identity provider before the consumers authenticate end users |
+
+## Phase 0: PKI and trust (precondition)
+
+Everything after this phase needs certificates, so the CA and the way certificates reach the processes come first. This phase changes no HD code; it adds the CA to HD's own Docker stack and documents the pattern the consumers and the production deployment follow.
+
+### Design
+
+- **One CA per environment** (development stack, test stack, preview, production), run as [step-ca](https://smallstep.com/docs/step-ca/). Environments never share a CA, so a leaked test certificate is worth nothing elsewhere.
+- **Leaf certificates live 24 hours** (step-ca's default `defaultTLSCertDuration`) and are renewed automatically at two-thirds of their lifetime. The short lifetime is the revocation mechanism: a retired certificate stops working within a day and `step ca revoke` blocks its renewal immediately. No CRL or OCSP.
+- **Two kinds of leaf certificates.** Server certificates carry the DNS names the callers use (compose service name, host FQDN in production) as SANs. Client certificates carry the identity as CN: the HD client id for callers of HD, the database role name (`onedb_api`, `onedb_owner`) for callers of PostgreSQL, because PostgreSQL's `cert` method compares the CN with the role. One process may hold both kinds: HD holds a server certificate for its listener and a client certificate for its database connection.
+- **Trust is a file**, `root_ca.crt`, distributed to every process that verifies a peer: HD (`TLS_CLIENT_CA_FILE`, `DB_SSL_CA`), PostgreSQL (`ssl_ca_file`), and every consumer (`NODE_EXTRA_CA_CERTS` or an explicit `ca` option). Bootstrap against the CA pins its root fingerprint (`step ca bootstrap --fingerprint`), never a bare URL.
+- **Root key offline in production.** `step ca init` produces a root and an intermediate; step-ca signs with the intermediate. In production the root key is moved off the host after init and kept encrypted; the development and test stacks keep both in the CA volume.
+- **Time synchronisation is a requirement.** A 24-hour certificate with a 16-hour renewal point does not survive a host whose clock is off by hours. Every host runs NTP (`chrony` or `systemd-timesyncd`); the production runbook checks it.
+
+### Issuance and renewal pattern
+
+Each certificate-holding process gets a companion that owns its certificate files. In Docker Compose this is a sidecar container on the `smallstep/step-cli` image sharing a volume with the process; on a bare host it is the `step` CLI with the `cert-renewer@.timer` systemd units from the step documentation. The sidecar:
+
+1. bootstraps trust: `step ca bootstrap --ca-url https://<ca>:9000 --fingerprint ${CA_FINGERPRINT}`;
+2. requests the certificate once: `step ca certificate <subject> <file>.crt <file>.key --provisioner healthydata --provisioner-password-file /run/secrets/ca_provisioner_password [--san <dns>]...`;
+3. renews for the life of the container: `step ca renew --daemon --exec "<reload command>" <file>.crt <file>.key`.
+
+The reload command depends on the process:
+
+- **HD** needs none: it watches its certificate files and calls `setSecureContext()` on the running server (phase 1), and swaps its database pool when its client certificate changes (phase 1b).
+- **PostgreSQL** reloads its SSL files on `SIGHUP`. The sidecar runs with `pid: "service:postgres"` and executes `kill -HUP 1`; on a bare host the systemd unit runs `systemctl reload postgresql`.
+- **Consumers** decide for themselves; the pattern is documented for them in the coordination section.
+
+The provisioner password is the one secret of this phase. It lives in a Docker secret or in the environment's secret store, never in a compose file. Only the sidecars see it.
+
+### HD's own stack (`docker-compose.yml`)
+
+- New services: `ca` (`smallstep/step-ca`, volume `step_ca_data`, env `DOCKER_STEPCA_INIT_NAME`, `DOCKER_STEPCA_INIT_DNS_NAMES=ca`, `DOCKER_STEPCA_INIT_PROVISIONER_NAME=healthydata`, `DOCKER_STEPCA_INIT_PASSWORD_FILE=/run/secrets/ca_provisioner_password`, health check on `https://localhost:9000/health`), `api-cert` and `postgres-cert` (`smallstep/step-cli` sidecars as above, volumes `api_certs` and `postgres_certs`).
+- `CA_FINGERPRINT` is pinned in `.env` for a persistent CA (development and preview stacks, production). For an ephemeral CA (a throw-away test stack) a one-shot `ca-fingerprint` service reads the fingerprint from the fresh CA and writes **only the fingerprint** to a small `ca_fingerprint` volume that the sidecars read; every sidecar still obtains `root_ca.crt` itself with `step ca bootstrap` over the network, exactly as a host would. No volume ever carries the root certificate or a key between host groups.
+- `postgres` mounts `postgres_certs` (its own host group's volume) and starts with `-c ssl=on -c ssl_cert_file=... -c ssl_key_file=... -c ssl_ca_file=... -c ssl_min_protocol_version=TLSv1.2`. The init script `docker/postgres/initdb/30-pg-hba.sh` writes the `pg_hba.conf` of phase 1b/2 from the environment (`API_HOST_CIDR`).
+- `api` mounts `api_certs` (its own host group's volume, which also holds the bootstrapped `root_ca.crt`) and gets the phase 1 TLS variables.
+- Networks: `net-ca` (the CA and every sidecar), `net-db` (`postgres` and `api` only, `internal: true`, fixed subnet so it can be the `API_HOST_CIDR` of `pg_hba.conf`), `net-api` (`api` and its callers). PostgreSQL publishes no port; HD publishes `127.0.0.1:3000` for the operator on the machine, the role a laptop has in production.
+- A new `scripts/pki/` folder holds the sidecar entrypoint (`issue-and-renew.sh`) and the `pg_hba` template, documented in `docs/operations/pki.md` (new) as the reference for consumers and for production.
+
+### Acceptance criteria
+
+- `docker compose up` brings up CA, PostgreSQL with TLS, and HD with a certificate issued by the CA; `openssl s_client -connect localhost:3000 -CAfile root_ca.crt` verifies, `psql "sslmode=verify-full sslrootcert=root_ca.crt host=localhost"` connects.
+- Setting the CA's `defaultTLSCertDuration` to 10 minutes in a test run shows both certificates renewed and both processes serving the new certificate without a restart.
+- `docs/operations/pki.md` describes the pattern for compose stacks and for bare hosts (systemd timers), the root-key-offline procedure, NTP, and the recovery when the CA is down (existing certificates keep working until expiry; renewal retries every minute).
+
+## Phase 1: TLS listener, client authentication, scopes and audit
+
+### Configuration
+
+New variables in `src/validation/env.schema.ts` and `.env.example`:
+
+| Variable | Meaning |
+| --- | --- |
+| `TLS_MODE` | `required` (default) or `off`. `off` is refused when `NODE_ENV=production` and logs a warning otherwise; it exists for `npm run dev` outside Docker and for the unit and e2e suites, which use `app.inject()` and never open a socket. |
+| `TLS_CERT_FILE`, `TLS_KEY_FILE` | PEM files of the server certificate and key; required when `TLS_MODE=required`. Watched for changes. |
+| `TLS_MIN_VERSION` | `TLSv1.2` (default) or `TLSv1.3`. |
+| `TLS_CLIENT_CA_FILE`, `TLS_CLIENT_CERT` | Phase 1b; parsed now so the schema is complete. `TLS_CLIENT_CERT` is `off` (default), `optional` or `required`. |
+| `AUTH_CLIENTS` | JSON array of clients, see below. Default `[]`. |
+| `AUTH_DISABLED` | `true` lets an empty `AUTH_CLIENTS` pass with every request treated as an anonymous client holding all scopes. Refused when `NODE_ENV=production`. Default `false`. |
+| `AUDIT_LOG_READS` | `true` logs read routes in the audit line as well. Default `false`. |
+| `TRIPLE_MUTATION_TOKEN` | Deprecated. When set, the header still grants `triples:transaction` and `shapes:write` on `POST /triples/transaction` and the API logs a deprecation warning at startup. Removed in a separate pull request after the consumers confirm (coordination rule 4). |
+
+An `AUTH_CLIENTS` entry:
+
+```json
+{
+  "id": "ehr-api",
+  "scopes": ["triples:read", "triples:write", "validation:read"],
+  "secretHashes": ["<sha256 hex>", "<sha256 hex of the next secret>"],
+  "certificateSubject": "ehr-api"
+}
+```
+
+- `id` matches `^[a-z0-9][a-z0-9-]{0,63}$` (no `.`, which separates id and secret in the header) and is unique.
+- At least one of `secretHashes` (one to four SHA-256 hashes, for rotation: add the new hash, deploy the consumer with the new secret, remove the old hash) and `certificateSubject` (the CN of the client certificate, phase 1b; by convention equal to `id`) is present.
+- `scopes` is a non-empty list of `triples:read`, `triples:write`, `triples:transaction`, `shapes:write`, `validation:read`, `validation:audit`.
+
+An empty `AUTH_CLIENTS` without `AUTH_DISABLED=true` is a startup error in every environment, so a misconfigured stack fails in its log instead of answering `401` behind a green health check. Both refusals (empty list without the switch, the switch in production) use the `Invalid environment configuration` path of `parseEnv`.
+
+The secret never appears in configuration, only its hash. `scripts/hash-client-secret.ts` prints the hash of a secret read from stdin and generates a 32-byte random secret when stdin is empty.
+
+### Credential format
+
+`Authorization: Bearer <clientId>.<secret>`. The guard splits on the first `.`, looks the client up by id, hashes the secret and compares it to each configured hash with `timingSafeEqual`. Unknown id, wrong secret and a missing header all answer `401` with `WWW-Authenticate: Bearer` and the same body. A valid credential without the needed scope answers `403` naming the missing scope.
+
+`x-on-behalf-of` is optional and opaque: at most 256 printable characters (no control characters, so it cannot break a log line or a PostgreSQL setting); otherwise `400`. HD logs and stores it verbatim and never interprets it.
+
+### TLS listener
+
+- `createHttpAdapter` (`src/http-adapter.ts`) receives the TLS configuration and passes `https: { key, cert, minVersion, ca?, requestCert?, rejectUnauthorized: false }` to the `FastifyAdapter` when `TLS_MODE=required`. `rejectUnauthorized` stays `false` at the TLS layer even in phase 1b, so the guard can answer `401` with a body instead of a handshake failure; `TLS_CLIENT_CERT=required` is enforced by the guard.
+- A new `src/infrastructure/tls/tls-context.service.ts` reads the files, watches them (`fs.watch` on the directory, debounced, with a stat fallback for bind mounts that deliver no events) and calls `server.setSecureContext({ key, cert, ca })` on the Node `https.Server` behind Fastify when they change. A failed reload (unreadable or mismatched files) keeps the previous context and logs an error; it never takes the listener down.
+- `/health` gains `tls: { mode, clientCertificates, notAfter }` next to `authentication: { mode }`, so operators and consumer stacks can see enforcement and the expiry of the current certificate. Health checks in compose files use a Node one-liner with `https` and `ca` (or `NODE_EXTRA_CA_CERTS`), not `curl -k`.
+
+### Code
+
+New folder `src/auth/`:
+
+- `auth.config.ts`: the zod schema of `AUTH_CLIENTS`, the `Scope` union, `ALL_SCOPES`, the credential-type refinement (at least one of `secretHashes`, `certificateSubject`).
+- `client-credentials.ts`: pure functions `parseBearer(header)`, `matchSecret(client, secret)`, SHA-256 hashing; `matchCertificate(clients, peerCertificate)` for phase 1b.
+- `client-auth.guard.ts`: a global guard (`APP_GUARD` in `AppModule`, explicit `@Inject(APP_CONFIG)` and `@Inject(Reflector)`). It reads `@RequireScopes(...)` and `@Public()` metadata, authenticates (certificate first when `TLS_CLIENT_CERT` is not `off`, then bearer), checks the scopes, and stores `{ id, scopes, onBehalfOf, credential: 'bearer' | 'certificate' }` on the request and in the request context.
+- `require-scopes.decorator.ts`, `public.decorator.ts`.
+- `request-context.ts`: an `AsyncLocalStorage<RequestClient>` entered by the guard, read by `TripleService` (shape check) and `DatabaseService` (attribution).
+- `audit.interceptor.ts`: one structured log line per mutating request: client id, credential type, `onBehalfOf`, method, route, status, duration, the counts the handler reports (`inserted`, `deleted`, `batchSize`). Logger context `Audit`.
+
+Route decoration:
+
+| Route | Scope |
+| --- | --- |
+| `GET /health`, `GET /docs`, `GET /docs/openapi.json` | public |
+| `GET /triples`, `GET /triples/:id`, `GET /triples/subjects/*`, `POST /triples/subjects/search` | `triples:read` |
+| `POST /triples`, `POST /triples/batch` | `triples:write` (+ `shapes:write` when the body contains shape triples) |
+| `POST /triples/transaction` | `triples:transaction` (+ `shapes:write` when inserts or deletions contain shape triples) |
+| `GET /validation/capabilities`, `GET /validation/subjects/:id/shapes` | `validation:read` |
+| `POST /validation/dataset`, `POST /validation/subjects/*` | `validation:audit` |
+
+### `shapes:write`
+
+The guard cannot see parsed triples, so the check lives in `TripleService`. A pure function `containsShapeTriples(triples, model?)` in `src/validation/shacl/core-read-patterns.ts` returns true when any subject, predicate or object IRI starts with `http://www.w3.org/ns/shacl#`, or when `isShapeChange(triple, model)` is true for the cached shape model when one is available. `TripleService` reads the client from the request context and throws `ForbiddenException('shapes:write scope required')` before the transaction starts. The lexical rule never misses a triple that introduces SHACL vocabulary; the model rule also catches a triple on an existing shape subject that uses no `sh:` term.
+
+### PostgreSQL attribution
+
+`DatabaseService.transaction()` runs `SELECT set_config('hd.client', $1, true), set_config('hd.on_behalf_of', $2, true)` after `BEGIN` when a request client is present, and sets `application_name` to `hd:<clientId>` (truncated to 63 characters) on the same call. `true` scopes the settings to the transaction, so pooled connections carry nothing over.
+
+### OpenAPI
+
+`configureHttpApp` adds `.addBearerAuth()` and, from phase 1b, a `mutualTLS` security scheme; protected controllers get `@ApiBearerAuth()`; the `x-triple-mutation-token` header is marked deprecated; each operation's description names its scope. This changes the OpenAPI document, which consumers with a contract snapshot must know in advance (coordination rule 3).
+
+### Tests
+
+- `tests/auth/auth-config.spec.ts`: schema (id format, hash format, at least one credential type, unknown scope, duplicate id), the two startup refusals in `parseEnv`, `TLS_MODE=off` refused in production.
+- `tests/auth/client-credentials.spec.ts`: parsing, hashing, matching against several hashes, timing-safe comparison on different lengths.
+- `tests/auth/client-auth.guard.spec.ts`: public routes, missing header, unknown id, wrong secret, missing scope, correct scope, `AUTH_DISABLED`, the deprecated token.
+- `tests/auth/shape-scope.spec.ts`: `containsShapeTriples` with and without a cached model.
+- `tests/tls/tls-context.spec.ts`: loads a certificate generated in the test with `openssl req -x509` (available on the CI runner and the development machines), serves one request over HTTPS on an ephemeral port, replaces the files, and shows the new certificate served without restart; a broken replacement keeps the old one.
+- `tests/auth.e2e-spec.ts` (`app.inject`, `TLS_MODE=off`): `403` on `POST /triples` for a read-only client; `403` on a shape insert without `shapes:write` and nothing written; `x-on-behalf-of` in the audit line; `current_setting('hd.client', true)` visible inside a transaction; `/health` reports `authentication.mode` and `tls.mode`.
+- Existing e2e suites: `configureOneDbTestEnv()` sets `TLS_MODE=off` and one all-scope test client; a shared helper adds the bearer header. `tests/dto-validation-metadata.spec.ts` is unaffected.
+- CI passes the same values through the job environment.
+
+### Documentation
+
+- `docs/api/api-layer.md`: section "Authentication, scopes and TLS" under "Cross-cutting Behavior"; the transaction section drops the token.
+- `README.md`: creating a client and its hash; the TLS variables; the stack with CA; the transaction bullet.
+- `.env.example`, `docker-compose.yml` (phase 0 services plus the phase 1 variables; the development client's secret documented in the README as development-only).
+
+### Order of work
+
+1. Config schema, pure functions, `scripts/hash-client-secret.ts`, unit tests.
+2. TLS context service and listener; `/health` fields; TLS unit test.
+3. Guard, decorators, request context; routes decorated; e2e suites on the test client.
+4. `shapes:write` in `TripleService`.
+5. Audit interceptor and PostgreSQL attribution.
+6. OpenAPI, documentation, deprecation warning.
+
+Steps 1 to 3 ship together; 4 to 6 may be separate commits in the same pull request.
+
+### Acceptance criteria
+
+- Without `AUTH_CLIENTS` and without `AUTH_DISABLED`, the process exits at startup with a configuration error; with `NODE_ENV=production` and `TLS_MODE=off` likewise.
+- With the development stack: `curl --cacert root_ca.crt https://localhost:3000/triples` answers `401`; with a bearer of a read client `200`; a write with that client `403`; a shape insert with a write-only client `403` and no row written; the audit line and `pg_stat_activity.application_name` name the client.
+- Certificate renewal (phase 0 test) leaves an open `curl --keepalive` session and new connections working.
+- `npm run typecheck`, `npm test`, `tests/validation/incremental-equivalence.spec.ts` unchanged and green.
+
+## Phase 1b: mutual TLS
+
+Order inside the phase: PostgreSQL first (HD is the only client there, so it proves the pattern without touching consumers), then HD's own clients.
+
+### 1b.1 HD → PostgreSQL with client certificates
+
+Configuration (replaces `DB_SSL`):
+
+| Variable | Meaning |
+| --- | --- |
+| `DB_SSL_MODE` | `disable`, `require`, `verify-full`. Default `verify-full`; `disable` and `require` are refused when `NODE_ENV=production`. `DB_SSL` stays as a deprecated alias (`true` → `require`) until the consumers confirm. |
+| `DB_SSL_CA` | PEM content or file path of `root_ca.crt`; required for `verify-full`. |
+| `DB_SSL_CERT`, `DB_SSL_KEY` | HD's client certificate (CN `onedb_api`) and key; when set, `DB_PASSWORD` may be empty. Watched for changes. |
+| `DB_SSL_SERVERNAME` | Optional override of the name verified against the server certificate, for a connection by IP; default `DB_HOST`. |
+
+Code:
+
+- `DatabaseService` maps the mode to the `pg` option: `false`; `{ rejectUnauthorized: false }`; `{ rejectUnauthorized: true, ca, cert?, key?, servername }`. The same mapping is used by `scripts/seed.ts` and `tests/onedb-test-db.ts` through a shared `src/infrastructure/db/pg-ssl-options.ts`, so no path keeps `rejectUnauthorized: false` by accident.
+- Rotation: `pg` reads the key and certificate when a connection is opened from the options object the pool was created with, so a renewed client certificate needs a new pool. `DatabaseService` watches `DB_SSL_CERT`/`DB_SSL_KEY`, creates a new `Pool` on change, routes new work to it and ends the old pool once its clients are released. `transaction()` keeps using the pool it started with.
+- `ping()` reports `ssl: { mode, serverCertificateNotAfter }` for `/health`.
+
+PostgreSQL side (`docker/postgres/initdb/30-pg-hba.sh`, documented for bare hosts in `docs/operations/pki.md`):
+
+```
+# TYPE  DATABASE  USER         ADDRESS            METHOD
+hostssl onedb     onedb_api    ${API_HOST_CIDR}   cert
+hostssl onedb     onedb_owner  ${ADMIN_HOST_CIDR} cert
+local   all       all                             peer
+hostnossl all     all          0.0.0.0/0          reject
+```
+
+`API_HOST_CIDR` is the address range HD connects from: the compose network in the stacks, the API host's address or subnet in production. The last line makes a plain-text connection impossible even when a client asks for it. Both roles exist after phase 2; until then `onedb` (the owner) uses the same `cert` line in the development stack.
+
+Tests: `tests/db/pg-ssl-options.spec.ts` (mode mapping, production refusals, servername override); `tests/db/pool-rotation.spec.ts` with a mocked `Pool` (new pool created, old ended after release, in-flight transaction unaffected). The e2e suites keep running with `DB_SSL_MODE=disable` against the CI service container, because the test bootstrap creates the database itself and the CI PostgreSQL has no CA; one e2e in the Docker stack (`npm run smoke:tls`, a script, not vitest) verifies `verify-full` plus `cert` against the stack's PostgreSQL.
+
+### 1b.2 Clients of HD with client certificates
+
+- `TLS_CLIENT_CERT=optional`: the listener requests a certificate (`requestCert: true`); when one is presented and chains to `TLS_CLIENT_CA_FILE`, the guard matches its CN against `certificateSubject` and authenticates the client from it; otherwise the bearer path applies. A certificate that chains but matches no client answers `401` (no fallback to bearer, so a stray certificate cannot be combined with a guessed secret).
+- `TLS_CLIENT_CERT=required`: a request without a valid certificate answers `401` regardless of any bearer. Bearer secrets then remain only for clients that have no certificate yet (`secretHashes` without `certificateSubject`), which the startup log lists as a warning.
+- The transition per environment is `off` → `optional` (consumers add certificates one client at a time; the audit line shows `credential: certificate` per client) → `required` once every client has switched; `secretHashes` are then removed from the entries.
+- Certificate subjects are the client ids; SANs are not used for client identity. The CA's provisioner policy (step-ca `x509.allow.cn`) restricts which CNs each environment's provisioner may issue, so a consumer cannot mint a certificate for another client's id.
+- `/health` reports `tls.clientCertificates` (`off`, `optional`, `required`).
+
+Tests: `tests/tls/mtls.spec.ts` boots the HTTPS listener with a test CA created by `openssl` in the test, and checks: certificate matched to a client; certificate of an unknown CN `401`; `required` without certificate `401`; `optional` with bearer `200`; a certificate from another CA ignored (bearer path) under `optional` and `401` under `required`.
+
+### Acceptance criteria
+
+- The development stack runs with `DB_PASSWORD` empty, `DB_SSL_MODE=verify-full` and `pg_hba.conf` without a password method; `/health` shows the database certificate's expiry; a renewal of the client certificate is followed by a new pool without a failed request.
+- With `TLS_CLIENT_CERT=optional`, a `curl --cert client.crt --key client.key --cacert root_ca.crt` without `Authorization` is authenticated as that client; with `required`, a bearer-only request is `401`.
+
+## Phase 2: database roles and secrets
+
+### Roles
+
+- `sql/OneDB API Role.sql` (new, idempotent like `sql/OneDB Postgres.sql`): `DO` block that creates `onedb_api` when missing (`NOLOGIN` is not used; the role logs in with a certificate, so no password is set), `GRANT CONNECT`, `GRANT USAGE ON SCHEMA public`, `GRANT SELECT, INSERT, UPDATE, DELETE` on the 16 OneDB tables, `GRANT USAGE, SELECT ON ALL SEQUENCES`, `ALTER DEFAULT PRIVILEGES FOR ROLE onedb_owner ... GRANT ... TO onedb_api`. A `psql` variable `-v api_password=...` sets a password only when given, for an environment that is not yet on certificates.
+- `sql/OneDB Owner Role.sql` (new, idempotent): creates `onedb_owner` as a plain role (`CREATEDB` not needed; `NOSUPERUSER`), makes it the owner of the database and of every OneDB table and sequence (`REASSIGN OWNED BY` from the bootstrap superuser). The schema file is applied as `onedb_owner` from then on, by the init script in the stacks and by the migration step in a deployment, never by the API process.
+- The bootstrap superuser (`POSTGRES_USER`) exists only for `initdb` and is not used afterwards; in production it keeps a strong password in the secret store and no `pg_hba` line from the network.
+- `docker/postgres/initdb/20-onedb-roles.sh` runs both files after the schema; `docker-compose.yml` connects HD as `onedb_api` with its client certificate.
+- Tests keep connecting as the bootstrap superuser against the CI service container (the bootstrap creates the database and needs DDL); documented in `AGENTS.md`. `tests/onedb-roles.e2e-spec.ts` (new) applies both role files twice against the test database, checks idempotency, and checks that `onedb_api` can `INSERT` into `Triples` and cannot `CREATE TABLE` or `ALTER TABLE`.
+
+### Secrets after phase 2
+
+| Secret | Where | Rotation |
+| --- | --- | --- |
+| CA provisioner password | Docker secret / secret store, read by sidecars only | manual, rare |
+| CA root key (production) | offline, encrypted | never online |
+| PostgreSQL bootstrap superuser password | `.env` with `${VAR:?}` in stacks, secret store in production | manual, rare |
+| Bearer client secrets | consumer side only; HD holds hashes | `secretHashes` list; gone after 1b.2 `required` |
+| Database passwords for `onedb_api`, `onedb_owner` | none | n/a |
+
+`docker-compose.yml` reads `POSTGRES_PASSWORD`, `CA_PROVISIONER_PASSWORD` (as a file-based secret) and, until 1b.2, `AUTH_CLIENTS` from the project `.env` with `${VAR:?}`; `change-me` leaves the file.
+
+## Phase 3 (optional): identity provider
+
+When the consumers run an OIDC provider, HD accepts JWTs from the client-credentials flow in the same `Authorization: Bearer` header: `AUTH_JWT_ISSUER`, `AUTH_JWT_AUDIENCE`, JWKS fetched and cached, scopes from the `scope` claim, client id from `client_id`/`azp`. With phase 1b in place, the natural profile is RFC 8705: the token bound to the client certificate (`cnf.x5t#S256`), so a stolen token is useless without the key. Rate limiting per client (`@nestjs/throttler` keyed on the client id) fits the same guard chain and is worth adding when HD gets a client outside the trusted network.
+
+## Rollout per environment
+
+### Development (this machine)
+
+- `npm run dev` outside Docker: `TLS_MODE=off`, `DB_SSL_MODE=disable` against a local PostgreSQL, `AUTH_CLIENTS` with one development client; the warning in the log is expected.
+- `docker compose up`: the full chain (CA, TLS, `verify-full`, `cert`); the only way to exercise phase 0 and 1b locally.
+- Switching this working copy to a phase branch changes what consumer stacks that build from it run (coordination rule 6).
+
+### Stacks as if on separate hosts
+
+Every Docker stack that runs HD (HD's own, the consumers', the preview) is laid out as the production hosts are, so that the stack tests the production configuration and not a convenient variant of it:
+
+- **Host groups.** A host group is a process plus its certificate sidecar(s), sharing a `*_certs` volume and nothing else: `ca`; `postgres` + `postgres-cert`; `healthydata` + `healthydata-cert` + `healthydata-db-cert`; the application API + its sidecar; migration tooling + its sidecar. A volume is never mounted by two host groups.
+- **One network per hop**, with fixed subnets: `net-ca` (every host group ↔ the CA, port 9000 only), `net-db` (HD and the migration tooling ↔ PostgreSQL, `internal: true`), `net-api` (the application API and the test runner ↔ HD), and the application's own networks. The application API is not on `net-db`, so it cannot reach PostgreSQL at all; the test runner is not on `net-db` either. `pg_hba.conf` uses the `net-db` subnet as `API_HOST_CIDR`, so the firewall rule and the database rule are both real in the stack.
+- **Names as in production.** Each host group gets a network alias in a domain-like form (`healthydata.<stack>.test`, `postgres.<stack>.test`, `ca.<stack>.test`) next to the compose service name, and certificates carry those aliases as SANs; callers use the aliases. The SAN handling, `DB_HOST` and `DB_SSL_SERVERNAME` are then exercised the way they are on hosts.
+- **Trust over the network only.** Each sidecar runs `step ca bootstrap --fingerprint` against the CA; the fingerprint comes from `.env` (persistent CA) or from the `ca_fingerprint` volume (ephemeral CA). `root_ca.crt` reaches the host-side test scripts through an export after `up`, the equivalent of handing an operator the root certificate.
+- **Published ports** only for what an operator on the machine needs: HD and the application API on `127.0.0.1`; PostgreSQL and the CA are not published. Administrative database access is `docker compose exec postgres psql` over the local socket, the equivalent of a shell on the database host.
+- **Same text, different values.** The variables of a host group in the stack (`TLS_*`, `DB_*`, `AUTH_CLIENTS`, `API_HOST_CIDR`, the sidecar's subject and SANs) are the variables of the corresponding host in production; moving a host group to a real host changes values, never the set of variables or the scripts.
+- **What a stack cannot mimic** is listed rather than hidden: NTP is the machine's, not per host group; a `SIGHUP` via `pid: "service:postgres"` stands for `systemctl reload postgresql`; and `internal: true` stands for a firewall. The production runbook covers the three.
+
+### Test and CI
+
+- Vitest: `app.inject()`, `TLS_MODE=off`, `DB_SSL_MODE=disable`; TLS and mTLS are covered by the unit tests with `openssl`-generated certificates. The CI PostgreSQL service stays as it is.
+- The Docker smoke stacks of the consumers get an **ephemeral CA**: `step-ca` initialised on every stack start into an anonymous volume, the fingerprint shared through the `ca_fingerprint` volume, all certificates issued at start by the sidecars over `net-ca`. Nothing is persisted, nothing is secret; the provisioner password is a fixed development value in the compose file, like the fixed smoke secrets today. The stack follows the host-group layout above.
+- `npm run smoke:tls` (new script, runs in HD's CI after `docker compose up`): verifies the listener certificate, `401` without credentials, `verify-full` and `cert` on the database connection, and a forced renewal.
+
+### Preview
+
+- A **persistent CA volume**; `step ca init` runs once; the fingerprint is written to the consumer's `.env` by hand once (`docker compose exec ca step ca root`), which is the pinned bootstrap of phase 0; `root_ca.crt` for the host-side scripts is exported after `up`. The stack follows the host-group layout above.
+- Order: phase 0 (CA and PostgreSQL TLS, HD still plain), then phase 1 with `TLS_MODE=required` and `AUTH_CLIENTS`, then 1b.1, then 1b.2 `optional` → `required`, then phase 2. Each step: dataset fingerprint before and after (the consumers have such scripts), `/health` checked, no volume reset, no data touched. The CA volume is backed up with the database volume.
+- Rollback per step is configuration only (`TLS_MODE`, `TLS_CLIENT_CERT`, `DB_SSL_MODE`, `pg_hba.conf`), never a data change.
+
+### Production: HD and PostgreSQL on different hosts
+
+The plan treats this as the normal case. Three hosts (application API, HD, PostgreSQL) and a CA.
+
+- **Names.** Every host has a stable DNS name; certificates are issued for those names (`healthydata.<domain>`, `postgres.<domain>`), never for IP addresses. `DB_HOST` is the name in the PostgreSQL certificate; `DB_SSL_SERVERNAME` exists for the exception.
+- **CA placement.** step-ca runs on its own small host, or on the HD host; never on the PostgreSQL host (the database host has the smallest attack surface and keeps it). Both the HD host and the PostgreSQL host need to reach the CA on 9000 for renewal; the application hosts too, for their client certificates. The CA's data directory is backed up; the root key is offline.
+- **Firewall.** PostgreSQL 5432 accepts only the HD host (and the migration host); HD 3000 (or 443) accepts only the application hosts; CA 9000 accepts the hosts that renew. `pg_hba.conf` repeats the same restriction with `API_HOST_CIDR`, so a firewall mistake alone does not open the database.
+- **Renewal on hosts.** The step `cert-renewer@.timer` systemd units (every 15 minutes, renew at two-thirds lifetime, reload the dependent service) replace the sidecars. The PostgreSQL unit's reload is `systemctl reload postgresql`; HD's unit needs no reload command.
+- **Time.** NTP on all hosts, checked by the runbook; a drift alert well below the renewal margin.
+- **Monitoring.** `/health` (`tls.notAfter`, `database.ssl.serverCertificateNotAfter`) scraped; an alert when a certificate has less than six hours left, which means renewal has failed at least twice.
+- **Break glass.** When the CA is down, existing certificates keep working until expiry (24 hours at most) and renewal retries every minute; the runbook's first step is restoring the CA from backup, not issuing long-lived certificates by hand. A manually issued certificate from the offline root is the last resort and is revoked after use.
+- **Migrations.** The schema is applied from a migration host or pipeline as `onedb_owner` with its own client certificate; the HD process never holds `onedb_owner`.
+
+## Coordination with consumers
+
+Every application that uses HD is affected by phase 0, 1, 1b and 2, and the consumers follow HD's `main` closely: their CI clones it, and their Docker stacks build it from `main` or from a local working copy. A change that enforces TLS or authentication therefore reaches them on their next build, not on a release they pick. The consumers keep their own impact analysis and plan in their own repositories; HD records only the rules of the game.
+
+Rules that HD commits to:
+
+1. **Compatible in both directions.** A consumer that already sends `Authorization` and already trusts the CA works against an HD with and without phase 1; an HD with phase 1 refuses only requests without credentials. Consumers therefore send credentials and trust the root first, HD enforces second. The same holds for client certificates under `TLS_CLIENT_CERT=optional`.
+2. **Phase 1 merges only after every known consumer confirms readiness.** The phase 1 pull request lists the consumers and their confirmation as a merge precondition. Readiness means: a CA in the consumer's stacks (phase 0 pattern), HD's URL on `https` with the root trusted by every caller, credentials on the consumer's `main` for every caller (the application API, installation and migration tooling, test scripts), its HD-facing test suite run green against the phase 1 branch, and its contract snapshot, when it keeps one, regenerated from that branch so it can merge on the same day.
+3. **Contract changes are announced in the pull request.** The OpenAPI document changes in phase 1 (bearer scheme, deprecated header, scopes in descriptions), in 1b (mutual TLS scheme) and when the deprecated header is removed.
+4. **Deprecations last until the consumers have switched.** `TRIPLE_MUTATION_TOKEN`, `DB_SSL`, the `x-triple-mutation-token` header and, after 1b.2, bearer secrets are removed in a separate pull request after every known consumer has confirmed it no longer uses them.
+5. **Phase 0, 1b and 2 are consumer changes too.** Consumers run the CA and the sidecars in their stacks in the host-group layout (networks per hop, trust over the network, no published database port), create the roles with HD's idempotent SQL files from their own database init, issue client certificates for their clients, and switch `DB_USER` and `pg_hba.conf`. HD does nothing of this from the API process.
+6. **On a shared development machine, consumer stacks may build HD from this working copy.** Checking out a phase branch here changes what those stacks run on their next rebuild or restart. During development the consumers' credentials and trust must already be in place, or their stacks are rebuilt from `main` instead.
+7. **HD's own `docker-compose.yml`, `Dockerfile` and `.env.example` reach no consumer.** Consumers build HD with their own Dockerfile and compose files, so every new variable, service and volume in this plan is theirs to add. "Production" means `NODE_ENV=production`; a consumer whose HD image sets it cannot use `AUTH_DISABLED`, `TLS_MODE=off` or `DB_SSL_MODE=disable`, and must configure clients and certificates before it runs an HD with phase 1.
+8. **The CA pattern is documented once**, in `docs/operations/pki.md`, including the sidecar entrypoint, the systemd units and the provisioner policy; consumers copy it rather than inventing their own.
+
+What HD expects of a consumer, in generic terms:
+
+- one client per caller with the least scopes: a runtime client without `shapes:write` and `validation:audit`, a separate client for installation and migration tooling, a separate client for test scripts; the same split for client certificates in 1b;
+- a test that proves the runtime client needs no `shapes:write` (the full suite green with that client);
+- end-user authentication and authorization in the consumer, HD never exposed to browsers and no HD route proxied unchanged, recorded in the consumer's architecture documentation;
+- trust of the environment's root CA in every caller (`NODE_EXTRA_CA_CERTS` or an explicit `ca`), health checks that verify the certificate instead of skipping verification, and a renewal sidecar for every client certificate;
+- secrets and the provisioner password outside the repository, with fixed values only for disposable test stacks;
+- a check on `authentication.mode` and `tls.clientCertificates` in `/health` where a stack script or test suite needs to know what HD enforces.
+
+## Out of scope
+
+- Authorization of end users, roles, or any domain concept in HD (ADR 0001, decision 3).
+- Per-tenant or per-namespace isolation inside one store (ADR 0001, option C).
+- Row-level security or per-user database roles.
+- Hardware-bound keys (TPM, HSM) for devices; the client-certificate path is the extension point when a device scenario arrives.
+- A service mesh or SPIFFE/SPIRE; CRL or OCSP distribution.

@@ -44,6 +44,7 @@ The decision applies to this repository and to every application API that connec
 - `TRIPLE_MUTATION_TOKEN` is replaced by the `triples:transaction` scope. A deprecation period keeps the header working next to client credentials.
 - Existing deployments must configure at least one client before upgrading; in production the API refuses to start without one.
 - Tests and local Docker stacks need a configured test client or an explicit development-only switch that disables authentication with a logged warning.
+- Consumers follow HD's `main` closely (their CI and stacks build it), so every enforcing change is coordinated with all known consumers before it merges, and deprecations are removed only after they have switched. The rules are in the implementation plan; the consumers' own plans live in their repositories.
 
 ## Options considered
 

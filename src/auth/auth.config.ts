@@ -24,6 +24,12 @@ export const CLIENT_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
 export const SECRET_HASH_PATTERN = /^[0-9a-f]{64}$/;
 
 /**
+ * The hash of the secret of `hd-dev`, the development client of HD's own Docker stack and of
+ * `.env.example`. The secret is in the README, so production refuses a client with this hash.
+ */
+export const DEVELOPMENT_SECRET_HASH = '7ee077444aca6255ac677b35e6250171295befd5e3b2e6fbee120667b6c19a6c';
+
+/**
  * One entry of `AUTH_CLIENTS`. A client authenticates with a bearer secret (`secretHashes`, one to
  * four, for rotation) or, from phase 1b, with a client certificate whose CN is `certificateSubject`.
  */

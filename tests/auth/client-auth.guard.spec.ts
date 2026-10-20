@@ -8,15 +8,16 @@ import { ClientAuthGuard } from '../../src/auth/client-auth.guard';
 import { Public } from '../../src/auth/public.decorator';
 import { currentRequestClient, RequestContextInterceptor } from '../../src/auth/request-context';
 import { AcceptsMutationToken, RequireScopes } from '../../src/auth/require-scopes.decorator';
-import { hashSecret } from '../../src/auth/client-credentials';
+import { generateSecret, hashSecret } from '../../src/auth/client-credentials';
 import { AllExceptionsFilter } from '../../src/common/filters/all-exceptions.filter';
 import { APP_CONFIG } from '../../src/infrastructure/db/database.constants';
 import { parseEnv } from '../../src/validation/env.schema';
 import { authClientsJson, bearer, type TestClient } from './test-client.helper';
 
-const reader: TestClient = { id: 'reader', secret: 'reader-secret', scopes: ['triples:read'] };
-const writer: TestClient = { id: 'writer', secret: 'writer-secret', scopes: ['triples:read', 'triples:write'] };
-const rotated: TestClient = { id: 'rotated', secret: 'old-secret', scopes: ['triples:read'] };
+const reader: TestClient = { id: 'reader', secret: generateSecret(), scopes: ['triples:read'] };
+const writer: TestClient = { id: 'writer', secret: generateSecret(), scopes: ['triples:read', 'triples:write'] };
+const rotated: TestClient = { id: 'rotated', secret: generateSecret(), scopes: ['triples:read'] };
+const nextSecret = generateSecret();
 
 /** Echoes the request client as the code below the controller sees it. */
 function echo() {
@@ -47,7 +48,7 @@ describe('ClientAuthGuard', () => {
       DB_HOST: 'test', DB_NAME: 'test', DB_USER: 'test', TLS_MODE: 'off',
       AUTH_CLIENTS: JSON.stringify([
         ...JSON.parse(authClientsJson([reader, writer])),
-        { id: rotated.id, scopes: rotated.scopes, secretHashes: [hashSecret('old-secret'), hashSecret('new-secret')] },
+        { id: rotated.id, scopes: rotated.scopes, secretHashes: [hashSecret(rotated.secret), hashSecret(nextSecret)] },
         { id: 'cert-only', scopes: ['triples:read'], certificateSubject: 'cert-only' },
       ]),
       ...env,
@@ -84,7 +85,7 @@ describe('ClientAuthGuard', () => {
       { authorization: '' },
       { authorization: 'Basic cmVhZGVyOnJlYWRlci1zZWNyZXQ=' },
       { authorization: 'Bearer reader' },
-      { authorization: bearer({ id: 'unknown', secret: 'reader-secret' }) },
+      { authorization: bearer({ id: 'unknown', secret: reader.secret }) },
       { authorization: bearer({ id: 'reader', secret: 'wrong-secret' }) },
       { authorization: bearer({ id: 'cert-only', secret: 'anything' }) },
     ];
@@ -118,7 +119,7 @@ describe('ClientAuthGuard', () => {
   it('accepts every secret of a rotation', async () => {
     await start();
     expect((await request('GET', '/read', { authorization: bearer(rotated) })).statusCode).toBe(200);
-    expect((await request('GET', '/read', { authorization: bearer({ ...rotated, secret: 'new-secret' }) })).statusCode).toBe(200);
+    expect((await request('GET', '/read', { authorization: bearer({ ...rotated, secret: nextSecret }) })).statusCode).toBe(200);
   });
 
   it('keeps clients of concurrent requests apart', async () => {
@@ -136,7 +137,7 @@ describe('ClientAuthGuard', () => {
     expect((await request('GET', '/read', { authorization: bearer(reader), 'x-on-behalf-of': actor })).json().client.onBehalfOf).toBe(actor);
     expect((await request('GET', '/read', { authorization: bearer(reader), 'x-on-behalf-of': 'x'.repeat(256) })).statusCode).toBe(200);
 
-    for (const value of ['x'.repeat(257), 'tab\there', 'bell\u0007', 'del\u007f']) {
+    for (const value of ['x'.repeat(257), 'tab\there', 'bell\u0007', 'del\u007f', 'soft\u00adhyphen', 'line\u2028break', 'bidi\u202eoverride']) {
       const response = await request('GET', '/read', { authorization: bearer(reader), 'x-on-behalf-of': value });
       expect(response.statusCode, JSON.stringify(value)).toBe(400);
       expect(response.json().message).toBe('x-on-behalf-of must be at most 256 printable characters');

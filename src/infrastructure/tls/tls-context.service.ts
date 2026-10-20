@@ -41,6 +41,11 @@ function isSecureContextTarget(server: object): server is SecureContextTarget {
 }
 const RELOAD_POLL_MS = 10_000;
 
+/** SHA-256 over the certificate and key files, to recognise unchanged content without parsing it. */
+function contentDigest(cert: Buffer, key: Buffer): string {
+  return createHash('sha256').update(cert).update('\0').update(key).digest('hex');
+}
+
 /**
  * Reads the listener's certificate and key and checks them: both parse, the key belongs to the
  * certificate, and Node can build a TLS context from them. Throws otherwise.
@@ -61,7 +66,7 @@ export function loadTlsMaterial(certFile: string, keyFile: string): TlsMaterial 
     notAfter: new Date(certificate.validTo),
     subject: certificate.subject.replace(/\n/g, ', '),
     fingerprint: certificate.fingerprint256,
-    digest: createHash('sha256').update(cert).update('\0').update(key).digest('hex'),
+    digest: contentDigest(cert, key),
   };
 }
 
@@ -156,10 +161,16 @@ export class TlsContextService implements OnModuleDestroy {
 
   /**
    * Loads the files again and swaps the context when their content has changed. Returns whether
-   * the served certificate changed.
+   * the served certificate changed. Unchanged files, and a replacement that already failed, cost a
+   * hash of the files and nothing more.
    */
   reload(): boolean {
     if (!this.target || !this.material) {
+      return false;
+    }
+
+    const digest = this.fileDigest();
+    if (digest === this.material.digest || digest === this.failedDigest) {
       return false;
     }
 
@@ -167,13 +178,10 @@ export class TlsContextService implements OnModuleDestroy {
     try {
       next = loadTlsMaterial(this.config.TLS_CERT_FILE, this.config.TLS_KEY_FILE);
     } catch (error: unknown) {
-      const digest = this.fileDigest();
-      if (digest !== this.failedDigest) {
-        this.failedDigest = digest;
-        this.logger.error(
-          `Cannot load the replaced TLS certificate; still serving ${this.material.fingerprint} (valid until ${this.material.notAfter.toISOString()}): ${error instanceof Error ? error.message : String(error)}`,
-        );
-      }
+      this.failedDigest = digest;
+      this.logger.error(
+        `Cannot load the replaced TLS certificate; still serving ${this.material.fingerprint} (valid until ${this.material.notAfter.toISOString()}): ${error instanceof Error ? error.message : String(error)}`,
+      );
       return false;
     }
 
@@ -216,14 +224,10 @@ export class TlsContextService implements OnModuleDestroy {
   }
 
   private fileDigest(): string {
-    const hash = createHash('sha256');
-    for (const file of [this.config.TLS_CERT_FILE, this.config.TLS_KEY_FILE]) {
-      try {
-        hash.update(readFileSync(file)).update('\0');
-      } catch (error: unknown) {
-        hash.update(error instanceof Error ? error.message : 'unreadable').update('\0');
-      }
+    try {
+      return contentDigest(readFileSync(this.config.TLS_CERT_FILE), readFileSync(this.config.TLS_KEY_FILE));
+    } catch (error: unknown) {
+      return `unreadable: ${error instanceof Error ? error.message : String(error)}`;
     }
-    return hash.digest('hex');
   }
 }

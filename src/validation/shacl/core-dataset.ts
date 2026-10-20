@@ -8,6 +8,7 @@ import { rdfDatatypeToIri } from '../../domain/rdf/rdf-datatype-registry';
 import { RDF_DATATYPE_PREDICATE_URI, RDF_TERM_KIND_PREDICATE_URI, getTripleComponentMetadataSubjectUri, parseRdfTermKindUri } from '../../infrastructure/onedb-triples/triple-rdf-metadata';
 import type { TripleCreateInput } from '../../infrastructure/onedb-triples/triple.types';
 import type { GraphReader } from './core-incremental';
+import { RDF_FIRST, RDF_REST, SHACL_LIST_PARAMETERS, SHACL_NAMESPACE } from './core-read-patterns';
 
 export type CoreTerm = { type: 'iri' | 'literal'; value: string; datatype?: string };
 export type CoreTriple = { id: string; subject: CoreTerm; predicate: CoreTerm; object: CoreTerm };
@@ -87,6 +88,65 @@ export class CoreDatasetRepository {
       [this.iriDataTypeId, SH + '%', SHAPE_PREDICATES],
     );
     return `${rows[0]?.count ?? '0'}:${rows[0]?.max ?? '0'}`;
+  }
+
+  /**
+   * Whether one of the subjects is part of the stored shapes, for the `shapes:write` scope: it has
+   * a triple with a SHACL predicate or SHACL IRI object (a shape, a path node), or it is a node of
+   * an RDF list that hangs from a list-valued SHACL parameter (`sh:in`, `sh:and`, a sequence
+   * `sh:path`, ...), reached back over `rdf:rest`. A subject counts as a list node when it has a
+   * stored `rdf:first` or `rdf:rest`, or when it is in `listSubjects` (list nodes of the change). A
+   * class or a property that a shape names is not part of it. Reads the triples of the subjects and
+   * the `rdf:rest` chains behind their list nodes, through the indexes on the `Triples` columns.
+   */
+  async touchesStoredShapes(executor: QueryExecutor, subjects: readonly string[], listSubjects: readonly string[] = []): Promise<boolean> {
+    if (subjects.length === 0) return false;
+    const { rows } = await executor.query<{ touches: boolean }>(
+      `WITH RECURSIVE
+         "terms" AS (
+           SELECT v."id", s."value" FROM "valueList" AS v INNER JOIN "dtString" AS s ON s."id" = v."valueId"
+           WHERE v."dataTypeId" = $1 AND s."value" = ANY($4::text[])),
+         "nodes" AS (
+           SELECT v."id" FROM "valueList" AS v INNER JOIN "dtString" AS s ON s."id" = v."valueId"
+           WHERE v."dataTypeId" = $1 AND s."value" = ANY($2::text[])),
+         "listNodes" AS (
+           SELECT v."id" FROM "valueList" AS v INNER JOIN "dtString" AS s ON s."id" = v."valueId"
+           WHERE v."dataTypeId" = $1 AND s."value" = ANY($3::text[])
+           UNION
+           SELECT t."subjectId" FROM "Triples" AS t
+           WHERE t."subjectId" IN (SELECT "id" FROM "nodes")
+             AND t."predicateId" IN (SELECT "id" FROM "terms" WHERE "value" IN ($5, $6))),
+         "chain" ("node") AS (
+           SELECT "id" FROM "listNodes"
+           UNION
+           SELECT t."subjectId" FROM "chain" AS c INNER JOIN "Triples" AS t ON t."objectId" = c."node"
+           WHERE t."predicateId" IN (SELECT "id" FROM "terms" WHERE "value" = $6))
+       SELECT (
+         EXISTS (
+           SELECT 1 FROM "Triples" AS t
+           INNER JOIN "valueList" AS v ON v."id" = t."predicateId" INNER JOIN "dtString" AS s ON s."id" = v."valueId"
+           WHERE t."subjectId" IN (SELECT "id" FROM "nodes") AND v."dataTypeId" = $1 AND s."value" LIKE $7)
+         OR EXISTS (
+           SELECT 1 FROM "Triples" AS t
+           INNER JOIN "valueList" AS v ON v."id" = t."objectId" INNER JOIN "dtString" AS s ON s."id" = v."valueId"
+           WHERE t."subjectId" IN (SELECT "id" FROM "nodes") AND v."dataTypeId" = $1 AND s."value" LIKE $7)
+         OR EXISTS (
+           SELECT 1 FROM "Triples" AS t
+           WHERE t."objectId" IN (SELECT "node" FROM "chain")
+             AND t."predicateId" IN (SELECT "id" FROM "terms" WHERE "value" = ANY($8::text[])))
+       ) AS "touches"`,
+      [
+        this.iriDataTypeId,
+        [...new Set(subjects)],
+        [...new Set(listSubjects)],
+        [RDF_FIRST, RDF_REST, ...SHACL_LIST_PARAMETERS],
+        RDF_FIRST,
+        RDF_REST,
+        SHACL_NAMESPACE + '%',
+        [...SHACL_LIST_PARAMETERS],
+      ],
+    );
+    return rows[0]?.touches === true;
   }
 
   /** The valueList IDs of IRIs; IRIs that are not stored have none. */

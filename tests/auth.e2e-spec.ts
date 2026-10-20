@@ -7,6 +7,7 @@ import { AppModule } from '../src/app.module';
 import { configureHttpApp } from '../src/app.setup';
 import { DatabaseService, type QueryExecutor } from '../src/infrastructure/db/database.service';
 import { CoreValidationService } from '../src/validation/shacl/core-validation.service';
+import { generateSecret } from '../src/auth/client-credentials';
 import { bearer, configureTestAuthEnv, TEST_CLIENT, type TestClient } from './auth/test-client.helper';
 import { configureOneDbTestEnv, ensureOneDbTestDatabase, ensureOneDbTestSchema, resetOneDbTestData } from './onedb-test-db';
 
@@ -15,8 +16,8 @@ const t = (s: string, p: string, o: string, literal = false) => ({ subject: iri(
 const base = 'https://auth.e2e/', SH = 'http://www.w3.org/ns/shacl#', RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
 
 // One client per caller with the least scopes, as the consumers configure them.
-const reader: TestClient = { id: 'e2e-reader', secret: 'reader-secret-for-e2e', scopes: ['triples:read', 'validation:read'] };
-const writer: TestClient = { id: 'e2e-writer', secret: 'writer-secret-for-e2e', scopes: ['triples:read', 'triples:write', 'triples:transaction'] };
+const reader: TestClient = { id: 'e2e-reader', secret: generateSecret(), scopes: ['triples:read', 'validation:read'] };
+const writer: TestClient = { id: 'e2e-writer', secret: generateSecret(), scopes: ['triples:read', 'triples:write', 'triples:transaction'] };
 const admin: TestClient = { ...TEST_CLIENT };
 
 describe('Client authentication and scopes against PostgreSQL', () => {
@@ -106,6 +107,41 @@ describe('Client authentication and scopes against PostgreSQL', () => {
     expect(preview.statusCode).toBe(200);
     expect((await transaction(admin, { dryRun: false, expectedStateHash: preview.json().expectedStateHash })).statusCode).toBe(200);
     expect((await as(admin, 'GET', `/triples/${id}`)).statusCode).toBe(404);
+  });
+
+  it('refuses changes without SHACL terms to stored shapes, such as a list of sh:in, and leaves data lists alone', async () => {
+    const RDFS = 'http://www.w3.org/2000/01/rdf-schema#';
+    const shape = [
+      t(base + 'S', RDF + 'type', SH + 'NodeShape'), t(base + 'S', SH + 'targetClass', base + 'Person'), t(base + 'S', SH + 'property', base + 'P'),
+      t(base + 'P', SH + 'path', base + 'status'), t(base + 'P', SH + 'in', base + 'l1'),
+      t(base + 'l1', RDF + 'first', 'active', true), t(base + 'l1', RDF + 'rest', base + 'l2'),
+      t(base + 'l2', RDF + 'first', 'closed', true), t(base + 'l2', RDF + 'rest', RDF + 'nil'),
+    ];
+    expect((await as(admin, 'POST', '/triples/batch', { mode: 'all-or-nothing', items: shape })).statusCode).toBe(201);
+    const stored = await count();
+    const tail = (await as(admin, 'GET', `/triples?subjectType=uri&subjectValue=${encodeURIComponent(base + 'l2')}`)).json().items
+      .find((item: { predicate: { rawValue: string } }) => item.predicate.rawValue === RDF + 'rest').tripleId as string;
+
+    // A third allowed value, appended to the list: no SHACL term in any of the triples.
+    const append = { deleteTripleIds: [tail], insert: [t(base + 'l2', RDF + 'rest', base + 'l3'), t(base + 'l3', RDF + 'first', 'archived', true), t(base + 'l3', RDF + 'rest', RDF + 'nil')] };
+    for (const response of [
+      await as(writer, 'POST', '/triples/transaction', { ...append, dryRun: true }),
+      await as(writer, 'POST', '/triples', t(base + 'l1', RDFS + 'comment', 'x', true)),
+      await as(writer, 'POST', '/triples', t(base + 'P', RDFS + 'label', 'Status', true)),
+    ]) {
+      expect(response.statusCode).toBe(403);
+      expect(response.json().message).toBe('shapes:write scope required');
+    }
+    expect(await count()).toBe(stored);
+    expect((await as(admin, 'POST', '/triples/transaction', { ...append, dryRun: true })).statusCode).toBe(200);
+
+    // Data: an RDF list of its own, the property and the class that the shape names.
+    const data = [
+      t(base + 'a', base + 'items', base + 'd1'), t(base + 'd1', RDF + 'first', 'x', true), t(base + 'd1', RDF + 'rest', RDF + 'nil'),
+      t(base + 'status', RDFS + 'label', 'Status', true), t(base + 'Person', RDFS + 'label', 'Person', true),
+    ];
+    expect((await as(writer, 'POST', '/triples/batch', { mode: 'all-or-nothing', items: data })).statusCode).toBe(201);
+    expect(await count()).toBe(stored + data.length);
   });
 
   it('writes the audit line with the client and x-on-behalf-of, and names both inside the transaction', async () => {

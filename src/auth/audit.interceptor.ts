@@ -1,8 +1,6 @@
 import {
   type CallHandler,
   type ExecutionContext,
-  HttpException,
-  HttpStatus,
   Inject,
   Injectable,
   Logger,
@@ -12,6 +10,7 @@ import { Reflector } from '@nestjs/core';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { type Observable, tap } from 'rxjs';
 
+import { resolveStatusCode } from '../common/filters/all-exceptions.filter';
 import { APP_CONFIG } from '../infrastructure/db/database.constants';
 import type { AppConfig } from '../validation/env.schema';
 import type { Scope } from './auth.config';
@@ -89,8 +88,7 @@ export class AuditInterceptor implements NestInterceptor {
     return next.handle().pipe(
       tap({
         next: (body) => this.write(client, request, reply.statusCode, started, mutating ? auditCounts(body) : {}),
-        error: (error: unknown) =>
-          this.write(client, request, error instanceof HttpException ? error.getStatus() : HttpStatus.INTERNAL_SERVER_ERROR, started, {}),
+        error: (error: unknown) => this.write(client, request, resolveStatusCode(error), started, {}),
       }),
     );
   }

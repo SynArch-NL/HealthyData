@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { authClientsSchema } from '../../src/auth/auth.config';
+import { hashSecret } from '../../src/auth/client-credentials';
 import { configurationWarnings, parseEnv } from '../../src/validation/env.schema';
 
 const HASH = 'a'.repeat(64);
@@ -86,6 +87,14 @@ describe('startup refusals', () => {
     );
     expect(parseEnv(env({ NODE_ENV: 'production' })).TLS_MODE).toBe('required');
     expect(parseEnv(env({ NODE_ENV: 'development', TLS_MODE: 'off', AUTH_DISABLED: 'true' }))).toMatchObject({ TLS_MODE: 'off', AUTH_DISABLED: true });
+  });
+
+  it('refuses the public secret of the development client in production', () => {
+    const development = JSON.stringify([{ id: 'hd-dev', scopes: ['triples:read'], secretHashes: [HASH, hashSecret('development-only-secret-of-the-hd-dev-stack')] }]);
+    expect(parseEnv(env({ AUTH_CLIENTS: development })).AUTH_CLIENTS).toHaveLength(1);
+    expect(() => parseEnv(env({ NODE_ENV: 'production', AUTH_CLIENTS: development }))).toThrow(
+      'Invalid environment configuration: AUTH_CLIENTS: the secret of the development client is public and not allowed when NODE_ENV=production',
+    );
   });
 
   it('requires the certificate files when TLS is required, the default', () => {

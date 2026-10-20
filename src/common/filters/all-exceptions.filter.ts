@@ -73,7 +73,8 @@ function resolveErrorMessage(exception: unknown, statusCode: number): string {
   return 'Internal server error';
 }
 
-function resolveStatusCode(exception: unknown): number {
+/** The status the filter answers for an exception; the audit line records the same. */
+export function resolveStatusCode(exception: unknown): number {
   if (exception instanceof HttpException) {
     return exception.getStatus();
   }

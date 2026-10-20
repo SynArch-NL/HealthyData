@@ -93,6 +93,14 @@ jobs:
       - name: Pick a free port for HD
         run: echo "HD_PUBLISHED_PORT=$(node -e "const s=require('net').createServer().listen(0,'127.0.0.1',()=>{console.log(s.address().port);s.close()})")" >> "$GITHUB_ENV"
 
+      # HD's one runner runs one job at a time, so another hd-ci-* stack can only be one that a
+      # cancelled or crashed run left behind; it would hold the net-db subnet.
+      - name: Remove stacks left behind by interrupted runs
+        run: |
+          for project in $(docker compose ls --all --quiet --filter name=hd-ci-); do
+            docker compose -p "$project" down -v --remove-orphans
+          done
+
       - name: Start the stack
         run: docker compose up -d --build --wait --wait-timeout 420
 

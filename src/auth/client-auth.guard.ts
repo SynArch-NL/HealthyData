@@ -29,8 +29,12 @@ export const AUTHENTICATION_REQUIRED_MESSAGE = 'Authentication required';
 export const ON_BEHALF_OF_HEADER = 'x-on-behalf-of';
 export const MUTATION_TOKEN_HEADER = 'x-triple-mutation-token';
 const ON_BEHALF_OF_MAX_LENGTH = 256;
-/** Control characters (C0, DEL, C1): they could break a log line or a PostgreSQL setting. */
-const CONTROL_CHARACTER = /\p{Cc}/u;
+/**
+ * Not printable: control characters (C0, DEL, C1), format characters (soft hyphen, bidirectional
+ * overrides) and line or paragraph separators. They could break or disguise a log line or a
+ * PostgreSQL setting.
+ */
+const NOT_PRINTABLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 const MUTATION_TOKEN_SCOPES: readonly Scope[] = ['triples:transaction', 'shapes:write'];
 
 type Refusal = 'missing' | 'malformed' | 'unknown-client' | 'wrong-secret';
@@ -45,7 +49,7 @@ export function parseOnBehalfOf(value: string | string[] | undefined): string | 
     return undefined;
   }
 
-  if (typeof value !== 'string' || value.length > ON_BEHALF_OF_MAX_LENGTH || CONTROL_CHARACTER.test(value)) {
+  if (typeof value !== 'string' || value.length > ON_BEHALF_OF_MAX_LENGTH || NOT_PRINTABLE.test(value)) {
     throw new BadRequestException(`${ON_BEHALF_OF_HEADER} must be at most ${ON_BEHALF_OF_MAX_LENGTH} printable characters`);
   }
 

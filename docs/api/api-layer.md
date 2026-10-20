@@ -230,7 +230,7 @@ HD splits the token on the first `.`. A client id matches `^[a-z0-9][a-z0-9-]{0,
 [{ "id": "ehr-api", "scopes": ["triples:read", "triples:write", "validation:read"], "secretHashes": ["<sha256 hex>", "<sha256 hex of the next secret>"], "certificateSubject": "ehr-api" }]
 ```
 
-An entry has `secretHashes` (one to four, for rotation without downtime), `certificateSubject` (the CN of its client certificate, from phase 1b), or both; ids are unique. HD refuses to start without a client unless `AUTH_DISABLED=true`, and refuses `AUTH_DISABLED=true` and `TLS_MODE=off` when `NODE_ENV=production`; the log line reads `Invalid environment configuration: …`.
+An entry has `secretHashes` (one to four, for rotation without downtime), `certificateSubject` (the CN of its client certificate, from phase 1b), or both; ids are unique. HD refuses to start without a client unless `AUTH_DISABLED=true`, and refuses `AUTH_DISABLED=true`, `TLS_MODE=off` and the public secret of its own development client (`hd-dev`) when `NODE_ENV=production`; the log line reads `Invalid environment configuration: …`.
 
 **Scopes.**
 
@@ -243,7 +243,7 @@ An entry has `secretHashes` (one to four, for rotation without downtime), `certi
 | `validation:read` | `GET /validation/capabilities`, `GET /validation/subjects/:id/shapes` |
 | `validation:audit` | `POST /validation/dataset`, `POST /validation/subjects/*` |
 
-A triple touches the shapes when its subject, predicate or IRI object is a term of the SHACL namespace (`http://www.w3.org/ns/shacl#`), or, with incremental validation and a cached shape model, when its subject is part of the stored shapes (a shape, a node of its lists or paths, a class of its `rdfs:subClassOf` ontology). For deletions the stored triple decides. The check runs before the transaction, so a refused write writes nothing; a best-effort batch is refused as a whole.
+A triple touches the shapes when its subject, predicate or IRI object is a term of the SHACL namespace (`http://www.w3.org/ns/shacl#`), or when its subject is part of the stored shapes: a subject with a stored SHACL predicate or SHACL IRI object (a shape, a path node), or a node of an RDF list that hangs from a list-valued SHACL parameter such as `sh:in`, `sh:and` or a sequence `sh:path`. Classes and properties that a shape names, and RDF lists in data, do not count. For deletions the stored triple decides. The check runs in the write's transaction under the validation lock, before anything is written, so a refused write writes nothing; a best-effort batch is refused as a whole.
 
 **Answers.** A missing `Authorization` header, a malformed one, an unknown client id and a wrong secret all answer the same:
 
@@ -264,7 +264,7 @@ HTTP/1.1 403 Forbidden
 
 The `message` is always `<scope> scope required`, naming the missing scope (`shapes:write scope required` for shapes). `method`, `path` and `timestamp` are those of the request, as in every error.
 
-**End user.** An optional `x-on-behalf-of` header carries an opaque identifier of the end user the client acts for, at most 256 printable characters (no control characters). HD writes it verbatim to the audit line and to `hd.on_behalf_of` in PostgreSQL and never interprets it. Anything else answers `400` with `"message":"x-on-behalf-of must be at most 256 printable characters"` (after authentication; without valid credentials the answer is `401`).
+**End user.** An optional `x-on-behalf-of` header carries an opaque identifier of the end user the client acts for, at most 256 printable characters (no control or format characters and no line or paragraph separators). HD writes it verbatim to the audit line and to `hd.on_behalf_of` in PostgreSQL and never interprets it. Anything else answers `400` with `"message":"x-on-behalf-of must be at most 256 printable characters"` (after authentication; without valid credentials the answer is `401`).
 
 **Audit.** Every write request (and every read with `AUDIT_LOG_READS=true`) produces one JSON log line with logger context `Audit`:
 

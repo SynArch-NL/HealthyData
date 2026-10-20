@@ -1,11 +1,11 @@
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 
 import { ALL_SCOPES, type Scope } from '../../src/auth/auth.config';
-import { hashSecret } from '../../src/auth/client-credentials';
+import { generateSecret, hashSecret } from '../../src/auth/client-credentials';
 
-/** The client of the test suites. Its secret is a fixed value for tests only. */
+/** The client of the test suites, with a secret generated for each test file. */
 export const TEST_CLIENT_ID = 'hd-test';
-export const TEST_CLIENT_SECRET = 'test-only-secret-of-the-vitest-suites-0000';
+export const TEST_CLIENT_SECRET = generateSecret();
 
 export interface TestClient {
   id: string;

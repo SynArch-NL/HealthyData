@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { authClientsEnvSchema } from '../auth/auth.config';
+import { authClientsEnvSchema, DEVELOPMENT_SECRET_HASH } from '../auth/auth.config';
 
 const booleanFlag = z
   .enum(['true', 'false'])
@@ -61,6 +61,10 @@ const envSchema = z
     // A stack without clients fails in its log instead of answering 401 behind a green health check.
     if (env.AUTH_CLIENTS.length === 0 && !env.AUTH_DISABLED) {
       refuse('AUTH_CLIENTS', 'at least one client is required unless AUTH_DISABLED=true');
+    }
+    // The development client's secret is in the README.
+    if (production && env.AUTH_CLIENTS.some((client) => client.secretHashes?.includes(DEVELOPMENT_SECRET_HASH))) {
+      refuse('AUTH_CLIENTS', 'the secret of the development client is public and not allowed when NODE_ENV=production');
     }
     if (env.AUTH_DISABLED && production) {
       refuse('AUTH_DISABLED', 'AUTH_DISABLED=true is not allowed when NODE_ENV=production');

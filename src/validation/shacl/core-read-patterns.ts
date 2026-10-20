@@ -154,20 +154,30 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
   return { incremental: true, patterns: [...patterns.values()], shapeSubjects };
 }
 
+/** SHACL parameters whose value is an RDF list; a list that hangs from one belongs to the shapes. */
+export const SHACL_LIST_PARAMETERS: readonly string[] = ['in', 'and', 'or', 'xone', 'languageIn', 'ignoredProperties', 'path', 'alternativePath'].map((name) => SH + name);
+export const RDF_FIRST = RDF + 'first';
+export const RDF_REST = RDF + 'rest';
+export const SHACL_NAMESPACE = SH;
+
 /**
- * Whether triples touch the SHACL shapes, which needs the `shapes:write` scope (ADR 0001): a SHACL
- * term as subject, predicate or IRI object, or, when a shape model is known, a triple of a subject
- * of the shape triples (a shape, a node of its lists or paths, a class of its ontology), which also
- * catches a change that uses no SHACL term. Unlike {@link isShapeChange} it does not count every RDF
- * list, `rdfs:subClassOf` or `owl:imports` triple: those occur in data too, and a data write must
- * not be refused because a shape model happens to be cached.
+ * The lexical half of the `shapes:write` rule (ADR 0001): a triple with a SHACL term as subject,
+ * predicate or IRI object touches the shapes. The other half looks at what the subjects already are
+ * in the store (`CoreDatasetRepository.touchesStoredShapes`): a triple without a SHACL term can
+ * still change a shape, for example a member of the list of `sh:in`. Unlike {@link isShapeChange},
+ * an RDF list, `rdfs:subClassOf` or `owl:imports` in itself is not a shape change: those occur in
+ * data too.
  */
-export function containsShapeTriples(triples: readonly CoreTriple[], model?: Pick<ReadModel, 'shapeSubjects'>): boolean {
+export function containsShapeTriples(triples: readonly CoreTriple[]): boolean {
   return triples.some((triple) =>
     triple.subject.value.startsWith(SH)
     || triple.predicate.value.startsWith(SH)
-    || (triple.object.type === 'iri' && triple.object.value.startsWith(SH))
-    || model?.shapeSubjects.has(triple.subject.value) === true);
+    || (triple.object.type === 'iri' && triple.object.value.startsWith(SH)));
+}
+
+/** Subjects that a change shows to be RDF list nodes: those of its `rdf:first` and `rdf:rest` triples. */
+export function listNodeSubjects(triples: readonly CoreTriple[]): string[] {
+  return [...new Set(triples.filter((triple) => triple.predicate.value === RDF_FIRST || triple.predicate.value === RDF_REST).map((triple) => triple.subject.value))];
 }
 
 /**

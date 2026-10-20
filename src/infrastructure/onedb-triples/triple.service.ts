@@ -30,7 +30,7 @@ import { TripleRepository } from './triple.repository';
 import { resolveTripleComponentSemantics } from './triple-rdf-semantics.util';
 import { validationLock, inputTriple, stateHash, type CoreTriple } from '../../validation/shacl/core-dataset';
 import { CoreValidationService } from '../../validation/shacl/core-validation.service';
-import { containsShapeTriples } from '../../validation/shacl/core-read-patterns';
+import { containsShapeTriples, listNodeSubjects } from '../../validation/shacl/core-read-patterns';
 import { ValidationFailedException } from '../../validation/shacl/validation.exception';
 import { getTripleComponentMetadataSubjectUri, RDF_TERM_KIND_PREDICATE_URI, RDF_DATATYPE_PREDICATE_URI, getRdfTermKindUri } from './triple-rdf-metadata';
 import { inferRdfSemanticsFromStoredValue } from '../../domain/rdf/rdf-term-semantics';
@@ -84,7 +84,6 @@ export class TripleService {
   async mutateTriples(request: {deleteTripleIds:string[];insert:TripleCreateInput[];expectedStateHash?:string;dryRun:boolean}) {
     if (!this.core) throw new InternalServerErrorException('Core validator unavailable');
     const core = this.core;
-    await this.assertShapeScope(request.insert, request.deleteTripleIds);
     return this.databaseService.transaction(async executor => {
       await executor.query(validationLock);
       // With incremental validation, only the triples that the change touches are read: the deleted
@@ -94,6 +93,7 @@ export class TripleService {
       const deletedTriples = before ? before.filter(t => deleted.has(t.id)) : await core.datasets.readByIds(executor,[...deleted]);
       if (deleted.size !== request.deleteTripleIds.length || deletedTriples.length !== deleted.size) throw new ConflictException('Deleted triples are missing or duplicated');
       const inserts = request.insert.map((input,index) => inputTriple(input,'pending-'+index));
+      await this.assertShapeScope(executor, inserts, deletedTriples);
       const subjects = [...deletedTriples.map(t => t.subject.value), ...inserts.map(t => t.subject.value)];
       const reader = core.datasets.reader(executor);
       const hash = stateHash(before ?? await reader.triplesOfSubjects([...new Set(subjects)]),subjects);
@@ -125,9 +125,6 @@ export class TripleService {
   }
 
   async createTripleBatch(input: TripleBatchCreateRequest): Promise<TripleBatchCreateResult> {
-    // Also in best-effort mode the whole batch is refused, before its first item is written.
-    await this.assertShapeScope(input.items.filter((item) => !isPreparedBatchFailure(item)).map((item) => (item as TripleBatchPreparedSuccessItem).input));
-
     if (input.mode === 'all-or-nothing') {
       return this.createAllOrNothingBatch(input.items, input.includeItems ?? true);
     }
@@ -339,27 +336,24 @@ export class TripleService {
 
   /**
    * The `shapes:write` scope (ADR 0001): a request whose client lacks it may not insert or delete a
-   * SHACL shape triple (`containsShapeTriples`). Checked before the transaction starts, so a refusal
-   * writes nothing; a dry run is refused too. Calls outside a request, such as scripts and unit
-   * tests, have no request client and are not restricted.
+   * triple that touches the SHACL shapes: one with a SHACL term (`containsShapeTriples`), or one
+   * whose subject is part of the stored shapes (`touchesStoredShapes`: a shape, a path node, a node
+   * of a list of `sh:in`, `sh:and`, ...). The writes call it inside their transaction, right after
+   * the validation lock and before anything is written: the stored shapes cannot change in between,
+   * and a refusal rolls back an empty transaction. A dry run is refused too. Calls outside a request,
+   * such as scripts and unit tests, have no request client and are not restricted.
    */
-  private async assertShapeScope(inserts: readonly TripleCreateInput[], deleteTripleIds: readonly string[] = []): Promise<void> {
+  private async assertShapeScope(executor: QueryExecutor, inserted: readonly CoreTriple[], deleted: readonly CoreTriple[] = []): Promise<void> {
     const client = currentRequestClient();
     if (!client || client.scopes.has('shapes:write')) return;
 
-    const model = this.core?.cachedShapeModel();
-    const refuse = () => new ForbiddenException(scopeRequiredMessage('shapes:write'));
-    if (containsShapeTriples(inserts.map((input, index) => inputTriple(input, `pending-${index}`)), model)) throw refuse();
-    // Deletions name stored triples by ID; their terms decide. Stored triples never change, so
-    // reading them before the transaction gives what the transaction would delete.
-    if (deleteTripleIds.length > 0 && this.core) {
-      const deleted = await this.core.datasets.readByIds(this.databaseService, [...new Set(deleteTripleIds)]);
-      if (containsShapeTriples(deleted, model)) throw refuse();
-    }
+    const changed = [...inserted, ...deleted];
+    const touches = containsShapeTriples(changed)
+      || (this.core !== undefined && await this.core.datasets.touchesStoredShapes(executor, changed.map((triple) => triple.subject.value), listNodeSubjects(changed)));
+    if (touches) throw new ForbiddenException(scopeRequiredMessage('shapes:write'));
   }
 
   private async createTripleFromInputs(input: TripleCreateInput): Promise<ExpandedTriple> {
-    await this.assertShapeScope([input]);
     const tripleId = await this.createValidatedTriple(input);
 
     return this.readExpandedTripleById(tripleId);
@@ -384,6 +378,7 @@ export class TripleService {
     const preparedInputs = items.map((item) => (item as TripleBatchPreparedSuccessItem).input);
     const tripleIds = await this.databaseService.transaction(async (executor) => {
       await executor.query(validationLock);
+      await this.assertShapeScope(executor, preparedInputs.map((input, index) => inputTriple(input, `pending-${index}`)));
       const createdTripleIds: string[] = [];
       const affectedSubjectValueListIds = new Set<string>();
       const existingSubjects = new Map<string, boolean>();
@@ -490,6 +485,12 @@ export class TripleService {
     items: TripleBatchPreparedItem[],
     includeItems: boolean,
   ): Promise<TripleBatchCreateResult> {
+    // The whole batch is refused before its first item is written. Each item checks again in its own
+    // transaction, under the lock, in case the shapes change in between.
+    await this.assertShapeScope(
+      this.databaseService,
+      items.filter((item): item is TripleBatchPreparedSuccessItem => !isPreparedBatchFailure(item)).map((item, index) => inputTriple(item.input, `pending-${index}`)),
+    );
     const resultItems: Array<TripleBatchResultSuccessItem | TripleBatchResultFailureItem> = [];
     let succeeded = 0;
 
@@ -537,6 +538,7 @@ export class TripleService {
     executor: QueryExecutor,
   ): Promise<string> {
     await executor.query(validationLock);
+    await this.assertShapeScope(executor, [inputTriple(input, 'pending-0')]);
     const createdTriple = await this.createTripleInTransaction(input, executor);
 
     if (this.core) {

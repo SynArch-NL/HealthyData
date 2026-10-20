@@ -473,7 +473,7 @@ curl --cacert .pki/root_ca.crt -H "Authorization: Bearer hd-dev.development-only
 
    The Swagger UI is at `https://localhost:3000/docs` (the browser does not know the stack's CA; import `.pki/root_ca.crt` or accept the warning for this development stack only).
 
-   The stack's HD has one client, `hd-dev`, with every scope. Its secret, `development-only-secret-of-the-hd-dev-stack`, is public and for this development stack only; `docker-compose.yml` holds only its hash. Set `HD_AUTH_CLIENTS` in `.env` (the `AUTH_CLIENTS` format) to replace it with your own clients.
+   The stack's HD has one client, `hd-dev`, with every scope. Its secret, `development-only-secret-of-the-hd-dev-stack`, is public and for this development stack only; `docker-compose.yml` holds only its hash, and HD refuses that hash when `NODE_ENV=production`. Set `HD_AUTH_CLIENTS` in `.env` (the `AUTH_CLIENTS` format) to replace it with your own clients.
 
 5. Reset to a completely clean local state when needed (this also removes the CA):
 

@@ -1,0 +1,48 @@
+import type { NestFastifyApplication } from '@nestjs/platform-fastify';
+
+import { ALL_SCOPES, type Scope } from '../../src/auth/auth.config';
+import { hashSecret } from '../../src/auth/client-credentials';
+
+/** The client of the test suites. Its secret is a fixed value for tests only. */
+export const TEST_CLIENT_ID = 'hd-test';
+export const TEST_CLIENT_SECRET = 'test-only-secret-of-the-vitest-suites-0000';
+
+export interface TestClient {
+  id: string;
+  secret: string;
+  scopes: readonly Scope[];
+}
+
+export const TEST_CLIENT: TestClient = { id: TEST_CLIENT_ID, secret: TEST_CLIENT_SECRET, scopes: ALL_SCOPES };
+
+/** `AUTH_CLIENTS` for the given clients: the hash of each secret, never the secret. */
+export function authClientsJson(clients: readonly TestClient[] = [TEST_CLIENT]): string {
+  return JSON.stringify(clients.map((client) => ({ id: client.id, scopes: client.scopes, secretHashes: [hashSecret(client.secret)] })));
+}
+
+export function bearer(client: Pick<TestClient, 'id' | 'secret'> = TEST_CLIENT): string {
+  return `Bearer ${client.id}.${client.secret}`;
+}
+
+/**
+ * Plain HTTP and the all-scope test client, whatever `.env` says: the suites use `app.inject()`
+ * and never open a socket.
+ */
+export function configureTestAuthEnv(clients: readonly TestClient[] = [TEST_CLIENT]): void {
+  process.env.TLS_MODE = 'off';
+  process.env.AUTH_CLIENTS = authClientsJson(clients);
+  delete process.env.AUTH_DISABLED;
+  delete process.env.TLS_CLIENT_CERT;
+}
+
+/**
+ * Sends every request of the app as the test client unless the test sets `authorization` itself
+ * (an empty value sends none). Call it before `app.init()`.
+ */
+export function authenticateAsTestClient(app: NestFastifyApplication, client: Pick<TestClient, 'id' | 'secret'> = TEST_CLIENT): void {
+  app.getHttpAdapter().getInstance().addHook('onRequest', async (request) => {
+    if (request.headers.authorization === undefined) {
+      request.headers.authorization = bearer(client);
+    }
+  });
+}

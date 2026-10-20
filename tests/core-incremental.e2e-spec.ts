@@ -6,6 +6,7 @@ import { AppModule } from '../src/app.module';
 import { configureHttpApp } from '../src/app.setup';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
 import { CoreDatasetRepository } from '../src/validation/shacl/core-dataset';
+import { authenticateAsTestClient } from './auth/test-client.helper';
 import { configureOneDbTestEnv, ensureOneDbTestDatabase, ensureOneDbTestSchema, resetOneDbTestData } from './onedb-test-db';
 
 const iri = (value: string) => ({ term: '<' + value + '>' });
@@ -19,7 +20,7 @@ describe('Incremental validation of writes', () => {
     process.env.TRIPLE_MUTATION_TOKEN = 'test-mutation-token';
     process.env.SHACL_INCREMENTAL_VALIDATION = 'true';
     const module = await Test.createTestingModule({ imports: [AppModule] }).compile();
-    app = module.createNestApplication<NestFastifyApplication>(new FastifyAdapter()); configureHttpApp(app, { enableSwagger: false });
+    app = module.createNestApplication<NestFastifyApplication>(new FastifyAdapter()); configureHttpApp(app, { enableSwagger: false }); authenticateAsTestClient(app);
     await app.init(); await app.getHttpAdapter().getInstance().ready();
     db = module.get(DatabaseService); datasets = module.get(CoreDatasetRepository); await ensureOneDbTestSchema(db);
   });

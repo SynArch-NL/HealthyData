@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { Client } from 'pg';
 
 import type { DatabaseService } from '../src/infrastructure/db/database.service';
+import { configureTestAuthEnv } from './auth/test-client.helper';
 
 let schemaInitializationPromise: Promise<void> | null = null;
 let schemaSql: string | null = null;
@@ -20,6 +21,7 @@ export function configureOneDbTestEnv(): void {
   process.env.DB_USER = process.env.DB_USER ?? 'postgres';
   process.env.DB_PASSWORD = process.env.DB_PASSWORD ?? 'postgres';
   process.env.DB_SSL = process.env.DB_SSL ?? 'false';
+  configureTestAuthEnv();
 }
 
 export async function ensureOneDbTestDatabase(): Promise<void> {

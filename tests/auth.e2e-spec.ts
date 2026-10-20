@@ -1,0 +1,77 @@
+import { Test } from '@nestjs/testing';
+import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+
+import { AppModule } from '../src/app.module';
+import { configureHttpApp } from '../src/app.setup';
+import { DatabaseService } from '../src/infrastructure/db/database.service';
+import { bearer, configureTestAuthEnv, TEST_CLIENT, type TestClient } from './auth/test-client.helper';
+import { configureOneDbTestEnv, ensureOneDbTestDatabase, ensureOneDbTestSchema, resetOneDbTestData } from './onedb-test-db';
+
+const iri = (value: string) => ({ term: '<' + value + '>' });
+const t = (s: string, p: string, o: string, literal = false) => ({ subject: iri(s), predicate: iri(p), object: literal ? { term: JSON.stringify(o) } : iri(o) });
+const base = 'https://auth.e2e/';
+
+// One client per caller with the least scopes, as the consumers configure them.
+const reader: TestClient = { id: 'e2e-reader', secret: 'reader-secret-for-e2e', scopes: ['triples:read', 'validation:read'] };
+const writer: TestClient = { id: 'e2e-writer', secret: 'writer-secret-for-e2e', scopes: ['triples:read', 'triples:write', 'triples:transaction'] };
+const admin: TestClient = { ...TEST_CLIENT };
+
+describe('Client authentication and scopes against PostgreSQL', () => {
+  let app: NestFastifyApplication;
+  let db: DatabaseService;
+  const as = (client: TestClient | undefined, method: 'GET' | 'POST', url: string, payload?: object, headers: Record<string, string> = {}) =>
+    app.inject({ method, url, headers: { ...(client ? { authorization: bearer(client) } : {}), ...headers }, ...(payload ? { payload } : {}) });
+  const count = async () => Number((await db.query<{ count: string }>('SELECT count(*)::text AS count FROM "Triples"')).rows[0]!.count);
+
+  beforeAll(async () => {
+    configureOneDbTestEnv();
+    configureTestAuthEnv([reader, writer, admin]);
+    await ensureOneDbTestDatabase();
+    const module = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    app = module.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
+    configureHttpApp(app, { enableSwagger: false });
+    await app.init();
+    await app.getHttpAdapter().getInstance().ready();
+    db = module.get(DatabaseService);
+    await ensureOneDbTestSchema(db);
+  });
+  beforeEach(async () => { await resetOneDbTestData(db); });
+  afterAll(async () => {
+    await app?.close();
+    configureTestAuthEnv();
+  });
+
+  it('keeps /health public and reports authentication and TLS', async () => {
+    const response = await as(undefined, 'GET', '/health');
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({ authentication: { mode: 'enforced' }, tls: { mode: 'off', clientCertificates: 'off', notAfter: null } });
+  });
+
+  it('answers 401 without credentials and 200 to a client with triples:read', async () => {
+    const refused = await as(undefined, 'GET', '/triples');
+    expect(refused.statusCode).toBe(401);
+    expect(refused.headers['www-authenticate']).toBe('Bearer');
+    expect((await as(reader, 'GET', '/triples')).statusCode).toBe(200);
+    expect((await as(reader, 'GET', '/validation/capabilities')).statusCode).toBe(200);
+  });
+
+  it('answers 403 to a read-only client on a write and writes nothing', async () => {
+    const response = await as(reader, 'POST', '/triples', t(base + 'a', base + 'name', 'A', true));
+    expect(response.statusCode).toBe(403);
+    expect(response.json().message).toBe('triples:write scope required');
+    expect((await as(reader, 'POST', '/triples/batch', { mode: 'all-or-nothing', items: [t(base + 'a', base + 'name', 'A', true)] })).statusCode).toBe(403);
+    expect((await as(reader, 'POST', '/triples/transaction', { deleteTripleIds: [], insert: [], dryRun: true })).json().message).toBe('triples:transaction scope required');
+    expect(await count()).toBe(0);
+  });
+
+  it('keeps the validation audit to clients with validation:audit', async () => {
+    expect((await as(writer, 'POST', '/validation/dataset')).json()).toMatchObject({ statusCode: 403, message: 'validation:audit scope required' });
+    expect((await as(admin, 'POST', '/validation/dataset')).statusCode).toBe(200);
+  });
+
+  it('lets a client with triples:write write data', async () => {
+    expect((await as(writer, 'POST', '/triples', t(base + 'a', base + 'name', 'A', true))).statusCode).toBe(201);
+    expect(await count()).toBe(1);
+  });
+});

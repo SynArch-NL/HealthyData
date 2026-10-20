@@ -1,0 +1,229 @@
+import { Inject, Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
+import { createHash, createPrivateKey, X509Certificate } from 'node:crypto';
+import { type FSWatcher, readFileSync, watch } from 'node:fs';
+import type { ServerOptions } from 'node:https';
+import { dirname } from 'node:path';
+import { createSecureContext, type SecureContextOptions } from 'node:tls';
+
+import type { AppConfig } from '../../validation/env.schema';
+import { APP_CONFIG } from '../db/database.constants';
+
+export type TlsSettings = Pick<AppConfig, 'TLS_MODE' | 'TLS_CERT_FILE' | 'TLS_KEY_FILE' | 'TLS_MIN_VERSION'>;
+
+/** What `/health` reports about the listener. */
+export interface TlsStatus {
+  mode: AppConfig['TLS_MODE'];
+  clientCertificates: AppConfig['TLS_CLIENT_CERT'];
+  /** Expiry of the certificate the listener serves now (ISO 8601); null without TLS. */
+  notAfter: string | null;
+}
+
+/** The certificate and key of the listener, checked to belong together. */
+export interface TlsMaterial {
+  cert: Buffer;
+  key: Buffer;
+  notAfter: Date;
+  subject: string;
+  fingerprint: string;
+  /** SHA-256 over both files, to recognise unchanged content. */
+  digest: string;
+}
+
+/** A server whose TLS context can be replaced while it runs: Node's `https.Server` and `tls.Server`. */
+export interface SecureContextTarget {
+  setSecureContext(options: SecureContextOptions): void;
+}
+
+const RELOAD_DEBOUNCE_MS = 500;
+
+function isSecureContextTarget(server: object): server is SecureContextTarget {
+  return typeof (server as Partial<SecureContextTarget>).setSecureContext === 'function';
+}
+const RELOAD_POLL_MS = 10_000;
+
+/**
+ * Reads the listener's certificate and key and checks them: both parse, the key belongs to the
+ * certificate, and Node can build a TLS context from them. Throws otherwise.
+ */
+export function loadTlsMaterial(certFile: string, keyFile: string): TlsMaterial {
+  const cert = readFileSync(certFile);
+  const key = readFileSync(keyFile);
+  const certificate = new X509Certificate(cert);
+
+  if (!certificate.checkPrivateKey(createPrivateKey(key))) {
+    throw new Error(`the key in ${keyFile} does not belong to the certificate in ${certFile}`);
+  }
+  createSecureContext({ cert, key });
+
+  return {
+    cert,
+    key,
+    notAfter: new Date(certificate.validTo),
+    subject: certificate.subject.replace(/\n/g, ', '),
+    fingerprint: certificate.fingerprint256,
+    digest: createHash('sha256').update(cert).update('\0').update(key).digest('hex'),
+  };
+}
+
+/** The `https` options of the listener (`createHttpAdapter`), or undefined without TLS. */
+export function httpsServerOptions(settings: TlsSettings): ServerOptions | undefined {
+  if (settings.TLS_MODE !== 'required') {
+    return undefined;
+  }
+
+  const material = loadTlsMaterial(settings.TLS_CERT_FILE, settings.TLS_KEY_FILE);
+
+  return {
+    cert: material.cert,
+    key: material.key,
+    minVersion: settings.TLS_MIN_VERSION,
+    // Client certificates (phase 1b) are judged by the guard, which can answer 401 with a body
+    // instead of failing the handshake.
+    rejectUnauthorized: false,
+  };
+}
+
+/**
+ * Owns the listener's TLS context: loads the certificate at startup, watches the files (the
+ * certificate sidecar or a systemd timer replaces them on every renewal) and swaps the context of
+ * the running server with `setSecureContext`. Existing connections keep their session; new
+ * handshakes get the new certificate. A replacement that cannot be loaded keeps the current
+ * certificate and logs an error; it never takes the listener down.
+ */
+@Injectable()
+export class TlsContextService implements OnModuleDestroy {
+  private readonly logger = new Logger('TlsContext');
+  private material: TlsMaterial | undefined;
+  private target: SecureContextTarget | undefined;
+  private watchers: FSWatcher[] = [];
+  private poll: NodeJS.Timeout | undefined;
+  private debounce: NodeJS.Timeout | undefined;
+  /** Content of the last replacement that failed to load, so it is reported once, not on every poll. */
+  private failedDigest: string | undefined;
+
+  constructor(@Inject(APP_CONFIG) private readonly config: AppConfig) {
+    if (config.TLS_MODE === 'required') {
+      this.material = loadTlsMaterial(config.TLS_CERT_FILE, config.TLS_KEY_FILE);
+    }
+  }
+
+  status(): TlsStatus {
+    return {
+      mode: this.config.TLS_MODE,
+      // Client certificates are neither requested nor checked before phase 1b.
+      clientCertificates: 'off',
+      notAfter: this.material ? this.material.notAfter.toISOString() : null,
+    };
+  }
+
+  /** The certificate served now, for tests and diagnostics. */
+  current(): Readonly<TlsMaterial> | undefined {
+    return this.material;
+  }
+
+  /**
+   * Serves this service's certificate on the server and keeps it current. Call it once, after the
+   * application is created and before it listens.
+   */
+  attach(server: object): void {
+    if (this.config.TLS_MODE !== 'required' || !this.material) {
+      return;
+    }
+    if (!isSecureContextTarget(server)) {
+      throw new Error('TLS_MODE=required, but the HTTP server is not an HTTPS server (createHttpAdapter was not given the TLS settings)');
+    }
+
+    const target = server;
+    this.target = target;
+    target.setSecureContext(this.secureContextOptions(this.material));
+
+    const directories = new Set([dirname(this.config.TLS_CERT_FILE), dirname(this.config.TLS_KEY_FILE)]);
+    for (const directory of directories) {
+      try {
+        // Renewals replace the files by rename or rewrite them; both show as events on the folder.
+        const watcher = watch(directory, () => this.scheduleReload());
+        watcher.on('error', (error) => this.logger.warn(`Watching ${directory} failed (${error.message}); checking every ${RELOAD_POLL_MS / 1000} s`));
+        watcher.unref();
+        this.watchers.push(watcher);
+      } catch (error: unknown) {
+        this.logger.warn(`Cannot watch ${directory} (${error instanceof Error ? error.message : String(error)}); checking every ${RELOAD_POLL_MS / 1000} s`);
+      }
+    }
+    // Bind mounts on some platforms deliver no file events; a periodic check covers them.
+    this.poll = setInterval(() => this.reload(), RELOAD_POLL_MS);
+    this.poll.unref();
+  }
+
+  /**
+   * Loads the files again and swaps the context when their content has changed. Returns whether
+   * the served certificate changed.
+   */
+  reload(): boolean {
+    if (!this.target || !this.material) {
+      return false;
+    }
+
+    let next: TlsMaterial;
+    try {
+      next = loadTlsMaterial(this.config.TLS_CERT_FILE, this.config.TLS_KEY_FILE);
+    } catch (error: unknown) {
+      const digest = this.fileDigest();
+      if (digest !== this.failedDigest) {
+        this.failedDigest = digest;
+        this.logger.error(
+          `Cannot load the replaced TLS certificate; still serving ${this.material.fingerprint} (valid until ${this.material.notAfter.toISOString()}): ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+      return false;
+    }
+
+    this.failedDigest = undefined;
+    if (next.digest === this.material.digest) {
+      return false;
+    }
+
+    try {
+      this.target.setSecureContext(this.secureContextOptions(next));
+    } catch (error: unknown) {
+      this.logger.error(`Cannot apply the replaced TLS certificate; keeping the current one: ${error instanceof Error ? error.message : String(error)}`);
+      return false;
+    }
+
+    this.material = next;
+    this.logger.log(`Serving the renewed TLS certificate for ${next.subject}, valid until ${next.notAfter.toISOString()} (${next.fingerprint})`);
+    return true;
+  }
+
+  onModuleDestroy(): void {
+    for (const watcher of this.watchers) {
+      watcher.close();
+    }
+    this.watchers = [];
+    clearInterval(this.poll);
+    clearTimeout(this.debounce);
+    this.target = undefined;
+  }
+
+  private scheduleReload(): void {
+    // A renewal touches several files in a row; load once they have settled.
+    clearTimeout(this.debounce);
+    this.debounce = setTimeout(() => this.reload(), RELOAD_DEBOUNCE_MS);
+    this.debounce.unref();
+  }
+
+  private secureContextOptions(material: TlsMaterial): SecureContextOptions {
+    return { cert: material.cert, key: material.key, minVersion: this.config.TLS_MIN_VERSION };
+  }
+
+  private fileDigest(): string {
+    const hash = createHash('sha256');
+    for (const file of [this.config.TLS_CERT_FILE, this.config.TLS_KEY_FILE]) {
+      try {
+        hash.update(readFileSync(file)).update('\0');
+      } catch (error: unknown) {
+        hash.update(error instanceof Error ? error.message : 'unreadable').update('\0');
+      }
+    }
+    return hash.digest('hex');
+  }
+}

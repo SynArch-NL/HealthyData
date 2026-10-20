@@ -7,6 +7,7 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 
+import { RequireScopes } from '../../auth/require-scopes.decorator';
 import { ShapeResolutionService } from '../../validation/shacl/shape-resolution.service';
 import { SubjectShapeValidationService } from '../../validation/shacl/subject-shape-validation.service';
 import {
@@ -31,6 +32,7 @@ export class ValidationController {
   ) {}
 
   @Get('capabilities')
+  @RequireScopes('validation:read')
   @ApiOperation({
     summary: 'Report the SHACL validation engine, profile and limits',
     description:
@@ -39,6 +41,7 @@ export class ValidationController {
   capabilities() { return this.core.capabilities(); }
 
   @Post('dataset')
+  @RequireScopes('validation:audit')
   @HttpCode(200)
   @ApiOperation({
     summary: 'Audit the complete stored dataset',
@@ -48,6 +51,7 @@ export class ValidationController {
   audit() { return this.core.audit(); }
 
   @Post('subjects/:subjectValueListId')
+  @RequireScopes('validation:audit')
   @HttpCode(200)
   @ApiOperation({
     summary: 'Validate a subject graph against an explicit shape definition',
@@ -73,6 +77,7 @@ export class ValidationController {
   }
 
   @Post('subjects/:subjectValueListId/resolved')
+  @RequireScopes('validation:audit')
   @HttpCode(200)
   @ApiOperation({
     summary: 'Validate a subject graph against resolved shapes',
@@ -92,6 +97,7 @@ export class ValidationController {
   }
 
   @Get('subjects/:subjectValueListId/shapes')
+  @RequireScopes('validation:read')
   @ApiOperation({
     summary: 'Resolve relevant shapes for a subject graph',
     description:

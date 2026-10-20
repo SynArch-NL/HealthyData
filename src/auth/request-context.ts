@@ -1,0 +1,68 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+
+import { type CallHandler, type ExecutionContext, Injectable, type NestInterceptor } from '@nestjs/common';
+import type { Observable } from 'rxjs';
+
+import type { Scope } from './auth.config';
+
+/**
+ * How a request authenticated: a bearer secret, a client certificate (phase 1b), the deprecated
+ * x-triple-mutation-token alone, or nothing (AUTH_DISABLED).
+ */
+export type CredentialType = 'bearer' | 'certificate' | 'mutation-token' | 'none';
+
+/** The authenticated caller of a request. */
+export interface RequestClient {
+  readonly id: string;
+  readonly scopes: ReadonlySet<Scope>;
+  readonly credential: CredentialType;
+  /** The opaque end-user identifier of `x-on-behalf-of`, verbatim. */
+  readonly onBehalfOf?: string;
+  /** The deprecated x-triple-mutation-token was presented and added its scopes. */
+  readonly mutationToken?: true;
+}
+
+/** Client id of a request authenticated by the deprecated x-triple-mutation-token alone. */
+export const MUTATION_TOKEN_CLIENT_ID = 'triple-mutation-token';
+/** Client id of a request without credentials under AUTH_DISABLED. */
+export const ANONYMOUS_CLIENT_ID = 'anonymous';
+
+const storage = new AsyncLocalStorage<RequestClient>();
+const clientsByRequest = new WeakMap<object, RequestClient>();
+
+/** Records the client of a request; the guard calls it after authentication. */
+export function setRequestClient(request: object, client: RequestClient): void {
+  clientsByRequest.set(request, client);
+}
+
+export function getRequestClient(request: object): RequestClient | undefined {
+  return clientsByRequest.get(request);
+}
+
+/**
+ * The client of the request being handled, for code below the controllers (`TripleService` for
+ * the shape scope, `DatabaseService` for attribution). Undefined outside a request, such as in
+ * scripts and in unit tests that call services directly.
+ */
+export function currentRequestClient(): RequestClient | undefined {
+  return storage.getStore();
+}
+
+/** Runs `callback` with `client` as the current request client. */
+export function runWithRequestClient<T>(client: RequestClient, callback: () => T): T {
+  return storage.run(client, callback);
+}
+
+/**
+ * Makes the client that the guard authenticated the current request client for the rest of the
+ * request: pipes, the handler and everything it awaits. Nest binds the handler to the async
+ * context in which `next.handle()` is called, so calling it inside `run` is enough.
+ */
+@Injectable()
+export class RequestContextInterceptor implements NestInterceptor {
+  intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
+    const client = context.getType() === 'http' ? getRequestClient(context.switchToHttp().getRequest<object>()) : undefined;
+
+    return client ? storage.run(client, () => next.handle()) : next.handle();
+  }
+}

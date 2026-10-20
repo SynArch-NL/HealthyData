@@ -11,6 +11,8 @@ describe('HTTP body limit configuration', () => {
       DB_HOST: 'localhost',
       DB_NAME: 'onedb',
       DB_USER: 'onedb',
+      TLS_MODE: 'off',
+      AUTH_DISABLED: 'true',
     });
 
     expect(config.HTTP_BODY_LIMIT_BYTES).toBe(8 * 1024 * 1024);

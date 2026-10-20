@@ -6,6 +6,7 @@ import { AppModule } from '../src/app.module';
 import { configureHttpApp } from '../src/app.setup';
 import { createHttpAdapter } from '../src/http-adapter';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
+import { authenticateAsTestClient } from './auth/test-client.helper';
 import {
   configureOneDbTestEnv,
   ensureOneDbTestDatabaseReadiness,
@@ -38,6 +39,7 @@ describe('Triples API', () => {
       createHttpAdapter({ HTTP_BODY_LIMIT_BYTES: 8 * 1024 * 1024 }),
     );
     configureHttpApp(app, { enableSwagger: false });
+    authenticateAsTestClient(app);
 
     await app.init();
     await app.getHttpAdapter().getInstance().ready();

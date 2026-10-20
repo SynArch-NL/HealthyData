@@ -1,10 +1,8 @@
-import { Body, Controller, Headers, HttpCode, Inject, Post, ForbiddenException } from '@nestjs/common';
+import { Body, Controller, HttpCode, Inject, Post } from '@nestjs/common';
 import { Type } from 'class-transformer';
 import { IsArray, IsBoolean, IsOptional, IsString, Matches, ValidateNested } from 'class-validator';
-import { timingSafeEqual } from 'node:crypto';
 import { ApiHeader, ApiOperation, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
-import { APP_CONFIG } from '../../infrastructure/db/database.constants';
-import type { AppConfig } from '../../validation/env.schema';
+import { AcceptsMutationToken, RequireScopes } from '../../auth/require-scopes.decorator';
 import { TripleService } from '../../infrastructure/onedb-triples/triple.service';
 import { CreateTripleDto } from './triples.contracts';
 import { toCreateTripleInput } from './triples.request-mapper';
@@ -23,13 +21,13 @@ export class TripleTransactionDto {
 @ApiTags('triples')
 @Controller('triples')
 export class TripleTransactionController {
-  constructor(@Inject(TripleService) private readonly triples: TripleService, @Inject(APP_CONFIG) private readonly config: AppConfig) {}
+  constructor(@Inject(TripleService) private readonly triples: TripleService) {}
   @Post('transaction') @HttpCode(200)
-  @ApiOperation({summary:'Validate and atomically replace exact triples; 409 on a stale graph or missing triple.'})
-  @ApiHeader({name:'x-triple-mutation-token',required:true,description:'Separate management token; disabled when unconfigured.'})
-  execute(@Headers('x-triple-mutation-token') token: string | undefined, @Body() body: TripleTransactionDto) {
-    const expected = Buffer.from(this.config.TRIPLE_MUTATION_TOKEN), supplied = Buffer.from(token ?? '');
-    if (!expected.length || supplied.length !== expected.length || !timingSafeEqual(supplied,expected)) throw new ForbiddenException('Triple transaction management token required');
+  @RequireScopes('triples:transaction')
+  @AcceptsMutationToken()
+  @ApiOperation({summary:'Validate and atomically replace exact triples; 409 on a stale graph or missing triple.',description:'Inserts or deletions that touch SHACL shape triples also need the shapes:write scope, also in a dry run.'})
+  @ApiHeader({name:'x-triple-mutation-token',required:false,description:'Deprecated: while TRIPLE_MUTATION_TOKEN is set, this header grants triples:transaction and shapes:write on this route. Use client credentials instead.'})
+  execute(@Body() body: TripleTransactionDto) {
     return this.triples.mutateTriples({deleteTripleIds:body.deleteTripleIds,insert:body.insert.map(toCreateTripleInput),dryRun:body.dryRun ?? false,...(body.expectedStateHash ? {expectedStateHash:body.expectedStateHash} : {})});
   }
 }

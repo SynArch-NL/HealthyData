@@ -73,11 +73,11 @@ New variables in `src/validation/env.schema.ts` and `.env.example`:
 | `TLS_MODE` | `required` (default) or `off`. `off` is refused when `NODE_ENV=production` and logs a warning otherwise; it exists for `npm run dev` outside Docker and for the unit and e2e suites, which use `app.inject()` and never open a socket. |
 | `TLS_CERT_FILE`, `TLS_KEY_FILE` | PEM files of the server certificate and key; required when `TLS_MODE=required`. Watched for changes. |
 | `TLS_MIN_VERSION` | `TLSv1.2` (default) or `TLSv1.3`. |
-| `TLS_CLIENT_CA_FILE`, `TLS_CLIENT_CERT` | Phase 1b; parsed now so the schema is complete. `TLS_CLIENT_CERT` is `off` (default), `optional` or `required`. |
+| `TLS_CLIENT_CA_FILE`, `TLS_CLIENT_CERT` | Phase 1b; parsed now so the schema is complete. `TLS_CLIENT_CERT` is `off` (default), `optional` or `required`; a value other than `off` needs `TLS_MODE=required` and `TLS_CLIENT_CA_FILE`. Until 1b such a value logs a warning at startup and `/health` reports `clientCertificates: off`, because nothing is requested or checked yet. |
 | `AUTH_CLIENTS` | JSON array of clients, see below. Default `[]`. |
-| `AUTH_DISABLED` | `true` lets an empty `AUTH_CLIENTS` pass with every request treated as an anonymous client holding all scopes. Refused when `NODE_ENV=production`. Default `false`. |
+| `AUTH_DISABLED` | `true` lets an empty `AUTH_CLIENTS` pass with every request treated as an anonymous client holding all scopes. Refused when `NODE_ENV=production`. Default `false`. A request that does present a bearer credential is still authenticated with it (401 when wrong), so a consumer can test its credentials against such an HD. |
 | `AUDIT_LOG_READS` | `true` logs read routes in the audit line as well. Default `false`. |
-| `TRIPLE_MUTATION_TOKEN` | Deprecated. When set, the header still grants `triples:transaction` and `shapes:write` on `POST /triples/transaction` and the API logs a deprecation warning at startup. Removed in a separate pull request after the consumers confirm (coordination rule 4). |
+| `TRIPLE_MUTATION_TOKEN` | Deprecated. When set, the header still grants `triples:transaction` and `shapes:write` on `POST /triples/transaction` and the API logs a deprecation warning at startup. Alone it authenticates the request as the client `triple-mutation-token`; next to a valid bearer it adds the two scopes to that client's. Removed in a separate pull request after the consumers confirm (coordination rule 4). |
 
 An `AUTH_CLIENTS` entry:
 
@@ -116,9 +116,9 @@ New folder `src/auth/`:
 
 - `auth.config.ts`: the zod schema of `AUTH_CLIENTS`, the `Scope` union, `ALL_SCOPES`, the credential-type refinement (at least one of `secretHashes`, `certificateSubject`).
 - `client-credentials.ts`: pure functions `parseBearer(header)`, `matchSecret(client, secret)`, SHA-256 hashing; `matchCertificate(clients, peerCertificate)` for phase 1b.
-- `client-auth.guard.ts`: a global guard (`APP_GUARD` in `AppModule`, explicit `@Inject(APP_CONFIG)` and `@Inject(Reflector)`). It reads `@RequireScopes(...)` and `@Public()` metadata, authenticates (certificate first when `TLS_CLIENT_CERT` is not `off`, then bearer), checks the scopes, and stores `{ id, scopes, onBehalfOf, credential: 'bearer' | 'certificate' }` on the request and in the request context.
+- `client-auth.guard.ts`: a global guard (`APP_GUARD` in `AppModule`, explicit `@Inject(APP_CONFIG)` and `@Inject(Reflector)`). It reads `@RequireScopes(...)` and `@Public()` metadata, authenticates (certificate first when `TLS_CLIENT_CERT` is not `off`, then bearer), checks the scopes, and stores `{ id, scopes, onBehalfOf, credential: 'bearer' | 'certificate' | 'mutation-token' | 'none' }` on the request (the last two for the deprecated token alone and for `AUTH_DISABLED`). A route with neither decorator is refused with `403`, so a new route cannot be open by mistake; `tests/auth/route-scopes.spec.ts` compares the routes with the table below.
 - `require-scopes.decorator.ts`, `public.decorator.ts`.
-- `request-context.ts`: an `AsyncLocalStorage<RequestClient>` entered by the guard, read by `TripleService` (shape check) and `DatabaseService` (attribution).
+- `request-context.ts`: an `AsyncLocalStorage<RequestClient>`, read by `TripleService` (shape check) and `DatabaseService` (attribution). The guard records the client on the request; a global interceptor runs the rest of the request inside the store with `run()` (Nest binds the handler to the async context in which `next.handle()` is called). A guard cannot wrap the handler in `run()`, and `enterWith()` from a guard would depend on how Nest awaits it.
 - `audit.interceptor.ts`: one structured log line per mutating request: client id, credential type, `onBehalfOf`, method, route, status, duration, the counts the handler reports (`inserted`, `deleted`, `batchSize`). Logger context `Audit`.
 
 Route decoration:
@@ -152,8 +152,8 @@ The guard cannot see parsed triples, so the check lives in `TripleService`. A pu
 - `tests/auth/shape-scope.spec.ts`: `containsShapeTriples` with and without a cached model.
 - `tests/tls/tls-context.spec.ts`: loads a certificate generated in the test with `openssl req -x509` (available on the CI runner and the development machines), serves one request over HTTPS on an ephemeral port, replaces the files, and shows the new certificate served without restart; a broken replacement keeps the old one.
 - `tests/auth.e2e-spec.ts` (`app.inject`, `TLS_MODE=off`): `403` on `POST /triples` for a read-only client; `403` on a shape insert without `shapes:write` and nothing written; `x-on-behalf-of` in the audit line; `current_setting('hd.client', true)` visible inside a transaction; `/health` reports `authentication.mode` and `tls.mode`.
-- Existing e2e suites: `configureOneDbTestEnv()` sets `TLS_MODE=off` and one all-scope test client; a shared helper adds the bearer header. `tests/dto-validation-metadata.spec.ts` is unaffected.
-- CI passes the same values through the job environment.
+- Existing e2e suites: `configureOneDbTestEnv()` sets `TLS_MODE=off` and one all-scope test client; a shared helper adds the bearer header (`tests/auth/test-client.helper.ts`: an `onRequest` hook that adds it unless a test sets `authorization` itself). `tests/dto-validation-metadata.spec.ts` is unaffected. Unit tests that call `parseEnv` with an explicit object add `TLS_MODE: 'off'` and `AUTH_DISABLED: 'true'`, `tests/validation/incremental-equivalence.spec.ts` included; its assertions are unchanged.
+- The helpers set these values themselves, whatever `.env` or the job environment holds, so CI needs no new variables.
 
 ### Documentation
 

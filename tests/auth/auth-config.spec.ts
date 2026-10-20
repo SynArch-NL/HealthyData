@@ -1,0 +1,125 @@
+import { describe, expect, it } from 'vitest';
+
+import { authClientsSchema } from '../../src/auth/auth.config';
+import { configurationWarnings, parseEnv } from '../../src/validation/env.schema';
+
+const HASH = 'a'.repeat(64);
+const OTHER_HASH = 'b'.repeat(64);
+const database = { DB_HOST: 'localhost', DB_NAME: 'onedb', DB_USER: 'onedb' };
+const tls = { TLS_CERT_FILE: '/certs/tls.crt', TLS_KEY_FILE: '/certs/tls.key' };
+const client = { id: 'ehr-api', scopes: ['triples:read'], secretHashes: [HASH] };
+const env = (overrides: Record<string, string> = {}) => ({ ...database, ...tls, AUTH_CLIENTS: JSON.stringify([client]), ...overrides });
+
+function issues(clients: unknown): string[] {
+  const parsed = authClientsSchema.safeParse(clients);
+  return parsed.success ? [] : parsed.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`);
+}
+
+describe('AUTH_CLIENTS', () => {
+  it('accepts a bearer client, a certificate client and a client with both credential types', () => {
+    expect(issues([
+      client,
+      { id: 'audit-tool', scopes: ['validation:audit'], certificateSubject: 'audit-tool' },
+      { id: 'pipeline-1', scopes: ['triples:transaction', 'shapes:write'], secretHashes: [HASH, OTHER_HASH], certificateSubject: 'pipeline-1' },
+    ])).toEqual([]);
+  });
+
+  it('restricts the id to lowercase letters, digits and hyphens, without a dot, at most 64 characters', () => {
+    for (const id of ['ehr', 'a', '0-app', 'a'.repeat(64)]) expect(issues([{ ...client, id }])).toEqual([]);
+    for (const id of ['', 'EHR', 'ehr.api', '-ehr', 'ehr_api', 'a'.repeat(65), 'ehr api']) {
+      expect(issues([{ ...client, id }])).toEqual([expect.stringMatching(/^0\.id: /)]);
+    }
+  });
+
+  it('requires lowercase hex SHA-256 hashes, one to four of them', () => {
+    expect(issues([{ ...client, secretHashes: [HASH.toUpperCase()] }])).toEqual([expect.stringMatching(/^0\.secretHashes\.0: /)]);
+    expect(issues([{ ...client, secretHashes: ['abc'] }])).toEqual([expect.stringMatching(/^0\.secretHashes\.0: /)]);
+    expect(issues([{ ...client, secretHashes: [] }])).toEqual([expect.stringMatching(/^0\.secretHashes: /)]);
+    expect(issues([{ ...client, secretHashes: [HASH, HASH, HASH, HASH] }])).toEqual([]);
+    expect(issues([{ ...client, secretHashes: [HASH, HASH, HASH, HASH, HASH] }])).toEqual([expect.stringMatching(/^0\.secretHashes: /)]);
+  });
+
+  it('requires at least one credential type', () => {
+    expect(issues([{ id: 'ehr-api', scopes: ['triples:read'] }])).toEqual(['0: needs secretHashes or certificateSubject']);
+  });
+
+  it('refuses unknown and missing scopes, and unknown fields', () => {
+    expect(issues([{ ...client, scopes: ['triples:delete'] }])).toEqual([expect.stringMatching(/^0\.scopes\.0: must be one of/)]);
+    expect(issues([{ ...client, scopes: [] }])).toEqual(['0.scopes: must name at least one scope']);
+    expect(issues([{ ...client, secretHash: HASH }])).toEqual([expect.stringMatching(/^0: Unrecognized key/)]);
+  });
+
+  it('refuses duplicate ids and duplicate certificate subjects', () => {
+    expect(issues([client, { ...client, scopes: ['triples:write'] }])).toEqual(['1.id: duplicate client id ehr-api']);
+    expect(issues([
+      { id: 'a', scopes: ['triples:read'], certificateSubject: 'same' },
+      { id: 'b', scopes: ['triples:read'], certificateSubject: 'same' },
+    ])).toEqual(['1.certificateSubject: duplicate certificateSubject same']);
+  });
+
+  it('is parsed from JSON by parseEnv, with duplicate scopes removed', () => {
+    const config = parseEnv(env({ AUTH_CLIENTS: JSON.stringify([{ ...client, scopes: ['triples:read', 'triples:read'] }]) }));
+    expect(config.AUTH_CLIENTS).toEqual([{ ...client, scopes: ['triples:read'] }]);
+    expect(() => parseEnv(env({ AUTH_CLIENTS: '{not json' }))).toThrow('Invalid environment configuration: AUTH_CLIENTS: must be a JSON array of clients');
+    expect(() => parseEnv(env({ AUTH_CLIENTS: JSON.stringify(client) }))).toThrow('Invalid environment configuration: AUTH_CLIENTS: Expected array');
+  });
+});
+
+describe('startup refusals', () => {
+  it('refuses an empty client list unless AUTH_DISABLED=true, in every environment', () => {
+    for (const NODE_ENV of ['development', 'test', 'production']) {
+      expect(() => parseEnv(env({ NODE_ENV, AUTH_CLIENTS: '' }))).toThrow(
+        'Invalid environment configuration: AUTH_CLIENTS: at least one client is required unless AUTH_DISABLED=true',
+      );
+      expect(() => parseEnv(env({ NODE_ENV, AUTH_CLIENTS: '[]' }))).toThrow('AUTH_CLIENTS: at least one client is required');
+    }
+    expect(() => parseEnv({ ...database, ...tls })).toThrow('AUTH_CLIENTS: at least one client is required');
+    expect(parseEnv(env({ AUTH_CLIENTS: '[]', AUTH_DISABLED: 'true' })).AUTH_DISABLED).toBe(true);
+  });
+
+  it('refuses AUTH_DISABLED=true and TLS_MODE=off in production', () => {
+    expect(() => parseEnv(env({ NODE_ENV: 'production', AUTH_DISABLED: 'true' }))).toThrow(
+      'Invalid environment configuration: AUTH_DISABLED: AUTH_DISABLED=true is not allowed when NODE_ENV=production',
+    );
+    expect(() => parseEnv(env({ NODE_ENV: 'production', TLS_MODE: 'off' }))).toThrow(
+      'Invalid environment configuration: TLS_MODE: TLS_MODE=off is not allowed when NODE_ENV=production',
+    );
+    expect(parseEnv(env({ NODE_ENV: 'production' })).TLS_MODE).toBe('required');
+    expect(parseEnv(env({ NODE_ENV: 'development', TLS_MODE: 'off', AUTH_DISABLED: 'true' }))).toMatchObject({ TLS_MODE: 'off', AUTH_DISABLED: true });
+  });
+
+  it('requires the certificate files when TLS is required, the default', () => {
+    expect(() => parseEnv({ ...database, AUTH_CLIENTS: JSON.stringify([client]) })).toThrow(
+      'Invalid environment configuration: TLS_CERT_FILE: required when TLS_MODE=required; TLS_KEY_FILE: required when TLS_MODE=required',
+    );
+    expect(parseEnv(env())).toMatchObject({ TLS_MODE: 'required', TLS_MIN_VERSION: 'TLSv1.2', TLS_CLIENT_CERT: 'off', ...tls });
+    expect(parseEnv(env({ TLS_MIN_VERSION: 'TLSv1.3' })).TLS_MIN_VERSION).toBe('TLSv1.3');
+    expect(() => parseEnv(env({ TLS_MIN_VERSION: 'TLSv1.1' }))).toThrow('TLS_MIN_VERSION');
+  });
+
+  it('parses the client-certificate settings of phase 1b and checks that they are complete', () => {
+    expect(parseEnv(env({ TLS_CLIENT_CERT: 'optional', TLS_CLIENT_CA_FILE: '/certs/root_ca.crt' }))).toMatchObject({ TLS_CLIENT_CERT: 'optional' });
+    expect(() => parseEnv(env({ TLS_CLIENT_CERT: 'required' }))).toThrow('TLS_CLIENT_CA_FILE: required when TLS_CLIENT_CERT is optional or required');
+    expect(() => parseEnv(env({ TLS_CLIENT_CERT: 'yes' }))).toThrow('TLS_CLIENT_CERT');
+  });
+});
+
+describe('configuration warnings', () => {
+  it('warns about plain HTTP, disabled authentication, unenforced client certificates and the deprecated token', () => {
+    expect(configurationWarnings(parseEnv(env()))).toEqual([]);
+
+    const warnings = configurationWarnings(parseEnv(env({
+      TLS_MODE: 'off',
+      AUTH_DISABLED: 'true',
+      TRIPLE_MUTATION_TOKEN: 'legacy',
+    })));
+    expect(warnings).toEqual([
+      expect.stringContaining('TLS_MODE=off'),
+      expect.stringContaining('AUTH_DISABLED=true'),
+      expect.stringContaining('TRIPLE_MUTATION_TOKEN is deprecated'),
+    ]);
+    expect(configurationWarnings(parseEnv(env({ TLS_CLIENT_CERT: 'optional', TLS_CLIENT_CA_FILE: '/ca' })))).toEqual([
+      expect.stringContaining('TLS_CLIENT_CERT=optional is not enforced yet'),
+    ]);
+  });
+});

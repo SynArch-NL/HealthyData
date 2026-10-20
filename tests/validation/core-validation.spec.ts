@@ -14,7 +14,7 @@ export function dataset(turtle: string): CoreTriple[] {
 }
 const services: CoreValidationService[] = [];
 function service(timeout=30000) {
-  const config = parseEnv({DB_HOST:'test',DB_NAME:'test',DB_USER:'test',SHACL_MUTATION_TIMEOUT_MS:String(timeout)});
+  const config = parseEnv({DB_HOST:'test',DB_NAME:'test',DB_USER:'test',TLS_MODE:'off',AUTH_DISABLED:'true',SHACL_MUTATION_TIMEOUT_MS:String(timeout)});
   const result = new CoreValidationService({} as CoreDatasetRepository,{} as DatabaseService,config); services.push(result); return result;
 }
 afterEach(async () => { for (const s of services.splice(0)) await s.onModuleDestroy(); });

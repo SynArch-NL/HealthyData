@@ -15,7 +15,8 @@ concurrency:
 jobs:
   test:
     name: Typecheck, build and test
-    runs-on: ubuntu-latest
+    # The repository's self-hosted runner on the development server (README, "Continuous integration").
+    runs-on: [self-hosted, Linux, X64]
     timeout-minutes: 20
 
     # Disposable database for the e2e suites. They create DB_NAME through the `postgres`
@@ -26,8 +27,9 @@ jobs:
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
+        # A free host port of Docker's choice: the runner shares the host with other stacks.
         ports:
-          - 5432:5432
+          - 5432
         options: >-
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s
@@ -35,10 +37,10 @@ jobs:
           --health-retries 20
 
     # There is no .env in CI; these match the service above and the defaults of tests/onedb-test-db.ts.
+    # DB_PORT is set on the test step, where the service's host port is known.
     env:
       NODE_ENV: test
       DB_HOST: 127.0.0.1
-      DB_PORT: 5432
       DB_NAME: onedb_schema_test_codex
       DB_USER: postgres
       DB_PASSWORD: postgres
@@ -59,4 +61,6 @@ jobs:
       - run: npm run build
 
       - name: Test (unit and e2e)
+        env:
+          DB_PORT: ${{ job.services.postgres.ports['5432'] }}
         run: npx vitest run tests

@@ -377,8 +377,9 @@ npm run seed
 Continuous integration:
 
 - GitHub Actions (`.github/workflows/ci.yml`) runs on every pull request and on pushes to `main`.
+- It runs on the repository's self-hosted runner (labels `self-hosted`, `Linux`, `X64`) on the development server, not on GitHub-hosted runners. The runner is a systemd service (`actions.runner.SynArch-NL-HealthyData.*`) running as the server's user, with access to Docker and without `sudo`; a job that needs a system package cannot install it.
 - On Node 22 it runs `npm ci`, `npm run typecheck`, `npm run build` and the full Vitest suite (`npx vitest run tests`).
-- The e2e suites run against a disposable `postgres:16-alpine` service container; `DB_*` is set in the workflow, as there is no `.env` in CI.
+- The e2e suites run against a disposable `postgres:16-alpine` service container; `DB_*` is set in the workflow, as there is no `.env` in CI. The container gets a free host port of Docker's choice (`DB_PORT` on the test step), because the runner shares the host with other Docker stacks.
 
 Swagger:
 

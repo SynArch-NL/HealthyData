@@ -155,6 +155,22 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
 }
 
 /**
+ * Whether triples touch the SHACL shapes, which needs the `shapes:write` scope (ADR 0001): a SHACL
+ * term as subject, predicate or IRI object, or, when a shape model is known, a triple of a subject
+ * of the shape triples (a shape, a node of its lists or paths, a class of its ontology), which also
+ * catches a change that uses no SHACL term. Unlike {@link isShapeChange} it does not count every RDF
+ * list, `rdfs:subClassOf` or `owl:imports` triple: those occur in data too, and a data write must
+ * not be refused because a shape model happens to be cached.
+ */
+export function containsShapeTriples(triples: readonly CoreTriple[], model?: Pick<ReadModel, 'shapeSubjects'>): boolean {
+  return triples.some((triple) =>
+    triple.subject.value.startsWith(SH)
+    || triple.predicate.value.startsWith(SH)
+    || (triple.object.type === 'iri' && triple.object.value.startsWith(SH))
+    || model?.shapeSubjects.has(triple.subject.value) === true);
+}
+
+/**
  * Whether a changed triple changes the shapes or their ontology, so that only a full validation
  * can judge the write: SHACL terms, RDF lists, `rdfs:subClassOf`, `owl:imports`, or a triple of a
  * subject of the shape triples.

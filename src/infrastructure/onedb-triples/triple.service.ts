@@ -1,12 +1,15 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Inject,
   Injectable,
   InternalServerErrorException,
   NotFoundException,
 } from '@nestjs/common';
 
+import { scopeRequiredMessage } from '../../auth/auth.config';
+import { currentRequestClient } from '../../auth/request-context';
 import { buildRdfTerm } from '../../domain/rdf/rdf-term-renderer';
 import {
   defaultRdfSemanticsForDatatype,
@@ -27,6 +30,7 @@ import { TripleRepository } from './triple.repository';
 import { resolveTripleComponentSemantics } from './triple-rdf-semantics.util';
 import { validationLock, inputTriple, stateHash, type CoreTriple } from '../../validation/shacl/core-dataset';
 import { CoreValidationService } from '../../validation/shacl/core-validation.service';
+import { containsShapeTriples } from '../../validation/shacl/core-read-patterns';
 import { ValidationFailedException } from '../../validation/shacl/validation.exception';
 import { getTripleComponentMetadataSubjectUri, RDF_TERM_KIND_PREDICATE_URI, RDF_DATATYPE_PREDICATE_URI, getRdfTermKindUri } from './triple-rdf-metadata';
 import { inferRdfSemanticsFromStoredValue } from '../../domain/rdf/rdf-term-semantics';
@@ -80,6 +84,7 @@ export class TripleService {
   async mutateTriples(request: {deleteTripleIds:string[];insert:TripleCreateInput[];expectedStateHash?:string;dryRun:boolean}) {
     if (!this.core) throw new InternalServerErrorException('Core validator unavailable');
     const core = this.core;
+    await this.assertShapeScope(request.insert, request.deleteTripleIds);
     return this.databaseService.transaction(async executor => {
       await executor.query(validationLock);
       // With incremental validation, only the triples that the change touches are read: the deleted
@@ -120,6 +125,9 @@ export class TripleService {
   }
 
   async createTripleBatch(input: TripleBatchCreateRequest): Promise<TripleBatchCreateResult> {
+    // Also in best-effort mode the whole batch is refused, before its first item is written.
+    await this.assertShapeScope(input.items.filter((item) => !isPreparedBatchFailure(item)).map((item) => (item as TripleBatchPreparedSuccessItem).input));
+
     if (input.mode === 'all-or-nothing') {
       return this.createAllOrNothingBatch(input.items, input.includeItems ?? true);
     }
@@ -329,7 +337,29 @@ export class TripleService {
     }));
   }
 
+  /**
+   * The `shapes:write` scope (ADR 0001): a request whose client lacks it may not insert or delete a
+   * SHACL shape triple (`containsShapeTriples`). Checked before the transaction starts, so a refusal
+   * writes nothing; a dry run is refused too. Calls outside a request, such as scripts and unit
+   * tests, have no request client and are not restricted.
+   */
+  private async assertShapeScope(inserts: readonly TripleCreateInput[], deleteTripleIds: readonly string[] = []): Promise<void> {
+    const client = currentRequestClient();
+    if (!client || client.scopes.has('shapes:write')) return;
+
+    const model = this.core?.cachedShapeModel();
+    const refuse = () => new ForbiddenException(scopeRequiredMessage('shapes:write'));
+    if (containsShapeTriples(inserts.map((input, index) => inputTriple(input, `pending-${index}`)), model)) throw refuse();
+    // Deletions name stored triples by ID; their terms decide. Stored triples never change, so
+    // reading them before the transaction gives what the transaction would delete.
+    if (deleteTripleIds.length > 0 && this.core) {
+      const deleted = await this.core.datasets.readByIds(this.databaseService, [...new Set(deleteTripleIds)]);
+      if (containsShapeTriples(deleted, model)) throw refuse();
+    }
+  }
+
   private async createTripleFromInputs(input: TripleCreateInput): Promise<ExpandedTriple> {
+    await this.assertShapeScope([input]);
     const tripleId = await this.createValidatedTriple(input);
 
     return this.readExpandedTripleById(tripleId);

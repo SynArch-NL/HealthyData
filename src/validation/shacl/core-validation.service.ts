@@ -23,6 +23,14 @@ export class CoreValidationService implements OnModuleDestroy {
     return { engine: 'shacl-engine', engineVersion: '1.1.2', profile: 'SHACL Core 1.0', storage: 'OneDB triples', unsupported: ['SHACL-SPARQL', 'SHACL-JS', 'SHACL-AF', 'network imports', 'recursive shapes'], incrementalValidation: this.config.SHACL_INCREMENTAL_VALIDATION, limits: { mutationTimeoutMs: this.config.SHACL_MUTATION_TIMEOUT_MS, auditTimeoutMs: this.config.SHACL_AUDIT_TIMEOUT_MS, maxDataTriples: this.config.SHACL_MAX_DATA_TRIPLES, workerMaxOldGenerationMb: this.config.SHACL_WORKER_MAX_OLD_GENERATION_MB } };
   }
 
+  /**
+   * The model of the shapes as of the last full validation with incremental validation on, or
+   * undefined; it may lag behind a shape change that has not been validated in full yet.
+   */
+  cachedShapeModel(): ReadModel | undefined {
+    return this.shapes?.model;
+  }
+
   async audit(): Promise<ShapeValidationResult> {
     return this.database.transaction(async executor => {
       await executor.query(validationLock);

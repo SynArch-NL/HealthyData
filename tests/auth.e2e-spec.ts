@@ -10,7 +10,7 @@ import { configureOneDbTestEnv, ensureOneDbTestDatabase, ensureOneDbTestSchema, 
 
 const iri = (value: string) => ({ term: '<' + value + '>' });
 const t = (s: string, p: string, o: string, literal = false) => ({ subject: iri(s), predicate: iri(p), object: literal ? { term: JSON.stringify(o) } : iri(o) });
-const base = 'https://auth.e2e/';
+const base = 'https://auth.e2e/', SH = 'http://www.w3.org/ns/shacl#', RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
 
 // One client per caller with the least scopes, as the consumers configure them.
 const reader: TestClient = { id: 'e2e-reader', secret: 'reader-secret-for-e2e', scopes: ['triples:read', 'validation:read'] };
@@ -68,6 +68,39 @@ describe('Client authentication and scopes against PostgreSQL', () => {
   it('keeps the validation audit to clients with validation:audit', async () => {
     expect((await as(writer, 'POST', '/validation/dataset')).json()).toMatchObject({ statusCode: 403, message: 'validation:audit scope required' });
     expect((await as(admin, 'POST', '/validation/dataset')).statusCode).toBe(200);
+  });
+
+  it('refuses a shape insert without shapes:write on every write route and writes nothing', async () => {
+    const shape = [t(base + 'S', RDF + 'type', SH + 'NodeShape'), t(base + 'S', SH + 'targetClass', base + 'Person')];
+    const expectForbidden = async (response: Awaited<ReturnType<typeof as>>) => {
+      expect(response.statusCode).toBe(403);
+      expect(response.json().message).toBe('shapes:write scope required');
+    };
+
+    await expectForbidden(await as(writer, 'POST', '/triples', shape[1]!));
+    await expectForbidden(await as(writer, 'POST', '/triples/batch', { mode: 'all-or-nothing', items: shape }));
+    await expectForbidden(await as(writer, 'POST', '/triples/batch', { mode: 'best-effort', items: [t(base + 'a', base + 'name', 'A', true), ...shape] }));
+    await expectForbidden(await as(writer, 'POST', '/triples/transaction', { deleteTripleIds: [], insert: shape, dryRun: true }));
+    expect(await count()).toBe(0);
+
+    expect((await as(admin, 'POST', '/triples/batch', { mode: 'all-or-nothing', items: shape })).statusCode).toBe(201);
+    expect(await count()).toBe(2);
+  });
+
+  it('refuses the deletion of a shape triple without shapes:write and keeps it', async () => {
+    const created = await as(admin, 'POST', '/triples', t(base + 'S', SH + 'targetClass', base + 'Person'));
+    const id = created.json().tripleId as string;
+    const transaction = (client: TestClient, body: object) => as(client, 'POST', '/triples/transaction', { deleteTripleIds: [id], insert: [], ...body });
+
+    const refused = await transaction(writer, { dryRun: true });
+    expect(refused.statusCode).toBe(403);
+    expect(refused.json().message).toBe('shapes:write scope required');
+    expect((await as(admin, 'GET', `/triples/${id}`)).statusCode).toBe(200);
+
+    const preview = await transaction(admin, { dryRun: true });
+    expect(preview.statusCode).toBe(200);
+    expect((await transaction(admin, { dryRun: false, expectedStateHash: preview.json().expectedStateHash })).statusCode).toBe(200);
+    expect((await as(admin, 'GET', `/triples/${id}`)).statusCode).toBe(404);
   });
 
   it('lets a client with triples:write write data', async () => {

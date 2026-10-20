@@ -13,7 +13,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 
 import { APP_CONFIG } from '../infrastructure/db/database.constants';
 import type { AppConfig } from '../validation/env.schema';
-import { ALL_SCOPES, type AuthClient, type Scope } from './auth.config';
+import { ALL_SCOPES, type AuthClient, type Scope, scopeRequiredMessage } from './auth.config';
 import { matchSecret, parseBearer, safeEqual } from './client-credentials';
 import { IS_PUBLIC } from './public.decorator';
 import {
@@ -35,11 +35,6 @@ const MUTATION_TOKEN_SCOPES: readonly Scope[] = ['triples:transaction', 'shapes:
 
 type Refusal = 'missing' | 'malformed' | 'unknown-client' | 'wrong-secret';
 type Authentication = { client: RequestClient } | { refusal: Refusal; clientId?: string };
-
-/** The message of a 403 for a missing scope. */
-export function scopeRequiredMessage(scope: Scope): string {
-  return `${scope} scope required`;
-}
 
 /**
  * `x-on-behalf-of`: optional and opaque, at most 256 printable characters; anything else is a 400.

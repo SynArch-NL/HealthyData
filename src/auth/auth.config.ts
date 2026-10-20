@@ -12,6 +12,11 @@ export const ALL_SCOPES = [
 
 export type Scope = (typeof ALL_SCOPES)[number];
 
+/** The message of a 403 for a missing scope. */
+export function scopeRequiredMessage(scope: Scope): string {
+  return `${scope} scope required`;
+}
+
 /** No `.`: it separates the client id from the secret in `Authorization: Bearer <clientId>.<secret>`. */
 export const CLIENT_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
 

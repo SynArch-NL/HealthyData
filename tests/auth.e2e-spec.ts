@@ -1,10 +1,12 @@
 import { Test } from '@nestjs/testing';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { Logger } from '@nestjs/common';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AppModule } from '../src/app.module';
 import { configureHttpApp } from '../src/app.setup';
-import { DatabaseService } from '../src/infrastructure/db/database.service';
+import { DatabaseService, type QueryExecutor } from '../src/infrastructure/db/database.service';
+import { CoreValidationService } from '../src/validation/shacl/core-validation.service';
 import { bearer, configureTestAuthEnv, TEST_CLIENT, type TestClient } from './auth/test-client.helper';
 import { configureOneDbTestEnv, ensureOneDbTestDatabase, ensureOneDbTestSchema, resetOneDbTestData } from './onedb-test-db';
 
@@ -20,6 +22,7 @@ const admin: TestClient = { ...TEST_CLIENT };
 describe('Client authentication and scopes against PostgreSQL', () => {
   let app: NestFastifyApplication;
   let db: DatabaseService;
+  let core: CoreValidationService;
   const as = (client: TestClient | undefined, method: 'GET' | 'POST', url: string, payload?: object, headers: Record<string, string> = {}) =>
     app.inject({ method, url, headers: { ...(client ? { authorization: bearer(client) } : {}), ...headers }, ...(payload ? { payload } : {}) });
   const count = async () => Number((await db.query<{ count: string }>('SELECT count(*)::text AS count FROM "Triples"')).rows[0]!.count);
@@ -34,9 +37,11 @@ describe('Client authentication and scopes against PostgreSQL', () => {
     await app.init();
     await app.getHttpAdapter().getInstance().ready();
     db = module.get(DatabaseService);
+    core = module.get(CoreValidationService);
     await ensureOneDbTestSchema(db);
   });
   beforeEach(async () => { await resetOneDbTestData(db); });
+  afterEach(() => { vi.restoreAllMocks(); });
   afterAll(async () => {
     await app?.close();
     configureTestAuthEnv();
@@ -101,6 +106,36 @@ describe('Client authentication and scopes against PostgreSQL', () => {
     expect(preview.statusCode).toBe(200);
     expect((await transaction(admin, { dryRun: false, expectedStateHash: preview.json().expectedStateHash })).statusCode).toBe(200);
     expect((await as(admin, 'GET', `/triples/${id}`)).statusCode).toBe(404);
+  });
+
+  it('writes the audit line with the client and x-on-behalf-of, and names both inside the transaction', async () => {
+    const lines = vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    const seen: Record<string, string | null>[] = [];
+    // Runs inside the write's transaction, after the triples are written and before the commit.
+    const assertWritten = core.assertWritten.bind(core);
+    vi.spyOn(core, 'assertWritten').mockImplementation(async (executor: QueryExecutor, change) => {
+      const { rows } = await executor.query<Record<string, string | null>>(
+        "SELECT current_setting('hd.client', true) AS client, current_setting('hd.on_behalf_of', true) AS \"onBehalfOf\", current_setting('application_name') AS application, (SELECT application_name FROM pg_stat_activity WHERE pid = pg_backend_pid()) AS activity",
+      );
+      seen.push(rows[0]!);
+      return assertWritten(executor, change);
+    });
+
+    const response = await as(writer, 'POST', '/triples/batch', { mode: 'all-or-nothing', items: [t(base + 'a', base + 'name', 'A', true), t(base + 'b', base + 'name', 'B', true)] }, { 'x-on-behalf-of': 'urn:user:jane' });
+    expect(response.statusCode).toBe(201);
+
+    expect(seen).toEqual([{ client: 'e2e-writer', onBehalfOf: 'urn:user:jane', application: 'hd:e2e-writer', activity: 'hd:e2e-writer' }]);
+    const audit = lines.mock.calls
+      .filter((_, index) => (lines.mock.contexts[index] as { context?: string }).context === 'Audit')
+      .map(([line]) => JSON.parse(String(line)));
+    expect(audit).toEqual([{
+      event: 'request', client: 'e2e-writer', credential: 'bearer', onBehalfOf: 'urn:user:jane', method: 'POST', route: '/triples/batch',
+      status: 201, durationMs: expect.any(Number), batchSize: 2, inserted: 2, failed: 0,
+    }]);
+
+    // The settings are local to the transaction: the pooled connection carries nothing over.
+    const after = await db.query<{ client: string | null }>("SELECT current_setting('hd.client', true) AS client");
+    expect(after.rows[0]!.client ?? '').toBe('');
   });
 
   it('lets a client with triples:write write data', async () => {

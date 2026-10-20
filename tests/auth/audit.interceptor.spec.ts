@@ -1,0 +1,100 @@
+import { BadRequestException, Controller, Get, HttpCode, Logger, Post } from '@nestjs/common';
+import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
+import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
+import { Test } from '@nestjs/testing';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { AuditInterceptor, auditCounts } from '../../src/auth/audit.interceptor';
+import { ClientAuthGuard } from '../../src/auth/client-auth.guard';
+import { RequestContextInterceptor } from '../../src/auth/request-context';
+import { RequireScopes } from '../../src/auth/require-scopes.decorator';
+import { AllExceptionsFilter } from '../../src/common/filters/all-exceptions.filter';
+import { APP_CONFIG } from '../../src/infrastructure/db/database.constants';
+import { parseEnv } from '../../src/validation/env.schema';
+import { authClientsJson, bearer, TEST_CLIENT } from './test-client.helper';
+
+@Controller('probe')
+class ProbeController {
+  @RequireScopes('triples:read') @Get(':id') read() { return { items: [] }; }
+  @RequireScopes('triples:write') @Post() create() { return { tripleId: '7' }; }
+  @RequireScopes('triples:write') @Post('batch') batch() { return { mode: 'best-effort', total: 3, succeeded: 2, failed: 1, items: [] }; }
+  @RequireScopes('triples:transaction') @Post('transaction') @HttpCode(200) transaction() { return { dryRun: true, deletedCount: 1, insertedCount: 2, expectedStateHash: 'x' }; }
+  @RequireScopes('triples:write') @Post('fail') fail() { throw new BadRequestException('invalid'); }
+}
+
+describe('AuditInterceptor', () => {
+  let app: NestFastifyApplication | undefined;
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await app?.close();
+    app = undefined;
+  });
+
+  async function start(env: Record<string, string> = {}) {
+    const config = parseEnv({ DB_HOST: 'test', DB_NAME: 'test', DB_USER: 'test', TLS_MODE: 'off', AUTH_CLIENTS: authClientsJson(), ...env });
+    const moduleRef = await Test.createTestingModule({
+      controllers: [ProbeController],
+      providers: [
+        { provide: APP_CONFIG, useValue: config },
+        { provide: APP_GUARD, useClass: ClientAuthGuard },
+        { provide: APP_INTERCEPTOR, useClass: RequestContextInterceptor },
+        { provide: APP_INTERCEPTOR, useClass: AuditInterceptor },
+      ],
+    }).compile();
+    app = moduleRef.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
+    app.useGlobalFilters(new AllExceptionsFilter());
+    await app.init();
+    await app.getHttpAdapter().getInstance().ready();
+    const lines = vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    const audit = () => lines.mock.calls
+      .filter((_, index) => (lines.mock.contexts[index] as { context?: string }).context === 'Audit')
+      .map(([line]) => JSON.parse(String(line)) as Record<string, unknown>);
+    const send = (method: 'GET' | 'POST', url: string, headers: Record<string, string> = {}) =>
+      app!.inject({ method, url, headers: { authorization: bearer(TEST_CLIENT), ...headers } });
+    return { audit, send };
+  }
+
+  it('writes one line per write with client, end user, route, status, duration and counts', async () => {
+    const { audit, send } = await start();
+    await send('POST', '/probe', { 'x-on-behalf-of': 'https://example.test/actor/1' });
+    await send('POST', '/probe/batch');
+    await send('POST', '/probe/transaction');
+
+    const [create, batch, transaction] = audit();
+    expect(audit()).toHaveLength(3);
+    expect(create).toEqual({
+      event: 'request', client: 'hd-test', credential: 'bearer', onBehalfOf: 'https://example.test/actor/1',
+      method: 'POST', route: '/probe', status: 201, durationMs: expect.any(Number), inserted: 1,
+    });
+    expect(batch).toMatchObject({ route: '/probe/batch', status: 201, batchSize: 3, inserted: 2, failed: 1 });
+    expect(batch).not.toHaveProperty('onBehalfOf');
+    expect(transaction).toMatchObject({ route: '/probe/transaction', status: 200, inserted: 2, deleted: 1, dryRun: true });
+  });
+
+  it('records the status of a failed write', async () => {
+    const { audit, send } = await start();
+    expect((await send('POST', '/probe/fail')).statusCode).toBe(400);
+    expect(audit()).toEqual([expect.objectContaining({ route: '/probe/fail', status: 400 })]);
+  });
+
+  it('logs reads only with AUDIT_LOG_READS=true, by route pattern', async () => {
+    const quiet = await start();
+    await quiet.send('GET', '/probe/42?subjectValue=secret');
+    expect(quiet.audit()).toEqual([]);
+    await app!.close();
+
+    const verbose = await start({ AUDIT_LOG_READS: 'true' });
+    await verbose.send('GET', '/probe/42?subjectValue=secret');
+    expect(verbose.audit()).toEqual([expect.objectContaining({ method: 'GET', route: '/probe/:id', status: 200 })]);
+    expect(verbose.audit()[0]).not.toHaveProperty('inserted');
+  });
+});
+
+describe('auditCounts', () => {
+  it('reads nothing from other bodies', () => {
+    expect(auditCounts(undefined)).toEqual({});
+    expect(auditCounts('text')).toEqual({});
+    expect(auditCounts({ items: [] })).toEqual({});
+    expect(auditCounts({ dryRun: false, deletedCount: 0, insertedCount: 3 })).toEqual({ inserted: 3, deleted: 0 });
+  });
+});

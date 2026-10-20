@@ -10,9 +10,24 @@ import {
 import type { PoolClient, QueryResult, QueryResultRow } from 'pg';
 import { Pool } from 'pg';
 
+import { currentRequestClient, type RequestClient } from '../../auth/request-context';
 import type { AppConfig } from '../../validation/env.schema';
 import { APP_CONFIG } from './database.constants';
 import { extractSqlState } from './sql-state.util';
+
+/**
+ * Names the request's client and end user in the transaction (ADR 0001, decision 4), for triggers,
+ * logs and `pg_stat_activity`. `true` makes each setting local to the transaction, so a pooled
+ * connection carries nothing over to the next one.
+ */
+const ATTRIBUTION_SQL =
+  "SELECT set_config('hd.client', $1, true), set_config('hd.on_behalf_of', $2, true), set_config('application_name', $3, true)";
+/** PostgreSQL truncates application_name to NAMEDATALEN - 1 bytes. */
+const APPLICATION_NAME_MAX_LENGTH = 63;
+
+export function attributionParameters(client: RequestClient): [string, string, string] {
+  return [client.id, client.onBehalfOf ?? '', `hd:${client.id}`.slice(0, APPLICATION_NAME_MAX_LENGTH)];
+}
 
 export interface DatabasePingStatus {
   status: 'ok';
@@ -66,6 +81,11 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
 
     try {
       await client.query('BEGIN');
+
+      const requestClient = currentRequestClient();
+      if (requestClient) {
+        await client.query(ATTRIBUTION_SQL, attributionParameters(requestClient));
+      }
 
       const result = await callback(executor);
 

@@ -1,0 +1,308 @@
+# PKI: certificate authority, certificates and trust
+
+Phase 0 of the [authentication plan](../architecture/authentication-implementation-plan.md) (ADR 0001, decision 8). This document is the reference for every environment that runs HD: HD's own development stack (`docker-compose.yml`), the Docker stacks of the consuming applications, and hosts in production. Consumers copy the pattern and the scripts in `scripts/pki/` rather than inventing their own (coordination rule 8).
+
+## The pattern in short
+
+- **One CA per environment**, run as [step-ca](https://smallstep.com/docs/step-ca/). A development stack, a test stack, a preview and production never share a CA.
+- **Leaf certificates live 24 hours** (step-ca's default) and are renewed at two thirds of their lifetime. The short lifetime is the revocation mechanism; there is no CRL or OCSP.
+- **Server certificates** carry the DNS names their callers use as SANs. **Client certificates** carry the identity as CN: the HD client id for callers of HD, the database role for callers of PostgreSQL. Both are phase 1b; phase 0 issues server certificates only.
+- **Trust is a file**, `root_ca.crt`, obtained over the network from the CA and checked against the root's **fingerprint**, which reaches every host out of band (pinned in configuration, or handed on by the CA's host group in a disposable stack). Never a bare URL, never a copied root.
+- **A companion per certificate** owns the files: a sidecar container in a Compose stack, the `step` CLI with systemd timers on a host.
+- **NTP on every host.** A 24-hour certificate renewed after 16 hours does not survive a clock that is hours off.
+
+## Files
+
+| File | Role |
+| --- | --- |
+| `scripts/pki/issue-and-renew.sh` | Sidecar entrypoint: bootstrap trust, issue the certificate, renew it, reload the process, health check |
+| `scripts/pki/wait-for-files.sh` | Entrypoint wrapper for a process whose sidecar joins its PID namespace (PostgreSQL): waits for the certificate files, then starts the process |
+| `scripts/pki/pg-hba.sh` | The `pg_hba.conf` template: TCP only over TLS, only from the given address ranges |
+| `docker/postgres/initdb/30-pg-hba.sh` | Writes `pg_hba.conf` from the template when the PostgreSQL volume is initialised |
+| `docker-compose.yml` | HD's development stack, the worked example of everything below |
+
+The scripts are POSIX `sh` and run on the `smallstep/step-cli` and `postgres:*-alpine` images. `.gitattributes` keeps them on LF line endings, also in a checkout on Windows.
+
+## Compose stacks: as if on separate hosts
+
+A Compose stack is laid out like the hosts in production, so that it tests the production configuration (see "Stacks as if on separate hosts" in the plan):
+
+- **Host groups.** A process and its certificate sidecar(s) form a host group. Its `*_certs` volume is mounted by nobody else. In HD's stack: `ca` (with the one-shot `ca-fingerprint`); `postgres` + `postgres-cert`; `api` + `api-cert`.
+- **One network per hop.** `net-ca` (sidecars ↔ CA, `internal: true`), `net-db` (HD ↔ PostgreSQL, `internal: true`, fixed subnet), `net-api` (HD ↔ its callers). A process that has no business with PostgreSQL is not on `net-db` and cannot resolve or reach it.
+- **Names as in production.** Each host group has a domain-like network alias (`ca.hd-dev.test`, `postgres.hd-dev.test`, `healthydata.hd-dev.test`) next to its service name; certificates carry the aliases as SANs and callers use them.
+- **Published ports** only for what an operator on the machine needs: HD on `127.0.0.1`. PostgreSQL and the CA publish nothing; database administration is `docker compose exec postgres psql -U onedb -d onedb`, the equivalent of a shell on the database host.
+- **What a stack cannot mimic:** NTP is the machine's; the sidecar's SIGHUP through a shared PID namespace stands for `systemctl reload postgresql`; `internal: true` stands for a firewall.
+
+Each stack needs its own subnet for `net-db`. HD's development stack uses `10.231.1.0/24`; a stack on the same machine picks another range that no other Docker network uses (`docker network inspect` shows them).
+
+### The CA
+
+```yaml
+ca:
+  image: smallstep/step-ca:0.30.2
+  environment:
+    DOCKER_STEPCA_INIT_NAME: <Application> <environment> CA
+    DOCKER_STEPCA_INIT_DNS_NAMES: ca.<stack>.test,ca,localhost
+    DOCKER_STEPCA_INIT_PROVISIONER_NAME: <application>
+    DOCKER_STEPCA_INIT_PASSWORD_FILE: /run/secrets/ca_provisioner_password
+  secrets: [ca_provisioner_password]
+  volumes: [step_ca_data:/home/step]
+  networks:
+    net-ca:
+      aliases: [ca.<stack>.test]
+  healthcheck:
+    test: ["CMD", "step", "ca", "health", "--ca-url", "https://localhost:9000", "--root", "/home/step/certs/root_ca.crt"]
+```
+
+On an empty volume the image runs `step ca init`: a root and an intermediate certificate, and one JWK provisioner whose password is the provisioner password. The image uses the same password for the intermediate key and stores it in the volume, so the CA restarts unattended.
+
+The provisioner password is the one secret of phase 0. It comes from a Compose secret, never from the compose file:
+
+```yaml
+secrets:
+  ca_provisioner_password:
+    environment: CA_PROVISIONER_PASSWORD   # from the shell or the project .env
+```
+
+Compose refuses to start when the variable is unset. Only the CA and the sidecars list the secret. The step-ca image prints the password once in its log during the initialisation (`Your CA administrative password is: …`); do not paste the first log of a CA anywhere. A disposable stack may use a fixed, documented password; a persistent one generates it once (`openssl rand -hex 32`) and keeps it with the stack's other secrets.
+
+**Persistent or ephemeral.** A development stack, a preview and production keep the CA in a named volume, which is backed up with the database volume. A disposable test stack may give the CA an anonymous volume, so every start has a new CA and new certificates.
+
+### The fingerprint
+
+Every sidecar checks the root it fetches against the fingerprint, the SHA-256 of the root certificate in DER form. Two sources, combinable:
+
+- **Pinned:** `CA_FINGERPRINT` in the environment (from `.env`). Use it for a persistent CA. After the first start:
+
+  ```bash
+  docker compose exec ca step certificate fingerprint certs/root_ca.crt
+  ```
+
+  and put the value in `.env` as `CA_FINGERPRINT=…`.
+- **Handed on:** the one-shot `ca-fingerprint` service belongs to the CA's host group (it mounts the CA volume read-only, without a network) and writes only the fingerprint into the small `ca_fingerprint` volume, which the sidecars mount read-only as `CA_FINGERPRINT_FILE`. Use it for an ephemeral CA, and as the fallback in HD's development stack until the fingerprint is pinned. The volume never carries the root certificate or a key.
+
+When both are present and differ, the sidecar stops with an error: the CA was re-initialised (its volume replaced) or a different CA answers. Pin the new value only when you know which of the two happened.
+
+### A sidecar
+
+```yaml
+api-cert:
+  image: smallstep/step-cli:0.31.0
+  user: root
+  restart: unless-stopped
+  depends_on:
+    ca-fingerprint:
+      condition: service_completed_successfully
+  entrypoint: ["/bin/sh", "/pki/issue-and-renew.sh"]
+  environment:
+    CA_URL: https://ca.<stack>.test:9000
+    CA_FINGERPRINT: ${CA_FINGERPRINT:-}
+    CA_FINGERPRINT_FILE: /run/ca-fingerprint/root_ca.fingerprint
+    CA_PROVISIONER: <application>
+    CERT_SUBJECT: healthydata.<stack>.test
+    CERT_SANS: healthydata.<stack>.test,healthydata,localhost
+  secrets: [ca_provisioner_password]
+  volumes:
+    - api_certs:/certs
+    - ./scripts/pki:/pki:ro
+    - ca_fingerprint:/run/ca-fingerprint:ro
+  networks: [net-ca]
+  healthcheck:
+    test: ["CMD", "/bin/sh", "/pki/issue-and-renew.sh", "health"]
+```
+
+The process mounts the same volume read-only (`api_certs:/certs:ro`) and depends on the sidecar with `condition: service_healthy`.
+
+`issue-and-renew.sh` reads:
+
+| Variable | Meaning |
+| --- | --- |
+| `CA_URL` | `https://<ca host>:9000` |
+| `CA_FINGERPRINT`, `CA_FINGERPRINT_FILE` | The pinned and the handed-on fingerprint; at least one, equal when both are set |
+| `CA_PROVISIONER` | The JWK provisioner's name |
+| `CA_PROVISIONER_PASSWORD_FILE` | Default `/run/secrets/ca_provisioner_password` |
+| `CERT_SUBJECT` | The CN: a DNS name for a server (list it in `CERT_SANS` as well), the client id or database role for a client |
+| `CERT_SANS` | Comma-separated DNS names; empty for a client certificate |
+| `CERT_DIR`, `CERT_NAME` | Default `/certs` and `tls`: the files are `<CERT_NAME>.crt` (leaf and intermediate), `<CERT_NAME>.key` and `root_ca.crt`. Two sidecars of one host group (a server and a client certificate) use different names in the same volume. |
+| `CERT_DURATION` | Optional lifetime such as `10m`, for a renewal test; default the provisioner's 24 hours. A renewal keeps the lifetime of the certificate it renews. |
+| `CERT_OWNER` | Optional `uid:gid` of the process that reads the files (`70:70` for `postgres:*-alpine`, whose server refuses a key that others can read) |
+| `RELOAD_PROCESS` | Optional name of the process to send SIGHUP after each issue and renewal; see PostgreSQL below |
+
+What it does:
+
+1. **Bootstrap** trust with `step ca bootstrap --ca-url … --fingerprint …`, retrying while the CA starts.
+2. **Issue** a new certificate with the provisioner password, on every start. A certificate in the volume from an earlier run may have expired (a stack stopped for more than a day), may have other SANs, or may come from a CA that has been re-initialised, and a renewal cannot replace an expired certificate. The files are written next to the target and moved into place, the key with mode `0600`, and `root_ca.crt` is the root the sidecar bootstrapped.
+3. **Renew** with `step ca renew --daemon`: at two thirds of the lifetime (with jitter), authenticated by the certificate itself, so the provisioner password is used only at start. A failed renewal is retried every minute. After each renewal the script restores the file mode and owner, and reloads the process when `RELOAD_PROCESS` is set.
+4. **Watch** the certificate every minute. When it no longer verifies (expired after the CA was unreachable for more than a third of the lifetime), the sidecar exits; the restart policy starts it again, and it issues a new certificate as soon as the CA answers.
+
+The health check passes once the certificate has been issued in this run and while it verifies against `root_ca.crt`.
+
+HD needs no reload command: from phase 1 it watches its certificate files and swaps the TLS context of the running server, and from phase 1b it replaces its database pool when its client certificate changes. A consumer's client that reads its certificate per request or on change needs none either.
+
+### PostgreSQL
+
+PostgreSQL reloads its certificate on SIGHUP. The sidecar joins PostgreSQL's PID namespace to send it, which shapes the service:
+
+```yaml
+postgres:
+  image: postgres:16-alpine
+  init: true
+  entrypoint: ["/bin/sh", "/pki/wait-for-files.sh", "/certs/tls.crt", "/certs/tls.key", "/certs/root_ca.crt", "--", "docker-entrypoint.sh"]
+  command: [postgres, -c, ssl=on, -c, ssl_cert_file=/certs/tls.crt, -c, ssl_key_file=/certs/tls.key,
+            -c, ssl_ca_file=/certs/root_ca.crt, -c, ssl_min_protocol_version=TLSv1.2]
+  volumes:
+    - postgres_certs:/certs:ro
+    - ./scripts/pki:/pki:ro
+    # …data volume, init scripts
+  networks:
+    net-db:
+      aliases: [postgres.<stack>.test]
+
+postgres-cert:
+  # as above, plus:
+  pid: "service:postgres"
+  environment:
+    CERT_OWNER: "70:70"
+    RELOAD_PROCESS: postgres
+```
+
+- **`pid: "service:postgres"`** makes Compose start PostgreSQL before the sidecar, so PostgreSQL cannot wait for it with `depends_on`. `wait-for-files.sh` waits for the three files instead and then starts the image's entrypoint unchanged.
+- **`init: true`** puts Docker's init in front of PostgreSQL as PID 1 of the shared namespace. Without it PostgreSQL is PID 1 and adopts every process the sidecar leaves behind; when the sidecar stops, Docker kills those with SIGKILL, and PostgreSQL takes that for a crashed backend and restarts all connections. The init reaps them instead. (The sidecar also waits for its own children before it exits.)
+- **`RELOAD_PROCESS: postgres`** sends SIGHUP to the process named `postgres` whose parent is the init, which is the postmaster and not one of its backends. Before PostgreSQL has started there is no such process, and nothing is sent.
+- **`CERT_OWNER: "70:70"`**: the key belongs to the `postgres` user of the image with mode `0600`.
+- `ssl_ca_file` is the root that verifies client certificates in phase 1b.
+
+**`pg_hba.conf`.** `scripts/pki/pg-hba.sh` prints a `pg_hba.conf` that accepts TCP connections only over TLS (`hostssl`) from the given ranges and refuses every connection without TLS (`hostnossl … reject`), even when a client asks for one:
+
+| Variable | Meaning |
+| --- | --- |
+| `API_HOST_CIDR` | Address range HD connects from: the `net-db` subnet in a stack, the HD host on hosts (required) |
+| `PG_HBA_DATABASE` | Default `onedb` |
+| `PG_HBA_API_USER`, `PG_HBA_API_METHOD` | Role and method of HD's line; default `onedb_api` and `cert`. Until HD presents a client certificate (phase 1b): the current role and `scram-sha-256`, a password over TLS. |
+| `ADMIN_HOST_CIDR`, `PG_HBA_OWNER_USER`, `PG_HBA_OWNER_METHOD` | Optional line for the migration tooling; default role `onedb_owner`, method `cert` (phase 2) |
+| `PG_HBA_LOCAL_METHOD` | The local socket; default `peer` on a host, `trust` in a container, where only `docker compose exec` reaches the socket |
+
+HD's development stack runs it from `docker/postgres/initdb/30-pg-hba.sh` with `PG_HBA_API_USER=onedb` and `PG_HBA_API_METHOD=scram-sha-256`. Like every init script this runs only on an empty data volume. An existing volume keeps its `pg_hba.conf` (the image's default accepts passwords with or without TLS); to apply the new one without touching data:
+
+```bash
+docker compose exec postgres sh -c 'sh /pki/pg-hba.sh > "$PGDATA/pg_hba.conf"'
+docker compose exec postgres psql -U onedb -d onedb -c 'SELECT pg_reload_conf()'
+docker compose exec postgres psql -U onedb -d onedb -c 'SELECT * FROM pg_hba_file_rules'
+```
+
+The last query shows the rules PostgreSQL has loaded and an `error` column for a line it could not parse.
+
+### HD and other callers
+
+- HD mounts its host group's volume read-only at `/certs`. Phase 1 uses `/certs/tls.crt` and `/certs/tls.key` for its HTTPS listener; phase 1b uses `/certs/root_ca.crt` to verify PostgreSQL (`DB_SSL_MODE=verify-full`) and a second certificate of the same host group as its database client certificate.
+- Until phase 1b, HD's development stack connects with `DB_SSL=true`: encrypted, not verified.
+- A caller of HD trusts the root its own sidecar bootstrapped: `NODE_EXTRA_CA_CERTS=/certs/root_ca.crt` for Node (including `fetch`), or an explicit `ca` option. Health checks verify the certificate instead of skipping verification.
+- node-postgres verifies the server certificate against `DB_HOST` when that is a DNS name; a different name (`servername`) takes effect only when `DB_HOST` is an IP address.
+
+### The root on the host
+
+Scripts on the machine that call into the stack need the root too. Export it from the CA after `up`, the equivalent of handing an operator the root certificate, and check it against the pinned fingerprint:
+
+```bash
+mkdir -p .pki
+docker compose exec -T ca cat certs/root_ca.crt > .pki/root_ca.crt
+openssl x509 -in .pki/root_ca.crt -outform der | sha256sum   # equals CA_FINGERPRINT
+```
+
+`.pki/` is ignored by Git.
+
+### Inspecting certificates
+
+```bash
+docker compose exec api-cert step certificate inspect /certs/tls.crt --short
+docker compose exec postgres-cert step certificate inspect /certs/tls.crt --short
+docker compose logs api-cert postgres-cert          # issue, renewal and reload lines
+docker compose exec postgres psql -U onedb -d onedb \
+  -c 'SELECT a.client_addr, s.ssl, s.version FROM pg_stat_activity a JOIN pg_stat_ssl s USING (pid) WHERE a.client_addr IS NOT NULL'
+```
+
+To verify PostgreSQL's certificate by name from inside the database host group:
+
+```bash
+docker compose exec postgres sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql \
+  "host=postgres.hd-dev.test dbname=onedb user=onedb sslmode=verify-full sslrootcert=/certs/root_ca.crt" -c "SELECT 1"'
+```
+
+### Testing renewal
+
+Set `CERT_DURATION=10m` for the sidecars (in HD's stack: `CERT_DURATION=10m docker compose up -d`, which recreates the sidecars only). The first renewal follows after about six and a half minutes; the sidecar logs `renewed certificate`, PostgreSQL logs `received SIGHUP, reloading configuration files`, and new connections get the new certificate while existing ones continue. Remove the variable and run `docker compose up -d` again to return to 24 hours.
+
+## Hosts in production
+
+The same CA and the same certificates, with systemd instead of sidecars.
+
+**The CA.** step-ca runs on its own small host or on the HD host, never on the PostgreSQL host. Every host that renews reaches it on port 9000. Initialise it once with `step ca init` (name, DNS name of the CA host, provisioner, password), run it as a service, and back up its data directory. A certificate policy (below) restricts what it may issue.
+
+**The root key offline.** `step ca init` writes the root key to `secrets/root_ca_key`; step-ca signs with the intermediate key and never needs the root key at runtime. After init, copy `secrets/root_ca_key` to encrypted offline storage (it is already encrypted with the password given at init; keep the two apart), verify the copy, and delete the file from the host. The root key is needed again only to issue a new intermediate certificate, or for a last-resort certificate when the CA cannot be restored (below).
+
+**Issuing on a host**, once per certificate, by the operator or the provisioning tooling:
+
+```bash
+step ca bootstrap --ca-url https://ca.<domain>:9000 --fingerprint <fingerprint>
+step ca certificate postgres.<domain> /etc/step/certs/postgresql.crt /etc/step/certs/postgresql.key \
+  --san postgres.<domain> --provisioner <application> --provisioner-password-file <file>
+```
+
+The provisioner password is then removed from the host; renewal does not need it.
+
+**Renewing on a host** with step's `cert-renewer@.service` and `cert-renewer@.timer` templates from the [step-ca renewal documentation](https://smallstep.com/docs/step-ca/renewal/), installed in `/etc/systemd/system`. The timer runs every 15 minutes, the service renews when `step certificate needs-renewal` says so and then runs `systemctl try-reload-or-restart <name>`:
+
+```bash
+systemctl enable --now cert-renewer@postgresql.timer
+```
+
+with a drop-in `/etc/systemd/system/cert-renewer@postgresql.service.d/override.conf` for the file locations:
+
+```ini
+[Service]
+Environment=CERT_LOCATION=/etc/step/certs/postgresql.crt \
+            KEY_LOCATION=/etc/step/certs/postgresql.key
+```
+
+PostgreSQL's unit reloads (`systemctl reload postgresql`), which is what the template does. For HD, add an empty `ExecStartPost=` to the drop-in: HD reloads its certificate itself. The files must be readable by the service's user; for PostgreSQL the key belongs to `postgres` with mode `0600`, set once after issuing (renewal replaces only the certificate).
+
+**pg_hba.conf on the database host:** `API_HOST_CIDR=<HD host>/32 PG_HBA_LOCAL_METHOD=peer sh scripts/pki/pg-hba.sh > /etc/postgresql/16/main/pg_hba.conf`, then `systemctl reload postgresql`. The firewall allows 5432 only from the same address, so a mistake in one of the two does not open the database.
+
+**Time.** NTP (`chrony` or `systemd-timesyncd`) on every host; `timedatectl` shows `System clock synchronized: yes`. Alert on a drift well below the renewal margin.
+
+**Monitoring.** From phase 1, `/health` reports the expiry of HD's certificate (`tls.notAfter`) and, from phase 1b, of the database's (`database.ssl.serverCertificateNotAfter`). Alert when a certificate has less than six hours left: renewal has then failed for at least two hours.
+
+## Certificate policy
+
+A CA without a policy issues any name to anyone who has the provisioner password. From phase 1b, when client certificates identify callers, each environment's CA gets an X.509 policy that allows exactly the names of that environment, so a consumer cannot mint a certificate for another client's id. A self-hosted step-ca supports policies on the authority level only (provisioner-level policies are a feature of Smallstep's hosted product); with one CA and one provisioner per environment that is the same thing. Without remote management the policy goes into `config/ca.json`, under `authority`:
+
+```json
+"authority": {
+  "policy": {
+    "x509": {
+      "allow": {
+        "cn": ["healthydata.hd-dev.test", "postgres.hd-dev.test", "onedb_api", "onedb_owner"],
+        "dns": ["healthydata.hd-dev.test", "postgres.hd-dev.test", "api", "postgres", "localhost",
+                "onedb-api.hd-dev.test", "onedb-owner.hd-dev.test"]
+      }
+    }
+  },
+  "provisioners": [ … ]
+}
+```
+
+followed by a reload (`docker compose kill -s HUP ca`; on a host `systemctl reload step-ca` or SIGHUP to `step-ca`). Tested in HD's development stack:
+
+- A request with a CN or a DNS SAN outside the lists is refused (`cn name "…" not allowed`, `dns name "…" not allowed` in the CA's log). Renewals of allowed certificates continue.
+- A certificate's SANs default to its subject. A client id such as `webarchi-app-api` is a valid DNS name and goes into both lists. A database role such as `onedb_api` is not (the underscore), so its certificate needs an explicit SAN that the policy allows, for example `CERT_SUBJECT=onedb_api` with `CERT_SANS=onedb-api.<stack>.test`; without one the CA refuses it (`cannot parse dns domain`). The CN stays the role name that PostgreSQL's `cert` method compares.
+
+Client ids are added to both lists as clients get certificates.
+
+## Recovery
+
+- **The CA is down.** Existing certificates keep working until they expire, at most 24 hours after issue and at least 8 hours after the last renewal. The sidecars and timers retry every minute (sidecars) or every 15 minutes (timers). Restore the CA from backup first; do not issue long-lived certificates by hand.
+- **Certificates expired while the CA was down.** A renewal cannot replace an expired certificate. The sidecars notice, exit, and issue new certificates once the CA answers again; on hosts, issue them again as in "Issuing on a host" and reload the services.
+- **The CA cannot be restored.** Last resort: a certificate issued with the offline root key for the one process that must keep running, revoked (`step ca revoke`) and replaced as soon as a CA runs again. Then initialise a new CA, distribute its fingerprint, and issue every certificate again.
+- **A certificate must be retired** (a host or client is decommissioned, a key may have leaked): `step ca revoke <serial>` blocks its renewal; it stops working at its expiry, within 24 hours.
+- **The CA was re-initialised in a stack** (its volume was removed): the sidecars stop on the fingerprint mismatch when `CA_FINGERPRINT` is pinned. Pin the new value and restart the stack. Without a pin they trust the new CA, and every certificate is issued again.
+- **The clock was wrong.** Correct it (NTP), then restart the sidecars or run the timers; a certificate issued under a wrong clock may be not yet valid or already expired elsewhere.

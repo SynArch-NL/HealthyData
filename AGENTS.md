@@ -4,7 +4,7 @@ Instructions for coding agents (Claude Code, Codex) working in this repository. 
 
 ## What this is
 
-A generic NestJS + Fastify API over a fixed PostgreSQL "OneDB" schema that stores RDF-like triples with typed values, plus SHACL Core validation on every write. For depth, read `docs/architecture/core-api-boundaries.md` (scope rules), `docs/api/api-layer.md` (HTTP contracts and request flow), `docs/architecture/incremental-validation.md` and `docs/architecture/adr-0001-authentication-and-authorization.md` (who authenticates whom; the plan is in `authentication-implementation-plan.md`).
+A generic NestJS + Fastify API over a fixed PostgreSQL "OneDB" schema that stores RDF-like triples with typed values, plus SHACL Core validation on every write. For depth, read `docs/architecture/core-api-boundaries.md` (scope rules), `docs/api/api-layer.md` (HTTP contracts and request flow), `docs/architecture/incremental-validation.md` and `docs/architecture/adr-0001-authentication-and-authorization.md` (who authenticates whom; the plan is in `authentication-implementation-plan.md`, the CA and certificates in `docs/operations/pki.md`).
 
 ## Commands
 
@@ -16,7 +16,7 @@ npm test                    # vitest run (all tests in tests/**)
 npm run test:integration    # same suite, with DB env defaults for a local Postgres
 npm run seed                # apply sql/fixtures/*.sql (idempotent)
 npm run smoke:triple-batch-performance
-docker compose up --build   # Postgres 16 + API on :3000; `docker compose down -v` resets
+docker compose up --build   # CA, Postgres 16 with TLS, API on 127.0.0.1:3000; needs CA_PROVISIONER_PASSWORD in .env; `docker compose down -v` resets
 ```
 
 To run one file or one test: `npx vitest run tests/validation/core-validation.spec.ts` or `npx vitest run -t "test name"`. There is no linter configured.

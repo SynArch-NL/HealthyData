@@ -34,30 +34,32 @@ Everything after this phase needs certificates, so the CA and the way certificat
 Each certificate-holding process gets a companion that owns its certificate files. In Docker Compose this is a sidecar container on the `smallstep/step-cli` image sharing a volume with the process; on a bare host it is the `step` CLI with the `cert-renewer@.timer` systemd units from the step documentation. The sidecar:
 
 1. bootstraps trust: `step ca bootstrap --ca-url https://<ca>:9000 --fingerprint ${CA_FINGERPRINT}`;
-2. requests the certificate once: `step ca certificate <subject> <file>.crt <file>.key --provisioner healthydata --provisioner-password-file /run/secrets/ca_provisioner_password [--san <dns>]...`;
-3. renews for the life of the container: `step ca renew --daemon --exec "<reload command>" <file>.crt <file>.key`.
+2. requests a certificate on every start (an earlier one may have expired while the stack was stopped): `step ca certificate <subject> <file>.crt <file>.key --provisioner healthydata --provisioner-password-file /run/secrets/ca_provisioner_password [--san <dns>]...`;
+3. renews for the life of the container: `step ca renew --daemon --exec "<reload command>" <file>.crt <file>.key`, and exits when the certificate has expired anyway, so that its restart issues a new one.
+
+The reference implementation is `scripts/pki/issue-and-renew.sh`, documented in [`docs/operations/pki.md`](../operations/pki.md).
 
 The reload command depends on the process:
 
 - **HD** needs none: it watches its certificate files and calls `setSecureContext()` on the running server (phase 1), and swaps its database pool when its client certificate changes (phase 1b).
-- **PostgreSQL** reloads its SSL files on `SIGHUP`. The sidecar runs with `pid: "service:postgres"` and executes `kill -HUP 1`; on a bare host the systemd unit runs `systemctl reload postgresql`.
+- **PostgreSQL** reloads its SSL files on `SIGHUP`. The sidecar runs with `pid: "service:postgres"` and sends `SIGHUP` to the postmaster; on a bare host the systemd unit runs `systemctl reload postgresql`. The shared PID namespace has two consequences for the `postgres` service: Compose starts it before the sidecar, so it waits for the certificate files in its entrypoint (`scripts/pki/wait-for-files.sh`) instead of with `depends_on`; and it runs with `init: true`, because PostgreSQL as PID 1 would adopt the sidecar's leftover processes and take their death on a sidecar stop for a crashed backend, restarting every connection.
 - **Consumers** decide for themselves; the pattern is documented for them in the coordination section.
 
 The provisioner password is the one secret of this phase. It lives in a Docker secret or in the environment's secret store, never in a compose file. Only the sidecars see it.
 
 ### HD's own stack (`docker-compose.yml`)
 
-- New services: `ca` (`smallstep/step-ca`, volume `step_ca_data`, env `DOCKER_STEPCA_INIT_NAME`, `DOCKER_STEPCA_INIT_DNS_NAMES=ca`, `DOCKER_STEPCA_INIT_PROVISIONER_NAME=healthydata`, `DOCKER_STEPCA_INIT_PASSWORD_FILE=/run/secrets/ca_provisioner_password`, health check on `https://localhost:9000/health`), `api-cert` and `postgres-cert` (`smallstep/step-cli` sidecars as above, volumes `api_certs` and `postgres_certs`).
-- `CA_FINGERPRINT` is pinned in `.env` for a persistent CA (development and preview stacks, production). For an ephemeral CA (a throw-away test stack) a one-shot `ca-fingerprint` service reads the fingerprint from the fresh CA and writes **only the fingerprint** to a small `ca_fingerprint` volume that the sidecars read; every sidecar still obtains `root_ca.crt` itself with `step ca bootstrap` over the network, exactly as a host would. No volume ever carries the root certificate or a key between host groups.
-- `postgres` mounts `postgres_certs` (its own host group's volume) and starts with `-c ssl=on -c ssl_cert_file=... -c ssl_key_file=... -c ssl_ca_file=... -c ssl_min_protocol_version=TLSv1.2`. The init script `docker/postgres/initdb/30-pg-hba.sh` writes the `pg_hba.conf` of phase 1b/2 from the environment (`API_HOST_CIDR`).
-- `api` mounts `api_certs` (its own host group's volume, which also holds the bootstrapped `root_ca.crt`) and gets the phase 1 TLS variables.
-- Networks: `net-ca` (the CA and every sidecar), `net-db` (`postgres` and `api` only, `internal: true`, fixed subnet so it can be the `API_HOST_CIDR` of `pg_hba.conf`), `net-api` (`api` and its callers). PostgreSQL publishes no port; HD publishes `127.0.0.1:3000` for the operator on the machine, the role a laptop has in production.
-- A new `scripts/pki/` folder holds the sidecar entrypoint (`issue-and-renew.sh`) and the `pg_hba` template, documented in `docs/operations/pki.md` (new) as the reference for consumers and for production.
+- New services: `ca` (`smallstep/step-ca`, volume `step_ca_data`, env `DOCKER_STEPCA_INIT_NAME`, `DOCKER_STEPCA_INIT_DNS_NAMES=ca.hd-dev.test,ca,localhost`, `DOCKER_STEPCA_INIT_PROVISIONER_NAME=healthydata`, `DOCKER_STEPCA_INIT_PASSWORD_FILE=/run/secrets/ca_provisioner_password`, health check with `step ca health` on `https://localhost:9000`), `api-cert` and `postgres-cert` (`smallstep/step-cli` sidecars as above, volumes `api_certs` and `postgres_certs`). The provisioner password is a Compose secret from `CA_PROVISIONER_PASSWORD` in `.env`.
+- `CA_FINGERPRINT` is pinned in `.env` for a persistent CA (development and preview stacks, production). For an ephemeral CA (a throw-away test stack) a one-shot `ca-fingerprint` service reads the fingerprint from the fresh CA and writes **only the fingerprint** to a small `ca_fingerprint` volume that the sidecars read; every sidecar still obtains `root_ca.crt` itself with `step ca bootstrap` over the network, exactly as a host would. No volume ever carries the root certificate or a key between host groups. HD's development stack has both: the sidecars use the pinned value and stop when the handed-on one differs, and fall back to the handed-on one until the value is pinned.
+- `postgres` mounts `postgres_certs` (its own host group's volume), runs with `init: true` and `wait-for-files.sh`, and starts with `-c ssl=on -c ssl_cert_file=... -c ssl_key_file=... -c ssl_ca_file=... -c ssl_min_protocol_version=TLSv1.2`. The init script `docker/postgres/initdb/30-pg-hba.sh` writes `pg_hba.conf` from the template `scripts/pki/pg-hba.sh` and the environment (`API_HOST_CIDR`): TCP over TLS only, from `net-db` only, with `scram-sha-256` for HD's role until phase 1b switches the line to `cert`.
+- `api` mounts `api_certs` (its own host group's volume, which also holds the bootstrapped `root_ca.crt`) read-only and connects to PostgreSQL with `DB_SSL=true` (encrypted, not verified) until phase 1b. The phase 1 TLS variables arrive with phase 1, together with the code that reads them.
+- Networks: `net-ca` (the CA and every sidecar, `internal: true`), `net-db` (`postgres` and `api` only, `internal: true`, fixed subnet `10.231.1.0/24` so it can be the `API_HOST_CIDR` of `pg_hba.conf`), `net-api` (`api` and its callers). PostgreSQL publishes no port; HD publishes `127.0.0.1:3000` (`HD_PUBLISHED_PORT`) for the operator on the machine, the role a laptop has in production.
+- A new `scripts/pki/` folder holds the sidecar entrypoint (`issue-and-renew.sh`), the entrypoint wrapper (`wait-for-files.sh`) and the `pg_hba` template (`pg-hba.sh`), documented in `docs/operations/pki.md` (new) as the reference for consumers and for production.
 
 ### Acceptance criteria
 
-- `docker compose up` brings up CA, PostgreSQL with TLS, and HD with a certificate issued by the CA; `openssl s_client -connect localhost:3000 -CAfile root_ca.crt` verifies, `psql "sslmode=verify-full sslrootcert=root_ca.crt host=localhost"` connects.
-- Setting the CA's `defaultTLSCertDuration` to 10 minutes in a test run shows both certificates renewed and both processes serving the new certificate without a restart.
+- `docker compose up` brings up CA, PostgreSQL with TLS, and HD with a certificate issued by the CA; `openssl verify` of HD's certificate against the exported `root_ca.crt` succeeds (HD serves it from phase 1, where `openssl s_client -connect localhost:3000 -CAfile root_ca.crt` is part of the acceptance). PostgreSQL publishes no port, so `sslmode=verify-full` is shown from inside the stack: from HD's host group with `pg` and `/certs/root_ca.crt`, and with `psql "host=postgres.hd-dev.test sslmode=verify-full sslrootcert=/certs/root_ca.crt"` in the database host group; a connection without TLS is refused by `pg_hba.conf`.
+- Certificates of 10 minutes in a test run (`CERT_DURATION=10m` on the sidecars) show both certificates renewed and PostgreSQL serving the new certificate without a restart; HD's part follows in phase 1.
 - `docs/operations/pki.md` describes the pattern for compose stacks and for bare hosts (systemd timers), the root-key-offline procedure, NTP, and the recovery when the CA is down (existing certificates keep working until expiry; renewal retries every minute).
 
 ## Phase 1: TLS listener, client authentication, scopes and audit
@@ -190,7 +192,7 @@ Configuration (replaces `DB_SSL`):
 | `DB_SSL_MODE` | `disable`, `require`, `verify-full`. Default `verify-full`; `disable` and `require` are refused when `NODE_ENV=production`. `DB_SSL` stays as a deprecated alias (`true` → `require`) until the consumers confirm. |
 | `DB_SSL_CA` | PEM content or file path of `root_ca.crt`; required for `verify-full`. |
 | `DB_SSL_CERT`, `DB_SSL_KEY` | HD's client certificate (CN `onedb_api`) and key; when set, `DB_PASSWORD` may be empty. Watched for changes. |
-| `DB_SSL_SERVERNAME` | Optional override of the name verified against the server certificate, for a connection by IP; default `DB_HOST`. |
+| `DB_SSL_SERVERNAME` | Optional override of the name verified against the server certificate, for a connection by IP; default `DB_HOST`. node-postgres sets the name to verify from `DB_HOST` itself when that is a DNS name, so the override takes effect only for an IP address (observed in the phase 0 stack). |
 
 Code:
 
@@ -217,7 +219,7 @@ Tests: `tests/db/pg-ssl-options.spec.ts` (mode mapping, production refusals, ser
 - `TLS_CLIENT_CERT=optional`: the listener requests a certificate (`requestCert: true`); when one is presented and chains to `TLS_CLIENT_CA_FILE`, the guard matches its CN against `certificateSubject` and authenticates the client from it; otherwise the bearer path applies. A certificate that chains but matches no client answers `401` (no fallback to bearer, so a stray certificate cannot be combined with a guessed secret).
 - `TLS_CLIENT_CERT=required`: a request without a valid certificate answers `401` regardless of any bearer. Bearer secrets then remain only for clients that have no certificate yet (`secretHashes` without `certificateSubject`), which the startup log lists as a warning.
 - The transition per environment is `off` → `optional` (consumers add certificates one client at a time; the audit line shows `credential: certificate` per client) → `required` once every client has switched; `secretHashes` are then removed from the entries.
-- Certificate subjects are the client ids; SANs are not used for client identity. The CA's provisioner policy (step-ca `x509.allow.cn`) restricts which CNs each environment's provisioner may issue, so a consumer cannot mint a certificate for another client's id.
+- Certificate subjects are the client ids; SANs are not used for client identity. The CA's certificate policy (step-ca `authority.policy.x509.allow` with `cn` and `dns` lists; a self-hosted step-ca has policies on the authority level only) restricts which names each environment's CA may issue, so a consumer cannot mint a certificate for another client's id. A certificate's SANs default to its subject; a database role such as `onedb_api` is no valid DNS name, so its certificate carries an explicit allowed SAN such as `onedb-api.<stack>.test` (see `docs/operations/pki.md`, "Certificate policy").
 - `/health` reports `tls.clientCertificates` (`off`, `optional`, `required`).
 
 Tests: `tests/tls/mtls.spec.ts` boots the HTTPS listener with a test CA created by `openssl` in the test, and checks: certificate matched to a client; certificate of an unknown CN `401`; `required` without certificate `401`; `optional` with bearer `200`; a certificate from another CA ignored (bearer path) under `optional` and `401` under `required`.
@@ -311,7 +313,7 @@ Rules that HD commits to:
 5. **Phase 0, 1b and 2 are consumer changes too.** Consumers run the CA and the sidecars in their stacks in the host-group layout (networks per hop, trust over the network, no published database port), create the roles with HD's idempotent SQL files from their own database init, issue client certificates for their clients, and switch `DB_USER` and `pg_hba.conf`. HD does nothing of this from the API process.
 6. **On a shared development machine, consumer stacks may build HD from this working copy.** Checking out a phase branch here changes what those stacks run on their next rebuild or restart. During development the consumers' credentials and trust must already be in place, or their stacks are rebuilt from `main` instead.
 7. **HD's own `docker-compose.yml`, `Dockerfile` and `.env.example` reach no consumer.** Consumers build HD with their own Dockerfile and compose files, so every new variable, service and volume in this plan is theirs to add. "Production" means `NODE_ENV=production`; a consumer whose HD image sets it cannot use `AUTH_DISABLED`, `TLS_MODE=off` or `DB_SSL_MODE=disable`, and must configure clients and certificates before it runs an HD with phase 1.
-8. **The CA pattern is documented once**, in `docs/operations/pki.md`, including the sidecar entrypoint, the systemd units and the provisioner policy; consumers copy it rather than inventing their own.
+8. **The CA pattern is documented once**, in `docs/operations/pki.md`, including the sidecar entrypoint, the systemd units and the certificate policy; consumers copy it rather than inventing their own.
 
 What HD expects of a consumer, in generic terms:
 

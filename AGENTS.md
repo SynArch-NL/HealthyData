@@ -16,6 +16,7 @@ npm test                    # vitest run (all tests in tests/**)
 npm run test:integration    # same suite, with DB env defaults for a local Postgres
 npm run seed                # apply sql/fixtures/*.sql (idempotent)
 npm run smoke:triple-batch-performance
+npm run smoke:tls           # HTTPS listener, 401/200, /health, certificate renewal against a running stack (HD_URL, HD_CA_FILE, HD_RENEW_COMMAND)
 docker compose up --build   # CA, Postgres 16 with TLS, API on https://127.0.0.1:3000 (client hd-dev); needs CA_PROVISIONER_PASSWORD in .env; `docker compose down -v` resets
 ```
 

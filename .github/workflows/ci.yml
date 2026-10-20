@@ -64,3 +64,51 @@ jobs:
         env:
           DB_PORT: ${{ job.services.postgres.ports['5432'] }}
         run: npx vitest run tests
+
+  tls-smoke:
+    name: TLS smoke test of the Docker stack
+    needs: test
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 20
+
+    # A disposable copy of the development stack (CA, PostgreSQL with TLS, HD on HTTPS) next to the
+    # other stacks on the runner's Docker: its own project name, a free published port and its own
+    # net-db subnet. Its CA lives only as long as the job, so its provisioner password is a fixed
+    # value; HD's development client (whose secret is public) authenticates.
+    env:
+      COMPOSE_PROJECT_NAME: hd-ci-${{ github.run_id }}-${{ github.run_attempt }}
+      HD_NET_DB_SUBNET: 10.231.9.0/24
+      CA_PROVISIONER_PASSWORD: ci-only-password-of-a-disposable-ca
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Pick a free port for HD
+        run: echo "HD_PUBLISHED_PORT=$(node -e "const s=require('net').createServer().listen(0,'127.0.0.1',()=>{console.log(s.address().port);s.close()})")" >> "$GITHUB_ENV"
+
+      - name: Start the stack
+        run: docker compose up -d --build --wait --wait-timeout 420
+
+      - name: Export the root certificate
+        run: mkdir -p .pki && docker compose exec -T ca cat certs/root_ca.crt > .pki/root_ca.crt
+
+      - name: TLS smoke test, with a forced renewal of HD's certificate
+        env:
+          HD_CA_FILE: .pki/root_ca.crt
+          HD_RENEW_COMMAND: docker compose exec -T api-cert step ca renew --force /certs/tls.crt /certs/tls.key
+        run: HD_URL="https://localhost:${HD_PUBLISHED_PORT}" npm run smoke:tls
+
+      - name: Logs of the stack
+        if: failure()
+        run: docker compose logs --no-color --tail 200
+
+      - name: Remove the stack
+        if: always()
+        run: docker compose down -v --remove-orphans

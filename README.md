@@ -422,6 +422,18 @@ Continuous integration:
 - It runs on the repository's self-hosted runner (labels `self-hosted`, `Linux`, `X64`) on the development server, not on GitHub-hosted runners. The runner is a systemd service (`actions.runner.SynArch-NL-HealthyData.*`) running as the server's user, with access to Docker and without `sudo`; a job that needs a system package cannot install it.
 - On Node 22 it runs `npm ci`, `npm run typecheck`, `npm run build` and the full Vitest suite (`npx vitest run tests`).
 - The e2e suites run against a disposable `postgres:16-alpine` service container; `DB_*` is set in the workflow, as there is no `.env` in CI. The container gets a free host port of Docker's choice (`DB_PORT` on the test step), because the runner shares the host with other Docker stacks.
+- A second job, `tls-smoke`, starts a disposable copy of the Docker stack (its own Compose project `hd-ci-<run>`, a free published port, `net-db` on `10.231.9.0/24` through `HD_NET_DB_SUBNET`), exports the CA's root and runs `npm run smoke:tls` with a forced renewal of HD's certificate; the stack is removed with its volumes afterwards, also when the job fails.
+
+TLS smoke test against a running stack (`docker compose up` first; the default credential is the development client's):
+
+```bash
+mkdir -p .pki && docker compose exec -T ca cat certs/root_ca.crt > .pki/root_ca.crt
+HD_URL=https://localhost:3000 HD_CA_FILE=.pki/root_ca.crt \
+  HD_RENEW_COMMAND="docker compose exec -T api-cert step ca renew --force /certs/tls.crt /certs/tls.key" \
+  npm run smoke:tls
+```
+
+It checks that the certificate chains to the root, that plain HTTP is not served, `/health` (`authentication.mode`, `tls.mode`, `tls.notAfter`), the identical `401` without and with a wrong credential, `200` with the credential, and, with `HD_RENEW_COMMAND` (or `HD_RENEW_WAIT_MS` to wait for the sidecar's own renewal), that new connections get the renewed certificate while a connection opened before keeps working.
 
 Swagger:
 

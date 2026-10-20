@@ -60,7 +60,7 @@ services:
       POSTGRES_PASSWORD: change-me
       # Read by docker/postgres/initdb/30-pg-hba.sh: TCP over TLS only, from net-db only. HD logs
       # in with a password until phase 1b switches this line to client certificates.
-      API_HOST_CIDR: 10.231.1.0/24
+      API_HOST_CIDR: ${HD_NET_DB_SUBNET:-10.231.1.0/24}
       # postgres: the maintenance database of the test bootstrap, for
       # `docker compose exec api npm run test:integration`.
       PG_HBA_DATABASE: onedb,postgres
@@ -233,12 +233,13 @@ networks:
   net-ca:
     internal: true
   # HD to PostgreSQL. The fixed subnet is API_HOST_CIDR in pg_hba.conf, so the network and the
-  # database rule restrict the same hop.
+  # database rule restrict the same hop. HD_NET_DB_SUBNET moves a second copy of the stack (CI's
+  # TLS smoke test) to another range.
   net-db:
     internal: true
     ipam:
       config:
-        - subnet: 10.231.1.0/24
+        - subnet: ${HD_NET_DB_SUBNET:-10.231.1.0/24}
   # HD to its callers; also the way out for `npm ci` and the published port.
   net-api: {}
 

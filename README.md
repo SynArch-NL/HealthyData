@@ -24,9 +24,11 @@ The API explicitly remains a service layer:
 ```text
 src/
   api/                    HTTP controllers, DTOs and request mappers
+  auth/                   client authentication, scopes, request context and audit line
   application/services/   health use case
   domain/                 RDF and XSD lexical helpers, without Nest or database code
   infrastructure/db/      PostgreSQL connection and transactions
+  infrastructure/tls/     the HTTPS listener's certificate and its reload
   infrastructure/onedb-values/   typed-value mapping, storage and reads
   infrastructure/onedb-triples/  triple orchestration (TripleService) and SQL
   validation/             environment validation and SHACL Core validation (validation/shacl)
@@ -114,6 +116,8 @@ The core API deliberately exposes triples only through generic routes:
 
 [docs/api/api-layer.md](./docs/api/api-layer.md) describes the input forms, filters and responses.
 
+Every route except `GET /health` and the OpenAPI document requires a client credential and a scope; see [Authentication, scopes and TLS](#authentication-scopes-and-tls).
+
 The HTTP request body limit is configurable through `HTTP_BODY_LIMIT_BYTES` (default `8388608`, i.e. 8 MiB; at most 64 MiB). It applies to all routes, including the transactional `POST /triples/batch`; a body above the configured limit returns `413` before any processing or storage starts.
 
 All triple storage uses only:
@@ -147,8 +151,9 @@ Routes:
 - `GET /validation/capabilities`: engine, supported profile, `incrementalValidation` and runtime limits (`limits`: `mutationTimeoutMs`, `auditTimeoutMs`, `maxDataTriples` and `workerMaxOldGenerationMb`).
 - `POST /validation/dataset`: full, non-mutating audit.
 - `POST /triples/transaction`: `{deleteTripleIds, insert, expectedStateHash, dryRun}`.
-  Protected by `x-triple-mutation-token` and `TRIPLE_MUTATION_TOKEN`; closed
-  when unconfigured. Start with `dryRun: true`: the response contains the
+  Requires the `triples:transaction` scope, and `shapes:write` when it inserts or
+  deletes shape triples (a dry run too). The deprecated `x-triple-mutation-token`
+  header still grants both while `TRIPLE_MUTATION_TOKEN` is set. Start with `dryRun: true`: the response contains the
   SHA-256 hash of the exactly affected subject graphs, counts and the validation report.
   Use that hash for the commit. Missing delete IDs or a stale hash
   return 409. A commit writes within the transaction and then validates
@@ -324,6 +329,43 @@ Expanded output:
 }
 ```
 
+## Authentication, scopes and TLS
+
+HD authenticates services, not people ([ADR 0001](docs/architecture/adr-0001-authentication-and-authorization.md)); the application on top of it authenticates and authorizes its end users. [docs/api/api-layer.md](docs/api/api-layer.md#authentication-scopes-and-tls) describes the contract, including the exact `401`, `403` and `400` answers.
+
+- **Credential:** `Authorization: Bearer <clientId>.<secret>`. `GET /health`, `GET /docs` and `GET /docs/openapi.json` are public.
+- **Scopes:** `triples:read` (all `GET /triples*` routes and `POST /triples/subjects/search`), `triples:write` (`POST /triples`, `POST /triples/batch`), `triples:transaction` (`POST /triples/transaction`), `shapes:write` (in addition, for any write that inserts or deletes SHACL shape triples), `validation:read` (`GET /validation/capabilities`, `GET /validation/subjects/:id/shapes`), `validation:audit` (the `POST /validation/*` routes). Give each caller its own client with the fewest scopes it needs.
+- **End user:** an optional `x-on-behalf-of` header (at most 256 printable characters) is written to the audit line and set as `hd.on_behalf_of` in the transaction; HD does not interpret it.
+- **Audit:** one JSON log line with logger context `Audit` per write (and per read with `AUDIT_LOG_READS=true`), and one per refused request. Each transaction of a request sets `hd.client`, `hd.on_behalf_of` and `application_name = hd:<clientId>` in PostgreSQL.
+
+Clients are configured in `AUTH_CLIENTS`, a JSON array; HD holds only the SHA-256 hash of each secret:
+
+```json
+[{ "id": "ehr-api", "scopes": ["triples:read", "triples:write", "validation:read"], "secretHashes": ["<sha256 hex>"] }]
+```
+
+The id matches `^[a-z0-9][a-z0-9-]{0,63}$`. `secretHashes` takes one to four hashes, so a secret can be rotated without downtime: add the hash of the new secret, switch the client to it, remove the old hash. `certificateSubject` names the client certificate of mutual TLS (phase 1b). To create a client:
+
+```bash
+npx tsx scripts/hash-client-secret.ts < /dev/null              # new secret (line 1) and its hash (line 2)
+printf '%s' "$SECRET" | npx tsx scripts/hash-client-secret.ts  # the hash of an existing secret
+```
+
+The secret goes to the client only, the hash into `AUTH_CLIENTS`. Without any client HD does not start, unless `AUTH_DISABLED=true`, which accepts requests without credentials as an anonymous client holding every scope; it is refused when `NODE_ENV=production`.
+
+TLS:
+
+| Variable | Meaning |
+| --- | --- |
+| `TLS_MODE` | `required` (default): HTTPS only. `off`: plain HTTP for `npm run dev` outside Docker and the tests; refused when `NODE_ENV=production`. |
+| `TLS_CERT_FILE`, `TLS_KEY_FILE` | The server certificate (leaf, then intermediates) and its key, PEM. HD watches them and serves a renewed certificate without a restart; a replacement it cannot load keeps the current certificate and is logged as an error. |
+| `TLS_MIN_VERSION` | `TLSv1.2` (default) or `TLSv1.3`. |
+| `TLS_CLIENT_CERT`, `TLS_CLIENT_CA_FILE` | Mutual TLS, phase 1b: parsed now, not enforced yet. |
+
+`GET /health` reports `authentication.mode` (`enforced` or `disabled`) and `tls` (`mode`, `clientCertificates`, and `notAfter` of the certificate it serves).
+
+`TRIPLE_MUTATION_TOKEN` is deprecated: while it is set, the `x-triple-mutation-token` header still grants `triples:transaction` and `shapes:write` on `POST /triples/transaction`, and HD logs a warning at startup. It will be removed once every consumer uses client credentials.
+
 ## Development
 
 Install:
@@ -332,7 +374,7 @@ Install:
 npm install
 ```
 
-Development server:
+Development server (`.env` from `.env.example`: plain HTTP with `TLS_MODE=off`, and the development client `hd-dev`, see [Local Docker workflow](#local-docker-workflow); the warning about `TLS_MODE=off` in the log is expected):
 
 ```bash
 npm run start:dev
@@ -405,17 +447,21 @@ docker compose up --build
 3. Wait until the services are healthy:
    - `ca`: the stack's certificate authority (step-ca)
    - `postgres`: PostgreSQL with TLS; it publishes no port
-   - `api`: HD on `http://localhost:3000` (`HD_PUBLISHED_PORT` in `.env` chooses another port)
+   - `api`: HD on `https://localhost:3000` (`HD_PUBLISHED_PORT` in `.env` chooses another port)
    - `api-cert`, `postgres-cert`: the certificate sidecars
 
-4. Test the generic API flow right away:
-   - Swagger UI: `http://localhost:3000/docs`
-   - Health: `curl http://localhost:3000/health`
-   - Query seeded triples:
+4. Export the stack's root certificate, which every caller on the machine trusts, and test the generic API flow right away:
 
 ```bash
-curl "http://localhost:3000/triples?subjectType=uri&subjectValue=https://example.org/resources/observation-1"
+mkdir -p .pki && docker compose exec -T ca cat certs/root_ca.crt > .pki/root_ca.crt
+curl --cacert .pki/root_ca.crt https://localhost:3000/health
+curl --cacert .pki/root_ca.crt -H "Authorization: Bearer hd-dev.development-only-secret-of-the-hd-dev-stack" \
+  "https://localhost:3000/triples?subjectType=uri&subjectValue=https://example.org/resources/observation-1"
 ```
+
+   The Swagger UI is at `https://localhost:3000/docs` (the browser does not know the stack's CA; import `.pki/root_ca.crt` or accept the warning for this development stack only).
+
+   The stack's HD has one client, `hd-dev`, with every scope. Its secret, `development-only-secret-of-the-hd-dev-stack`, is public and for this development stack only; `docker-compose.yml` holds only its hash. Set `HD_AUTH_CLIENTS` in `.env` (the `AUTH_CLIENTS` format) to replace it with your own clients.
 
 5. Reset to a completely clean local state when needed (this also removes the CA):
 
@@ -432,7 +478,7 @@ docker compose exec -T ca step certificate fingerprint certs/root_ca.crt
 ```
 
 - `postgres` initializes the existing OneDB schema through `docker/postgres/initdb/10-onedb-schema.sh`, and writes a `pg_hba.conf` through `docker/postgres/initdb/30-pg-hba.sh` that accepts TCP connections only over TLS and only from the `api` network. Use `docker compose exec postgres psql -U onedb -d onedb` for database access. A data volume from before this layout keeps its old `pg_hba.conf`; `docs/operations/pki.md` shows how to replace it without touching data.
-- `api` starts NestJS + Fastify, connects to PostgreSQL over TLS (`DB_SSL=true`; certificate verification follows in phase 1b), and runs `npm run seed` idempotently for the generic fixtures. Its server certificate is mounted at `/certs` for the HTTPS listener of phase 1; until then it serves plain HTTP.
+- `api` starts NestJS + Fastify on HTTPS with the certificate of `api-cert` (mounted at `/certs`, reloaded on every renewal without a restart), connects to PostgreSQL over TLS (`DB_SSL=true`; certificate verification follows in phase 1b), and runs `npm run seed` idempotently for the generic fixtures. Its health check calls `/health` over HTTPS and verifies the certificate against `/certs/root_ca.crt`.
 - there are no projections or screen-specific helper layers
 
 ## Generic fixtures
@@ -479,6 +525,8 @@ A simple Postman collection is included:
 - collection: [postman/HealthyData OneDB Core API.postman_collection.json](./postman/HealthyData%20OneDB%20Core%20API.postman_collection.json)
 - environment: [postman/HealthyData Local.postman_environment.json](./postman/HealthyData%20Local.postman_environment.json)
 
+The collection authenticates as `{{clientCredential}}` (the development client `hd-dev`; `Health` and `OpenAPI` send no credential) against `https://localhost:3000`. Add the stack's `.pki/root_ca.crt` as a CA certificate in Postman's settings.
+
 With it you can immediately:
 
 - `GET /health`
@@ -494,19 +542,21 @@ After `docker compose up --build` you can walk through this flow right away:
 1. Check health:
 
 ```bash
-curl http://localhost:3000/health
+curl --cacert .pki/root_ca.crt https://localhost:3000/health
 ```
 
-2. Read seeded generic triples:
+2. Read seeded generic triples with the development client:
 
 ```bash
-curl "http://localhost:3000/triples?subjectType=uri&subjectValue=https://example.org/resources/observation-1"
+HD_AUTH="Authorization: Bearer hd-dev.development-only-secret-of-the-hd-dev-stack"
+curl --cacert .pki/root_ca.crt -H "$HD_AUTH" "https://localhost:3000/triples?subjectType=uri&subjectValue=https://example.org/resources/observation-1"
 ```
 
 3. Write a new generic triple:
 
 ```bash
-curl -X POST http://localhost:3000/triples \
+curl --cacert .pki/root_ca.crt -X POST https://localhost:3000/triples \
+  -H "$HD_AUTH" \
   -H "Content-Type: application/json" \
   -d '{
     "subject": { "type": "uri", "value": "https://example.org/resources/observation-demo" },
@@ -532,7 +582,7 @@ The e2e tests stay Linux- and CI-friendly:
 - they reset only the mutable OneDB tables between tests
 - they rely exclusively on `dataTypes`, `valueList`, `Triples` and the active `dt*` tables
 
-Run them only against a disposable database: they empty the mutable OneDB tables of the database that `DB_*` points to. The database name defaults to `onedb_schema_test_codex` and is created if it is missing, but values from `.env` take precedence. Without a reachable PostgreSQL most e2e suites skip themselves; `tests/core-transaction.e2e-spec.ts`, `tests/core-incremental.e2e-spec.ts` and `tests/core-incremental-limit.e2e-spec.ts` fail.
+They run over `app.inject()` without a socket: `tests/auth/test-client.helper.ts` sets `TLS_MODE=off` and an all-scope test client whatever `.env` says, and the suites send its bearer credential. Run them only against a disposable database: they empty the mutable OneDB tables of the database that `DB_*` points to. The database name defaults to `onedb_schema_test_codex` and is created if it is missing, but values from `.env` take precedence. Without a reachable PostgreSQL most e2e suites skip themselves; `tests/core-transaction.e2e-spec.ts`, `tests/core-incremental.e2e-spec.ts`, `tests/core-incremental-limit.e2e-spec.ts` and `tests/auth.e2e-spec.ts` fail.
 
 ## Out of scope
 

@@ -144,7 +144,7 @@ The model rule does not use all of `isShapeChange`: that function also counts ev
 
 ### OpenAPI
 
-`configureHttpApp` adds `.addBearerAuth()` and, from phase 1b, a `mutualTLS` security scheme; protected controllers get `@ApiBearerAuth()`; the `x-triple-mutation-token` header is marked deprecated; each operation's description names its scope. This changes the OpenAPI document, which consumers with a contract snapshot must know in advance (coordination rule 3).
+`configureHttpApp` adds `.addBearerAuth()` and, from phase 1b, a `mutualTLS` security scheme; protected controllers get `@ApiBearerAuth()`; the `x-triple-mutation-token` header is marked deprecated; each operation's description names its scope. This changes the OpenAPI document, which consumers with a contract snapshot must know in advance (coordination rule 3). As built, `@RequireScopes()` applies `@ApiBearerAuth()`, the `401` and `403` responses, the optional `x-on-behalf-of` header and an `x-required-scopes` extension per operation; `documentAuthentication` (`src/auth/openapi-security.ts`) turns the extension into the sentence in the description and marks the token header `deprecated`, which `@ApiHeader()` cannot express.
 
 ### Tests
 

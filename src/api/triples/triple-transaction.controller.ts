@@ -25,7 +25,7 @@ export class TripleTransactionController {
   @Post('transaction') @HttpCode(200)
   @RequireScopes('triples:transaction')
   @AcceptsMutationToken()
-  @ApiOperation({summary:'Validate and atomically replace exact triples; 409 on a stale graph or missing triple.',description:'Inserts or deletions that touch SHACL shape triples also need the shapes:write scope, also in a dry run.'})
+  @ApiOperation({summary:'Validate and atomically replace exact triples; 409 on a stale graph or missing triple.'})
   @ApiHeader({name:'x-triple-mutation-token',required:false,description:'Deprecated: while TRIPLE_MUTATION_TOKEN is set, this header grants triples:transaction and shapes:write on this route. Use client credentials instead.'})
   execute(@Body() body: TripleTransactionDto) {
     return this.triples.mutateTriples({deleteTripleIds:body.deleteTripleIds,insert:body.insert.map(toCreateTripleInput),dryRun:body.dryRun ?? false,...(body.expectedStateHash ? {expectedStateHash:body.expectedStateHash} : {})});

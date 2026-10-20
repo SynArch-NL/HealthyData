@@ -3,12 +3,17 @@
     "_postman_id": "58d3150c-5dc8-4b68-9158-2d0907c82724",
     "name": "HealthyData OneDB Core API",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
-    "description": "Generic requests for the OneDB core API on top of Triples, valueList, dataTypes and the existing dt* tables."
+    "description": "Generic requests for the OneDB core API on top of Triples, valueList, dataTypes and the existing dt* tables. HD serves HTTPS with a certificate of its stack's CA: add the exported root_ca.crt as a CA certificate in Postman's settings. Requests authenticate as clientCredential (<clientId>.<secret>); Health and OpenAPI are public."
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [{ "key": "token", "value": "{{clientCredential}}", "type": "string" }]
   },
   "item": [
     {
       "name": "Health",
       "request": {
+        "auth": { "type": "noauth" },
         "method": "GET",
         "header": [],
         "url": {
@@ -21,6 +26,7 @@
     {
       "name": "OpenAPI",
       "request": {
+        "auth": { "type": "noauth" },
         "method": "GET",
         "header": [],
         "url": {
@@ -124,7 +130,11 @@
   "variable": [
     {
       "key": "baseUrl",
-      "value": "http://localhost:3000"
+      "value": "https://localhost:3000"
+    },
+    {
+      "key": "clientCredential",
+      "value": "hd-dev.development-only-secret-of-the-hd-dev-stack"
     }
   ]
 }

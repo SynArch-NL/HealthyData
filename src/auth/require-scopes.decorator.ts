@@ -1,5 +1,5 @@
 import { applyDecorators, SetMetadata } from '@nestjs/common';
-import { ApiBearerAuth, ApiExtension, ApiForbiddenResponse, ApiUnauthorizedResponse } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiExtension, ApiForbiddenResponse, ApiHeader, ApiUnauthorizedResponse } from '@nestjs/swagger';
 
 import type { Scope } from './auth.config';
 
@@ -17,6 +17,11 @@ export function RequireScopes(...scopes: [Scope, ...Scope[]]): MethodDecorator &
     SetMetadata(REQUIRED_SCOPES, scopes),
     ApiBearerAuth(),
     ApiExtension(REQUIRED_SCOPES_EXTENSION, scopes),
+    ApiHeader({
+      name: 'x-on-behalf-of',
+      required: false,
+      description: 'Optional opaque identifier of the end user the client acts for, at most 256 printable characters (else 400). Logged in the audit line and set as hd.on_behalf_of in PostgreSQL; HD does not interpret it.',
+    }),
     ApiUnauthorizedResponse({ description: 'Missing, unknown or wrong client credentials.' }),
     ApiForbiddenResponse({ description: 'The client lacks a required scope; the message names it.' }),
   );

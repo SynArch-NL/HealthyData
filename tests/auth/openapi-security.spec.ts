@@ -54,6 +54,9 @@ describe('OpenAPI document', () => {
     for (const { path, method, operation } of protectedOperations) {
       expect(operation.security, `${method} ${path}`).toEqual([{ bearer: [] }]);
       expect(Object.keys(operation.responses), `${method} ${path}`).toEqual(expect.arrayContaining(['401', '403']));
+      // The 401/403 of @RequireScopes replace Nest's implicit success response, so every operation
+      // must declare its own.
+      expect(Object.keys(operation.responses).some((status) => status.startsWith('2')), `${method} ${path} has a success response`).toBe(true);
       expect(operation.parameters?.find((parameter) => parameter.name === 'x-on-behalf-of'), `${method} ${path}`).toMatchObject({ in: 'header', required: false });
     }
   });

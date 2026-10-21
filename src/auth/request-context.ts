@@ -3,13 +3,16 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { type CallHandler, type ExecutionContext, Injectable, type NestInterceptor } from '@nestjs/common';
 import type { Observable } from 'rxjs';
 
-import type { Scope } from './auth.config';
+import { ALL_SCOPES, ANONYMOUS_CLIENT_ID, MUTATION_TOKEN_CLIENT_ID, type Scope, SYSTEM_CLIENT_ID } from './auth.config';
+
+export { ANONYMOUS_CLIENT_ID, MUTATION_TOKEN_CLIENT_ID, SYSTEM_CLIENT_ID };
 
 /**
  * How a request authenticated: a bearer secret, a client certificate (phase 1b), the deprecated
- * x-triple-mutation-token alone, or nothing (AUTH_DISABLED).
+ * x-triple-mutation-token alone, or nothing (AUTH_DISABLED); `system` is HD's own work outside a
+ * request (`runAsSystem`).
  */
-export type CredentialType = 'bearer' | 'certificate' | 'mutation-token' | 'none';
+export type CredentialType = 'bearer' | 'certificate' | 'mutation-token' | 'none' | 'system';
 
 /** The authenticated caller of a request. */
 export interface RequestClient {
@@ -22,10 +25,12 @@ export interface RequestClient {
   readonly mutationToken?: true;
 }
 
-/** Client id of a request authenticated by the deprecated x-triple-mutation-token alone. */
-export const MUTATION_TOKEN_CLIENT_ID = 'triple-mutation-token';
-/** Client id of a request without credentials under AUTH_DISABLED. */
-export const ANONYMOUS_CLIENT_ID = 'anonymous';
+/**
+ * HD's own work outside a request, with every scope: tests and tools that call the services
+ * directly declare it with `runAsSystem`. Code that finds no client at all treats it as a client
+ * without scopes (fail closed).
+ */
+export const SYSTEM_CLIENT: RequestClient = { id: SYSTEM_CLIENT_ID, scopes: new Set(ALL_SCOPES), credential: 'system' };
 
 const storage = new AsyncLocalStorage<RequestClient>();
 const clientsByRequest = new WeakMap<object, RequestClient>();
@@ -51,6 +56,11 @@ export function currentRequestClient(): RequestClient | undefined {
 /** Runs `callback` with `client` as the current request client. */
 export function runWithRequestClient<T>(client: RequestClient, callback: () => T): T {
   return storage.run(client, callback);
+}
+
+/** Runs `callback` as HD itself (`SYSTEM_CLIENT`), for work that no request starts. */
+export function runAsSystem<T>(callback: () => T): T {
+  return storage.run(SYSTEM_CLIENT, callback);
 }
 
 /**

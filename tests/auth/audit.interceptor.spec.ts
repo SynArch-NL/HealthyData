@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { AuditInterceptor, auditCounts } from '../../src/auth/audit.interceptor';
 import { ClientAuthGuard } from '../../src/auth/client-auth.guard';
+import { ClientAuthenticator } from '../../src/auth/client-authenticator';
 import { RequestContextInterceptor } from '../../src/auth/request-context';
 import { RequireScopes } from '../../src/auth/require-scopes.decorator';
 import { AllExceptionsFilter } from '../../src/common/filters/all-exceptions.filter';
@@ -36,6 +37,7 @@ describe('AuditInterceptor', () => {
       controllers: [ProbeController],
       providers: [
         { provide: APP_CONFIG, useValue: config },
+        ClientAuthenticator,
         { provide: APP_GUARD, useClass: ClientAuthGuard },
         { provide: APP_INTERCEPTOR, useClass: RequestContextInterceptor },
         { provide: APP_INTERCEPTOR, useClass: AuditInterceptor },

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { ALL_SCOPES, type Scope } from '../../src/auth/auth.config';
-import { type RequestClient, runWithRequestClient } from '../../src/auth/request-context';
+import { type RequestClient, runAsSystem, runWithRequestClient } from '../../src/auth/request-context';
 import type { DatabaseService, QueryExecutor } from '../../src/infrastructure/db/database.service';
 import { TripleService } from '../../src/infrastructure/onedb-triples/triple.service';
 import type { TripleCreateInput } from '../../src/infrastructure/onedb-triples/triple.types';
@@ -118,7 +118,7 @@ describe('the shapes:write scope in TripleService', () => {
     expect(touchesStoredShapes).toHaveBeenCalledWith(expect.anything(), [EX + 'l2'], [EX + 'l2']);
   });
 
-  it('lets data through, and shapes for a client with shapes:write or outside a request', async () => {
+  it('lets data through, and shapes for a client with shapes:write or for HD itself', async () => {
     const data = setup();
     await runWithRequestClient(writer, async () => {
       await expect(data.service.createTriple(dataInsert)).rejects.toThrow('write reached');
@@ -131,8 +131,17 @@ describe('the shapes:write scope in TripleService', () => {
       await expect(shapes.service.createTriple(shapeInsert)).rejects.toThrow('write reached');
       await expect(shapes.service.mutateTriples({ deleteTripleIds: [], insert: [listInsert], dryRun: true })).rejects.toThrow();
     });
-    await expect(shapes.service.createTriple(shapeInsert)).rejects.toThrow('write reached');
-    // A client with the scope, or no request at all, needs no lookup.
+    await runAsSystem(async () => {
+      await expect(shapes.service.createTriple(shapeInsert)).rejects.toThrow('write reached');
+    });
+    // A client with the scope, or HD itself, needs no lookup.
     expect(shapes.touchesStoredShapes).not.toHaveBeenCalled();
+  });
+
+  it('fails closed outside a request: no client is a client without the scope', async () => {
+    const { service, touchesStoredShapes } = setup([], true);
+    await expect(service.createTriple(shapeInsert)).rejects.toMatchObject(forbidden);
+    await expect(service.createTriple(listInsert)).rejects.toMatchObject(forbidden);
+    expect(touchesStoredShapes).toHaveBeenCalledTimes(1);
   });
 });

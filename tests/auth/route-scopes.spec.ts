@@ -3,6 +3,7 @@ import { METHOD_METADATA, MODULE_METADATA, PATH_METADATA } from '@nestjs/common/
 import { describe, expect, it } from 'vitest';
 
 import { AppModule } from '../../src/app.module';
+import { PUBLIC_ROUTES } from '../../src/auth/pre-parsing-authentication';
 import { IS_PUBLIC } from '../../src/auth/public.decorator';
 import { ACCEPTS_MUTATION_TOKEN, REQUIRED_SCOPES } from '../../src/auth/require-scopes.decorator';
 
@@ -30,6 +31,11 @@ const EXPECTED: Record<string, string> = {
 describe('route scopes', () => {
   it('make every route public or name its scope, as in the plan', () => {
     expect(Object.fromEntries(collectControllers(AppModule).flatMap(describeRoutes))).toEqual(EXPECTED);
+  });
+
+  it('match the public routes of the hook that authenticates before the body is parsed', () => {
+    const publicRoutes = collectControllers(AppModule).flatMap(describeRoutes).filter(([, scope]) => scope === 'public').map(([route]) => route.split(' ')[1]);
+    expect(publicRoutes).toEqual([...PUBLIC_ROUTES]);
   });
 });
 

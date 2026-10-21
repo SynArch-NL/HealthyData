@@ -1,6 +1,6 @@
 import type { OpenAPIObject } from '@nestjs/swagger';
 
-import { MUTATION_TOKEN_HEADER } from './client-auth.guard';
+import { MUTATION_TOKEN_HEADER } from './client-authenticator';
 import { REQUIRED_SCOPES_EXTENSION } from './require-scopes.decorator';
 
 const METHODS = ['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace'] as const;

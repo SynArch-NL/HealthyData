@@ -348,10 +348,10 @@ The id matches `^[a-z0-9][a-z0-9-]{0,63}$`. `secretHashes` takes one to four has
 
 ```bash
 npx tsx scripts/hash-client-secret.ts < /dev/null              # new secret (line 1) and its hash (line 2)
-printf '%s' "$SECRET" | npx tsx scripts/hash-client-secret.ts  # the hash of an existing secret
+printf '%s' "$SECRET" | npx tsx scripts/hash-client-secret.ts  # the hash of an existing secret (at least 32 characters)
 ```
 
-The secret goes to the client only, the hash into `AUTH_CLIENTS`. Without any client HD does not start, unless `AUTH_DISABLED=true`, which accepts requests without credentials as an anonymous client holding every scope; it is refused when `NODE_ENV=production`.
+The secret goes to the client only, the hash into `AUTH_CLIENTS`. The ids `anonymous`, `triple-mutation-token` and `system` are HD's own and cannot be configured. The namespace `urn:healthydata:onedb:meta:` is reserved for HD's annotation triples; writes into it answer `400`. Without any client HD does not start, unless `AUTH_DISABLED=true`, which accepts requests without credentials as an anonymous client holding every scope; it is refused when `NODE_ENV=production`.
 
 TLS:
 

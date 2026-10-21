@@ -1064,7 +1064,8 @@ describe('TripleService', () => {
         .fn()
         .mockResolvedValueOnce([stored('1', 'old')])
         .mockResolvedValueOnce([stored('2', 'new')]);
-      const datasets = { read, readByIds: vi.fn(), reader: vi.fn(), shapeFingerprint: vi.fn() } as unknown as CoreDatasetRepository;
+      // Outside a request the shape check fails closed and asks the store; these data writes touch no shape.
+      const datasets = { read, readByIds: vi.fn(), reader: vi.fn(), shapeFingerprint: vi.fn(), touchesStoredShapes: vi.fn().mockResolvedValue(false) } as unknown as CoreDatasetRepository;
       const core = new CoreValidationService(
         datasets,
         {} as DatabaseService,

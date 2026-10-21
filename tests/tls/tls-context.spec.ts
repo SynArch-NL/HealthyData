@@ -4,7 +4,7 @@ import { Agent, request } from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { TLSSocket } from 'node:tls';
+import { connect, type TLSSocket } from 'node:tls';
 
 import { Logger } from '@nestjs/common';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -145,5 +145,65 @@ describe('TLS listener and certificate reload', () => {
     const off = new TlsContextService(parseEnv({ DB_HOST: 'test', DB_NAME: 'test', DB_USER: 'test', AUTH_DISABLED: 'true', TLS_MODE: 'off' }));
     off.attach({});
     expect(off.status()).toEqual({ mode: 'off', clientCertificates: 'off', notAfter: null });
+  });
+});
+
+describe('the minimum TLS version after a reload', () => {
+  const versionDir = mkdtempSync(join(tmpdir(), 'hd-tls-version-'));
+  const certPath = join(versionDir, 'tls.crt');
+  const keyPath = join(versionDir, 'tls.key');
+  let service: TlsContextService;
+  let close: () => Promise<void>;
+  let port: number;
+
+  function issue(name: string): string {
+    execFileSync('openssl', [
+      'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes',
+      '-keyout', `${keyPath}.new`, '-out', `${certPath}.new`, '-days', '1', '-subj', `/CN=${name}`, '-addext', 'subjectAltName=DNS:localhost',
+    ], { stdio: 'ignore' });
+    renameSync(`${keyPath}.new`, keyPath);
+    renameSync(`${certPath}.new`, certPath);
+    return execFileSync('openssl', ['x509', '-in', certPath, '-noout', '-fingerprint', '-sha256'], { encoding: 'utf8' }).trim().split('=')[1]!;
+  }
+
+  /** A handshake capped at `maxVersion`: the negotiated protocol and the served certificate, or the error. */
+  function handshake(maxVersion: 'TLSv1.2' | 'TLSv1.3'): Promise<{ protocol: string | null; fingerprint: string } | { error: string }> {
+    return new Promise((resolve) => {
+      const socket = connect({ host: '127.0.0.1', port, servername: 'localhost', rejectUnauthorized: false, maxVersion }, () => {
+        resolve({ protocol: socket.getProtocol(), fingerprint: socket.getPeerCertificate().fingerprint256 });
+        socket.end();
+      });
+      socket.on('error', (error) => resolve({ error: error.message }));
+    });
+  }
+
+  beforeAll(async () => {
+    issue('version-first');
+    const config = parseEnv({ DB_HOST: 'test', DB_NAME: 'test', DB_USER: 'test', AUTH_DISABLED: 'true', TLS_CERT_FILE: certPath, TLS_KEY_FILE: keyPath, TLS_MIN_VERSION: 'TLSv1.3' });
+    const fastify = createHttpAdapter(config).getInstance();
+    fastify.get('/ping', async () => ({ ok: true }));
+    await fastify.listen({ host: '127.0.0.1', port: 0 });
+    port = (fastify.server.address() as AddressInfo).port;
+    service = new TlsContextService(config);
+    service.attach(fastify.server);
+    close = async () => {
+      service.onModuleDestroy();
+      await fastify.close();
+    };
+  });
+  afterAll(async () => {
+    await close?.();
+    rmSync(versionDir, { recursive: true, force: true });
+  });
+
+  it('refuses TLS 1.2 with TLS_MIN_VERSION=TLSv1.3, before and after the certificate is replaced', async () => {
+    expect(await handshake('TLSv1.2')).toHaveProperty('error');
+    expect(await handshake('TLSv1.3')).toMatchObject({ protocol: 'TLSv1.3' });
+
+    const renewed = issue('version-second');
+    await waitFor(() => service.current()?.fingerprint === renewed);
+
+    expect(await handshake('TLSv1.3')).toEqual({ protocol: 'TLSv1.3', fingerprint: renewed });
+    expect(await handshake('TLSv1.2')).toHaveProperty('error');
   });
 });

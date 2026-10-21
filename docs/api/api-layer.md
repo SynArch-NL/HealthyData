@@ -230,7 +230,7 @@ HD splits the token on the first `.`. A client id matches `^[a-z0-9][a-z0-9-]{0,
 [{ "id": "ehr-api", "scopes": ["triples:read", "triples:write", "validation:read"], "secretHashes": ["<sha256 hex>", "<sha256 hex of the next secret>"], "certificateSubject": "ehr-api" }]
 ```
 
-An entry has `secretHashes` (one to four, for rotation without downtime), `certificateSubject` (the CN of its client certificate, from phase 1b), or both; ids are unique. HD refuses to start without a client unless `AUTH_DISABLED=true`, and refuses `AUTH_DISABLED=true`, `TLS_MODE=off` and the public secret of its own development client (`hd-dev`) when `NODE_ENV=production`; the log line reads `Invalid environment configuration: …`.
+An entry has `secretHashes` (one to four, for rotation without downtime), `certificateSubject` (the CN of its client certificate, from phase 1b), or both; ids are unique. HD refuses to start without a client unless `AUTH_DISABLED=true`, and refuses `AUTH_DISABLED=true`, `TLS_MODE=off` and the public secret of its own development client (`hd-dev`) when `NODE_ENV=production`; the log line reads `Invalid environment configuration: …`. Outside production that secret only gives a warning at startup, as does a `TRIPLE_MUTATION_TOKEN` shorter than 32 characters. The client ids `anonymous`, `triple-mutation-token` and `system` are HD's own and refused in `AUTH_CLIENTS`.
 
 **Scopes.**
 
@@ -243,9 +243,9 @@ An entry has `secretHashes` (one to four, for rotation without downtime), `certi
 | `validation:read` | `GET /validation/capabilities`, `GET /validation/subjects/:id/shapes` |
 | `validation:audit` | `POST /validation/dataset`, `POST /validation/subjects/*` |
 
-A triple touches the shapes when its subject, predicate or IRI object is a term of the SHACL namespace (`http://www.w3.org/ns/shacl#`), or when its subject is part of the stored shapes: a subject with a stored SHACL predicate or SHACL IRI object (a shape, a path node), or a node of an RDF list that hangs from a list-valued SHACL parameter such as `sh:in`, `sh:and` or a sequence `sh:path`. Classes and properties that a shape names, and RDF lists in data, do not count. For deletions the stored triple decides. The check runs in the write's transaction under the validation lock, before anything is written, so a refused write writes nothing; a best-effort batch is refused as a whole.
+A triple touches the shapes when its subject, predicate or IRI object is a term of the SHACL namespace (`http://www.w3.org/ns/shacl#`), or when its subject is part of the stored shapes: a subject with a stored SHACL predicate or SHACL IRI object (a shape, a path node), or a node of an RDF list that hangs, directly or through enclosing lists, from a triple with a SHACL predicate, such as the list of `sh:in`, a sequence `sh:path`, the list under `sh:inversePath` or a sequence nested in a sequence. Classes and properties that a shape names, and RDF lists in data, do not count. Nor does `rdfs:subClassOf`: a class hierarchy widens what `sh:class` accepts and `sh:targetClass` targets, but it is application data, and a client that may write `rdf:type` can change what a shape targets anyway; keep it with the installation client if it must be protected. For deletions the stored triple decides. The check runs in the write's transaction under the validation lock, before anything is written, so a refused write writes nothing; a best-effort batch is refused as a whole.
 
-**Answers.** A missing `Authorization` header, a malformed one, an unknown client id and a wrong secret all answer the same:
+**Answers.** A missing `Authorization` header, a malformed one, an unknown client id and a wrong secret all answer the same, before HD reads the request body (so broken JSON without credentials is a `401` as well, and so is a request to a route that does not exist):
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -264,7 +264,7 @@ HTTP/1.1 403 Forbidden
 
 The `message` is always `<scope> scope required`, naming the missing scope (`shapes:write scope required` for shapes). `method`, `path` and `timestamp` are those of the request, as in every error.
 
-**End user.** An optional `x-on-behalf-of` header carries an opaque identifier of the end user the client acts for, at most 256 printable characters (no control or format characters and no line or paragraph separators). HD writes it verbatim to the audit line and to `hd.on_behalf_of` in PostgreSQL and never interprets it. Anything else answers `400` with `"message":"x-on-behalf-of must be at most 256 printable characters"` (after authentication; without valid credentials the answer is `401`).
+**End user.** An optional `x-on-behalf-of` header carries an opaque identifier of the end user the client acts for, at most 256 printable characters in UTF-8 (no control or format characters and no line or paragraph separators). Send it as UTF-8: HD decodes the header bytes as UTF-8, and bytes that are no valid UTF-8 answer `400`. HD writes it verbatim to the audit line and to `hd.on_behalf_of` in PostgreSQL and never interprets it. Anything else answers `400` with `"message":"x-on-behalf-of must be at most 256 printable characters"` (after authentication; without valid credentials the answer is `401`).
 
 **Audit.** Every write request (and every read with `AUDIT_LOG_READS=true`) produces one JSON log line with logger context `Audit`:
 
@@ -282,6 +282,8 @@ A refused request produces a warning `{"event":"refused","status":401,"reason":"
 ```
 
 `authentication.mode` is `enforced` or `disabled` (`AUTH_DISABLED=true`: a request without credentials counts as an anonymous client with every scope, while a presented credential is still checked). `tls.mode` is `required` or `off`; `tls.notAfter` is the expiry of the certificate served now (`null` without TLS); `tls.clientCertificates` is `off` until mutual TLS (phase 1b).
+
+**Reserved namespace.** `urn:healthydata:onedb:meta:` belongs to HD's own annotation triples, which record the RDF term kind and datatype of a stored object. A write whose triple has a subject or predicate in it answers `400` with `"message":"The urn:healthydata:onedb:meta: namespace is reserved for HD's own RDF annotations"`, for every client, on all three write routes and in a dry run (in a best-effort batch the item fails with that `400`); so does a deletion of such a triple by id. Reads return them as before.
 
 **Deprecated: `x-triple-mutation-token`.** While `TRIPLE_MUTATION_TOKEN` is set, this header with that value grants `triples:transaction` and `shapes:write` on `POST /triples/transaction`: alone (client `triple-mutation-token`, credential `mutation-token` in the audit line) or in addition to a valid bearer credential. HD logs a deprecation warning at startup. It will be removed in a separate change once every known consumer has confirmed it no longer uses it.
 

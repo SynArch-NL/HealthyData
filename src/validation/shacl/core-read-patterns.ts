@@ -154,8 +154,6 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
   return { incremental: true, patterns: [...patterns.values()], shapeSubjects };
 }
 
-/** SHACL parameters whose value is an RDF list; a list that hangs from one belongs to the shapes. */
-export const SHACL_LIST_PARAMETERS: readonly string[] = ['in', 'and', 'or', 'xone', 'languageIn', 'ignoredProperties', 'path', 'alternativePath'].map((name) => SH + name);
 export const RDF_FIRST = RDF + 'first';
 export const RDF_REST = RDF + 'rest';
 export const SHACL_NAMESPACE = SH;

@@ -5,6 +5,7 @@ import { Test } from '@nestjs/testing';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { ClientAuthGuard } from '../../src/auth/client-auth.guard';
+import { ClientAuthenticator } from '../../src/auth/client-authenticator';
 import { Public } from '../../src/auth/public.decorator';
 import { currentRequestClient, RequestContextInterceptor } from '../../src/auth/request-context';
 import { AcceptsMutationToken, RequireScopes } from '../../src/auth/require-scopes.decorator';
@@ -28,7 +29,8 @@ function echo() {
 @Controller()
 class ProbeController {
   @Public() @Get('open') open() { return { client: echo() }; }
-  @RequireScopes('triples:read') @Get('read') read() { return { client: echo() }; }
+  // A real await before the client is read: concurrent requests interleave here.
+  @RequireScopes('triples:read') @Get('read') async read() { await new Promise((resolve) => setTimeout(resolve, Math.random() * 20)); return { client: echo() }; }
   @RequireScopes('triples:write') @Post('write') @HttpCode(200) write() { return { client: echo() }; }
   @RequireScopes('triples:transaction') @AcceptsMutationToken() @Post('transaction') @HttpCode(200) transaction() { return { client: echo() }; }
   @RequireScopes('triples:transaction') @Post('no-token') @HttpCode(200) noToken() { return { client: echo() }; }
@@ -57,6 +59,7 @@ describe('ClientAuthGuard', () => {
       controllers: [ProbeController],
       providers: [
         { provide: APP_CONFIG, useValue: config },
+        ClientAuthenticator,
         { provide: APP_GUARD, useClass: ClientAuthGuard },
         { provide: APP_INTERCEPTOR, useClass: RequestContextInterceptor },
       ],
@@ -131,13 +134,18 @@ describe('ClientAuthGuard', () => {
     });
   });
 
-  it('carries x-on-behalf-of verbatim and refuses one that is too long or holds control characters', async () => {
+  it('carries x-on-behalf-of decoded as UTF-8 and refuses one that is too long, not UTF-8 or not printable', async () => {
     await start();
-    const actor = 'https://example.test/actor/42?name=Jane Doe&x=ä';
-    expect((await request('GET', '/read', { authorization: bearer(reader), 'x-on-behalf-of': actor })).json().client.onBehalfOf).toBe(actor);
+    // As Node hands a header over: one Latin-1 character per byte of the UTF-8 the client sent.
+    const wire = (value: string) => Buffer.from(value, 'utf8').toString('latin1');
+    const actor = 'https://example.test/actor/42?name=Jäne Döe&x=€';
+    expect((await request('GET', '/read', { authorization: bearer(reader), 'x-on-behalf-of': wire(actor) })).json().client.onBehalfOf).toBe(actor);
     expect((await request('GET', '/read', { authorization: bearer(reader), 'x-on-behalf-of': 'x'.repeat(256) })).statusCode).toBe(200);
+    // 256 characters, 512 bytes.
+    expect((await request('GET', '/read', { authorization: bearer(reader), 'x-on-behalf-of': wire('ä'.repeat(256)) })).statusCode).toBe(200);
 
-    for (const value of ['x'.repeat(257), 'tab\there', 'bell\u0007', 'del\u007f', 'soft\u00adhyphen', 'line\u2028break', 'bidi\u202eoverride']) {
+    for (const value of ['x'.repeat(257), wire('ä'.repeat(257)), 'tab\there', 'bell\u0007', 'del\u007f', 'latin1 \u00e9 alone', wire('next line \u0085'),
+      wire('soft\u00adhyphen'), wire('line\u2028break'), wire('bidi\u202eoverride')]) {
       const response = await request('GET', '/read', { authorization: bearer(reader), 'x-on-behalf-of': value });
       expect(response.statusCode, JSON.stringify(value)).toBe(400);
       expect(response.json().message).toBe('x-on-behalf-of must be at most 256 printable characters');

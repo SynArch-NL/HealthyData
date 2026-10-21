@@ -50,6 +50,12 @@ describe('AUTH_CLIENTS', () => {
     expect(issues([{ ...client, secretHash: HASH }])).toEqual([expect.stringMatching(/^0: Unrecognized key/)]);
   });
 
+  it('refuses the client ids that HD uses itself', () => {
+    for (const id of ['anonymous', 'triple-mutation-token', 'system']) {
+      expect(issues([{ ...client, id }])).toEqual([`0.id: is reserved (triple-mutation-token, anonymous, system)`]);
+    }
+  });
+
   it('refuses duplicate ids and duplicate certificate subjects', () => {
     expect(issues([client, { ...client, scopes: ['triples:write'] }])).toEqual(['1.id: duplicate client id ehr-api']);
     expect(issues([
@@ -125,8 +131,12 @@ describe('configuration warnings', () => {
     expect(warnings).toEqual([
       expect.stringContaining('TLS_MODE=off'),
       expect.stringContaining('AUTH_DISABLED=true'),
+      expect.stringContaining('TRIPLE_MUTATION_TOKEN is shorter than 32 characters'),
       expect.stringContaining('TRIPLE_MUTATION_TOKEN is deprecated'),
     ]);
+    expect(configurationWarnings(parseEnv(env({ TRIPLE_MUTATION_TOKEN: 'x'.repeat(32) })))).toEqual([expect.stringContaining('TRIPLE_MUTATION_TOKEN is deprecated')]);
+    const development = JSON.stringify([{ id: 'hd-dev', scopes: ['triples:read'], secretHashes: [hashSecret('development-only-secret-of-the-hd-dev-stack')] }]);
+    expect(configurationWarnings(parseEnv(env({ AUTH_CLIENTS: development })))).toEqual([expect.stringContaining("the development client's secret, which is public")]);
     expect(configurationWarnings(parseEnv(env({ TLS_CLIENT_CERT: 'optional', TLS_CLIENT_CA_FILE: '/ca' })))).toEqual([
       expect.stringContaining('TLS_CLIENT_CERT=optional is not enforced yet'),
     ]);

@@ -4,8 +4,10 @@
 //   npx tsx scripts/hash-client-secret.ts < /dev/null                 # prints a new secret, then its hash
 //
 // The hash is the lowercase hex SHA-256 of the secret's UTF-8 bytes. A generated secret is 32 random
-// bytes as base64url without padding (43 characters). A trailing line break on stdin is ignored.
+// bytes as base64url without padding (43 characters). A trailing line break on stdin is ignored; a
+// secret shorter than 32 characters is refused.
 // The secret belongs to the client only; HD's configuration holds the hash.
+import { MIN_SECRET_LENGTH } from '../src/auth/auth.config';
 import { generateSecret, hashSecret, isUsableSecret } from '../src/auth/client-credentials';
 
 async function readStdin(): Promise<string> {
@@ -34,6 +36,10 @@ async function main(): Promise<void> {
 
   if (!isUsableSecret(secret)) {
     throw new Error('The secret contains characters that cannot be sent in an Authorization: Bearer header (allowed: A-Z a-z 0-9 - . _ ~ + / and trailing =).');
+  }
+
+  if (secret.length < MIN_SECRET_LENGTH) {
+    throw new Error(`The secret has ${secret.length} characters; use at least ${MIN_SECRET_LENGTH}, or let the script generate one (empty stdin).`);
   }
 
   process.stdout.write(`${hashSecret(secret)}\n`);

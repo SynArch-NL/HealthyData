@@ -32,7 +32,7 @@ import { validationLock, inputTriple, stateHash, type CoreTriple } from '../../v
 import { CoreValidationService } from '../../validation/shacl/core-validation.service';
 import { containsShapeTriples, listNodeSubjects } from '../../validation/shacl/core-read-patterns';
 import { ValidationFailedException } from '../../validation/shacl/validation.exception';
-import { getTripleComponentMetadataSubjectUri, RDF_TERM_KIND_PREDICATE_URI, RDF_DATATYPE_PREDICATE_URI, getRdfTermKindUri } from './triple-rdf-metadata';
+import { getTripleComponentMetadataSubjectUri, RDF_TERM_KIND_PREDICATE_URI, RDF_DATATYPE_PREDICATE_URI, getRdfTermKindUri, isReservedMetadataTriple, RESERVED_NAMESPACE_MESSAGE } from './triple-rdf-metadata';
 import { inferRdfSemanticsFromStoredValue } from '../../domain/rdf/rdf-term-semantics';
 import { rdfDatatypeToIri } from '../../domain/rdf/rdf-datatype-registry';
 import type {
@@ -84,6 +84,7 @@ export class TripleService {
   async mutateTriples(request: {deleteTripleIds:string[];insert:TripleCreateInput[];expectedStateHash?:string;dryRun:boolean}) {
     if (!this.core) throw new InternalServerErrorException('Core validator unavailable');
     const core = this.core;
+    assertNotReserved(request.insert);
     return this.databaseService.transaction(async executor => {
       await executor.query(validationLock);
       // With incremental validation, only the triples that the change touches are read: the deleted
@@ -93,6 +94,8 @@ export class TripleService {
       const deletedTriples = before ? before.filter(t => deleted.has(t.id)) : await core.datasets.readByIds(executor,[...deleted]);
       if (deleted.size !== request.deleteTripleIds.length || deletedTriples.length !== deleted.size) throw new ConflictException('Deleted triples are missing or duplicated');
       const inserts = request.insert.map((input,index) => inputTriple(input,'pending-'+index));
+      // Annotation triples go only with the triple they annotate.
+      if (deletedTriples.some(triple => isReservedMetadataTriple(triple.subject.value, triple.predicate.value))) throw new BadRequestException(RESERVED_NAMESPACE_MESSAGE);
       await this.assertShapeScope(executor, inserts, deletedTriples);
       const subjects = [...deletedTriples.map(t => t.subject.value), ...inserts.map(t => t.subject.value)];
       const reader = core.datasets.reader(executor);
@@ -125,11 +128,16 @@ export class TripleService {
   }
 
   async createTripleBatch(input: TripleBatchCreateRequest): Promise<TripleBatchCreateResult> {
+    // An item in the reserved annotation namespace is invalid input: it fails an all-or-nothing
+    // batch with 400, and fails on its own in a best-effort batch.
+    const items = input.items.map((item): TripleBatchPreparedItem =>
+      !isPreparedBatchFailure(item) && isReservedInput(item.input) ? { error: { statusCode: 400, message: RESERVED_NAMESPACE_MESSAGE } } : item);
+
     if (input.mode === 'all-or-nothing') {
-      return this.createAllOrNothingBatch(input.items, input.includeItems ?? true);
+      return this.createAllOrNothingBatch(items, input.includeItems ?? true);
     }
 
-    return this.createBestEffortBatch(input.items, input.includeItems ?? true);
+    return this.createBestEffortBatch(items, input.includeItems ?? true);
   }
 
   async createTripleFromRawValues(
@@ -340,12 +348,12 @@ export class TripleService {
    * whose subject is part of the stored shapes (`touchesStoredShapes`: a shape, a path node, a node
    * of a list of `sh:in`, `sh:and`, ...). The writes call it inside their transaction, right after
    * the validation lock and before anything is written: the stored shapes cannot change in between,
-   * and a refusal rolls back an empty transaction. A dry run is refused too. Calls outside a request,
-   * such as scripts and unit tests, have no request client and are not restricted.
+   * and a refusal rolls back an empty transaction. A dry run is refused too. Without a request client
+   * the check fails closed, as for a client without the scope; HD's own work outside a request
+   * declares itself with `runAsSystem`.
    */
   private async assertShapeScope(executor: QueryExecutor, inserted: readonly CoreTriple[], deleted: readonly CoreTriple[] = []): Promise<void> {
-    const client = currentRequestClient();
-    if (!client || client.scopes.has('shapes:write')) return;
+    if (currentRequestClient()?.scopes.has('shapes:write')) return;
 
     const changed = [...inserted, ...deleted];
     const touches = containsShapeTriples(changed)
@@ -354,6 +362,7 @@ export class TripleService {
   }
 
   private async createTripleFromInputs(input: TripleCreateInput): Promise<ExpandedTriple> {
+    assertNotReserved([input]);
     const tripleId = await this.createValidatedTriple(input);
 
     return this.readExpandedTripleById(tripleId);
@@ -917,6 +926,17 @@ function intersectIdSets(left: string[] | undefined, right: string[]): string[] 
 
 function isEmptyFilter(value: string[] | undefined): boolean {
   return value !== undefined && value.length === 0;
+}
+
+function isReservedInput(input: TripleCreateInput): boolean {
+  return isReservedMetadataTriple(input.subject.value, input.predicate.value);
+}
+
+/** Refuses triples in HD's reserved annotation namespace, for every client (400). */
+function assertNotReserved(inputs: readonly TripleCreateInput[]): void {
+  if (inputs.some(isReservedInput)) {
+    throw new BadRequestException(RESERVED_NAMESPACE_MESSAGE);
+  }
 }
 
 function isPreparedBatchFailure(item: TripleBatchPreparedItem): item is TripleBatchPreparedFailureItem {

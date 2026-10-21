@@ -6,6 +6,9 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { AppModule } from '../src/app.module';
 import { configureHttpApp } from '../src/app.setup';
 import { DatabaseService, type QueryExecutor } from '../src/infrastructure/db/database.service';
+import { ALL_SCOPES } from '../src/auth/auth.config';
+import { runWithRequestClient } from '../src/auth/request-context';
+import { parseEnv } from '../src/validation/env.schema';
 import { CoreValidationService } from '../src/validation/shacl/core-validation.service';
 import { generateSecret } from '../src/auth/client-credentials';
 import { bearer, configureTestAuthEnv, TEST_CLIENT, type TestClient } from './auth/test-client.helper';
@@ -142,6 +145,132 @@ describe('Client authentication and scopes against PostgreSQL', () => {
     ];
     expect((await as(writer, 'POST', '/triples/batch', { mode: 'all-or-nothing', items: data })).statusCode).toBe(201);
     expect(await count()).toBe(stored + data.length);
+  });
+
+  it('refuses lists under path operators and sequences nested in sequences without shapes:write', async () => {
+    const RDFS = 'http://www.w3.org/2000/01/rdf-schema#';
+    const b = base + 'paths/';
+    const list = (node: string, first: string, rest: string) => [t(b + node, RDF + 'first', first), t(b + node, RDF + 'rest', rest)];
+    const shapes = [
+      // sh:path [ sh:inversePath ( ex:a ex:b ) ]
+      t(b + 'S1', RDF + 'type', SH + 'NodeShape'), t(b + 'S1', SH + 'targetClass', b + 'Thing'), t(b + 'S1', SH + 'property', b + 'P1'),
+      t(b + 'P1', SH + 'path', b + 'n1'), t(b + 'P1', SH + 'maxCount', '5'), t(b + 'n1', SH + 'inversePath', b + 'l1'),
+      ...list('l1', b + 'a', b + 'l2'), ...list('l2', b + 'b', RDF + 'nil'),
+      // sh:path ( ex:a ( ex:b ex:c ) )
+      t(b + 'S2', RDF + 'type', SH + 'NodeShape'), t(b + 'S2', SH + 'targetClass', b + 'Thing'), t(b + 'S2', SH + 'property', b + 'P2'),
+      t(b + 'P2', SH + 'path', b + 'm1'), t(b + 'P2', SH + 'maxCount', '5'),
+      ...list('m1', b + 'a', b + 'm2'), ...list('m2', b + 'k1', RDF + 'nil'), ...list('k1', b + 'b', b + 'k2'), ...list('k2', b + 'c', RDF + 'nil'),
+    ].map((triple) => triple.predicate.term === `<${SH}maxCount>` ? { ...triple, object: { term: '5' } } : triple);
+    const installed = await as(admin, 'POST', '/triples/batch', { mode: 'all-or-nothing', items: shapes });
+    expect(installed.statusCode, installed.body).toBe(201);
+    const stored = await count();
+    const idOf = async (subject: string, predicate: string) => ((await as(admin, 'GET', `/triples?subjectType=uri&subjectValue=${encodeURIComponent(subject)}`)).json().items
+      .find((item: { predicate: { rawValue: string } }) => item.predicate.rawValue === predicate).tripleId as string);
+
+    const attempts = [
+      // the second step of the inverse sequence, replaced
+      { deleteTripleIds: [await idOf(b + 'l2', RDF + 'first')], insert: [t(b + 'l2', RDF + 'first', b + 'x')] },
+      // a member of the nested sequence, replaced
+      { deleteTripleIds: [await idOf(b + 'k2', RDF + 'first')], insert: [t(b + 'k2', RDF + 'first', b + 'x')] },
+      // no deletion: a triple on a node of the nested sequence
+      { deleteTripleIds: [], insert: [t(b + 'k2', RDFS + 'comment', 'x', true)] },
+    ];
+    for (const attempt of attempts) {
+      const response = await as(writer, 'POST', '/triples/transaction', { ...attempt, dryRun: true });
+      expect(response.statusCode, JSON.stringify(attempt)).toBe(403);
+      expect(response.json().message).toBe('shapes:write scope required');
+    }
+    expect((await as(writer, 'POST', '/triples', t(b + 'l2', RDFS + 'comment', 'x', true))).statusCode).toBe(403);
+    expect(await count()).toBe(stored);
+    expect((await as(admin, 'POST', '/triples/transaction', { ...attempts[1], dryRun: true })).statusCode).toBe(200);
+  });
+
+  it("refuses HD's annotation namespace on every write route, for every client, so a shape's term kind cannot be flipped", async () => {
+    const META = 'urn:healthydata:onedb:meta:';
+    const XSD = 'http://www.w3.org/2001/XMLSchema#';
+    // Only ex:a is targeted, and its ex:count must be an integer.
+    const shape = [
+      t(base + 'S', RDF + 'type', SH + 'NodeShape'), t(base + 'S', SH + 'targetNode', base + 'a'), t(base + 'S', SH + 'property', base + 'P'),
+      t(base + 'P', SH + 'path', base + 'count'), t(base + 'P', SH + 'datatype', XSD + 'integer'),
+    ];
+    const installed = await as(admin, 'POST', '/triples/batch', { mode: 'all-or-nothing', items: shape });
+    expect(installed.statusCode).toBe(201);
+    const targetNode = installed.json().items[1].triple.tripleId as string;
+    const invalid = t(base + 'a', base + 'count', 'many', true);
+    expect((await as(writer, 'POST', '/triples', invalid)).statusCode).toBe(400);
+
+    // The annotation that would make the object of sh:targetNode a literal, so that ex:a is no longer targeted.
+    const flip = t(`${META}triple:${targetNode}:object`, `${META}rdf-term-kind`, `${META}rdf-term-kind:literal`);
+    const stored = await count();
+    const expectReserved = (response: Awaited<ReturnType<typeof as>>) => {
+      expect(response.statusCode, response.body).toBe(400);
+      expect(response.json().message).toBe(`The ${META} namespace is reserved for HD's own RDF annotations`);
+    };
+    for (const client of [writer, admin]) {
+      expectReserved(await as(client, 'POST', '/triples', flip));
+      expectReserved(await as(client, 'POST', '/triples/batch', { mode: 'all-or-nothing', items: [flip] }));
+      expectReserved(await as(client, 'POST', '/triples/transaction', { deleteTripleIds: [], insert: [flip], dryRun: true }));
+      expectReserved(await as(client, 'POST', '/triples', t(base + 'a', `${META}rdf-term-kind`, 'x', true)));
+    }
+    const bestEffort = await as(admin, 'POST', '/triples/batch', { mode: 'best-effort', items: [flip] });
+    expect(bestEffort.statusCode).toBe(201);
+    expect(bestEffort.json()).toMatchObject({ succeeded: 0, failed: 1, items: [{ success: false, error: { statusCode: 400 } }] });
+    expect(await count()).toBe(stored);
+    // Still targeted, still refused.
+    expect((await as(writer, 'POST', '/triples', invalid)).statusCode).toBe(400);
+    expect((await as(admin, 'POST', '/validation/dataset')).json()).toMatchObject({ valid: true });
+
+    // An annotation HD wrote itself (a string literal that looks like an IRI) cannot be deleted on its own either.
+    const annotated = await as(admin, 'POST', '/triples', t(base + 'b', base + 'homepage', 'https://example.org/', true));
+    const annotation = (await as(admin, 'GET', `/triples?subjectType=uri&subjectValue=${encodeURIComponent(`${META}triple:${annotated.json().tripleId}:object`)}`)).json().items[0].tripleId as string;
+    expectReserved(await as(admin, 'POST', '/triples/transaction', { deleteTripleIds: [annotation], insert: [], dryRun: true }));
+    expect((await as(admin, 'GET', `/triples/${annotation}`)).statusCode).toBe(200);
+  });
+
+  it('keeps the clients of concurrent writes apart inside their transactions', async () => {
+    const seen = new Map<string, Record<string, string | null>>();
+    const assertWritten = core.assertWritten.bind(core);
+    vi.spyOn(core, 'assertWritten').mockImplementation(async (executor: QueryExecutor, change) => {
+      const { inserted } = await change();
+      const { rows } = await executor.query<Record<string, string | null>>(
+        "SELECT current_setting('hd.client', true) AS client, current_setting('hd.on_behalf_of', true) AS \"onBehalfOf\"",
+      );
+      for (const triple of inserted) seen.set(triple.subject.value, rows[0]!);
+      return assertWritten(executor, async () => ({ deleted: [], inserted }));
+    });
+
+    // The writes wait for each other on the validation lock, each on its own pooled connection.
+    const responses = await Promise.all(Array.from({ length: 12 }, (_, index) =>
+      as(index % 2 ? writer : admin, 'POST', '/triples', t(`${base}concurrent/${index}`, base + 'name', `N${index}`, true), { 'x-on-behalf-of': `urn:user:${index}` })));
+    expect(responses.map((response) => response.statusCode)).toEqual(Array(12).fill(201));
+    for (let index = 0; index < 12; index += 1) {
+      expect(seen.get(`${base}concurrent/${index}`), String(index)).toEqual({ client: index % 2 ? writer.id : admin.id, onBehalfOf: `urn:user:${index}` });
+    }
+  });
+
+  it('leaves nothing on the pooled connection after a transaction, committed or rolled back', async () => {
+    // One connection, so the query after the transaction runs on the connection the transaction used.
+    const single = new DatabaseService(parseEnv({ ...process.env, DB_POOL_MAX: '1' }));
+    const settings = "SELECT pg_backend_pid() AS pid, current_setting('hd.client', true) AS client, current_setting('hd.on_behalf_of', true) AS \"onBehalfOf\", current_setting('application_name') AS application";
+    type Settings = { pid: number; client: string | null; onBehalfOf: string | null; application: string };
+    const client = { id: 'pool-probe', scopes: new Set(ALL_SCOPES), credential: 'bearer' as const, onBehalfOf: 'urn:user:pool' };
+    try {
+      const inside = await runWithRequestClient(client, () => single.transaction(async (executor) => (await executor.query<Settings>(settings)).rows[0]!));
+      expect(inside).toMatchObject({ client: 'pool-probe', onBehalfOf: 'urn:user:pool', application: 'hd:pool-probe' });
+      const after = (await single.query<Settings>(settings)).rows[0]!;
+      expect(after.pid).toBe(inside.pid);
+      expect({ client: after.client ?? '', onBehalfOf: after.onBehalfOf ?? '', application: after.application }).toEqual({ client: '', onBehalfOf: '', application: '' });
+
+      await expect(runWithRequestClient(client, () => single.transaction(async (executor) => {
+        await executor.query(settings);
+        throw new Error('roll back');
+      }))).rejects.toThrow();
+      const afterRollback = (await single.query<Settings>(settings)).rows[0]!;
+      expect(afterRollback.pid).toBe(inside.pid);
+      expect({ client: afterRollback.client ?? '', application: afterRollback.application }).toEqual({ client: '', application: '' });
+    } finally {
+      await single.onModuleDestroy();
+    }
   });
 
   it('writes the audit line with the client and x-on-behalf-of, and names both inside the transaction', async () => {

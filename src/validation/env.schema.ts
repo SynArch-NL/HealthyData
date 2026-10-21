@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { authClientsEnvSchema, DEVELOPMENT_SECRET_HASH } from '../auth/auth.config';
+import { authClientsEnvSchema, DEVELOPMENT_SECRET_HASH, MIN_SECRET_LENGTH } from '../auth/auth.config';
 
 const booleanFlag = z
   .enum(['true', 'false'])
@@ -114,6 +114,14 @@ export function configurationWarnings(config: AppConfig): string[] {
     warnings.push(
       `TLS_CLIENT_CERT=${config.TLS_CLIENT_CERT} is not enforced yet: client certificates are neither requested nor checked until mutual TLS (phase 1b) is implemented.`,
     );
+  }
+  if (config.AUTH_CLIENTS.some((client) => client.secretHashes?.includes(DEVELOPMENT_SECRET_HASH))) {
+    warnings.push(
+      "AUTH_CLIENTS holds the hash of the development client's secret, which is public (README): anyone who reaches this HD can use it. Production refuses it.",
+    );
+  }
+  if (config.TRIPLE_MUTATION_TOKEN && config.TRIPLE_MUTATION_TOKEN.length < MIN_SECRET_LENGTH) {
+    warnings.push(`TRIPLE_MUTATION_TOKEN is shorter than ${MIN_SECRET_LENGTH} characters; it grants shapes:write on POST /triples/transaction.`);
   }
   if (config.TRIPLE_MUTATION_TOKEN) {
     warnings.push(

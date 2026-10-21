@@ -90,8 +90,18 @@ describe('scripts/hash-client-secret.ts', () => {
     });
 
   it('prints the hash of the secret on stdin, ignoring a trailing line break', () => {
-    expect(run('abc\n').stdout).toBe(`${hashSecret('abc')}\n`);
-    expect(run('abc').stdout).toBe(`${hashSecret('abc')}\n`);
+    const secret = generateSecret();
+    expect(run(`${secret}\n`).stdout).toBe(`${hashSecret(secret)}\n`);
+    expect(run(secret).stdout).toBe(`${hashSecret(secret)}\n`);
+    expect(run('x'.repeat(32)).stdout).toBe(`${hashSecret('x'.repeat(32))}\n`);
+  });
+
+  it('refuses a secret shorter than 32 characters', () => {
+    const result = run('x'.repeat(31));
+
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toContain('use at least 32');
   });
 
   it('generates a secret and prints it with its hash when stdin is empty', () => {

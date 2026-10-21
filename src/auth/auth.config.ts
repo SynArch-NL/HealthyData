@@ -20,6 +20,9 @@ export function scopeRequiredMessage(scope: Scope): string {
 /** No `.`: it separates the client id from the secret in `Authorization: Bearer <clientId>.<secret>`. */
 export const CLIENT_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
+/** The shortest secret `scripts/hash-client-secret.ts` hashes; a generated one has 43 characters. */
+export const MIN_SECRET_LENGTH = 32;
+
 /** Lowercase hex SHA-256 of the secret's UTF-8 bytes (`scripts/hash-client-secret.ts`). */
 export const SECRET_HASH_PATTERN = /^[0-9a-f]{64}$/;
 
@@ -29,13 +32,25 @@ export const SECRET_HASH_PATTERN = /^[0-9a-f]{64}$/;
  */
 export const DEVELOPMENT_SECRET_HASH = '7ee077444aca6255ac677b35e6250171295befd5e3b2e6fbee120667b6c19a6c';
 
+/** Client id of a request authenticated by the deprecated x-triple-mutation-token alone. */
+export const MUTATION_TOKEN_CLIENT_ID = 'triple-mutation-token';
+/** Client id of a request without credentials under AUTH_DISABLED. */
+export const ANONYMOUS_CLIENT_ID = 'anonymous';
+/** Client id of HD's own work outside a request (`runAsSystem`). */
+export const SYSTEM_CLIENT_ID = 'system';
+/** Ids that HD uses itself; a configured client may not take one, or the audit trail would be ambiguous. */
+export const RESERVED_CLIENT_IDS: readonly string[] = [MUTATION_TOKEN_CLIENT_ID, ANONYMOUS_CLIENT_ID, SYSTEM_CLIENT_ID];
+
 /**
  * One entry of `AUTH_CLIENTS`. A client authenticates with a bearer secret (`secretHashes`, one to
  * four, for rotation) or, from phase 1b, with a client certificate whose CN is `certificateSubject`.
  */
 export const authClientSchema = z
   .object({
-    id: z.string().regex(CLIENT_ID_PATTERN, 'must match ^[a-z0-9][a-z0-9-]{0,63}$'),
+    id: z
+      .string()
+      .regex(CLIENT_ID_PATTERN, 'must match ^[a-z0-9][a-z0-9-]{0,63}$')
+      .refine((id) => !RESERVED_CLIENT_IDS.includes(id), { message: `is reserved (${RESERVED_CLIENT_IDS.join(', ')})` }),
     scopes: z
       .array(z.enum(ALL_SCOPES, { errorMap: () => ({ message: `must be one of ${ALL_SCOPES.join(', ')}` }) }))
       .min(1, 'must name at least one scope')

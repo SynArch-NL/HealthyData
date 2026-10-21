@@ -6,7 +6,7 @@ import { APP_CONFIG } from '../infrastructure/db/database.constants';
 import type { AppConfig } from '../validation/env.schema';
 import { ALL_SCOPES, ANONYMOUS_CLIENT_ID, type AuthClient, MUTATION_TOKEN_CLIENT_ID, type Scope } from './auth.config';
 import { matchSecret, parseBearer, safeEqual } from './client-credentials';
-import type { RequestClient } from './request-context';
+import { markAudited, type RequestClient } from './request-context';
 
 /** The body of every 401, whatever the reason, so a caller cannot tell an unknown id from a wrong secret. */
 export const AUTHENTICATION_REQUIRED_MESSAGE = 'Authentication required';
@@ -123,6 +123,7 @@ export class ClientAuthenticator {
 
   /** One warning line with logger context `Audit` for a refused request. */
   logRefusal(request: FastifyRequest, status: number, details: Record<string, string>): void {
+    markAudited(request);
     this.logger.warn(
       JSON.stringify({
         event: 'refused',

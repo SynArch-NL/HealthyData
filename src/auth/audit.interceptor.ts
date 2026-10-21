@@ -14,7 +14,7 @@ import { resolveStatusCode } from '../common/filters/all-exceptions.filter';
 import { APP_CONFIG } from '../infrastructure/db/database.constants';
 import type { AppConfig } from '../validation/env.schema';
 import type { Scope } from './auth.config';
-import { getRequestClient, type RequestClient } from './request-context';
+import { getRequestClient, markAudited, type RequestClient } from './request-context';
 import { REQUIRED_SCOPES } from './require-scopes.decorator';
 
 /** Routes with one of these scopes change data; the others are reads. */
@@ -78,7 +78,7 @@ export class AuditInterceptor implements NestInterceptor {
     const reply = http.getResponse<FastifyReply>();
     const client = getRequestClient(request);
     const scopes = this.reflector.getAllAndOverride<Scope[] | undefined>(REQUIRED_SCOPES, [context.getHandler(), context.getClass()]) ?? [];
-    const mutating = scopes.some((scope) => MUTATING_SCOPES.has(scope));
+    const mutating = isMutating(scopes);
 
     if (!client || (!mutating && !this.config.AUDIT_LOG_READS)) {
       return next.handle();
@@ -94,19 +94,30 @@ export class AuditInterceptor implements NestInterceptor {
   }
 
   private write(client: RequestClient, request: FastifyRequest, status: number, started: number, counts: AuditCounts): void {
-    this.logger.log(
-      JSON.stringify({
-        event: 'request',
-        client: client.id,
-        credential: client.credential,
-        ...(client.mutationToken ? { mutationToken: true } : {}),
-        ...(client.onBehalfOf !== undefined ? { onBehalfOf: client.onBehalfOf } : {}),
-        method: request.method,
-        route: request.routeOptions?.url ?? request.url,
-        status,
-        durationMs: Math.round(performance.now() - started),
-        ...counts,
-      }),
-    );
+    writeAuditLine(this.logger, client, request, status, Math.round(performance.now() - started), counts);
   }
+}
+
+/** Whether a route with these scopes changes data. */
+export function isMutating(scopes: readonly string[] | undefined): boolean {
+  return (scopes ?? []).some((scope) => MUTATING_SCOPES.has(scope as Scope));
+}
+
+/** The audit line of a request (`event: request`); marks the request as audited. */
+export function writeAuditLine(logger: Logger, client: RequestClient, request: FastifyRequest, status: number, durationMs: number, counts: AuditCounts = {}): void {
+  markAudited(request);
+  logger.log(
+    JSON.stringify({
+      event: 'request',
+      client: client.id,
+      credential: client.credential,
+      ...(client.mutationToken ? { mutationToken: true } : {}),
+      ...(client.onBehalfOf !== undefined ? { onBehalfOf: client.onBehalfOf } : {}),
+      method: request.method,
+      route: request.routeOptions?.url ?? request.url,
+      status,
+      durationMs,
+      ...counts,
+    }),
+  );
 }

@@ -34,6 +34,26 @@ export const SYSTEM_CLIENT: RequestClient = { id: SYSTEM_CLIENT_ID, scopes: new 
 
 const storage = new AsyncLocalStorage<RequestClient>();
 const clientsByRequest = new WeakMap<object, RequestClient>();
+const authenticatedBeforeParsing = new WeakMap<object, RequestClient>();
+const audited = new WeakSet<object>();
+
+/** Records who the `onRequest` hook authenticated, before the body is parsed and before the guard. */
+export function setAuthenticatedBeforeParsing(request: object, client: RequestClient): void {
+  authenticatedBeforeParsing.set(request, client);
+}
+
+export function getAuthenticatedBeforeParsing(request: object): RequestClient | undefined {
+  return authenticatedBeforeParsing.get(request);
+}
+
+/** Records that a request has its audit line (a request line or a refusal), so no other is written. */
+export function markAudited(request: object): void {
+  audited.add(request);
+}
+
+export function wasAudited(request: object): boolean {
+  return audited.has(request);
+}
 
 /** Records the client of a request; the guard calls it after authentication. */
 export function setRequestClient(request: object, client: RequestClient): void {

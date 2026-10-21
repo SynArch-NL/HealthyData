@@ -1,8 +1,13 @@
-import { Inject, Injectable, type OnModuleInit } from '@nestjs/common';
+import { Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import { HttpAdapterHost } from '@nestjs/core';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 
-import { AUTHENTICATION_REQUIRED_MESSAGE, ClientAuthenticator } from './client-authenticator';
+import { APP_CONFIG } from '../infrastructure/db/database.constants';
+import type { AppConfig } from '../validation/env.schema';
+import { isMutating, writeAuditLine } from './audit.interceptor';
+import { AUTHENTICATION_REQUIRED_MESSAGE, ClientAuthenticator, ON_BEHALF_OF_HEADER, parseOnBehalfOf } from './client-authenticator';
+import { getAuthenticatedBeforeParsing, setAuthenticatedBeforeParsing, wasAudited } from './request-context';
+import { ROUTE_CONFIG_SCOPES } from './require-scopes.decorator';
 
 /** Route patterns that need no credentials: `/health` (`@Public()`) and the OpenAPI document and UI. */
 export const PUBLIC_ROUTES: readonly string[] = ['/health'];
@@ -19,12 +24,20 @@ export function isPublicRoute(routeUrl: string | undefined): boolean {
  * the same 401 for broken JSON as for any other request. A valid bearer credential, the deprecated
  * mutation token (whose route the guard then checks) and AUTH_DISABLED pass; the guard checks the
  * route's scopes. The answer is the body the exception filter writes for the guard's 401.
+ *
+ * The hook keeps who it authenticated on the request. A request that Fastify answers before the
+ * guard and the audit interceptor run (a body it cannot parse, 400; a body above
+ * HTTP_BODY_LIMIT_BYTES, 413) gets its audit line from the `onResponse` hook, with that client;
+ * a request that the interceptor or a refusal has already logged gets no second line.
  */
 @Injectable()
 export class PreParsingAuthentication implements OnModuleInit {
+  private readonly auditLogger = new Logger('Audit');
+
   constructor(
     @Inject(HttpAdapterHost) private readonly adapterHost: HttpAdapterHost,
     @Inject(ClientAuthenticator) private readonly authenticator: ClientAuthenticator,
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {}
 
   onModuleInit(): void {
@@ -40,6 +53,14 @@ export class PreParsingAuthentication implements OnModuleInit {
 
       const authentication = this.authenticator.authenticate(request.headers, true);
       if ('client' in authentication) {
+        // The guard checks x-on-behalf-of and answers 400; here a bad value is just left out.
+        let onBehalfOf: string | undefined;
+        try {
+          onBehalfOf = parseOnBehalfOf(request.headers[ON_BEHALF_OF_HEADER]);
+        } catch {
+          onBehalfOf = undefined;
+        }
+        setAuthenticatedBeforeParsing(request, { ...authentication.client, ...(onBehalfOf !== undefined ? { onBehalfOf } : {}) });
         return;
       }
 
@@ -49,6 +70,18 @@ export class PreParsingAuthentication implements OnModuleInit {
         .header('WWW-Authenticate', 'Bearer')
         .send({ statusCode: 401, message: AUTHENTICATION_REQUIRED_MESSAGE, method: request.method, path: request.url, timestamp: new Date().toISOString() });
       return reply;
+    });
+
+    fastify.addHook('onResponse', async (request: FastifyRequest, reply: FastifyReply) => {
+      const client = getAuthenticatedBeforeParsing(request);
+      if (!client || wasAudited(request)) {
+        return;
+      }
+      const scopes = (request.routeOptions?.config as unknown as Record<string, unknown> | undefined)?.[ROUTE_CONFIG_SCOPES] as string[] | undefined;
+      if (!isMutating(scopes) && !(scopes && this.config.AUDIT_LOG_READS)) {
+        return;
+      }
+      writeAuditLine(this.auditLogger, client, request, reply.statusCode, Math.round(reply.elapsedTime));
     });
   }
 }

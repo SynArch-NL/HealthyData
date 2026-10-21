@@ -5,7 +5,7 @@ import { ValueReadService } from '../../infrastructure/onedb-values/value-read.s
 import { resolveOneDbWriteMapping } from '../../infrastructure/onedb-values/one-db-value.mapping';
 import { inferRdfSemanticsFromStoredValue } from '../../domain/rdf/rdf-term-semantics';
 import { rdfDatatypeToIri } from '../../domain/rdf/rdf-datatype-registry';
-import { RDF_DATATYPE_PREDICATE_URI, RDF_TERM_KIND_PREDICATE_URI, getTripleComponentMetadataSubjectUri, parseRdfTermKindUri } from '../../infrastructure/onedb-triples/triple-rdf-metadata';
+import { RDF_DATATYPE_PREDICATE_URI, RDF_TERM_KIND_PREDICATE_URI, getRdfTermKindUri, getTripleComponentMetadataSubjectUri, parseRdfTermKindUri } from '../../infrastructure/onedb-triples/triple-rdf-metadata';
 import type { TripleCreateInput } from '../../infrastructure/onedb-triples/triple.types';
 import type { GraphReader } from './core-incremental';
 import { RDF_FIRST, RDF_REST, SHACL_NAMESPACE } from './core-read-patterns';
@@ -98,8 +98,11 @@ export class CoreDatasetRepository {
    * `sh:inversePath` or `sh:alternativePath`, a sequence nested in a sequence. The lists are walked
    * back over `rdf:rest` (to the head) and `rdf:first` (to the enclosing list). A subject counts as a
    * list node when it has a stored `rdf:first` or `rdf:rest`, or when it is in `listSubjects` (list
-   * nodes of the change). A class or a property that a shape names is not part of it. Reads the
-   * triples of the subjects and the list chains behind their list nodes, through the indexes on the
+   * nodes of the change). A class or a property that a shape names is not part of it. An object
+   * counts by its effective RDF term kind: IRIs and string literals share `dtString`, and a literal
+   * that looks like an IRI, such as the string "http://www.w3.org/ns/shacl#NodeShape", carries the
+   * annotation that makes it a literal, so it does not make its subject a shape. Reads the triples
+   * of the subjects and the list chains behind their list nodes, through the indexes on the
    * `Triples` columns.
    */
   async touchesStoredShapes(executor: QueryExecutor, subjects: readonly string[], listSubjects: readonly string[] = []): Promise<boolean> {
@@ -122,7 +125,10 @@ export class CoreDatasetRepository {
            SELECT "id" FROM "listNodes"
            UNION
            SELECT t."subjectId" FROM "chain" AS c INNER JOIN "Triples" AS t ON t."objectId" = c."node"
-           WHERE t."predicateId" IN (SELECT "id" FROM "listPredicates"))
+           WHERE t."predicateId" IN (SELECT "id" FROM "listPredicates")),
+         "literalKind" AS (
+           SELECT v."id", s."value" FROM "valueList" AS v INNER JOIN "dtString" AS s ON s."id" = v."valueId"
+           WHERE v."dataTypeId" = $1 AND s."value" IN ($7, $8))
        SELECT (
          EXISTS (
            SELECT 1 FROM "Triples" AS t
@@ -131,7 +137,14 @@ export class CoreDatasetRepository {
          OR EXISTS (
            SELECT 1 FROM "Triples" AS t
            INNER JOIN "valueList" AS v ON v."id" = t."objectId" INNER JOIN "dtString" AS s ON s."id" = v."valueId"
-           WHERE t."subjectId" IN (SELECT "id" FROM "nodes") AND v."dataTypeId" = $1 AND s."value" LIKE $5)
+           WHERE t."subjectId" IN (SELECT "id" FROM "nodes") AND v."dataTypeId" = $1 AND s."value" LIKE $5
+             -- not a literal: no annotation <...:triple:<id>:object> rdf-term-kind rdf-term-kind:literal
+             AND NOT EXISTS (
+               SELECT 1 FROM "Triples" AS a
+               INNER JOIN "valueList" AS av ON av."id" = a."subjectId" INNER JOIN "dtString" AS asv ON asv."id" = av."valueId"
+               WHERE av."dataTypeId" = $1 AND asv."value" = $6 || t."id"::text || ':object'
+                 AND a."predicateId" IN (SELECT "id" FROM "literalKind" WHERE "value" = $7)
+                 AND a."objectId" IN (SELECT "id" FROM "literalKind" WHERE "value" = $8)))
          OR EXISTS (
            SELECT 1 FROM "Triples" AS t
            INNER JOIN "valueList" AS v ON v."id" = t."predicateId" INNER JOIN "dtString" AS s ON s."id" = v."valueId"
@@ -143,6 +156,9 @@ export class CoreDatasetRepository {
         [...new Set(listSubjects)],
         [RDF_FIRST, RDF_REST],
         SHACL_NAMESPACE + '%',
+        META_SUBJECT_PREFIX,
+        RDF_TERM_KIND_PREDICATE_URI,
+        getRdfTermKindUri('literal'),
       ],
     );
     return rows[0]?.touches === true;

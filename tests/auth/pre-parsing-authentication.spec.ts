@@ -1,11 +1,12 @@
-import { Body, Controller, Get, HttpCode, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Logger, Post } from '@nestjs/common';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
 import { Test } from '@nestjs/testing';
 import { request as httpRequest } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { AuditInterceptor } from '../../src/auth/audit.interceptor';
 import { ClientAuthGuard } from '../../src/auth/client-auth.guard';
 import { ClientAuthenticator } from '../../src/auth/client-authenticator';
 import { PreParsingAuthentication, PUBLIC_ROUTES, isPublicRoute } from '../../src/auth/pre-parsing-authentication';
@@ -13,9 +14,11 @@ import { Public } from '../../src/auth/public.decorator';
 import { currentRequestClient, RequestContextInterceptor } from '../../src/auth/request-context';
 import { AcceptsMutationToken, RequireScopes } from '../../src/auth/require-scopes.decorator';
 import { AllExceptionsFilter } from '../../src/common/filters/all-exceptions.filter';
+import { createHttpAdapter } from '../../src/http-adapter';
 import { APP_CONFIG } from '../../src/infrastructure/db/database.constants';
 import { parseEnv } from '../../src/validation/env.schema';
-import { authClientsJson, bearer, TEST_CLIENT } from './test-client.helper';
+import { generateSecret } from '../../src/auth/client-credentials';
+import { authClientsJson, bearer, TEST_CLIENT, type TestClient } from './test-client.helper';
 
 const TOKEN = 'x'.repeat(40);
 
@@ -136,5 +139,77 @@ describe('authentication before the body is parsed', () => {
       expect(response.status, bytes.toString('hex')).toBe(400);
       expect(JSON.parse(response.body).message).toBe('x-on-behalf-of must be at most 256 printable characters');
     }
+  });
+});
+
+describe('the audit line of a write that fails before the guard', () => {
+  let app: NestFastifyApplication | undefined;
+  const reader: TestClient = { id: 'reader', secret: generateSecret(), scopes: ['triples:read'] };
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await app?.close();
+    app = undefined;
+  });
+
+  async function start(env: Record<string, string> = {}) {
+    const config = parseEnv({ DB_HOST: 'test', DB_NAME: 'test', DB_USER: 'test', TLS_MODE: 'off', AUTH_CLIENTS: authClientsJson([TEST_CLIENT, reader]), ...env });
+    const moduleRef = await Test.createTestingModule({
+      controllers: [ProbeController],
+      providers: [
+        { provide: APP_CONFIG, useValue: config },
+        ClientAuthenticator,
+        PreParsingAuthentication,
+        { provide: APP_GUARD, useClass: ClientAuthGuard },
+        { provide: APP_INTERCEPTOR, useClass: RequestContextInterceptor },
+        { provide: APP_INTERCEPTOR, useClass: AuditInterceptor },
+      ],
+    }).compile();
+    // The smallest body limit HD allows, so a 413 is cheap to provoke.
+    app = moduleRef.createNestApplication<NestFastifyApplication>(createHttpAdapter({ HTTP_BODY_LIMIT_BYTES: 1024 }));
+    app.useGlobalFilters(new AllExceptionsFilter());
+    await app.init();
+    await app.getHttpAdapter().getInstance().ready();
+    const info = vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const lines = (spy: typeof info) => spy.mock.calls
+      .filter((_, index) => (spy.mock.contexts[index] as { context?: string }).context === 'Audit')
+      .map(([line]) => JSON.parse(String(line)) as Record<string, unknown>);
+    return { requests: () => lines(info), refusals: () => lines(warn as unknown as typeof info) };
+  }
+
+  const post = (url: string, headers: Record<string, string>, payload: string) =>
+    app!.inject({ method: 'POST', url, headers: { 'content-type': 'application/json', ...headers }, payload });
+
+  it('writes exactly one line for a body Fastify cannot parse (400), with the client and end user', async () => {
+    const { requests } = await start();
+    expect((await post('/write', { authorization: bearer(TEST_CLIENT), 'x-on-behalf-of': 'urn:user:7' }, '{broken')).statusCode).toBe(400);
+    expect(requests()).toEqual([{ event: 'request', client: 'hd-test', credential: 'bearer', onBehalfOf: 'urn:user:7', method: 'POST', route: '/write', status: 400, durationMs: expect.any(Number) }]);
+  });
+
+  it('writes exactly one line for a body above the limit (413)', async () => {
+    const { requests } = await start();
+    const response = await post('/write', { authorization: bearer(TEST_CLIENT) }, JSON.stringify({ data: 'x'.repeat(2000) }));
+    expect(response.statusCode).toBe(413);
+    expect(requests()).toEqual([expect.objectContaining({ event: 'request', client: 'hd-test', route: '/write', status: 413 })]);
+  });
+
+  it('writes exactly one line for a normal write, and none twice for a refusal', async () => {
+    const { requests, refusals } = await start();
+    expect((await post('/write', { authorization: bearer(TEST_CLIENT) }, '{"a":1}')).statusCode).toBe(200);
+    expect(requests()).toEqual([expect.objectContaining({ client: 'hd-test', route: '/write', status: 200 })]);
+
+    // Refused by the guard: the refusal is the request's line.
+    expect((await post('/write', { authorization: bearer(reader) }, '{"a":1}')).statusCode).toBe(403);
+    // Refused by the hook: no client, no request line.
+    expect((await post('/write', {}, '{broken')).statusCode).toBe(401);
+    expect(requests()).toHaveLength(1);
+    expect(refusals().map((line) => line.status)).toEqual([403, 401]);
+  });
+
+  it('writes no request line for a route that does not exist', async () => {
+    const { requests } = await start();
+    expect((await post('/nowhere', { authorization: bearer(TEST_CLIENT) }, '{}')).statusCode).toBe(404);
+    expect(requests()).toEqual([]);
   });
 });

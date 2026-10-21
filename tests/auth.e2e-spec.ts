@@ -147,6 +147,34 @@ describe('Client authentication and scopes against PostgreSQL', () => {
     expect(await count()).toBe(stored + data.length);
   });
 
+  it('judges a stored object by its RDF term kind: a literal that spells a SHACL IRI does not make its subject a shape', async () => {
+    const RDFS = 'http://www.w3.org/2000/01/rdf-schema#';
+    // A literal, which containsShapeTriples permits; IRIs and string literals share dtString.
+    const note = await as(writer, 'POST', '/triples', t(base + 'lit', RDFS + 'comment', SH + 'NodeShape', true));
+    expect(note.statusCode).toBe(201);
+    expect((await as(writer, 'POST', '/triples', t(base + 'lit', base + 'name', 'Alice', true))).statusCode).toBe(201);
+    const deletion = { deleteTripleIds: [note.json().tripleId as string], insert: [t(base + 'lit', RDFS + 'comment', 'plain', true)] };
+    const preview = await as(writer, 'POST', '/triples/transaction', { ...deletion, dryRun: true });
+    expect(preview.statusCode).toBe(200);
+    expect((await as(writer, 'POST', '/triples/transaction', { ...deletion, dryRun: false, expectedStateHash: preview.json().expectedStateHash })).statusCode).toBe(200);
+
+    // The IRI is a SHACL term: its subject is a shape, and a write to it needs shapes:write.
+    expect((await as(admin, 'POST', '/triples', t(base + 'iri', RDF + 'type', SH + 'NodeShape'))).statusCode).toBe(201);
+    const refused = await as(writer, 'POST', '/triples', t(base + 'iri', base + 'name', 'Bob', true));
+    expect(refused.statusCode).toBe(403);
+    expect(refused.json().message).toBe('shapes:write scope required');
+  });
+
+  it('writes one audit line for a write that Fastify refuses before the guard', async () => {
+    const lines = vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    const response = await app.inject({ method: 'POST', url: '/triples/batch', headers: { authorization: bearer(writer), 'content-type': 'application/json' }, payload: '{broken' });
+    expect(response.statusCode).toBe(400);
+    const audit = lines.mock.calls
+      .filter((_, index) => (lines.mock.contexts[index] as { context?: string }).context === 'Audit')
+      .map(([line]) => JSON.parse(String(line)));
+    expect(audit).toEqual([expect.objectContaining({ event: 'request', client: writer.id, route: '/triples/batch', status: 400 })]);
+  });
+
   it('refuses lists under path operators and sequences nested in sequences without shapes:write', async () => {
     const RDFS = 'http://www.w3.org/2000/01/rdf-schema#';
     const b = base + 'paths/';

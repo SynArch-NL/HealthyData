@@ -1,6 +1,6 @@
 import { Inject, Injectable, InternalServerErrorException, NotFoundException } from '@nestjs/common';
 
-import type { QueryExecutor } from '../db/database.service';
+import { DatabaseService, type QueryExecutor } from '../db/database.service';
 import { normalizeOneDbId } from './one-db-value.db.util';
 import { getOneDbValueMappingByDataTypeId } from './one-db-value.mapping';
 import { OneDbValueRepository } from './one-db-value.repository';
@@ -74,7 +74,7 @@ export class ValueReadService {
     }
 
     const storedValues = new Map<string, StoredPrimitiveValue>();
-    await Promise.all([...valuesByMapping.entries()].map(async ([dataTypeId, valueIds]) => {
+    const readTable = async ([dataTypeId, valueIds]: [number, string[]]): Promise<void> => {
       const mapping = getOneDbValueMappingByDataTypeId(dataTypeId);
       if (!mapping) {
         throw new InternalServerErrorException(`Unsupported OneDB dataTypeId ${dataTypeId}`);
@@ -87,7 +87,15 @@ export class ValueReadService {
       for (const value of values) {
         storedValues.set(`${dataTypeId}:${value.id}`, value.value);
       }
-    }));
+    };
+    // One query per typed value table. The pool runs them side by side, each on a connection of
+    // its own. Any other executor, such as a transaction's client, runs one query at a time (pg
+    // queues an overlapping query and deprecates that), so there they run one after the other.
+    if (executor === undefined || executor instanceof DatabaseService) {
+      await Promise.all([...valuesByMapping].map(readTable));
+    } else {
+      for (const entry of valuesByMapping) await readTable(entry);
+    }
 
     return valueListIds.map((valueListId) => {
       const row = rowsById.get(valueListId)!;

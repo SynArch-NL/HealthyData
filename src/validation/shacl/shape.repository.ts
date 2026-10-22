@@ -104,18 +104,23 @@ export class ShapeRepository implements ShapeCatalog {
   }
 
   private async findNodeShapeSubjectIds(executor: QueryExecutor): Promise<string[]> {
-    const [rdfTypePredicateValueListIds, nodeShapeObjectValueListIds] = await Promise.all([
-      this.valueLookupService.findMatchingValueListIds({
-        type: 'uri',
-        value: RDF_TYPE_PREDICATE_URI,
-      }, executor),
-      this.valueLookupService.findMatchingValueListIds({
-        type: 'uri',
-        value: SH_NODE_SHAPE_URI,
-      }, executor),
-    ]);
+    // One lookup after the other: the executor can be a transaction's client, which runs one
+    // query at a time.
+    const rdfTypePredicateValueListIds = await this.valueLookupService.findMatchingValueListIds({
+      type: 'uri',
+      value: RDF_TYPE_PREDICATE_URI,
+    }, executor);
 
-    if (rdfTypePredicateValueListIds.length === 0 || nodeShapeObjectValueListIds.length === 0) {
+    if (rdfTypePredicateValueListIds.length === 0) {
+      return [];
+    }
+
+    const nodeShapeObjectValueListIds = await this.valueLookupService.findMatchingValueListIds({
+      type: 'uri',
+      value: SH_NODE_SHAPE_URI,
+    }, executor);
+
+    if (nodeShapeObjectValueListIds.length === 0) {
       return [];
     }
 
@@ -164,9 +169,14 @@ export class ShapeRepository implements ShapeCatalog {
     executor: QueryExecutor,
   ) {
     const bulkRead = (this.valueReadService as Partial<ValueReadService>).readValues;
-    const values = bulkRead
-      ? await bulkRead.call(this.valueReadService, valueListIds, executor)
-      : await Promise.all(valueListIds.map((valueListId) => this.valueReadService.readValue(valueListId, executor)));
+    if (bulkRead) {
+      return bulkRead.call(this.valueReadService, valueListIds, executor);
+    }
+    // One value at a time: the executor can be a transaction's client.
+    const values: ValueReadResult[] = [];
+    for (const valueListId of valueListIds) {
+      values.push(await this.valueReadService.readValue(valueListId, executor));
+    }
     return values;
   }
 

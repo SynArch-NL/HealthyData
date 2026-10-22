@@ -70,6 +70,12 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
     return this.executeQuery<T>(this.pool, sql, params);
   }
 
+  /**
+   * Runs `callback` in a transaction on one pooled client. That client runs one query at a time:
+   * await the executor's queries one after the other, never `Promise.all` over them. pg queues a
+   * query that overlaps another and deprecates that ("Calling client.query() when the client is
+   * already executing a query"); pg 9 will refuse it.
+   */
   async transaction<T>(callback: (executor: QueryExecutor) => Promise<T>): Promise<T> {
     const client = await this.pool.connect();
     const executor: QueryExecutor = {

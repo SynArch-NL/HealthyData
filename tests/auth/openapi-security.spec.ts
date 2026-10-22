@@ -69,9 +69,10 @@ describe('OpenAPI document', () => {
     expect(document.paths['/validation/dataset']!.post!.description).toMatch(/Required scope: `validation:audit`\.$/);
   });
 
-  it('marks the x-triple-mutation-token header deprecated and optional', () => {
+  it('documents the transaction without the removed x-triple-mutation-token header', () => {
     const transaction = document.paths['/triples/transaction']!.post!;
     expect(transaction.description).toBe('Required scope: `triples:transaction`. Inserting or deleting SHACL shape triples also requires `shapes:write`, for a dry run too.');
-    expect(transaction.parameters?.find((parameter) => parameter.name === 'x-triple-mutation-token')).toMatchObject({ in: 'header', required: false, deprecated: true });
+    expect(transaction.parameters?.map((parameter) => parameter.name)).toEqual(['x-on-behalf-of']);
+    expect(JSON.stringify(document)).not.toContain('x-triple-mutation-token');
   });
 });

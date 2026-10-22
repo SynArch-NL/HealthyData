@@ -59,17 +59,6 @@ export function matchSecret(secretHashes: readonly string[] | undefined, secret:
   return matched && Boolean(secretHashes?.length);
 }
 
-/**
- * Compares two strings in constant time, also when their lengths differ: both are hashed first, so
- * neither the comparison nor an early return reveals the length of the expected value.
- */
-export function safeEqual(presented: string, expected: string): boolean {
-  const left = createHash('sha256').update(presented, 'utf8').digest();
-  const right = createHash('sha256').update(expected, 'utf8').digest();
-
-  return timingSafeEqual(left, right) && presented.length === expected.length;
-}
-
 /** A new client secret: 32 random bytes as base64url without padding (43 characters). */
 export function generateSecret(): string {
   return randomBytes(32).toString('base64url');

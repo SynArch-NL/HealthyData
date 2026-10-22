@@ -8,7 +8,7 @@ import { ClientAuthGuard } from '../../src/auth/client-auth.guard';
 import { ClientAuthenticator } from '../../src/auth/client-authenticator';
 import { Public } from '../../src/auth/public.decorator';
 import { currentRequestClient, RequestContextInterceptor } from '../../src/auth/request-context';
-import { AcceptsMutationToken, RequireScopes } from '../../src/auth/require-scopes.decorator';
+import { RequireScopes } from '../../src/auth/require-scopes.decorator';
 import { generateSecret, hashSecret } from '../../src/auth/client-credentials';
 import { AllExceptionsFilter } from '../../src/common/filters/all-exceptions.filter';
 import { APP_CONFIG } from '../../src/infrastructure/db/database.constants';
@@ -23,7 +23,7 @@ const nextSecret = generateSecret();
 /** Echoes the request client as the code below the controller sees it. */
 function echo() {
   const client = currentRequestClient();
-  return client ? { id: client.id, credential: client.credential, scopes: [...client.scopes].sort(), onBehalfOf: client.onBehalfOf ?? null, mutationToken: client.mutationToken ?? false } : null;
+  return client ? { id: client.id, credential: client.credential, scopes: [...client.scopes].sort(), onBehalfOf: client.onBehalfOf ?? null } : null;
 }
 
 @Controller()
@@ -32,8 +32,7 @@ class ProbeController {
   // A real await before the client is read: concurrent requests interleave here.
   @RequireScopes('triples:read') @Get('read') async read() { await new Promise((resolve) => setTimeout(resolve, Math.random() * 20)); return { client: echo() }; }
   @RequireScopes('triples:write') @Post('write') @HttpCode(200) write() { return { client: echo() }; }
-  @RequireScopes('triples:transaction') @AcceptsMutationToken() @Post('transaction') @HttpCode(200) transaction() { return { client: echo() }; }
-  @RequireScopes('triples:transaction') @Post('no-token') @HttpCode(200) noToken() { return { client: echo() }; }
+  @RequireScopes('triples:transaction') @Post('transaction') @HttpCode(200) transaction() { return { client: echo() }; }
   @Get('unscoped') unscoped() { return { client: echo() }; }
 }
 
@@ -114,7 +113,7 @@ describe('ClientAuthGuard', () => {
   it('passes a client with the scope and makes it the current request client', async () => {
     await start();
     expect((await request('GET', '/read', { authorization: bearer(reader) })).json()).toEqual({
-      client: { id: 'reader', credential: 'bearer', scopes: ['triples:read'], onBehalfOf: null, mutationToken: false },
+      client: { id: 'reader', credential: 'bearer', scopes: ['triples:read'], onBehalfOf: null },
     });
     expect((await request('POST', '/write', { authorization: bearer(writer) })).statusCode).toBe(200);
   });
@@ -172,35 +171,25 @@ describe('ClientAuthGuard', () => {
     expect((await request('POST', '/write', { authorization: bearer({ ...reader, secret: 'wrong' }) })).statusCode).toBe(401);
   });
 
-  describe('the deprecated x-triple-mutation-token', () => {
-    it('alone grants triples:transaction and shapes:write on the route that accepts it', async () => {
-      await start({ TRIPLE_MUTATION_TOKEN: 'legacy-token' });
-      const response = await request('POST', '/transaction', { 'x-triple-mutation-token': 'legacy-token' });
-      expect(response.statusCode).toBe(200);
-      expect(response.json().client).toEqual({
-        id: 'triple-mutation-token', credential: 'mutation-token', scopes: ['shapes:write', 'triples:transaction'], onBehalfOf: null, mutationToken: true,
-      });
-    });
-
-    it('adds its scopes to a bearer client presented with it', async () => {
-      await start({ TRIPLE_MUTATION_TOKEN: 'legacy-token' });
-      const response = await request('POST', '/transaction', { authorization: bearer(reader), 'x-triple-mutation-token': 'legacy-token' });
-      expect(response.statusCode).toBe(200);
-      expect(response.json().client).toMatchObject({ id: 'reader', credential: 'bearer', scopes: ['shapes:write', 'triples:read', 'triples:transaction'], mutationToken: true });
-    });
-
-    it('grants nothing when wrong, unconfigured or on another route', async () => {
-      await start({ TRIPLE_MUTATION_TOKEN: 'legacy-token' });
-      expect((await request('POST', '/transaction', { 'x-triple-mutation-token': 'wrong' })).statusCode).toBe(401);
-      expect((await request('POST', '/transaction', { 'x-triple-mutation-token': 'legacy-token-and-more' })).statusCode).toBe(401);
-      expect((await request('POST', '/transaction', { authorization: bearer(reader), 'x-triple-mutation-token': 'wrong' })).statusCode).toBe(403);
-      expect((await request('POST', '/no-token', { 'x-triple-mutation-token': 'legacy-token' })).statusCode).toBe(401);
-      expect((await request('POST', '/write', { 'x-triple-mutation-token': 'legacy-token' })).statusCode).toBe(401);
-      await app!.close();
-
+  describe('the removed x-triple-mutation-token', () => {
+    it('alone answers the same 401 as no credentials', async () => {
       await start();
-      expect((await request('POST', '/transaction', { 'x-triple-mutation-token': '' })).statusCode).toBe(401);
-      expect((await request('POST', '/transaction', { 'x-triple-mutation-token': 'legacy-token' })).statusCode).toBe(401);
+      for (const url of ['/transaction', '/write']) {
+        const response = await request('POST', url, { 'x-triple-mutation-token': 'x'.repeat(40) });
+        expect(response.statusCode, url).toBe(401);
+        expect(response.headers['www-authenticate']).toBe('Bearer');
+        expect(response.json()).toMatchObject({ statusCode: 401, message: 'Authentication required', path: url });
+      }
+    });
+
+    it('adds no scope to a bearer client presented with it', async () => {
+      await start();
+      const response = await request('POST', '/transaction', { authorization: bearer(reader), 'x-triple-mutation-token': 'x'.repeat(40) });
+      expect(response.statusCode).toBe(403);
+      expect(response.json().message).toBe('triples:transaction scope required');
+      expect((await request('GET', '/read', { authorization: bearer(reader), 'x-triple-mutation-token': 'x'.repeat(40) })).json().client).toEqual({
+        id: 'reader', credential: 'bearer', scopes: ['triples:read'], onBehalfOf: null,
+      });
     });
   });
 });

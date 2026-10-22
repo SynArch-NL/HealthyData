@@ -26,13 +26,15 @@ export function bearer(client: Pick<TestClient, 'id' | 'secret'> = TEST_CLIENT):
 
 /**
  * Plain HTTP and the all-scope test client, whatever `.env` says: the suites use `app.inject()`
- * and never open a socket.
+ * and never open a socket. A `TRIPLE_MUTATION_TOKEN` left in `.env`, which HD refuses at startup,
+ * is dropped as well.
  */
 export function configureTestAuthEnv(clients: readonly TestClient[] = [TEST_CLIENT]): void {
   process.env.TLS_MODE = 'off';
   process.env.AUTH_CLIENTS = authClientsJson(clients);
   delete process.env.AUTH_DISABLED;
   delete process.env.TLS_CLIENT_CERT;
+  delete process.env.TRIPLE_MUTATION_TOKEN;
 }
 
 /**

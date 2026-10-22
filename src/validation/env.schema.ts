@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { authClientsEnvSchema, DEVELOPMENT_SECRET_HASH, MIN_SECRET_LENGTH } from '../auth/auth.config';
+import { authClientsEnvSchema, DEVELOPMENT_SECRET_HASH } from '../auth/auth.config';
 
 const booleanFlag = z
   .enum(['true', 'false'])
@@ -40,9 +40,6 @@ const envSchema = z
     AUTH_DISABLED: booleanFlag,
     // Writes the audit line for read routes too, not only for writes.
     AUDIT_LOG_READS: booleanFlag,
-    // Deprecated: the x-triple-mutation-token header still grants triples:transaction and
-    // shapes:write on POST /triples/transaction while this is set.
-    TRIPLE_MUTATION_TOKEN: z.string().default(''),
     SHACL_MUTATION_TIMEOUT_MS: z.coerce.number().int().min(1).default(30000),
     SHACL_AUDIT_TIMEOUT_MS: z.coerce.number().int().min(1).default(300000),
     SHACL_MAX_DATA_TRIPLES: z.coerce.number().int().min(1).default(250000),
@@ -84,16 +81,30 @@ const envSchema = z
 
 export type AppConfig = z.output<typeof envSchema>;
 
+/**
+ * Variables HD no longer reads, with the reason it refuses them. A non-empty value stops HD at
+ * startup instead of being ignored: whoever set it expects it to do something. An empty value, as
+ * in copies of an older `.env.example`, is accepted.
+ */
+const REMOVED_VARIABLES: Readonly<Record<string, string>> = {
+  TRIPLE_MUTATION_TOKEN:
+    'removed: the x-triple-mutation-token header no longer authenticates anything. Give the caller a client in AUTH_CLIENTS with the triples:transaction scope (and shapes:write to change shapes), and unset TRIPLE_MUTATION_TOKEN',
+};
+
 export function parseEnv(env: NodeJS.ProcessEnv): AppConfig {
   const parsed = envSchema.safeParse(env);
+  const removed = Object.entries(REMOVED_VARIABLES)
+    .filter(([name]) => (env[name] ?? '') !== '')
+    .map(([name, reason]) => `${name}: ${reason}`);
 
-  if (parsed.success) {
+  if (parsed.success && removed.length === 0) {
     return parsed.data;
   }
 
-  const details = parsed.error.issues
-    .map((issue) => `${issue.path.join('.') || 'root'}: ${issue.message}`)
-    .join('; ');
+  const details = [
+    ...(parsed.success ? [] : parsed.error.issues.map((issue) => `${issue.path.join('.') || 'root'}: ${issue.message}`)),
+    ...removed,
+  ].join('; ');
 
   throw new Error(`Invalid environment configuration: ${details}`);
 }
@@ -118,14 +129,6 @@ export function configurationWarnings(config: AppConfig): string[] {
   if (config.AUTH_CLIENTS.some((client) => client.secretHashes?.includes(DEVELOPMENT_SECRET_HASH))) {
     warnings.push(
       "AUTH_CLIENTS holds the hash of the development client's secret, which is public (README): anyone who reaches this HD can use it. Production refuses it.",
-    );
-  }
-  if (config.TRIPLE_MUTATION_TOKEN && config.TRIPLE_MUTATION_TOKEN.length < MIN_SECRET_LENGTH) {
-    warnings.push(`TRIPLE_MUTATION_TOKEN is shorter than ${MIN_SECRET_LENGTH} characters; it grants shapes:write on POST /triples/transaction.`);
-  }
-  if (config.TRIPLE_MUTATION_TOKEN) {
-    warnings.push(
-      'TRIPLE_MUTATION_TOKEN is deprecated: the x-triple-mutation-token header still grants triples:transaction and shapes:write on POST /triples/transaction. Give the caller a client in AUTH_CLIENTS; the token is removed once every consumer has switched.',
     );
   }
 

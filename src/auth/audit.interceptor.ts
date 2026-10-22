@@ -111,7 +111,6 @@ export function writeAuditLine(logger: Logger, client: RequestClient, request: F
       event: 'request',
       client: client.id,
       credential: client.credential,
-      ...(client.mutationToken ? { mutationToken: true } : {}),
       ...(client.onBehalfOf !== undefined ? { onBehalfOf: client.onBehalfOf } : {}),
       method: request.method,
       route: request.routeOptions?.url ?? request.url,

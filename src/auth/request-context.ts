@@ -3,16 +3,15 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { type CallHandler, type ExecutionContext, Injectable, type NestInterceptor } from '@nestjs/common';
 import type { Observable } from 'rxjs';
 
-import { ALL_SCOPES, ANONYMOUS_CLIENT_ID, MUTATION_TOKEN_CLIENT_ID, type Scope, SYSTEM_CLIENT_ID } from './auth.config';
+import { ALL_SCOPES, ANONYMOUS_CLIENT_ID, type Scope, SYSTEM_CLIENT_ID } from './auth.config';
 
-export { ANONYMOUS_CLIENT_ID, MUTATION_TOKEN_CLIENT_ID, SYSTEM_CLIENT_ID };
+export { ANONYMOUS_CLIENT_ID, SYSTEM_CLIENT_ID };
 
 /**
- * How a request authenticated: a bearer secret, a client certificate (phase 1b), the deprecated
- * x-triple-mutation-token alone, or nothing (AUTH_DISABLED); `system` is HD's own work outside a
- * request (`runAsSystem`).
+ * How a request authenticated: a bearer secret, a client certificate (phase 1b) or nothing
+ * (AUTH_DISABLED); `system` is HD's own work outside a request (`runAsSystem`).
  */
-export type CredentialType = 'bearer' | 'certificate' | 'mutation-token' | 'none' | 'system';
+export type CredentialType = 'bearer' | 'certificate' | 'none' | 'system';
 
 /** The authenticated caller of a request. */
 export interface RequestClient {
@@ -21,8 +20,6 @@ export interface RequestClient {
   readonly credential: CredentialType;
   /** The opaque end-user identifier of `x-on-behalf-of`, verbatim. */
   readonly onBehalfOf?: string;
-  /** The deprecated x-triple-mutation-token was presented and added its scopes. */
-  readonly mutationToken?: true;
 }
 
 /**

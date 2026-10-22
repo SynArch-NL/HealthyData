@@ -50,7 +50,8 @@ describe('AUTH_CLIENTS', () => {
     expect(issues([{ ...client, secretHash: HASH }])).toEqual([expect.stringMatching(/^0: Unrecognized key/)]);
   });
 
-  it('refuses the client ids that HD uses itself', () => {
+  // triple-mutation-token named the removed x-triple-mutation-token in audit lines; it stays reserved.
+  it('refuses the client ids that HD uses or has used itself', () => {
     for (const id of ['anonymous', 'triple-mutation-token', 'system']) {
       expect(issues([{ ...client, id }])).toEqual([`0.id: is reserved (triple-mutation-token, anonymous, system)`]);
     }
@@ -117,24 +118,38 @@ describe('startup refusals', () => {
     expect(() => parseEnv(env({ TLS_CLIENT_CERT: 'required' }))).toThrow('TLS_CLIENT_CA_FILE: required when TLS_CLIENT_CERT is optional or required');
     expect(() => parseEnv(env({ TLS_CLIENT_CERT: 'yes' }))).toThrow('TLS_CLIENT_CERT');
   });
+
+  it('refuses a TRIPLE_MUTATION_TOKEN in every environment now that the token is removed, and ignores an empty one', () => {
+    const refusal =
+      'TRIPLE_MUTATION_TOKEN: removed: the x-triple-mutation-token header no longer authenticates anything. Give the caller a client in AUTH_CLIENTS with the triples:transaction scope (and shapes:write to change shapes), and unset TRIPLE_MUTATION_TOKEN';
+    for (const NODE_ENV of ['development', 'test', 'production']) {
+      for (const token of ['x'.repeat(40), 'short', ' ']) {
+        expect(() => parseEnv(env({ NODE_ENV, TRIPLE_MUTATION_TOKEN: token }))).toThrow(`Invalid environment configuration: ${refusal}`);
+      }
+    }
+    // Next to other issues: one message with all of them.
+    expect(() => parseEnv(env({ TLS_MIN_VERSION: 'TLSv1.1', TRIPLE_MUTATION_TOKEN: 'legacy' }))).toThrow(
+      /^Invalid environment configuration: TLS_MIN_VERSION: .+; TRIPLE_MUTATION_TOKEN: removed: /,
+    );
+    // Copies of an older .env.example carry an empty TRIPLE_MUTATION_TOKEN=.
+    const config = parseEnv(env({ TRIPLE_MUTATION_TOKEN: '' }));
+    expect(config).not.toHaveProperty('TRIPLE_MUTATION_TOKEN');
+    expect(configurationWarnings(config)).toEqual([]);
+  });
 });
 
 describe('configuration warnings', () => {
-  it('warns about plain HTTP, disabled authentication, unenforced client certificates and the deprecated token', () => {
+  it('warns about plain HTTP, disabled authentication, unenforced client certificates and the development secret', () => {
     expect(configurationWarnings(parseEnv(env()))).toEqual([]);
 
     const warnings = configurationWarnings(parseEnv(env({
       TLS_MODE: 'off',
       AUTH_DISABLED: 'true',
-      TRIPLE_MUTATION_TOKEN: 'legacy',
     })));
     expect(warnings).toEqual([
       expect.stringContaining('TLS_MODE=off'),
       expect.stringContaining('AUTH_DISABLED=true'),
-      expect.stringContaining('TRIPLE_MUTATION_TOKEN is shorter than 32 characters'),
-      expect.stringContaining('TRIPLE_MUTATION_TOKEN is deprecated'),
     ]);
-    expect(configurationWarnings(parseEnv(env({ TRIPLE_MUTATION_TOKEN: 'x'.repeat(32) })))).toEqual([expect.stringContaining('TRIPLE_MUTATION_TOKEN is deprecated')]);
     const development = JSON.stringify([{ id: 'hd-dev', scopes: ['triples:read'], secretHashes: [hashSecret('development-only-secret-of-the-hd-dev-stack')] }]);
     expect(configurationWarnings(parseEnv(env({ AUTH_CLIENTS: development })))).toEqual([expect.stringContaining("the development client's secret, which is public")]);
     expect(configurationWarnings(parseEnv(env({ TLS_CLIENT_CERT: 'optional', TLS_CLIENT_CA_FILE: '/ca' })))).toEqual([

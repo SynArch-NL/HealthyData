@@ -1,6 +1,5 @@
 import type { OpenAPIObject } from '@nestjs/swagger';
 
-import { MUTATION_TOKEN_HEADER } from './client-authenticator';
 import { REQUIRED_SCOPES_EXTENSION } from './require-scopes.decorator';
 
 const METHODS = ['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace'] as const;
@@ -11,8 +10,7 @@ export const BEARER_SCHEME_DESCRIPTION =
 
 /**
  * Completes the OpenAPI document with what the decorators cannot express: each protected
- * operation's description names its scopes (from the `x-required-scopes` extension), and the
- * `x-triple-mutation-token` header is marked deprecated.
+ * operation's description names its scopes (from the `x-required-scopes` extension).
  */
 export function documentAuthentication(document: OpenAPIObject): OpenAPIObject {
   for (const pathItem of Object.values(document.paths)) {
@@ -29,12 +27,6 @@ export function documentAuthentication(document: OpenAPIObject): OpenAPIObject {
           sentences.push('Inserting SHACL shape triples also requires `shapes:write`.');
         }
         operation.description = [operation.description, sentences.join(' ')].filter(Boolean).join('\n\n');
-      }
-
-      for (const parameter of operation.parameters ?? []) {
-        if ('in' in parameter && parameter.in === 'header' && parameter.name === MUTATION_TOKEN_HEADER) {
-          parameter.deprecated = true;
-        }
       }
     }
   }

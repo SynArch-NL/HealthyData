@@ -32,14 +32,18 @@ export const SECRET_HASH_PATTERN = /^[0-9a-f]{64}$/;
  */
 export const DEVELOPMENT_SECRET_HASH = '7ee077444aca6255ac677b35e6250171295befd5e3b2e6fbee120667b6c19a6c';
 
-/** Client id of a request authenticated by the deprecated x-triple-mutation-token alone. */
-export const MUTATION_TOKEN_CLIENT_ID = 'triple-mutation-token';
+/**
+ * Client id of a request that the x-triple-mutation-token header authenticated alone, as audit
+ * lines named it until the token was removed (2026-10-22). HD no longer uses it, but keeps it
+ * reserved so those lines cannot be confused with a configured client.
+ */
+const REMOVED_MUTATION_TOKEN_CLIENT_ID = 'triple-mutation-token';
 /** Client id of a request without credentials under AUTH_DISABLED. */
 export const ANONYMOUS_CLIENT_ID = 'anonymous';
 /** Client id of HD's own work outside a request (`runAsSystem`). */
 export const SYSTEM_CLIENT_ID = 'system';
-/** Ids that HD uses itself; a configured client may not take one, or the audit trail would be ambiguous. */
-export const RESERVED_CLIENT_IDS: readonly string[] = [MUTATION_TOKEN_CLIENT_ID, ANONYMOUS_CLIENT_ID, SYSTEM_CLIENT_ID];
+/** Ids that HD uses or has used itself; a configured client may not take one, or the audit trail would be ambiguous. */
+export const RESERVED_CLIENT_IDS: readonly string[] = [REMOVED_MUTATION_TOKEN_CLIENT_ID, ANONYMOUS_CLIENT_ID, SYSTEM_CLIENT_ID];
 
 /**
  * One entry of `AUTH_CLIENTS`. A client authenticates with a bearer secret (`secretHashes`, one to

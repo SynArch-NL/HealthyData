@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { AppModule } from '../../src/app.module';
 import { PUBLIC_ROUTES } from '../../src/auth/pre-parsing-authentication';
 import { IS_PUBLIC } from '../../src/auth/public.decorator';
-import { ACCEPTS_MUTATION_TOKEN, REQUIRED_SCOPES } from '../../src/auth/require-scopes.decorator';
+import { REQUIRED_SCOPES } from '../../src/auth/require-scopes.decorator';
 
 type Constructor = abstract new (...args: never[]) => unknown;
 
@@ -20,7 +20,7 @@ const EXPECTED: Record<string, string> = {
   'POST /triples/subjects/search': 'triples:read',
   'POST /triples': 'triples:write',
   'POST /triples/batch': 'triples:write',
-  'POST /triples/transaction': 'triples:transaction (accepts the deprecated mutation token)',
+  'POST /triples/transaction': 'triples:transaction',
   'GET /validation/capabilities': 'validation:read',
   'GET /validation/subjects/:subjectValueListId/shapes': 'validation:read',
   'POST /validation/dataset': 'validation:audit',
@@ -59,8 +59,7 @@ function describeRoutes(controller: Constructor): [string, string][] {
       const route = `${method} ${`/${prefix}/${path}`.replace(/\/+/g, '/').replace(/(.)\/$/, '$1')}`;
       const isPublic = Reflect.getMetadata(IS_PUBLIC, handler) ?? Reflect.getMetadata(IS_PUBLIC, controller);
       const scopes = (Reflect.getMetadata(REQUIRED_SCOPES, handler) ?? Reflect.getMetadata(REQUIRED_SCOPES, controller)) as string[] | undefined;
-      const token = Reflect.getMetadata(ACCEPTS_MUTATION_TOKEN, handler) === true;
-      const scope = isPublic ? 'public' : scopes ? scopes.join(' + ') + (token ? ' (accepts the deprecated mutation token)' : '') : 'none';
+      const scope = isPublic ? 'public' : scopes ? scopes.join(' + ') : 'none';
       return [[route, scope]];
     });
 }

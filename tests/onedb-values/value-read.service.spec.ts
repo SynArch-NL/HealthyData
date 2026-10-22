@@ -1,6 +1,7 @@
 import { InternalServerErrorException, NotFoundException } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
 
+import { DatabaseService, type QueryExecutor } from '../../src/infrastructure/db/database.service';
 import type { OneDbValueRepository } from '../../src/infrastructure/onedb-values/one-db-value.repository';
 import { ValueReadService } from '../../src/infrastructure/onedb-values/value-read.service';
 
@@ -116,5 +117,37 @@ describe('ValueReadService', () => {
     const service = new ValueReadService(valueRepository);
 
     await expect(service.readValue('999')).rejects.toBeInstanceOf(InternalServerErrorException);
+  });
+
+  it('reads the typed value tables one at a time through a transaction, side by side on the pool', async () => {
+    const storedValues: Record<number, unknown> = { 11: 'text', 12: true, 8: '2026-04-15' };
+    let running = 0;
+    let mostAtOnce = 0;
+    const valueRepository = {
+      findValueListsByIds: vi.fn().mockResolvedValue([
+        { id: '1', dataTypeId: 11, valueId: '101' },
+        { id: '2', dataTypeId: 12, valueId: '102' },
+        { id: '3', dataTypeId: 8, valueId: '103' },
+      ]),
+      findStoredValuesByIds: vi.fn(async (mapping: { dataTypeId: number }, valueIds: string[]) => {
+        running += 1;
+        mostAtOnce = Math.max(mostAtOnce, running);
+        await new Promise((resolve) => setTimeout(resolve, 1));
+        running -= 1;
+        return valueIds.map((id) => ({ id, value: storedValues[mapping.dataTypeId] }));
+      }),
+    } as unknown as OneDbValueRepository;
+    const service = new ValueReadService(valueRepository);
+    const read = async (executor?: QueryExecutor) => {
+      mostAtOnce = 0;
+      const values = await service.readValues(['1', '2', '3'], executor);
+      expect(values.map((value) => value.rawValue)).toEqual(['text', true, '2026-04-15']);
+      return mostAtOnce;
+    };
+
+    // A transaction's client; then the pool, by default and as the DatabaseService itself.
+    await expect(read({ query: vi.fn() })).resolves.toBe(1);
+    await expect(read()).resolves.toBe(3);
+    await expect(read(Object.create(DatabaseService.prototype) as DatabaseService)).resolves.toBe(3);
   });
 });

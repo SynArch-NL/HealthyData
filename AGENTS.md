@@ -39,6 +39,7 @@ Persistence is limited to `dataTypes`, `valueList`, `Triples` and the 13 `dt*` t
 - Each literal or IRI is stored once in its `dt*` table and deduplicated (reuse lookup, then upsert). `valueList(dataTypeId, valueId)` points to it polymorphically, and `Triples.subjectId/predicateId/objectId` reference `valueList.id`. `valueList.valueId` can't have a foreign key, so read paths check integrity at runtime.
 - `xsd:anyURI`/IRIs and strings share `dtString`. When primitive storage would lose the RDF term kind or datatype of the object, the write path stores annotation triples whose subject is `urn:healthydata:onedb:meta:triple:<tripleId>:object` (`persistObjectSemantics` in `triple.service.ts`, URIs in `triple-rdf-metadata.ts`). Readers, including `CoreDatasetRepository`, merge these back. Deleting a triple must also delete its annotations.
 - Bulk SQL passes lists as one array parameter each (`unnest($1::…[]) WITH ORDINALITY`, `= ANY($1::bigint[])`). Never expand per-row placeholders: PostgreSQL allows at most 65,535 parameters per statement.
+- The executor of `DatabaseService.transaction()` is one pooled client, which runs one query at a time. Await its queries one after the other, never `Promise.all` over them: pg queues an overlapping query, deprecates that, and pg 9 will refuse it. Parallel reads are fine on the pool, outside a transaction. `tests/pg-client-concurrency.e2e-spec.ts` fails on any overlap.
 
 ### Layers
 

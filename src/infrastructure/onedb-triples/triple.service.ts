@@ -294,6 +294,8 @@ export class TripleService {
     };
   }
 
+  // The expansions read through the pool, outside any transaction, so the queries that they run at
+  // the same time each get a connection of their own. A transaction's client runs one at a time.
   private async expandTriple(triple: TripleRecord, includeMetadata = true): Promise<ExpandedTriple> {
     const [subject, predicate, object] = await Promise.all([
       this.expandTripleValue(triple.id, 'subject', triple.subjectValueListId, includeMetadata),

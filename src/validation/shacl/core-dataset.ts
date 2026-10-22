@@ -65,7 +65,13 @@ export class CoreDatasetRepository {
         return this.withAnnotations(rows, executor);
       },
       triplesWithObjects: async (predicates, nodes) => {
-        const [predicateIds, objectIds] = await Promise.all([this.iriIds(executor, predicates), this.iriIds(executor, nodes)]);
+        if (predicates.length === 0 || nodes.length === 0) return [];
+        // One lookup for the predicates and the nodes together: the executor can be a transaction's
+        // client, which runs one query at a time.
+        const stored = await this.storedIris(executor, [...predicates, ...nodes]);
+        const wantedPredicates = new Set(predicates), wantedNodes = new Set(nodes);
+        const predicateIds = stored.filter((iri) => wantedPredicates.has(iri.value)).map((iri) => iri.id);
+        const objectIds = stored.filter((iri) => wantedNodes.has(iri.value)).map((iri) => iri.id);
         if (predicateIds.length === 0 || objectIds.length === 0) return [];
         const { rows } = await executor.query<TripleRow>(`${SELECT_ROWS} WHERE "predicateId" = ANY($1::bigint[]) AND "objectId" = ANY($2::bigint[]) ORDER BY "id"`, [predicateIds, objectIds]);
         return this.withAnnotations(rows, executor);
@@ -166,12 +172,17 @@ export class CoreDatasetRepository {
 
   /** The valueList IDs of IRIs; IRIs that are not stored have none. */
   private async iriIds(executor: QueryExecutor, iris: readonly string[]): Promise<string[]> {
+    return (await this.storedIris(executor, iris)).map((iri) => iri.id);
+  }
+
+  /** The valueList IDs of the stored IRIs among `iris`, each with its IRI. */
+  private async storedIris(executor: QueryExecutor, iris: readonly string[]): Promise<Array<{ id: string; value: string }>> {
     if (iris.length === 0) return [];
-    const { rows } = await executor.query<{ id: string }>(
-      'SELECT "v"."id"::text AS "id" FROM "valueList" AS "v" INNER JOIN "dtString" AS "s" ON "s"."id" = "v"."valueId" WHERE "v"."dataTypeId" = $1 AND "s"."value" = ANY($2::text[])',
+    const { rows } = await executor.query<{ id: string; value: string }>(
+      'SELECT "v"."id"::text AS "id", "s"."value" FROM "valueList" AS "v" INNER JOIN "dtString" AS "s" ON "s"."id" = "v"."valueId" WHERE "v"."dataTypeId" = $1 AND "s"."value" = ANY($2::text[])',
       [this.iriDataTypeId, [...new Set(iris)]],
     );
-    return rows.map((row) => row.id);
+    return rows;
   }
 
   /** Converts rows of a part of the dataset, with the RDF annotations of those triples. */

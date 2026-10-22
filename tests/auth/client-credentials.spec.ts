@@ -9,7 +9,6 @@ import {
   isUsableSecret,
   matchSecret,
   parseBearer,
-  safeEqual,
 } from '../../src/auth/client-credentials';
 
 describe('parseBearer', () => {
@@ -62,11 +61,7 @@ describe('secrets and hashes', () => {
     expect(matchSecret(undefined, 'anything')).toBe(false);
   });
 
-  it('compares in constant time whatever the lengths, and only equal strings are equal', () => {
-    expect(safeEqual('token', 'token')).toBe(true);
-    expect(safeEqual('token', 'token-longer')).toBe(false);
-    expect(safeEqual('', 'token')).toBe(false);
-    expect(safeEqual('a'.repeat(1000), 'a')).toBe(false);
+  it('never matches a secret of another length', () => {
     expect(matchSecret([hashSecret('short')], 'a much longer secret than the configured one')).toBe(false);
   });
 

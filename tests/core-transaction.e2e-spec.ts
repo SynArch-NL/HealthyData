@@ -13,19 +13,21 @@ const base='https://transaction.test/',SH='http://www.w3.org/ns/shacl#',RDF='htt
 describe('Core validation and atomic triple transactions',()=>{
   let app:NestFastifyApplication,db:DatabaseService;
   beforeAll(async()=>{
-    configureOneDbTestEnv();await ensureOneDbTestDatabase();process.env.TRIPLE_MUTATION_TOKEN='test-mutation-token';
+    configureOneDbTestEnv();await ensureOneDbTestDatabase();
     const module=await Test.createTestingModule({imports:[AppModule]}).compile();
     app=module.createNestApplication<NestFastifyApplication>(new FastifyAdapter());configureHttpApp(app,{enableSwagger:false});authenticateAsTestClient(app);await app.init();await app.getHttpAdapter().getInstance().ready();db=module.get(DatabaseService);await ensureOneDbTestSchema(db);
   });
   beforeEach(async()=>{await resetOneDbTestData(db);});
-  afterAll(async()=>{await app?.close();delete process.env.TRIPLE_MUTATION_TOKEN;});
+  afterAll(async()=>{await app?.close();});
   const batch=async(items:unknown[],mode='all-or-nothing')=>app.inject({method:'POST',url:'/triples/batch',payload:{mode,items}});
-  const mutate=async(body:object,token='test-mutation-token')=>app.inject({method:'POST',url:'/triples/transaction',headers:{'x-triple-mutation-token':token},payload:body});
+  const mutate=async(body:object)=>app.inject({method:'POST',url:'/triples/transaction',payload:body});
   async function maxOne(){expect((await batch([t(base+'S',RDF+'type',SH+'NodeShape'),t(base+'S',SH+'targetNode',base+'a'),t(base+'S',SH+'property',base+'P'),t(base+'P',SH+'path',base+'value'),{...t(base+'P',SH+'maxCount','1',true),object:{term:'1'}}])).statusCode).toBe(201);}
-  it('requires credentials; the deprecated management token alone still grants the route',async()=>{
-    const anonymous=(token?:string)=>app.inject({method:'POST',url:'/triples/transaction',headers:{authorization:'',...(token?{'x-triple-mutation-token':token}:{})},payload:{deleteTripleIds:[],insert:[],dryRun:true}});
-    expect((await anonymous()).statusCode).toBe(401);expect((await anonymous('wrong')).statusCode).toBe(401);
-    expect((await anonymous('test-mutation-token')).statusCode).toBe(200);
+  it('requires client credentials; the removed x-triple-mutation-token alone answers 401',async()=>{
+    const anonymous=(headers:Record<string,string>={})=>app.inject({method:'POST',url:'/triples/transaction',headers:{authorization:'',...headers},payload:{deleteTripleIds:[],insert:[],dryRun:true}});
+    expect((await anonymous()).statusCode).toBe(401);
+    const token=await anonymous({'x-triple-mutation-token':'test-mutation-token'});
+    expect(token.statusCode).toBe(401);expect(token.headers['www-authenticate']).toBe('Bearer');expect(token.json()).toMatchObject({statusCode:401,message:'Authentication required'});
+    expect((await mutate({deleteTripleIds:[],insert:[],dryRun:true})).statusCode).toBe(200);
   });
   it('previews without writing, replaces exact triples and rejects stale hashes',async()=>{
     await maxOne();const old=(await batch([t(base+'a',base+'value','old',true)])).json().items[0].triple.tripleId;

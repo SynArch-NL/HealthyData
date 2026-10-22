@@ -13,16 +13,16 @@ import { type Scope, scopeRequiredMessage } from './auth.config';
 import { AUTHENTICATION_REQUIRED_MESSAGE, ClientAuthenticator, ON_BEHALF_OF_HEADER, parseOnBehalfOf } from './client-authenticator';
 import { IS_PUBLIC } from './public.decorator';
 import { type RequestClient, setRequestClient } from './request-context';
-import { ACCEPTS_MUTATION_TOKEN, REQUIRED_SCOPES } from './require-scopes.decorator';
+import { REQUIRED_SCOPES } from './require-scopes.decorator';
 
-export { AUTHENTICATION_REQUIRED_MESSAGE, MUTATION_TOKEN_HEADER, ON_BEHALF_OF_HEADER, parseOnBehalfOf } from './client-authenticator';
+export { AUTHENTICATION_REQUIRED_MESSAGE, ON_BEHALF_OF_HEADER, parseOnBehalfOf } from './client-authenticator';
 
 /**
  * Authenticates every request to a route that is not `@Public()` and checks the route's scopes
- * (ADR 0001). Requests without valid credentials have mostly been refused already, before their
- * body was parsed (`PreParsingAuthentication`); the guard decides with the route's metadata, so a
- * valid mutation token on a route that does not accept it still ends here with the same 401. A
- * valid credential without the scope answers 403 naming the scope. The client is recorded on the
+ * (ADR 0001). Requests without valid credentials have been refused already, before their body was
+ * parsed (`PreParsingAuthentication`); the guard authenticates again with the same
+ * `ClientAuthenticator`, so it does not depend on the hook, and answers the same 401. A valid
+ * credential without the scope answers 403 naming the scope. The client is recorded on the
  * request for the request context and the audit line.
  *
  * The guard is synchronous: it hashes the presented secret, nothing else.
@@ -48,9 +48,8 @@ export class ClientAuthGuard implements CanActivate {
     const request = http.getRequest<FastifyRequest>();
     const reply = http.getResponse<FastifyReply>();
     const required = this.reflector.getAllAndOverride<Scope[] | undefined>(REQUIRED_SCOPES, targets);
-    const acceptsMutationToken = this.reflector.getAllAndOverride<boolean | undefined>(ACCEPTS_MUTATION_TOKEN, targets) === true;
 
-    const authentication = this.authenticator.authenticate(request.headers, acceptsMutationToken);
+    const authentication = this.authenticator.authenticate(request.headers);
     if (!('client' in authentication)) {
       this.authenticator.logRefusal(request, 401, { reason: authentication.refusal, ...(authentication.clientId ? { client: authentication.clientId } : {}) });
       reply.header('WWW-Authenticate', 'Bearer');

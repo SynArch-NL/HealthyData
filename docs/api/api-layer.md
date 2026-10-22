@@ -192,7 +192,7 @@ By default, batch writes return the expanded triple for each successful input. A
 
 ## Exact Replacement With `POST /triples/transaction`
 
-`POST /triples/transaction` deletes exact triples by ID and inserts new ones in one transaction: `{deleteTripleIds, insert, expectedStateHash, dryRun}`. It is meant for managing data and shapes, and requires the `triples:transaction` scope; inserting or deleting a shape triple also requires `shapes:write`, for the dry run as well. The deprecated `x-triple-mutation-token` header grants both while `TRIPLE_MUTATION_TOKEN` is set (see below).
+`POST /triples/transaction` deletes exact triples by ID and inserts new ones in one transaction: `{deleteTripleIds, insert, expectedStateHash, dryRun}`. It is meant for managing data and shapes, and requires the `triples:transaction` scope; inserting or deleting a shape triple also requires `shapes:write`, for the dry run as well. Only client credentials grant them: the `x-triple-mutation-token` header was removed (see below).
 
 1. Send the change with `dryRun: true`. The response contains `expectedStateHash` (a SHA-256 of the exact graphs of all affected subjects), the counts and the validation report of the intended end state. Nothing is written.
 2. Send the same change with `dryRun: false` and that hash. If an ID to delete is missing or duplicated, or the affected graphs have changed since the dry run, the route answers `409`. A violation answers `400` and rolls back the whole transaction.
@@ -230,7 +230,7 @@ HD splits the token on the first `.`. A client id matches `^[a-z0-9][a-z0-9-]{0,
 [{ "id": "ehr-api", "scopes": ["triples:read", "triples:write", "validation:read"], "secretHashes": ["<sha256 hex>", "<sha256 hex of the next secret>"], "certificateSubject": "ehr-api" }]
 ```
 
-An entry has `secretHashes` (one to four, for rotation without downtime), `certificateSubject` (the CN of its client certificate, from phase 1b), or both; ids are unique. HD refuses to start without a client unless `AUTH_DISABLED=true`, and refuses `AUTH_DISABLED=true`, `TLS_MODE=off` and the public secret of its own development client (`hd-dev`) when `NODE_ENV=production`; the log line reads `Invalid environment configuration: …`. Outside production that secret only gives a warning at startup, as does a `TRIPLE_MUTATION_TOKEN` shorter than 32 characters. The client ids `anonymous`, `triple-mutation-token` and `system` are HD's own and refused in `AUTH_CLIENTS`.
+An entry has `secretHashes` (one to four, for rotation without downtime), `certificateSubject` (the CN of its client certificate, from phase 1b), or both; ids are unique. HD refuses to start without a client unless `AUTH_DISABLED=true`, and refuses `AUTH_DISABLED=true`, `TLS_MODE=off` and the public secret of its own development client (`hd-dev`) when `NODE_ENV=production`; the log line reads `Invalid environment configuration: …`. Outside production that secret only gives a warning at startup. A non-empty `TRIPLE_MUTATION_TOKEN` is refused in every environment (see below). The client ids `anonymous`, `triple-mutation-token` and `system` are HD's own and refused in `AUTH_CLIENTS`; `triple-mutation-token` is no longer used, but older audit lines name the removed token with it.
 
 **Scopes.**
 
@@ -285,7 +285,7 @@ A write that Fastify answers before HD's handler runs, with a body it cannot par
 
 **Reserved namespace.** `urn:healthydata:onedb:meta:` belongs to HD's own annotation triples, which record the RDF term kind and datatype of a stored object. A write whose triple has a subject or predicate in it answers `400` with `"message":"The urn:healthydata:onedb:meta: namespace is reserved for HD's own RDF annotations"`, for every client, on all three write routes and in a dry run (in a best-effort batch the item fails with that `400`); so does a deletion of such a triple by id. Reads return them as before.
 
-**Deprecated: `x-triple-mutation-token`.** While `TRIPLE_MUTATION_TOKEN` is set, this header with that value grants `triples:transaction` and `shapes:write` on `POST /triples/transaction`: alone (client `triple-mutation-token`, credential `mutation-token` in the audit line) or in addition to a valid bearer credential. HD logs a deprecation warning at startup. It will be removed in a separate change once every known consumer has confirmed it no longer uses it.
+**Removed: `x-triple-mutation-token`** (2026-10-22). The header and `TRIPLE_MUTATION_TOKEN` were deprecated by client authentication and are gone. HD ignores the header on every route: alone it answers the `401` above, next to a bearer credential it adds no scope. A non-empty `TRIPLE_MUTATION_TOKEN` stops HD at startup with `Invalid environment configuration: TRIPLE_MUTATION_TOKEN: removed: …`, so a forgotten value cannot silently grant nothing; an empty one is ignored. Give the caller a client in `AUTH_CLIENTS` with `triples:transaction` (and `shapes:write` to change shapes) instead. Audit lines written before the removal may show client `triple-mutation-token` with credential `mutation-token`; that id stays reserved.
 
 ### DTO validation
 
@@ -336,7 +336,7 @@ The API layer publishes its contract through Swagger, without credentials:
 - UI: `/docs`
 - JSON: `/docs/openapi.json`
 
-The document declares the `bearer` security scheme (`http`, `bearer`) and requires it on every operation except `/health`; each protected operation lists its scopes in `x-required-scopes` and names them in its description, documents the optional `x-on-behalf-of` header and the `401` and `403` answers. The `x-triple-mutation-token` header of `POST /triples/transaction` is optional and marked `deprecated`.
+The document declares the `bearer` security scheme (`http`, `bearer`) and requires it on every operation except `/health`; each protected operation lists its scopes in `x-required-scopes` and names them in its description, documents the optional `x-on-behalf-of` header and the `401` and `403` answers. `POST /triples/transaction` no longer lists an `x-triple-mutation-token` header (removed 2026-10-22).
 
 Other projects can use this OpenAPI description for:
 

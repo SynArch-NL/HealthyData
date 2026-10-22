@@ -12,7 +12,7 @@ import { ClientAuthenticator } from '../../src/auth/client-authenticator';
 import { PreParsingAuthentication, PUBLIC_ROUTES, isPublicRoute } from '../../src/auth/pre-parsing-authentication';
 import { Public } from '../../src/auth/public.decorator';
 import { currentRequestClient, RequestContextInterceptor } from '../../src/auth/request-context';
-import { AcceptsMutationToken, RequireScopes } from '../../src/auth/require-scopes.decorator';
+import { RequireScopes } from '../../src/auth/require-scopes.decorator';
 import { AllExceptionsFilter } from '../../src/common/filters/all-exceptions.filter';
 import { createHttpAdapter } from '../../src/http-adapter';
 import { APP_CONFIG } from '../../src/infrastructure/db/database.constants';
@@ -20,14 +20,12 @@ import { parseEnv } from '../../src/validation/env.schema';
 import { generateSecret } from '../../src/auth/client-credentials';
 import { authClientsJson, bearer, TEST_CLIENT, type TestClient } from './test-client.helper';
 
-const TOKEN = 'x'.repeat(40);
-
 @Controller()
 class ProbeController {
   @Public() @Get('health') health() { return { ok: true }; }
   @RequireScopes('triples:read') @Get('read') read() { return { onBehalfOf: currentRequestClient()?.onBehalfOf ?? null }; }
   @RequireScopes('triples:write') @Post('write') @HttpCode(200) write(@Body() body: unknown) { return { body }; }
-  @RequireScopes('triples:transaction') @AcceptsMutationToken() @Post('transaction') @HttpCode(200) transaction(@Body() body: unknown) { return { body }; }
+  @RequireScopes('triples:transaction') @Post('transaction') @HttpCode(200) transaction(@Body() body: unknown) { return { body }; }
 }
 
 describe('authentication before the body is parsed', () => {
@@ -39,14 +37,14 @@ describe('authentication before the body is parsed', () => {
     app = undefined;
   });
 
-  async function start(env: Record<string, string> = {}): Promise<NestFastifyApplication> {
-    const config = parseEnv({ DB_HOST: 'test', DB_NAME: 'test', DB_USER: 'test', TLS_MODE: 'off', AUTH_CLIENTS: authClientsJson(), TRIPLE_MUTATION_TOKEN: TOKEN, ...env });
+  async function start(env: Record<string, string> = {}, { preParsing = true } = {}): Promise<NestFastifyApplication> {
+    const config = parseEnv({ DB_HOST: 'test', DB_NAME: 'test', DB_USER: 'test', TLS_MODE: 'off', AUTH_CLIENTS: authClientsJson(), ...env });
     const moduleRef = await Test.createTestingModule({
       controllers: [ProbeController],
       providers: [
         { provide: APP_CONFIG, useValue: config },
         ClientAuthenticator,
-        PreParsingAuthentication,
+        ...(preParsing ? [PreParsingAuthentication] : []),
         { provide: APP_GUARD, useClass: ClientAuthGuard },
         { provide: APP_INTERCEPTOR, useClass: RequestContextInterceptor },
       ],
@@ -84,12 +82,17 @@ describe('authentication before the body is parsed', () => {
   });
 
   it("gives the same 401 body as the guard's", async () => {
+    // Without the hook, the guard answers.
+    await start({}, { preParsing: false });
+    const fromGuard = await send('GET', '/read');
+    await app!.close();
+
     await start();
-    // A valid token on a route that does not accept it passes the hook; the guard refuses it.
-    const fromGuard = await send('GET', '/read', { 'x-triple-mutation-token': TOKEN });
     const fromHook = await send('GET', '/read');
-    expect(fromGuard.statusCode).toBe(401);
-    expect(fromGuard.headers['www-authenticate']).toBe('Bearer');
+    for (const response of [fromGuard, fromHook]) {
+      expect(response.statusCode).toBe(401);
+      expect(response.headers['www-authenticate']).toBe('Bearer');
+    }
     expect(withoutTimestamp(fromHook.body)).toEqual(withoutTimestamp(fromGuard.body));
   });
 
@@ -103,11 +106,14 @@ describe('authentication before the body is parsed', () => {
     expect(PUBLIC_ROUTES).toEqual(['/health']);
   });
 
-  it('lets the deprecated token alone through to the route that accepts it, and AUTH_DISABLED', async () => {
+  it('refuses the removed x-triple-mutation-token alone without parsing the body, and lets AUTH_DISABLED through', async () => {
     await start();
-    expect((await send('POST', '/transaction', { 'x-triple-mutation-token': TOKEN }, '{broken')).statusCode).toBe(400);
-    expect((await send('POST', '/transaction', { 'x-triple-mutation-token': 'wrong' }, '{broken')).statusCode).toBe(401);
-    expect((await send('POST', '/transaction', { 'x-triple-mutation-token': TOKEN }, '{}')).statusCode).toBe(200);
+    for (const payload of ['{broken', '{}']) {
+      const response = await send('POST', '/transaction', { 'x-triple-mutation-token': 'x'.repeat(40) }, payload);
+      expect(response.statusCode, payload).toBe(401);
+      expect(withoutTimestamp(response.body)).toEqual({ statusCode: 401, message: 'Authentication required', method: 'POST', path: '/transaction' });
+    }
+    expect(parsed).toBe(0);
     await app!.close();
 
     await start({ AUTH_DISABLED: 'true' });

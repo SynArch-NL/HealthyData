@@ -5,7 +5,6 @@ import { ApiBearerAuth, ApiExtension, ApiForbiddenResponse, ApiHeader, ApiUnauth
 import type { Scope } from './auth.config';
 
 export const REQUIRED_SCOPES = 'healthydata:auth:scopes';
-export const ACCEPTS_MUTATION_TOKEN = 'healthydata:auth:mutation-token';
 /** OpenAPI extension that lists an operation's scopes; `configureHttpApp` names them in the description. */
 export const REQUIRED_SCOPES_EXTENSION = 'x-required-scopes';
 /** Fastify route config key with the route's scopes, for hooks that run before Nest's guard. */
@@ -32,9 +31,3 @@ export function RequireScopes(...scopes: [Scope, ...Scope[]]): MethodDecorator &
     ApiForbiddenResponse({ description: 'The client lacks a required scope; the message names it.' }),
   );
 }
-
-/**
- * Deprecated: lets the `x-triple-mutation-token` header grant `triples:transaction` and
- * `shapes:write` on this route while `TRIPLE_MUTATION_TOKEN` is set.
- */
-export const AcceptsMutationToken = (): MethodDecorator & ClassDecorator => SetMetadata(ACCEPTS_MUTATION_TOKEN, true);

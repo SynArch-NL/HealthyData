@@ -66,7 +66,7 @@ Persistence is limited to `dataTypes`, `valueList`, `Triples` and the 13 `dt*` t
 - `urn:healthydata:onedb:meta:` is HD's annotation namespace: API writes and deletions of triples with a subject or predicate in it answer `400`; only `persistObjectSemantics` writes there.
 - The guard records the client on the request; `RequestContextInterceptor` makes it the current client (`currentRequestClient()`, an `AsyncLocalStorage`) for `TripleService` and for `DatabaseService.transaction()`, which sets `hd.client`, `hd.on_behalf_of` and `application_name` local to the transaction. `AuditInterceptor` writes one JSON line (logger context `Audit`) per write.
 - `TLS_MODE=required` (the default) serves HTTPS; `TlsContextService` watches the certificate files and swaps them with `setSecureContext`. `TLS_MODE=off` and `AUTH_DISABLED=true` exist for development and tests and are refused in production; an empty `AUTH_CLIENTS` without `AUTH_DISABLED` is a startup error.
-- The deprecated `x-triple-mutation-token` (`TRIPLE_MUTATION_TOKEN`) still grants `triples:transaction` and `shapes:write` on `POST /triples/transaction`; it is removed only after every consumer has confirmed (plan, coordination rule 4).
+- The `x-triple-mutation-token` header (`TRIPLE_MUTATION_TOKEN`) was removed on 2026-10-22: only client credentials authenticate. `parseEnv` refuses a non-empty `TRIPLE_MUTATION_TOKEN` (`REMOVED_VARIABLES` in `env.schema.ts`), and the client id `triple-mutation-token` stays reserved because older audit lines use it. Remove a later deprecation the same way, in its own pull request after every consumer has confirmed (plan, coordination rule 4).
 
 ## Conventions
 

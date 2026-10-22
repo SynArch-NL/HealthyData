@@ -152,8 +152,7 @@ Routes:
 - `POST /validation/dataset`: full, non-mutating audit.
 - `POST /triples/transaction`: `{deleteTripleIds, insert, expectedStateHash, dryRun}`.
   Requires the `triples:transaction` scope, and `shapes:write` when it inserts or
-  deletes shape triples (a dry run too). The deprecated `x-triple-mutation-token`
-  header still grants both while `TRIPLE_MUTATION_TOKEN` is set. Start with `dryRun: true`: the response contains the
+  deletes shape triples (a dry run too). Start with `dryRun: true`: the response contains the
   SHA-256 hash of the exactly affected subject graphs, counts and the validation report.
   Use that hash for the commit. Missing delete IDs or a stale hash
   return 409. A commit writes within the transaction and then validates
@@ -351,7 +350,7 @@ npx tsx scripts/hash-client-secret.ts < /dev/null              # new secret (lin
 printf '%s' "$SECRET" | npx tsx scripts/hash-client-secret.ts  # the hash of an existing secret (at least 32 characters)
 ```
 
-The secret goes to the client only, the hash into `AUTH_CLIENTS`. The ids `anonymous`, `triple-mutation-token` and `system` are HD's own and cannot be configured. The namespace `urn:healthydata:onedb:meta:` is reserved for HD's annotation triples; writes into it answer `400`. Without any client HD does not start, unless `AUTH_DISABLED=true`, which accepts requests without credentials as an anonymous client holding every scope; it is refused when `NODE_ENV=production`.
+The secret goes to the client only, the hash into `AUTH_CLIENTS`. The ids `anonymous`, `triple-mutation-token` (the removed token's, in older audit lines) and `system` are HD's own and cannot be configured. The namespace `urn:healthydata:onedb:meta:` is reserved for HD's annotation triples; writes into it answer `400`. Without any client HD does not start, unless `AUTH_DISABLED=true`, which accepts requests without credentials as an anonymous client holding every scope; it is refused when `NODE_ENV=production`.
 
 TLS:
 
@@ -364,7 +363,7 @@ TLS:
 
 `GET /health` reports `authentication.mode` (`enforced` or `disabled`) and `tls` (`mode`, `clientCertificates`, and `notAfter` of the certificate it serves).
 
-`TRIPLE_MUTATION_TOKEN` is deprecated: while it is set, the `x-triple-mutation-token` header still grants `triples:transaction` and `shapes:write` on `POST /triples/transaction`, and HD logs a warning at startup. It will be removed once every consumer uses client credentials.
+The `x-triple-mutation-token` header and `TRIPLE_MUTATION_TOKEN` were removed on 2026-10-22: the header grants nothing, and HD refuses to start while `TRIPLE_MUTATION_TOKEN` has a value (`Invalid environment configuration: TRIPLE_MUTATION_TOKEN: removed: …`). Unset it and give the caller a client with `triples:transaction`, plus `shapes:write` to change shapes.
 
 ## Development
 

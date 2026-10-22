@@ -16,7 +16,6 @@ describe('Incremental validation keeps the triple limit', () => {
   let app: NestFastifyApplication, db: DatabaseService;
   beforeAll(async () => {
     configureOneDbTestEnv(); await ensureOneDbTestDatabase();
-    process.env.TRIPLE_MUTATION_TOKEN = 'test-mutation-token';
     process.env.SHACL_INCREMENTAL_VALIDATION = 'true';
     process.env.SHACL_MAX_DATA_TRIPLES = '12';
     const module = await Test.createTestingModule({ imports: [AppModule] }).compile();
@@ -27,7 +26,7 @@ describe('Incremental validation keeps the triple limit', () => {
   beforeEach(async () => { await resetOneDbTestData(db); });
   afterAll(async () => {
     await app?.close();
-    delete process.env.TRIPLE_MUTATION_TOKEN; delete process.env.SHACL_INCREMENTAL_VALIDATION; delete process.env.SHACL_MAX_DATA_TRIPLES;
+    delete process.env.SHACL_INCREMENTAL_VALIDATION; delete process.env.SHACL_MAX_DATA_TRIPLES;
   });
   const batch = async (items: unknown[]) => app.inject({ method: 'POST', url: '/triples/batch', payload: { mode: 'all-or-nothing', items } });
 
@@ -37,7 +36,7 @@ describe('Incremental validation keeps the triple limit', () => {
     const people = ['a', 'b', 'c'].flatMap((name) => [t(base + name, RDF + 'type', base + 'Person'), t(base + 'x', base + 'link', base + name)]);
     expect((await batch(people)).statusCode).toBe(201);
     // 11 triples are stored; a dry run that adds two would give 13.
-    const preview = await app.inject({ method: 'POST', url: '/triples/transaction', headers: { 'x-triple-mutation-token': 'test-mutation-token' }, payload: { deleteTripleIds: [], insert: [t(base + 'd', RDF + 'type', base + 'Person'), t(base + 'y', base + 'link', base + 'd')], dryRun: true } });
+    const preview = await app.inject({ method: 'POST', url: '/triples/transaction', payload: { deleteTripleIds: [], insert: [t(base + 'd', RDF + 'type', base + 'Person'), t(base + 'y', base + 'link', base + 'd')], dryRun: true } });
     expect(preview.statusCode).toBe(503);
     expect(preview.json()).toMatchObject({ code: 'ValidationResourceLimit' });
     const refused = await batch([t(base + 'd', RDF + 'type', base + 'Person'), t(base + 'y', base + 'link', base + 'd')]);

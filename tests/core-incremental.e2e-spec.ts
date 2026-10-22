@@ -17,7 +17,6 @@ describe('Incremental validation of writes', () => {
   let app: NestFastifyApplication, db: DatabaseService, datasets: CoreDatasetRepository;
   beforeAll(async () => {
     configureOneDbTestEnv(); await ensureOneDbTestDatabase();
-    process.env.TRIPLE_MUTATION_TOKEN = 'test-mutation-token';
     process.env.SHACL_INCREMENTAL_VALIDATION = 'true';
     const module = await Test.createTestingModule({ imports: [AppModule] }).compile();
     app = module.createNestApplication<NestFastifyApplication>(new FastifyAdapter()); configureHttpApp(app, { enableSwagger: false }); authenticateAsTestClient(app);
@@ -25,9 +24,9 @@ describe('Incremental validation of writes', () => {
     db = module.get(DatabaseService); datasets = module.get(CoreDatasetRepository); await ensureOneDbTestSchema(db);
   });
   beforeEach(async () => { await resetOneDbTestData(db); });
-  afterAll(async () => { await app?.close(); delete process.env.TRIPLE_MUTATION_TOKEN; delete process.env.SHACL_INCREMENTAL_VALIDATION; });
+  afterAll(async () => { await app?.close(); delete process.env.SHACL_INCREMENTAL_VALIDATION; });
   const batch = async (items: unknown[], mode = 'all-or-nothing') => app.inject({ method: 'POST', url: '/triples/batch', payload: { mode, items } });
-  const mutate = async (body: object) => app.inject({ method: 'POST', url: '/triples/transaction', headers: { 'x-triple-mutation-token': 'test-mutation-token' }, payload: body });
+  const mutate = async (body: object) => app.inject({ method: 'POST', url: '/triples/transaction', payload: body });
   const tripleId = async (s: string, p: string) => {
     const response = await app.inject({ method: 'GET', url: `/triples?subjectType=uri&subjectValue=${encodeURIComponent(s)}&limit=100` });
     return response.json().items.find((item: { predicate: { rawValue: string } }) => item.predicate.rawValue === p).tripleId as string;

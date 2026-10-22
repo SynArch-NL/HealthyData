@@ -50,36 +50,40 @@ The root module imports three API modules through [`src/app.module.ts`](../../sr
 - `TriplesModule`
 - `ValidationApiModule`
 
-Public route groups:
+next to `AuthModule` (the global guard and interceptors of [`src/auth`](../../src/auth/)) and `TlsModule` (the listener's certificate, [`src/infrastructure/tls`](../../src/infrastructure/tls/)).
 
-| Route group | Purpose |
-| --- | --- |
-| `GET /health` | simple health check of the service |
-| `POST /triples` | generic storage of a single triple |
-| `POST /triples/batch` | batch write, with `all-or-nothing` or `best-effort` |
-| `POST /triples/transaction` | deleting and inserting exact triples atomically, with a dry run and an optimistic state hash; requires the `x-triple-mutation-token` header |
-| `GET /triples` | generic query on triples through IDs, semantic filters and pagination |
-| `GET /triples/:tripleId` | reading a specific triple |
-| `GET /triples/subjects/:subjectValueListId` | expanded triples for exactly one subject |
-| `GET /triples/subjects/:subjectValueListId/predicates/:predicateValueListId` | expanded triples for exactly one subject-predicate combination |
-| `POST /triples/subjects/search` | subjects that match all given predicate/object patterns, each with its complete expanded graph |
-| `GET /validation/capabilities` | validation engine, profile, `incrementalValidation` and runtime limits |
-| `POST /validation/dataset` | full, non-mutating SHACL audit of the stored dataset |
-| `POST /validation/subjects/:subjectValueListId` | legacy: validating a subject against a JSON shape in the request |
-| `POST /validation/subjects/:subjectValueListId/resolved` | legacy: the results of a full validation for one subject |
-| `GET /validation/subjects/:subjectValueListId/shapes` | legacy: summaries of the stored shapes that target a subject |
+Route groups and the scope each one requires (see [Authentication, scopes and TLS](#authentication-scopes-and-tls)):
+
+| Route group | Purpose | Scope |
+| --- | --- | --- |
+| `GET /health` | simple health check of the service | public |
+| `GET /docs`, `GET /docs/openapi.json` | Swagger UI and OpenAPI document | public |
+| `POST /triples` | generic storage of a single triple | `triples:write` (+ `shapes:write` for shape triples) |
+| `POST /triples/batch` | batch write, with `all-or-nothing` or `best-effort` | `triples:write` (+ `shapes:write` for shape triples) |
+| `POST /triples/transaction` | deleting and inserting exact triples atomically, with a dry run and an optimistic state hash | `triples:transaction` (+ `shapes:write` for shape triples) |
+| `GET /triples` | generic query on triples through IDs, semantic filters and pagination | `triples:read` |
+| `GET /triples/:tripleId` | reading a specific triple | `triples:read` |
+| `GET /triples/subjects/:subjectValueListId` | expanded triples for exactly one subject | `triples:read` |
+| `GET /triples/subjects/:subjectValueListId/predicates/:predicateValueListId` | expanded triples for exactly one subject-predicate combination | `triples:read` |
+| `POST /triples/subjects/search` | subjects that match all given predicate/object patterns, each with its complete expanded graph | `triples:read` |
+| `GET /validation/capabilities` | validation engine, profile, `incrementalValidation` and runtime limits | `validation:read` |
+| `POST /validation/dataset` | full, non-mutating SHACL audit of the stored dataset | `validation:audit` |
+| `POST /validation/subjects/:subjectValueListId` | legacy: validating a subject against a JSON shape in the request | `validation:audit` |
+| `POST /validation/subjects/:subjectValueListId/resolved` | legacy: the results of a full validation for one subject | `validation:audit` |
+| `GET /validation/subjects/:subjectValueListId/shapes` | legacy: summaries of the stored shapes that target a subject | `validation:read` |
 
 ## Request Flow
 
 Every request broadly goes through the same chain:
 
-1. Routing to a controller in `src/api/**`.
-2. DTO validation through the global `ValidationPipe`.
-3. Any conversion of HTTP input into internal input models in a request mapper.
-4. Orchestration in a service.
-5. Persistent reads/writes through infrastructure services and repositories.
-6. Serialization to response DTOs.
-7. Uniform error translation through the global exception filter.
+1. TLS termination by HD itself (`TLS_MODE=required`), then routing to a controller in `src/api/**`.
+2. Authentication and the scope check by the global guard (`401`, `403`, `400` for a bad `x-on-behalf-of`), except on public routes.
+3. DTO validation through the global `ValidationPipe`.
+4. Any conversion of HTTP input into internal input models in a request mapper.
+5. Orchestration in a service, which checks `shapes:write` for writes that touch shapes.
+6. Persistent reads/writes through infrastructure services and repositories; a transaction names the client in PostgreSQL.
+7. Serialization to response DTOs, and the audit line of a write.
+8. Uniform error translation through the global exception filter.
 
 In concrete terms:
 
@@ -188,7 +192,7 @@ By default, batch writes return the expanded triple for each successful input. A
 
 ## Exact Replacement With `POST /triples/transaction`
 
-`POST /triples/transaction` deletes exact triples by ID and inserts new ones in one transaction: `{deleteTripleIds, insert, expectedStateHash, dryRun}`. It is meant for managing data and shapes, and requires the `x-triple-mutation-token` header to match `TRIPLE_MUTATION_TOKEN`; without that configuration the route answers `403`.
+`POST /triples/transaction` deletes exact triples by ID and inserts new ones in one transaction: `{deleteTripleIds, insert, expectedStateHash, dryRun}`. It is meant for managing data and shapes, and requires the `triples:transaction` scope; inserting or deleting a shape triple also requires `shapes:write`, for the dry run as well. The deprecated `x-triple-mutation-token` header grants both while `TRIPLE_MUTATION_TOKEN` is set (see below).
 
 1. Send the change with `dryRun: true`. The response contains `expectedStateHash` (a SHA-256 of the exact graphs of all affected subjects), the counts and the validation report of the intended end state. Nothing is written.
 2. Send the same change with `dryRun: false` and that hash. If an ID to delete is missing or duplicated, or the affected graphs have changed since the dry run, the route answers `409`. A violation answers `400` and rolls back the whole transaction.
@@ -207,6 +211,81 @@ Validation reports contain `valid`, `errors` and `warnings` (`shapeId`, `subject
 The routes under `/validation/subjects/:subjectValueListId` are legacy adapters to the same engine. Their JSON shape format can only express `sh:targetClass`, `sh:path`, `sh:class`, `sh:nodeKind`, `sh:datatype`, `sh:in`, `sh:minCount` and `sh:maxCount`, and the shape summaries they return are not the validation source.
 
 ## Cross-cutting Behavior
+
+### Authentication, scopes and TLS
+
+HD authenticates services and enforces coarse scopes; the application on top of it authenticates its end users and decides what they may do ([ADR 0001](../architecture/adr-0001-authentication-and-authorization.md)). HD is never exposed to browsers, and an application must not proxy HD routes to its clients unchanged.
+
+**Transport.** HD terminates TLS itself (`TLS_MODE=required`, the default; TLS 1.2 or higher, `TLS_MIN_VERSION`) with a certificate of its environment's CA. Callers trust that CA's `root_ca.crt` (`NODE_EXTRA_CA_CERTS` or an explicit `ca` option) and verify the certificate; health checks too. HD reloads a renewed certificate without a restart: open connections keep their session, new ones get the new certificate. `TLS_MODE=off` (plain HTTP) exists for local development and the tests and is refused when `NODE_ENV=production`.
+
+**Credential.** Every route except `GET /health`, `GET /docs` and `GET /docs/openapi.json` requires
+
+```http
+Authorization: Bearer <clientId>.<secret>
+```
+
+HD splits the token on the first `.`. A client id matches `^[a-z0-9][a-z0-9-]{0,63}$`. A generated secret is 32 random bytes as base64url without padding (43 characters, `scripts/hash-client-secret.ts`); HD holds only its hash, the lowercase hex SHA-256 of the secret's UTF-8 bytes, in `AUTH_CLIENTS`:
+
+```json
+[{ "id": "ehr-api", "scopes": ["triples:read", "triples:write", "validation:read"], "secretHashes": ["<sha256 hex>", "<sha256 hex of the next secret>"], "certificateSubject": "ehr-api" }]
+```
+
+An entry has `secretHashes` (one to four, for rotation without downtime), `certificateSubject` (the CN of its client certificate, from phase 1b), or both; ids are unique. HD refuses to start without a client unless `AUTH_DISABLED=true`, and refuses `AUTH_DISABLED=true`, `TLS_MODE=off` and the public secret of its own development client (`hd-dev`) when `NODE_ENV=production`; the log line reads `Invalid environment configuration: …`. Outside production that secret only gives a warning at startup, as does a `TRIPLE_MUTATION_TOKEN` shorter than 32 characters. The client ids `anonymous`, `triple-mutation-token` and `system` are HD's own and refused in `AUTH_CLIENTS`.
+
+**Scopes.**
+
+| Scope | Routes |
+| --- | --- |
+| `triples:read` | all `GET /triples*` routes and `POST /triples/subjects/search` |
+| `triples:write` | `POST /triples`, `POST /triples/batch` |
+| `triples:transaction` | `POST /triples/transaction` |
+| `shapes:write` | in addition, for any write (insert or delete, on the three write routes, a dry run included) that touches SHACL shape triples |
+| `validation:read` | `GET /validation/capabilities`, `GET /validation/subjects/:id/shapes` |
+| `validation:audit` | `POST /validation/dataset`, `POST /validation/subjects/*` |
+
+A triple touches the shapes when its subject, predicate or IRI object is a term of the SHACL namespace (`http://www.w3.org/ns/shacl#`), or when its subject is part of the stored shapes: a subject with a stored SHACL predicate or SHACL IRI object (a shape, a path node), or a node of an RDF list that hangs, directly or through enclosing lists, from a triple with a SHACL predicate, such as the list of `sh:in`, a sequence `sh:path`, the list under `sh:inversePath` or a sequence nested in a sequence. Classes and properties that a shape names, and RDF lists in data, do not count; a stored object counts by its RDF term kind, so a string literal that spells a SHACL IRI does not make its subject a shape. Nor does `rdfs:subClassOf`: a class hierarchy widens what `sh:class` accepts and `sh:targetClass` targets, but it is application data, and a client that may write `rdf:type` can change what a shape targets anyway; keep it with the installation client if it must be protected. For deletions the stored triple decides. The check runs in the write's transaction under the validation lock, before anything is written, so a refused write writes nothing; a best-effort batch is refused as a whole.
+
+**Answers.** A missing `Authorization` header, a malformed one, an unknown client id and a wrong secret all answer the same, before HD reads the request body (so broken JSON without credentials is a `401` as well, and so is a request to a route that does not exist):
+
+```http
+HTTP/1.1 401 Unauthorized
+WWW-Authenticate: Bearer
+
+{"statusCode":401,"message":"Authentication required","method":"GET","path":"/triples","timestamp":"2026-10-20T12:00:00.000Z"}
+```
+
+A valid credential without the scope of the route, or a write that touches the shapes without `shapes:write`:
+
+```http
+HTTP/1.1 403 Forbidden
+
+{"statusCode":403,"message":"triples:write scope required","method":"POST","path":"/triples","timestamp":"2026-10-20T12:00:00.000Z"}
+```
+
+The `message` is always `<scope> scope required`, naming the missing scope (`shapes:write scope required` for shapes). `method`, `path` and `timestamp` are those of the request, as in every error.
+
+**End user.** An optional `x-on-behalf-of` header carries an opaque identifier of the end user the client acts for, at most 256 printable characters in UTF-8 (no control or format characters and no line or paragraph separators). Send it as UTF-8: HD decodes the header bytes as UTF-8, and bytes that are no valid UTF-8 answer `400`. HD writes it verbatim to the audit line and to `hd.on_behalf_of` in PostgreSQL and never interprets it. Anything else answers `400` with `"message":"x-on-behalf-of must be at most 256 printable characters"` (after authentication; without valid credentials the answer is `401`).
+
+**Audit.** Every write request (and every read with `AUDIT_LOG_READS=true`) produces one JSON log line with logger context `Audit`:
+
+```json
+{"event":"request","client":"ehr-api","credential":"bearer","onBehalfOf":"urn:user:42","method":"POST","route":"/triples/batch","status":201,"durationMs":35,"batchSize":2,"inserted":2,"failed":0}
+```
+
+A write that Fastify answers before HD's handler runs, with a body it cannot parse (`400`) or one above `HTTP_BODY_LIMIT_BYTES` (`413`), gets the same line with the client that was authenticated; every request gets one line at most. A refused request produces a warning `{"event":"refused","status":401,"reason":"wrong-secret","client":"ehr-api",…}` with the reason the response does not reveal. Every transaction of a request sets `hd.client`, `hd.on_behalf_of` and `application_name = hd:<clientId>` in PostgreSQL, local to the transaction (`current_setting('hd.client', true)`, `pg_stat_activity`).
+
+**Health.** `GET /health` stays public and reports what HD enforces:
+
+```json
+{"status":"ok","service":"onedb-epd-api","timestamp":"…","database":{"status":"ok","latencyMs":1},
+ "authentication":{"mode":"enforced"},"tls":{"mode":"required","clientCertificates":"off","notAfter":"2026-10-21T12:00:00.000Z"}}
+```
+
+`authentication.mode` is `enforced` or `disabled` (`AUTH_DISABLED=true`: a request without credentials counts as an anonymous client with every scope, while a presented credential is still checked). `tls.mode` is `required` or `off`; `tls.notAfter` is the expiry of the certificate served now (`null` without TLS); `tls.clientCertificates` is `off` until mutual TLS (phase 1b).
+
+**Reserved namespace.** `urn:healthydata:onedb:meta:` belongs to HD's own annotation triples, which record the RDF term kind and datatype of a stored object. A write whose triple has a subject or predicate in it answers `400` with `"message":"The urn:healthydata:onedb:meta: namespace is reserved for HD's own RDF annotations"`, for every client, on all three write routes and in a dry run (in a best-effort batch the item fails with that `400`); so does a deletion of such a triple by id. Reads return them as before.
+
+**Deprecated: `x-triple-mutation-token`.** While `TRIPLE_MUTATION_TOKEN` is set, this header with that value grants `triples:transaction` and `shapes:write` on `POST /triples/transaction`: alone (client `triple-mutation-token`, credential `mutation-token` in the audit line) or in addition to a valid bearer credential. HD logs a deprecation warning at startup. It will be removed in a separate change once every known consumer has confirmed it no longer uses it.
 
 ### DTO validation
 
@@ -240,8 +319,9 @@ The status codes clients should handle:
 
 | Status | Meaning |
 | --- | --- |
-| `400` | invalid input, a SHACL violation (`errors`, `appliedShapeIds`) or an invalid shapes graph (`code: InvalidShapesGraph`) |
-| `403` | `POST /triples/transaction` without a valid `x-triple-mutation-token` |
+| `400` | invalid input, a SHACL violation (`errors`, `appliedShapeIds`), an invalid shapes graph (`code: InvalidShapesGraph`) or an invalid `x-on-behalf-of` |
+| `401` | missing, malformed, unknown or wrong client credentials (always `Authentication required`, with `WWW-Authenticate: Bearer`) |
+| `403` | a valid client without the required scope; the message names it (`<scope> scope required`) |
 | `404` | a triple or `valueList` record that does not exist |
 | `409` | `POST /triples/transaction` with missing or duplicated delete IDs, or a stale `expectedStateHash` |
 | `413` | a request body above `HTTP_BODY_LIMIT_BYTES` |
@@ -251,10 +331,12 @@ Validation errors can also return extra fields such as `errors` and `appliedShap
 
 ### Swagger And OpenAPI
 
-The API layer publishes its contract through Swagger:
+The API layer publishes its contract through Swagger, without credentials:
 
 - UI: `/docs`
 - JSON: `/docs/openapi.json`
+
+The document declares the `bearer` security scheme (`http`, `bearer`) and requires it on every operation except `/health`; each protected operation lists its scopes in `x-required-scopes` and names them in its description, documents the optional `x-on-behalf-of` header and the `401` and `403` answers. The `x-triple-mutation-token` header of `POST /triples/transaction` is optional and marked `deprecated`.
 
 Other projects can use this OpenAPI description for:
 

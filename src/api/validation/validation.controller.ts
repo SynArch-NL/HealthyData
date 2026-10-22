@@ -7,6 +7,7 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 
+import { RequireScopes } from '../../auth/require-scopes.decorator';
 import { ShapeResolutionService } from '../../validation/shacl/shape-resolution.service';
 import { SubjectShapeValidationService } from '../../validation/shacl/subject-shape-validation.service';
 import {
@@ -31,23 +32,28 @@ export class ValidationController {
   ) {}
 
   @Get('capabilities')
+  @RequireScopes('validation:read')
   @ApiOperation({
     summary: 'Report the SHACL validation engine, profile and limits',
     description:
       'Returns the engine and its version, the supported profile, the unsupported features, whether incremental validation is on (incrementalValidation) and the runtime limits (mutationTimeoutMs, auditTimeoutMs, maxDataTriples, workerMaxOldGenerationMb).',
   })
+  @ApiOkResponse({ description: 'The validation engine, profile, unsupported features and limits.' })
   capabilities() { return this.core.capabilities(); }
 
   @Post('dataset')
+  @RequireScopes('validation:audit')
   @HttpCode(200)
   @ApiOperation({
     summary: 'Audit the complete stored dataset',
     description:
       'Validates the complete stored dataset against the stored shapes without changing anything, for example after SQL writes outside the API or after a shape change.',
   })
+  @ApiOkResponse({ description: 'The validation report of the complete stored dataset.' })
   audit() { return this.core.audit(); }
 
   @Post('subjects/:subjectValueListId')
+  @RequireScopes('validation:audit')
   @HttpCode(200)
   @ApiOperation({
     summary: 'Validate a subject graph against an explicit shape definition',
@@ -73,6 +79,7 @@ export class ValidationController {
   }
 
   @Post('subjects/:subjectValueListId/resolved')
+  @RequireScopes('validation:audit')
   @HttpCode(200)
   @ApiOperation({
     summary: 'Validate a subject graph against resolved shapes',
@@ -92,6 +99,7 @@ export class ValidationController {
   }
 
   @Get('subjects/:subjectValueListId/shapes')
+  @RequireScopes('validation:read')
   @ApiOperation({
     summary: 'Resolve relevant shapes for a subject graph',
     description:

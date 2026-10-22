@@ -33,7 +33,7 @@ A Compose stack is laid out like the hosts in production, so that it tests the p
 - **Published ports** only for what an operator on the machine needs: HD on `127.0.0.1`. PostgreSQL and the CA publish nothing; database administration is `docker compose exec postgres psql -U onedb -d onedb`, the equivalent of a shell on the database host.
 - **What a stack cannot mimic:** NTP is the machine's; the sidecar's SIGHUP through a shared PID namespace stands for `systemctl reload postgresql`; `internal: true` stands for a firewall.
 
-Each stack needs its own subnet for `net-db`. HD's development stack uses `10.231.1.0/24`; a stack on the same machine picks another range that no other Docker network uses (`docker network inspect` shows them).
+Each stack needs its own subnet for `net-db`. HD's development stack uses `10.231.1.0/24` (`HD_NET_DB_SUBNET` changes it, as CI's TLS smoke test does); a stack on the same machine picks another range that no other Docker network uses (`docker network inspect` shows them).
 
 ### The CA
 

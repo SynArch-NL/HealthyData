@@ -4,7 +4,7 @@ Instructions for coding agents (Claude Code, Codex) working in this repository. 
 
 ## What this is
 
-A generic NestJS + Fastify API over a fixed PostgreSQL "OneDB" schema that stores RDF-like triples with typed values, plus SHACL Core validation on every write. For depth, read `docs/architecture/core-api-boundaries.md` (scope rules), `docs/api/api-layer.md` (HTTP contracts and request flow), `docs/architecture/incremental-validation.md` and `docs/architecture/adr-0001-authentication-and-authorization.md` (who authenticates whom; the plan is in `authentication-implementation-plan.md`, the CA and certificates in `docs/operations/pki.md`).
+A generic NestJS + Fastify API over a fixed PostgreSQL "OneDB" schema that stores RDF-like triples with typed values, plus SHACL Core validation on every write. For depth, read `docs/architecture/core-api-boundaries.md` (scope rules), `docs/api/api-layer.md` (HTTP contracts, authentication and request flow), `docs/architecture/incremental-validation.md` and `docs/architecture/adr-0001-authentication-and-authorization.md` (who authenticates whom; the plan is in `authentication-implementation-plan.md`, the CA and certificates in `docs/operations/pki.md`).
 
 ## Commands
 
@@ -16,7 +16,8 @@ npm test                    # vitest run (all tests in tests/**)
 npm run test:integration    # same suite, with DB env defaults for a local Postgres
 npm run seed                # apply sql/fixtures/*.sql (idempotent)
 npm run smoke:triple-batch-performance
-docker compose up --build   # CA, Postgres 16 with TLS, API on 127.0.0.1:3000; needs CA_PROVISIONER_PASSWORD in .env; `docker compose down -v` resets
+npm run smoke:tls           # HTTPS listener, 401/200, /health, certificate renewal against a running stack (HD_URL, HD_CA_FILE, HD_RENEW_COMMAND)
+docker compose up --build   # CA, Postgres 16 with TLS, API on https://127.0.0.1:3000 (client hd-dev); needs CA_PROVISIONER_PASSWORD in .env; `docker compose down -v` resets
 ```
 
 To run one file or one test: `npx vitest run tests/validation/core-validation.spec.ts` or `npx vitest run -t "test name"`. There is no linter configured.
@@ -25,8 +26,9 @@ To run one file or one test: `npx vitest run tests/validation/core-validation.sp
 
 - `*.spec.ts` are unit tests with mocked executors. `*.e2e-spec.ts` need a real PostgreSQL. `tests/onedb-test-db.ts` is the shared DB bootstrap helper.
 - The DB-backed suites create the database if it is missing, apply `sql/OneDB Postgres.sql`, and **TRUNCATE all OneDB tables** before and after tests. The DB name defaults to `onedb_schema_test_codex`, but `tests/setup.ts` loads `.env` first and its `DB_*` values win. Don't point `.env` at a database whose data you need while running tests.
-- The older e2e suites skip themselves when Postgres is unreachable. `tests/core-transaction.e2e-spec.ts`, `tests/core-incremental.e2e-spec.ts` and `tests/core-incremental-limit.e2e-spec.ts` fail instead.
+- The older e2e suites skip themselves when Postgres is unreachable. `tests/core-transaction.e2e-spec.ts`, `tests/core-incremental.e2e-spec.ts`, `tests/core-incremental-limit.e2e-spec.ts` and `tests/auth.e2e-spec.ts` fail instead.
 - Vitest runs strictly serially (`singleFork`) because all suites share one database.
+- The suites run with `TLS_MODE=off` and an all-scope test client (`tests/auth/test-client.helper.ts`), set by `configureOneDbTestEnv()` whatever `.env` says; a suite that builds `AppModule` sends the client's bearer through `authenticateAsTestClient(app)`. A unit test that calls `parseEnv` with an explicit object passes `TLS_MODE: 'off'` and `AUTH_DISABLED: 'true'`. A test that calls `TripleService` directly to write shapes runs it in `runAsSystem(...)`: without a request client the `shapes:write` check fails closed.
 
 ## Architecture
 
@@ -53,7 +55,17 @@ Persistence is limited to `dataTypes`, `valueList`, `Triples` and the 13 `dt*` t
 - A write validates once, after writing and before commit (`assertWritten`); a dry run validates the planned end state in memory (`validatePlanned`). By default this reads **the entire `Triples` table** (data and shapes as one graph, capped at `SHACL_MAX_DATA_TRIPLES`; the worker heap is `SHACL_WORKER_MAX_OLD_GENERATION_MB`). With `SHACL_INCREMENTAL_VALIDATION=true` it validates only the focus nodes the change can affect (`core-read-patterns.ts`, `core-incremental.ts`), and falls back to a full validation when the shapes are unknown, have changed or are touched by the write. `tests/validation/incremental-equivalence.spec.ts` checks that both modes give the same errors; keep it passing when changing either.
 - The older pragmatic-subset classes (`ValidationService`, `ShapeRepository`, `ShapeResolutionService`, `SubjectShapeValidationService`, behind the `ShapeCatalog` and `SubjectGraphRepository` ports) are kept as legacy adapters. When `CoreValidationService` is injected, they delegate to it.
 - Errors: `InvalidShapesGraph` → 400. `ValidationEngineFailure`, `ValidationTimeout` and `ValidationResourceLimit` → 503 with `code` and `retryable`. Only `Violation` blocks a write; warnings and info go in `warnings`.
-- `POST /triples/transaction` is gated by the `x-triple-mutation-token` header against `TRIPLE_MUTATION_TOKEN` (disabled when empty). A `dryRun` returns a SHA-256 of the touched subject graphs, and the commit must send it back as `expectedStateHash` (409 if it has gone stale).
+- `POST /triples/transaction` needs the `triples:transaction` scope. A `dryRun` returns a SHA-256 of the touched subject graphs, and the commit must send it back as `expectedStateHash` (409 if it has gone stale).
+
+### Authentication and TLS (`src/auth`, `src/infrastructure/tls`)
+
+- HD authenticates services, not people (ADR 0001). The global `ClientAuthGuard` checks `Authorization: Bearer <clientId>.<secret>` against `AUTH_CLIENTS` (SHA-256 hashes only) and the route's scope. **Every route is `@Public()` or names its scopes with `@RequireScopes(...)`**; an undecorated route is refused, and `tests/auth/route-scopes.spec.ts` holds the route table, so add a new route there.
+- `shapes:write` is checked in `TripleService` (`assertShapeScope`: `containsShapeTriples` plus `CoreDatasetRepository.touchesStoredShapes`) inside the write's transaction, right after the validation lock and before anything is written, because only parsed triples and the stored shapes show whether a write touches the shapes.
+- `PreParsingAuthentication` (a Fastify `onRequest` hook) refuses requests without valid credentials with the guard's `401` before the body is parsed; its `PUBLIC_ROUTES` must match the `@Public()` routes (checked by `route-scopes.spec.ts`).
+- `urn:healthydata:onedb:meta:` is HD's annotation namespace: API writes and deletions of triples with a subject or predicate in it answer `400`; only `persistObjectSemantics` writes there.
+- The guard records the client on the request; `RequestContextInterceptor` makes it the current client (`currentRequestClient()`, an `AsyncLocalStorage`) for `TripleService` and for `DatabaseService.transaction()`, which sets `hd.client`, `hd.on_behalf_of` and `application_name` local to the transaction. `AuditInterceptor` writes one JSON line (logger context `Audit`) per write.
+- `TLS_MODE=required` (the default) serves HTTPS; `TlsContextService` watches the certificate files and swaps them with `setSecureContext`. `TLS_MODE=off` and `AUTH_DISABLED=true` exist for development and tests and are refused in production; an empty `AUTH_CLIENTS` without `AUTH_DISABLED` is a startup error.
+- The deprecated `x-triple-mutation-token` (`TRIPLE_MUTATION_TOKEN`) still grants `triples:transaction` and `shapes:write` on `POST /triples/transaction`; it is removed only after every consumer has confirmed (plan, coordination rule 4).
 
 ## Conventions
 

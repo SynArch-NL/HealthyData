@@ -5,6 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { AppModule } from '../src/app.module';
 import { configureHttpApp } from '../src/app.setup';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
+import { authenticateAsTestClient } from './auth/test-client.helper';
 import { configureOneDbTestEnv, ensureOneDbTestDatabase, ensureOneDbTestSchema, resetOneDbTestData } from './onedb-test-db';
 
 const iri = (value: string) => ({ term: '<' + value + '>' });
@@ -19,7 +20,7 @@ describe('Incremental validation keeps the triple limit', () => {
     process.env.SHACL_INCREMENTAL_VALIDATION = 'true';
     process.env.SHACL_MAX_DATA_TRIPLES = '12';
     const module = await Test.createTestingModule({ imports: [AppModule] }).compile();
-    app = module.createNestApplication<NestFastifyApplication>(new FastifyAdapter()); configureHttpApp(app, { enableSwagger: false });
+    app = module.createNestApplication<NestFastifyApplication>(new FastifyAdapter()); configureHttpApp(app, { enableSwagger: false }); authenticateAsTestClient(app);
     await app.init(); await app.getHttpAdapter().getInstance().ready();
     db = module.get(DatabaseService); await ensureOneDbTestSchema(db);
   });

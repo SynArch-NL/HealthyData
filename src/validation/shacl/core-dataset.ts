@@ -5,9 +5,10 @@ import { ValueReadService } from '../../infrastructure/onedb-values/value-read.s
 import { resolveOneDbWriteMapping } from '../../infrastructure/onedb-values/one-db-value.mapping';
 import { inferRdfSemanticsFromStoredValue } from '../../domain/rdf/rdf-term-semantics';
 import { rdfDatatypeToIri } from '../../domain/rdf/rdf-datatype-registry';
-import { RDF_DATATYPE_PREDICATE_URI, RDF_TERM_KIND_PREDICATE_URI, getTripleComponentMetadataSubjectUri, parseRdfTermKindUri } from '../../infrastructure/onedb-triples/triple-rdf-metadata';
+import { RDF_DATATYPE_PREDICATE_URI, RDF_TERM_KIND_PREDICATE_URI, getRdfTermKindUri, getTripleComponentMetadataSubjectUri, parseRdfTermKindUri } from '../../infrastructure/onedb-triples/triple-rdf-metadata';
 import type { TripleCreateInput } from '../../infrastructure/onedb-triples/triple.types';
 import type { GraphReader } from './core-incremental';
+import { RDF_FIRST, RDF_REST, SHACL_NAMESPACE } from './core-read-patterns';
 
 export type CoreTerm = { type: 'iri' | 'literal'; value: string; datatype?: string };
 export type CoreTriple = { id: string; subject: CoreTerm; predicate: CoreTerm; object: CoreTerm };
@@ -87,6 +88,80 @@ export class CoreDatasetRepository {
       [this.iriDataTypeId, SH + '%', SHAPE_PREDICATES],
     );
     return `${rows[0]?.count ?? '0'}:${rows[0]?.max ?? '0'}`;
+  }
+
+  /**
+   * Whether one of the subjects is part of the stored shapes, for the `shapes:write` scope: it has
+   * a triple with a SHACL predicate or SHACL IRI object (a shape, a path node), or it is a node of
+   * an RDF list that hangs, directly or through enclosing lists, from a triple with a SHACL
+   * predicate: the list of `sh:in` or `sh:and`, a sequence `sh:path`, the list under
+   * `sh:inversePath` or `sh:alternativePath`, a sequence nested in a sequence. The lists are walked
+   * back over `rdf:rest` (to the head) and `rdf:first` (to the enclosing list). A subject counts as a
+   * list node when it has a stored `rdf:first` or `rdf:rest`, or when it is in `listSubjects` (list
+   * nodes of the change). A class or a property that a shape names is not part of it. An object
+   * counts by its effective RDF term kind: IRIs and string literals share `dtString`, and a literal
+   * that looks like an IRI, such as the string "http://www.w3.org/ns/shacl#NodeShape", carries the
+   * annotation that makes it a literal, so it does not make its subject a shape. Reads the triples
+   * of the subjects and the list chains behind their list nodes, through the indexes on the
+   * `Triples` columns.
+   */
+  async touchesStoredShapes(executor: QueryExecutor, subjects: readonly string[], listSubjects: readonly string[] = []): Promise<boolean> {
+    if (subjects.length === 0) return false;
+    const { rows } = await executor.query<{ touches: boolean }>(
+      `WITH RECURSIVE
+         "listPredicates" AS (
+           SELECT v."id" FROM "valueList" AS v INNER JOIN "dtString" AS s ON s."id" = v."valueId"
+           WHERE v."dataTypeId" = $1 AND s."value" = ANY($4::text[])),
+         "nodes" AS (
+           SELECT v."id" FROM "valueList" AS v INNER JOIN "dtString" AS s ON s."id" = v."valueId"
+           WHERE v."dataTypeId" = $1 AND s."value" = ANY($2::text[])),
+         "listNodes" AS (
+           SELECT v."id" FROM "valueList" AS v INNER JOIN "dtString" AS s ON s."id" = v."valueId"
+           WHERE v."dataTypeId" = $1 AND s."value" = ANY($3::text[])
+           UNION
+           SELECT t."subjectId" FROM "Triples" AS t
+           WHERE t."subjectId" IN (SELECT "id" FROM "nodes") AND t."predicateId" IN (SELECT "id" FROM "listPredicates")),
+         "chain" ("node") AS (
+           SELECT "id" FROM "listNodes"
+           UNION
+           SELECT t."subjectId" FROM "chain" AS c INNER JOIN "Triples" AS t ON t."objectId" = c."node"
+           WHERE t."predicateId" IN (SELECT "id" FROM "listPredicates")),
+         "literalKind" AS (
+           SELECT v."id", s."value" FROM "valueList" AS v INNER JOIN "dtString" AS s ON s."id" = v."valueId"
+           WHERE v."dataTypeId" = $1 AND s."value" IN ($7, $8))
+       SELECT (
+         EXISTS (
+           SELECT 1 FROM "Triples" AS t
+           INNER JOIN "valueList" AS v ON v."id" = t."predicateId" INNER JOIN "dtString" AS s ON s."id" = v."valueId"
+           WHERE t."subjectId" IN (SELECT "id" FROM "nodes") AND v."dataTypeId" = $1 AND s."value" LIKE $5)
+         OR EXISTS (
+           SELECT 1 FROM "Triples" AS t
+           INNER JOIN "valueList" AS v ON v."id" = t."objectId" INNER JOIN "dtString" AS s ON s."id" = v."valueId"
+           WHERE t."subjectId" IN (SELECT "id" FROM "nodes") AND v."dataTypeId" = $1 AND s."value" LIKE $5
+             -- not a literal: no annotation <...:triple:<id>:object> rdf-term-kind rdf-term-kind:literal
+             AND NOT EXISTS (
+               SELECT 1 FROM "Triples" AS a
+               INNER JOIN "valueList" AS av ON av."id" = a."subjectId" INNER JOIN "dtString" AS asv ON asv."id" = av."valueId"
+               WHERE av."dataTypeId" = $1 AND asv."value" = $6 || t."id"::text || ':object'
+                 AND a."predicateId" IN (SELECT "id" FROM "literalKind" WHERE "value" = $7)
+                 AND a."objectId" IN (SELECT "id" FROM "literalKind" WHERE "value" = $8)))
+         OR EXISTS (
+           SELECT 1 FROM "Triples" AS t
+           INNER JOIN "valueList" AS v ON v."id" = t."predicateId" INNER JOIN "dtString" AS s ON s."id" = v."valueId"
+           WHERE t."objectId" IN (SELECT "node" FROM "chain") AND v."dataTypeId" = $1 AND s."value" LIKE $5)
+       ) AS "touches"`,
+      [
+        this.iriDataTypeId,
+        [...new Set(subjects)],
+        [...new Set(listSubjects)],
+        [RDF_FIRST, RDF_REST],
+        SHACL_NAMESPACE + '%',
+        META_SUBJECT_PREFIX,
+        RDF_TERM_KIND_PREDICATE_URI,
+        getRdfTermKindUri('literal'),
+      ],
+    );
+    return rows[0]?.touches === true;
   }
 
   /** The valueList IDs of IRIs; IRIs that are not stored have none. */

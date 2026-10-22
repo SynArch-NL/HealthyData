@@ -9,6 +9,7 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 
+import { RequireScopes } from '../../auth/require-scopes.decorator';
 import { TripleService } from '../../infrastructure/onedb-triples/triple.service';
 import {
   CreateTripleBatchDto,
@@ -39,6 +40,7 @@ export class TriplesController {
   ) {}
 
   @Post()
+  @RequireScopes('triples:write')
   @ApiOperation({
     summary: 'Create a generic OneDB triple',
     description:
@@ -56,6 +58,7 @@ export class TriplesController {
   }
 
   @Post('batch')
+  @RequireScopes('triples:write')
   @ApiOperation({
     summary: 'Create generic OneDB triples in batch',
     description:
@@ -73,6 +76,7 @@ export class TriplesController {
   }
 
   @Post('subjects/search')
+  @RequireScopes('triples:read')
   @ApiOperation({
     summary: 'Find generic subject graphs by RDF patterns',
     description:
@@ -97,6 +101,7 @@ export class TriplesController {
   }
 
   @Get(':tripleId')
+  @RequireScopes('triples:read')
   @ApiOperation({
     summary: 'Read one generic OneDB triple',
     description:
@@ -112,6 +117,7 @@ export class TriplesController {
   }
 
   @Get('subjects/:subjectValueListId')
+  @RequireScopes('triples:read')
   @ApiOperation({
     summary: 'Read expanded triples for one subject',
     description:
@@ -137,6 +143,7 @@ export class TriplesController {
   }
 
   @Get('subjects/:subjectValueListId/predicates/:predicateValueListId')
+  @RequireScopes('triples:read')
   @ApiOperation({
     summary: 'Read expanded triples for one subject and predicate',
     description:
@@ -165,6 +172,7 @@ export class TriplesController {
   }
 
   @Get()
+  @RequireScopes('triples:read')
   @ApiOperation({
     summary: 'Query generic OneDB triples',
     description:

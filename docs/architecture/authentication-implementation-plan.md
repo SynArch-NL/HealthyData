@@ -73,11 +73,11 @@ New variables in `src/validation/env.schema.ts` and `.env.example`:
 | `TLS_MODE` | `required` (default) or `off`. `off` is refused when `NODE_ENV=production` and logs a warning otherwise; it exists for `npm run dev` outside Docker and for the unit and e2e suites, which use `app.inject()` and never open a socket. |
 | `TLS_CERT_FILE`, `TLS_KEY_FILE` | PEM files of the server certificate and key; required when `TLS_MODE=required`. Watched for changes. |
 | `TLS_MIN_VERSION` | `TLSv1.2` (default) or `TLSv1.3`. |
-| `TLS_CLIENT_CA_FILE`, `TLS_CLIENT_CERT` | Phase 1b; parsed now so the schema is complete. `TLS_CLIENT_CERT` is `off` (default), `optional` or `required`. |
+| `TLS_CLIENT_CA_FILE`, `TLS_CLIENT_CERT` | Phase 1b; parsed now so the schema is complete. `TLS_CLIENT_CERT` is `off` (default), `optional` or `required`; a value other than `off` needs `TLS_MODE=required` and `TLS_CLIENT_CA_FILE`. Until 1b such a value logs a warning at startup and `/health` reports `clientCertificates: off`, because nothing is requested or checked yet. |
 | `AUTH_CLIENTS` | JSON array of clients, see below. Default `[]`. |
-| `AUTH_DISABLED` | `true` lets an empty `AUTH_CLIENTS` pass with every request treated as an anonymous client holding all scopes. Refused when `NODE_ENV=production`. Default `false`. |
+| `AUTH_DISABLED` | `true` lets an empty `AUTH_CLIENTS` pass with every request treated as an anonymous client holding all scopes. Refused when `NODE_ENV=production`. Default `false`. A request that does present a bearer credential is still authenticated with it (401 when wrong), so a consumer can test its credentials against such an HD. |
 | `AUDIT_LOG_READS` | `true` logs read routes in the audit line as well. Default `false`. |
-| `TRIPLE_MUTATION_TOKEN` | Deprecated. When set, the header still grants `triples:transaction` and `shapes:write` on `POST /triples/transaction` and the API logs a deprecation warning at startup. Removed in a separate pull request after the consumers confirm (coordination rule 4). |
+| `TRIPLE_MUTATION_TOKEN` | Deprecated. When set, the header still grants `triples:transaction` and `shapes:write` on `POST /triples/transaction` and the API logs a deprecation warning at startup. Alone it authenticates the request as the client `triple-mutation-token`; next to a valid bearer it adds the two scopes to that client's. Removed in a separate pull request after the consumers confirm (coordination rule 4). |
 
 An `AUTH_CLIENTS` entry:
 
@@ -96,13 +96,15 @@ An `AUTH_CLIENTS` entry:
 
 An empty `AUTH_CLIENTS` without `AUTH_DISABLED=true` is a startup error in every environment, so a misconfigured stack fails in its log instead of answering `401` behind a green health check. Both refusals (empty list without the switch, the switch in production) use the `Invalid environment configuration` path of `parseEnv`.
 
-The secret never appears in configuration, only its hash. `scripts/hash-client-secret.ts` prints the hash of a secret read from stdin and generates a 32-byte random secret when stdin is empty.
+The secret never appears in configuration, only its hash. `scripts/hash-client-secret.ts` prints the hash of a secret read from stdin (at least 32 characters) and generates a 32-byte random secret when stdin is empty. The ids HD uses itself (`anonymous`, `triple-mutation-token`, `system`) are refused as client ids. At startup HD warns when a client uses the published secret of its development client (refused in production) and when `TRIPLE_MUTATION_TOKEN` is shorter than 32 characters.
 
 ### Credential format
 
 `Authorization: Bearer <clientId>.<secret>`. The guard splits on the first `.`, looks the client up by id, hashes the secret and compares it to each configured hash with `timingSafeEqual`. Unknown id, wrong secret and a missing header all answer `401` with `WWW-Authenticate: Bearer` and the same body. A valid credential without the needed scope answers `403` naming the missing scope.
 
-`x-on-behalf-of` is optional and opaque: at most 256 printable characters (no control characters, so it cannot break a log line or a PostgreSQL setting); otherwise `400`. HD logs and stores it verbatim and never interprets it.
+As built, a Fastify `onRequest` hook (`src/auth/pre-parsing-authentication.ts`) gives that `401` before the body is parsed, so an anonymous caller cannot make HD parse a body up to `HTTP_BODY_LIMIT_BYTES` and gets `401`, not `400`, for broken JSON; it lets through a valid bearer credential, the deprecated token (the guard then checks its route) and `AUTH_DISABLED`. It exempts `/health` and the `/docs` routes; a request that matches no route needs credentials too. The guard keeps authenticating and checks the scopes.
+
+`x-on-behalf-of` is optional and opaque: at most 256 printable characters (no control characters, so it cannot break a log line or a PostgreSQL setting); otherwise `400`. HD logs and stores it verbatim and never interprets it. As built: Node hands header bytes over as Latin-1, so HD decodes the value as UTF-8 (bytes that are no valid UTF-8 answer `400`) and then requires at most 256 characters without control (C0, C1), format or line-separator characters.
 
 ### TLS listener
 
@@ -116,10 +118,10 @@ New folder `src/auth/`:
 
 - `auth.config.ts`: the zod schema of `AUTH_CLIENTS`, the `Scope` union, `ALL_SCOPES`, the credential-type refinement (at least one of `secretHashes`, `certificateSubject`).
 - `client-credentials.ts`: pure functions `parseBearer(header)`, `matchSecret(client, secret)`, SHA-256 hashing; `matchCertificate(clients, peerCertificate)` for phase 1b.
-- `client-auth.guard.ts`: a global guard (`APP_GUARD` in `AppModule`, explicit `@Inject(APP_CONFIG)` and `@Inject(Reflector)`). It reads `@RequireScopes(...)` and `@Public()` metadata, authenticates (certificate first when `TLS_CLIENT_CERT` is not `off`, then bearer), checks the scopes, and stores `{ id, scopes, onBehalfOf, credential: 'bearer' | 'certificate' }` on the request and in the request context.
+- `client-auth.guard.ts`: a global guard (`APP_GUARD` in `AppModule`, explicit `@Inject(APP_CONFIG)` and `@Inject(Reflector)`). It reads `@RequireScopes(...)` and `@Public()` metadata, authenticates (certificate first when `TLS_CLIENT_CERT` is not `off`, then bearer), checks the scopes, and stores `{ id, scopes, onBehalfOf, credential: 'bearer' | 'certificate' | 'mutation-token' | 'none' }` on the request (the last two for the deprecated token alone and for `AUTH_DISABLED`). A route with neither decorator is refused with `403`, so a new route cannot be open by mistake; `tests/auth/route-scopes.spec.ts` compares the routes with the table below.
 - `require-scopes.decorator.ts`, `public.decorator.ts`.
-- `request-context.ts`: an `AsyncLocalStorage<RequestClient>` entered by the guard, read by `TripleService` (shape check) and `DatabaseService` (attribution).
-- `audit.interceptor.ts`: one structured log line per mutating request: client id, credential type, `onBehalfOf`, method, route, status, duration, the counts the handler reports (`inserted`, `deleted`, `batchSize`). Logger context `Audit`.
+- `request-context.ts`: an `AsyncLocalStorage<RequestClient>`, read by `TripleService` (shape check) and `DatabaseService` (attribution). The guard records the client on the request; a global interceptor runs the rest of the request inside the store with `run()` (Nest binds the handler to the async context in which `next.handle()` is called). A guard cannot wrap the handler in `run()`, and `enterWith()` from a guard would depend on how Nest awaits it.
+- `audit.interceptor.ts`: one structured log line (a JSON object) per mutating request: client id, credential type, `onBehalfOf`, method, route pattern (not the URL, which can carry data values), status, duration, the counts the handler reports (`inserted`, `deleted`, `batchSize`, plus `failed` of a best-effort batch and `dryRun` of a transaction preview). Logger context `Audit`. The guard writes a line with `event: refused` for every `401`, `400` and `403` it answers, with the reason (`missing`, `malformed`, `unknown-client`, `wrong-secret`, the missing scope) that the response does not tell. As built, the `onRequest` hook keeps the client it authenticated on the request, and an `onResponse` hook writes the line for a write that Fastify answers before the guard and the interceptor run (a body it cannot parse, `400`; a body above `HTTP_BODY_LIMIT_BYTES`, `413`); the route's scopes reach that hook through the Fastify route config that `@RequireScopes()` sets. A request that the interceptor or a refusal has logged gets no second line.
 
 Route decoration:
 
@@ -134,7 +136,18 @@ Route decoration:
 
 ### `shapes:write`
 
-The guard cannot see parsed triples, so the check lives in `TripleService`. A pure function `containsShapeTriples(triples, model?)` in `src/validation/shacl/core-read-patterns.ts` returns true when any subject, predicate or object IRI starts with `http://www.w3.org/ns/shacl#`, or when `isShapeChange(triple, model)` is true for the cached shape model when one is available. `TripleService` reads the client from the request context and throws `ForbiddenException('shapes:write scope required')` before the transaction starts. The lexical rule never misses a triple that introduces SHACL vocabulary; the model rule also catches a triple on an existing shape subject that uses no `sh:` term.
+The guard cannot see parsed triples, so the check lives in `TripleService`. A write touches the shapes when one of its inserted or deleted triples
+
+- has a SHACL term as subject, predicate or IRI object (`containsShapeTriples` in `src/validation/shacl/core-read-patterns.ts`, pure), or
+- has a subject that is part of the stored shapes (`CoreDatasetRepository.touchesStoredShapes`, one query): a subject with a stored triple whose predicate or IRI object is a SHACL term (a shape, a path node), or a node of an RDF list that hangs from a list-valued SHACL parameter (`sh:in`, `sh:and`, `sh:or`, `sh:xone`, `sh:languageIn`, `sh:ignoredProperties`, `sh:path`, `sh:alternativePath`), found back over `rdf:rest` (to the head) and `rdf:first` (to an enclosing list), up to a triple with any SHACL predicate: the list of `sh:in` or `sh:and`, a sequence `sh:path`, the list under `sh:inversePath` or `sh:alternativePath`, a sequence nested in a sequence. This catches a change that uses no `sh:` term, such as a value appended to the list of `sh:in`. A class or property that a shape names (`sh:targetClass`, `sh:path` to an IRI) is not part of the shapes, and an RDF list in data is not either. A stored object counts by its effective RDF term kind: IRIs and string literals share `dtString`, and the annotation that marks a literal which looks like an IRI is taken into account, so `ex:a ex:note "http://www.w3.org/ns/shacl#NodeShape"` (a literal) does not make `ex:a` a shape.
+
+`TripleService` reads the client from the request context and throws `ForbiddenException('shapes:write scope required')` inside the write's transaction, right after the validation lock and before anything is written, on all three write routes and also for a dry run. Under the lock the stored shapes cannot change between the check and the write, and the refusal rolls back a transaction that has written nothing. Deletions are judged by the stored triples that `mutateTriples` reads under the lock anyway. A best-effort batch is checked as a whole before its first item (and each item again in its own transaction), so a refusal writes none of it. Without a request client the check fails closed, as for a client without the scope; tests and tools that call the services directly declare HD's own work with `runAsSystem` (client `system`, every scope).
+
+**`rdfs:subClassOf` is not a shape change (accepted design choice).** A triple `ex:Cat rdfs:subClassOf ex:Person` does change which nodes `sh:class ex:Person` accepts and which nodes `sh:targetClass ex:Person` targets, and the validator compiles such triples into its shapes graph. The check still treats them as data: class hierarchies are ordinary application data that runtime clients may legitimately write, the ADR's rule is SHACL vocabulary and the shapes themselves, and a client that may write `rdf:type` can already change what a shape targets. An application that needs its class hierarchy protected writes it with its installation client and keeps `rdfs:subClassOf` out of what its runtime client writes.
+
+**HD's annotation namespace is reserved.** `urn:healthydata:onedb:meta:` holds HD's own annotation triples, which record the RDF term kind and datatype of a stored object and change how a stored triple is read and validated: an annotation could make the object of a stored `sh:targetNode` a literal, so that the shape no longer targets anything. API writes whose triples have a subject or predicate in that namespace answer `400` for every client, on all three write routes and in a dry run (in a best-effort batch the item fails with `400`), and so does a deletion by id of such a triple; only `persistObjectSemantics` writes there, and the deletion of an annotated triple removes its annotations.
+
+As planned, the second rule was the cached shape model of incremental validation (`isShapeChange` or the model's `shapeSubjects`). It changed while building: the model exists only with `SHACL_INCREMENTAL_VALIDATION=true` and after a full validation, so in the default configuration a client without `shapes:write` could have changed a list of `sh:in`; `isShapeChange` also counts every `rdf:first`, `rdf:rest`, `rdfs:subClassOf` and `owl:imports` triple, which would refuse an RDF list in plain data; and a check before the lock could miss a shape another client stores in the meantime. The lookup in the store under the lock has none of these gaps and costs one indexed query per write of a client without `shapes:write`.
 
 ### PostgreSQL attribution
 
@@ -142,18 +155,18 @@ The guard cannot see parsed triples, so the check lives in `TripleService`. A pu
 
 ### OpenAPI
 
-`configureHttpApp` adds `.addBearerAuth()` and, from phase 1b, a `mutualTLS` security scheme; protected controllers get `@ApiBearerAuth()`; the `x-triple-mutation-token` header is marked deprecated; each operation's description names its scope. This changes the OpenAPI document, which consumers with a contract snapshot must know in advance (coordination rule 3).
+`configureHttpApp` adds `.addBearerAuth()` and, from phase 1b, a `mutualTLS` security scheme; protected controllers get `@ApiBearerAuth()`; the `x-triple-mutation-token` header is marked deprecated; each operation's description names its scope. This changes the OpenAPI document, which consumers with a contract snapshot must know in advance (coordination rule 3). As built, `@RequireScopes()` applies `@ApiBearerAuth()`, the `401` and `403` responses, the optional `x-on-behalf-of` header and an `x-required-scopes` extension per operation; `documentAuthentication` (`src/auth/openapi-security.ts`) turns the extension into the sentence in the description and marks the token header `deprecated`, which `@ApiHeader()` cannot express.
 
 ### Tests
 
 - `tests/auth/auth-config.spec.ts`: schema (id format, hash format, at least one credential type, unknown scope, duplicate id), the two startup refusals in `parseEnv`, `TLS_MODE=off` refused in production.
 - `tests/auth/client-credentials.spec.ts`: parsing, hashing, matching against several hashes, timing-safe comparison on different lengths.
 - `tests/auth/client-auth.guard.spec.ts`: public routes, missing header, unknown id, wrong secret, missing scope, correct scope, `AUTH_DISABLED`, the deprecated token.
-- `tests/auth/shape-scope.spec.ts`: `containsShapeTriples` with and without a cached model.
+- `tests/auth/shape-scope.spec.ts`: `containsShapeTriples`, and the check in `TripleService` under the lock (refusals before any write); `tests/auth.e2e-spec.ts` covers `touchesStoredShapes` against PostgreSQL.
 - `tests/tls/tls-context.spec.ts`: loads a certificate generated in the test with `openssl req -x509` (available on the CI runner and the development machines), serves one request over HTTPS on an ephemeral port, replaces the files, and shows the new certificate served without restart; a broken replacement keeps the old one.
 - `tests/auth.e2e-spec.ts` (`app.inject`, `TLS_MODE=off`): `403` on `POST /triples` for a read-only client; `403` on a shape insert without `shapes:write` and nothing written; `x-on-behalf-of` in the audit line; `current_setting('hd.client', true)` visible inside a transaction; `/health` reports `authentication.mode` and `tls.mode`.
-- Existing e2e suites: `configureOneDbTestEnv()` sets `TLS_MODE=off` and one all-scope test client; a shared helper adds the bearer header. `tests/dto-validation-metadata.spec.ts` is unaffected.
-- CI passes the same values through the job environment.
+- Existing e2e suites: `configureOneDbTestEnv()` sets `TLS_MODE=off` and one all-scope test client; a shared helper adds the bearer header (`tests/auth/test-client.helper.ts`: an `onRequest` hook that adds it unless a test sets `authorization` itself). `tests/dto-validation-metadata.spec.ts` is unaffected. Unit tests that call `parseEnv` with an explicit object add `TLS_MODE: 'off'` and `AUTH_DISABLED: 'true'`, `tests/validation/incremental-equivalence.spec.ts` included; its assertions are unchanged.
+- The helpers set these values themselves, whatever `.env` or the job environment holds, so CI needs no new variables.
 
 ### Documentation
 
@@ -279,7 +292,7 @@ Every Docker stack that runs HD (HD's own, the consumers', the preview) is laid 
 
 - Vitest: `app.inject()`, `TLS_MODE=off`, `DB_SSL_MODE=disable`; TLS and mTLS are covered by the unit tests with `openssl`-generated certificates. The CI PostgreSQL service stays as it is.
 - The Docker smoke stacks of the consumers get an **ephemeral CA**: `step-ca` initialised on every stack start into an anonymous volume, the fingerprint shared through the `ca_fingerprint` volume, all certificates issued at start by the sidecars over `net-ca`. Nothing is persisted, nothing is secret; the provisioner password is a fixed development value in the compose file, like the fixed smoke secrets today. The stack follows the host-group layout above.
-- `npm run smoke:tls` (new script, runs in HD's CI after `docker compose up`): verifies the listener certificate, `401` without credentials, `verify-full` and `cert` on the database connection, and a forced renewal.
+- `npm run smoke:tls` (new script, runs in HD's CI after `docker compose up`): verifies the listener certificate, `401` without credentials, `verify-full` and `cert` on the database connection, and a forced renewal. Phase 1 ships it without the database checks, which come with 1b.1: `scripts/smoke-tls.ts` checks the chain and host name, that plain HTTP is not served, `/health`, the identical `401` without and with a wrong credential, `200` with a credential, and a forced renewal (`HD_RENEW_COMMAND`) or the sidecar's own (`HD_RENEW_WAIT_MS`) with a keep-alive connection opened before it. CI runs it in a separate job on a disposable copy of HD's stack with its own project name, a free published port and its own `net-db` subnet (`HD_NET_DB_SUBNET`), because the self-hosted runner shares Docker with other stacks.
 
 ### Preview
 

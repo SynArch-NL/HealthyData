@@ -9,7 +9,8 @@ import { AppModule } from './app.module';
 import { configureHttpApp } from './app.setup';
 import { createLogLevels } from './common/logging/log-levels';
 import { createHttpAdapter } from './http-adapter';
-import { parseEnv } from './validation/env.schema';
+import { TlsContextService } from './infrastructure/tls/tls-context.service';
+import { configurationWarnings, parseEnv } from './validation/env.schema';
 
 async function bootstrap(): Promise<void> {
   const config = parseEnv(process.env);
@@ -23,9 +24,17 @@ async function bootstrap(): Promise<void> {
   app.useLogger(createLogLevels(config.LOG_LEVEL));
   configureHttpApp(app);
 
+  for (const warning of configurationWarnings(config)) {
+    Logger.warn(warning, 'Bootstrap');
+  }
+
+  // Serves the current certificate and swaps it on renewal, without a restart.
+  app.get(TlsContextService).attach(app.getHttpServer());
+
   await app.listen(config.PORT, config.HOST);
 
-  Logger.log(`HTTP server listening at ${await app.getUrl()}`, 'Bootstrap');
+  const scheme = config.TLS_MODE === 'required' ? 'https' : 'http';
+  Logger.log(`HTTP server listening at ${scheme}://${config.HOST}:${config.PORT}`, 'Bootstrap');
 }
 
 bootstrap().catch((error: unknown) => {

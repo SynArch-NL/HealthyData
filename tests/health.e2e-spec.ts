@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppModule } from '../src/app.module';
 import { AllExceptionsFilter } from '../src/common/filters/all-exceptions.filter';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
+import { configureTestAuthEnv } from './auth/test-client.helper';
 
 describe('GET /health', () => {
   let app: NestFastifyApplication;
@@ -18,6 +19,7 @@ describe('GET /health', () => {
     process.env.DB_HOST = process.env.DB_HOST ?? '127.0.0.1';
     process.env.DB_NAME = process.env.DB_NAME ?? 'onedb';
     process.env.DB_USER = process.env.DB_USER ?? 'onedb';
+    configureTestAuthEnv();
 
     const moduleRef = await Test.createTestingModule({
       imports: [AppModule],
@@ -38,7 +40,7 @@ describe('GET /health', () => {
     vi.resetAllMocks();
   });
 
-  it('returns application and database status', async () => {
+  it('returns application and database status without credentials', async () => {
     databaseService.ping.mockResolvedValue({
       status: 'ok',
       latencyMs: 4,
@@ -57,6 +59,8 @@ describe('GET /health', () => {
         status: 'ok',
         latencyMs: 4,
       },
+      authentication: { mode: 'enforced' },
+      tls: { mode: 'off', clientCertificates: 'off', notAfter: null },
     });
   });
 

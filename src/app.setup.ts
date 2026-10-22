@@ -2,6 +2,7 @@ import { ValidationPipe } from '@nestjs/common';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 
+import { BEARER_SCHEME_DESCRIPTION, documentAuthentication } from './auth/openapi-security';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 
 interface ConfigureHttpAppOptions {
@@ -23,7 +24,7 @@ export function configureHttpApp(
   app.enableShutdownHooks();
 
   if (options.enableSwagger ?? true) {
-    const document = SwaggerModule.createDocument(
+    const document = documentAuthentication(SwaggerModule.createDocument(
       app,
       new DocumentBuilder()
         .setTitle('HealthyData OneDB Core API')
@@ -32,11 +33,13 @@ export function configureHttpApp(
             'Generic OneDB core API on top of the existing PostgreSQL schema.',
             'Persistent storage goes exclusively through Triples, valueList, dataTypes and the existing dt* tables.',
             'There are deliberately no separate /specification, /mapping or /data endpoint families: the core API treats triples semantically neutrally.',
+            'Every operation except /health and this document requires a client credential with the scope the operation names; HD serves HTTPS with the certificate of its environment\'s CA.',
           ].join(' '),
         )
         .setVersion('0.1.0')
+        .addBearerAuth({ type: 'http', scheme: 'bearer', bearerFormat: '<clientId>.<secret>', description: BEARER_SCHEME_DESCRIPTION })
         .build(),
-    );
+    ));
 
     SwaggerModule.setup('docs', app, document, {
       jsonDocumentUrl: 'docs/openapi.json',

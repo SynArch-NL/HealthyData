@@ -154,6 +154,30 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
   return { incremental: true, patterns: [...patterns.values()], shapeSubjects };
 }
 
+export const RDF_FIRST = RDF + 'first';
+export const RDF_REST = RDF + 'rest';
+export const SHACL_NAMESPACE = SH;
+
+/**
+ * The lexical half of the `shapes:write` rule (ADR 0001): a triple with a SHACL term as subject,
+ * predicate or IRI object touches the shapes. The other half looks at what the subjects already are
+ * in the store (`CoreDatasetRepository.touchesStoredShapes`): a triple without a SHACL term can
+ * still change a shape, for example a member of the list of `sh:in`. Unlike {@link isShapeChange},
+ * an RDF list, `rdfs:subClassOf` or `owl:imports` in itself is not a shape change: those occur in
+ * data too.
+ */
+export function containsShapeTriples(triples: readonly CoreTriple[]): boolean {
+  return triples.some((triple) =>
+    triple.subject.value.startsWith(SH)
+    || triple.predicate.value.startsWith(SH)
+    || (triple.object.type === 'iri' && triple.object.value.startsWith(SH)));
+}
+
+/** Subjects that a change shows to be RDF list nodes: those of its `rdf:first` and `rdf:rest` triples. */
+export function listNodeSubjects(triples: readonly CoreTriple[]): string[] {
+  return [...new Set(triples.filter((triple) => triple.predicate.value === RDF_FIRST || triple.predicate.value === RDF_REST).map((triple) => triple.subject.value))];
+}
+
 /**
  * Whether a changed triple changes the shapes or their ontology, so that only a full validation
  * can judge the write: SHACL terms, RDF lists, `rdfs:subClassOf`, `owl:imports`, or a triple of a

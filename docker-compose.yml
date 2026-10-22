@@ -4,10 +4,12 @@
 #
 #   ca                         step-ca, the stack's certificate authority (net-ca)
 #   postgres + postgres-cert   PostgreSQL with TLS (net-db); the sidecar reloads it with SIGHUP
-#   api + api-cert             HD (net-db to PostgreSQL, net-api to its callers)
+#   api + api-cert             HD on HTTPS (net-db to PostgreSQL, net-api to its callers)
 #
 # Set CA_PROVISIONER_PASSWORD in .env before the first `docker compose up --build`
-# (see .env.example). PostgreSQL and the CA publish no port.
+# (see .env.example). PostgreSQL and the CA publish no port. HD answers on
+# https://localhost:${HD_PUBLISHED_PORT:-3000} with a certificate of the stack's CA and requires client
+# credentials (README, "Local Docker workflow").
 
 services:
   ca:
@@ -58,7 +60,7 @@ services:
       POSTGRES_PASSWORD: change-me
       # Read by docker/postgres/initdb/30-pg-hba.sh: TCP over TLS only, from net-db only. HD logs
       # in with a password until phase 1b switches this line to client certificates.
-      API_HOST_CIDR: 10.231.1.0/24
+      API_HOST_CIDR: ${HD_NET_DB_SUBNET:-10.231.1.0/24}
       # postgres: the maintenance database of the test bootstrap, for
       # `docker compose exec api npm run test:integration`.
       PG_HBA_DATABASE: onedb,postgres
@@ -160,12 +162,20 @@ services:
       DB_SSL: "true"
       DB_POOL_MAX: 10
       DB_IDLE_TIMEOUT_MS: 10000
+      # HTTPS with the certificate of api-cert, reloaded on every renewal without a restart.
+      TLS_MODE: required
+      TLS_CERT_FILE: /certs/tls.crt
+      TLS_KEY_FILE: /certs/tls.key
+      TLS_MIN_VERSION: TLSv1.2
+      # The development client hd-dev with every scope. Its secret is development-only and in the
+      # README; HD holds only the hash. HD_AUTH_CLIENTS in .env replaces the list.
+      AUTH_CLIENTS: ${HD_AUTH_CLIENTS:-[{"id":"hd-dev","scopes":["triples:read","triples:write","triples:transaction","shapes:write","validation:read","validation:audit"],"secretHashes":["7ee077444aca6255ac677b35e6250171295befd5e3b2e6fbee120667b6c19a6c"]}]}
     command: >
       sh -lc "npm ci && npm run seed && npm run dev"
     volumes:
       - .:/app
       - api_node_modules:/app/node_modules
-      # The server certificate for the HTTPS listener of phase 1, and the root HD trusts.
+      # The server certificate of the HTTPS listener, and the root HD trusts.
       - api_certs:/certs:ro
     networks:
       net-db: {}
@@ -179,7 +189,7 @@ services:
           "CMD",
           "node",
           "-e",
-          "const http=require('http');const req=http.get('http://127.0.0.1:3000/health',res=>process.exit(res.statusCode===200?0:1));req.on('error',()=>process.exit(1));"
+          "require('https').get({host:'127.0.0.1',servername:'localhost',port:3000,path:'/health',ca:require('fs').readFileSync('/certs/root_ca.crt')},res=>process.exit(res.statusCode===200?0:1)).on('error',()=>process.exit(1));"
         ]
       interval: 10s
       timeout: 5s
@@ -223,12 +233,13 @@ networks:
   net-ca:
     internal: true
   # HD to PostgreSQL. The fixed subnet is API_HOST_CIDR in pg_hba.conf, so the network and the
-  # database rule restrict the same hop.
+  # database rule restrict the same hop. HD_NET_DB_SUBNET moves a second copy of the stack (CI's
+  # TLS smoke test) to another range.
   net-db:
     internal: true
     ipam:
       config:
-        - subnet: 10.231.1.0/24
+        - subnet: ${HD_NET_DB_SUBNET:-10.231.1.0/24}
   # HD to its callers; also the way out for `npm ci` and the published port.
   net-api: {}
 

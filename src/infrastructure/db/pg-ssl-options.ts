@@ -1,6 +1,7 @@
 import { createHash, createPrivateKey, X509Certificate } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { type ConnectionOptions, createSecureContext } from 'node:tls';
+import { isIP } from 'node:net';
+import { checkServerIdentity, type ConnectionOptions, createSecureContext } from 'node:tls';
 
 import type { AppConfig } from '../../validation/env.schema';
 
@@ -12,7 +13,7 @@ import type { AppConfig } from '../../validation/env.schema';
 export const DB_SSL_MODES = ['disable', 'require', 'verify-full'] as const;
 export type DbSslMode = (typeof DB_SSL_MODES)[number];
 
-export type PgSslSettings = Pick<AppConfig, 'DB_SSL_MODE' | 'DB_SSL_CA' | 'DB_SSL_CERT' | 'DB_SSL_KEY' | 'DB_SSL_SERVERNAME'>;
+export type PgSslSettings = Pick<AppConfig, 'DB_HOST' | 'DB_SSL_MODE' | 'DB_SSL_CA' | 'DB_SSL_CERT' | 'DB_SSL_KEY' | 'DB_SSL_SERVERNAME'>;
 
 /**
  * The effective mode: `DB_SSL_MODE` when set; otherwise the deprecated `DB_SSL` (`true` →
@@ -31,6 +32,15 @@ export function resolveDbSslMode(env: { DB_SSL_MODE?: DbSslMode | undefined; DB_
 /** What the deprecated `DB_SSL` stands for. */
 export function legacyDbSslMode(value: 'true' | 'false'): DbSslMode {
   return value === 'true' ? 'require' : 'disable';
+}
+
+/**
+ * The name `verify-full` checks PostgreSQL's certificate against: `DB_HOST`, or `DB_SSL_SERVERNAME`
+ * when `DB_HOST` is an IP address. node-postgres verifies a DNS name in `DB_HOST` itself, so the
+ * override has no effect there.
+ */
+export function pgVerifiedName(settings: Pick<PgSslSettings, 'DB_HOST' | 'DB_SSL_SERVERNAME'>): string {
+  return isIP(settings.DB_HOST) !== 0 && settings.DB_SSL_SERVERNAME ? settings.DB_SSL_SERVERNAME : settings.DB_HOST;
 }
 
 /** `DB_SSL_CA` holds PEM content when it contains a PEM block, and names a file otherwise. */
@@ -136,8 +146,9 @@ export function loadPgSslMaterial(settings: PgSslSettings): PgSslMaterial {
  * - `verify-full`: the server's certificate must chain to `DB_SSL_CA` and name `DB_HOST`.
  *
  * With `require` and `verify-full`, HD presents its client certificate when `DB_SSL_CERT` and
- * `DB_SSL_KEY` are set. `DB_SSL_SERVERNAME` replaces the name to verify only when `DB_HOST` is an
- * IP address: node-postgres sets the name from `DB_HOST` itself when that is a DNS name.
+ * `DB_SSL_KEY` are set. `verify-full` checks the certificate against `pgVerifiedName` itself: for an
+ * IP address in `DB_HOST`, node-postgres hands Node a socket without a host name, and Node would
+ * check the certificate against `localhost`.
  */
 export function pgSslOptions(settings: PgSslSettings, material: PgSslMaterial = loadPgSslMaterial(settings)): false | ConnectionOptions {
   const client = material.cert && material.key ? { cert: material.cert, key: material.key } : {};
@@ -147,13 +158,16 @@ export function pgSslOptions(settings: PgSslSettings, material: PgSslMaterial = 
       return false;
     case 'require':
       return { rejectUnauthorized: false, ...client };
-    case 'verify-full':
+    case 'verify-full': {
+      const name = pgVerifiedName(settings);
       return {
         rejectUnauthorized: true,
         ...(material.ca ? { ca: material.ca } : {}),
         ...client,
         ...(settings.DB_SSL_SERVERNAME ? { servername: settings.DB_SSL_SERVERNAME } : {}),
+        checkServerIdentity: (_hostname, certificate) => checkServerIdentity(name, certificate),
       };
+    }
   }
 }
 

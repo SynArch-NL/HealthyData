@@ -40,7 +40,7 @@ const envSchema = z
     DB_SSL_CERT: z.string().trim().default(''),
     DB_SSL_KEY: z.string().trim().default(''),
     // The name verified against the server certificate instead of DB_HOST; takes effect only when
-    // DB_HOST is an IP address.
+    // DB_HOST is an IP address (pgVerifiedName).
     DB_SSL_SERVERNAME: z.string().trim().default(''),
     DB_POOL_MAX: z.coerce.number().int().min(1).max(50).default(10),
     DB_IDLE_TIMEOUT_MS: z.coerce.number().int().min(1000).default(10000),

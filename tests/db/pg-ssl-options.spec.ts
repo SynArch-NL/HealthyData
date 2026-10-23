@@ -5,12 +5,15 @@ import { join } from 'node:path';
 
 import { afterAll, describe, expect, it } from 'vitest';
 
+import type { ConnectionOptions, PeerCertificate } from 'node:tls';
+
 import {
   loadPgSslMaterial,
   type PgSslSettings,
   pgSslDigest,
   pgSslOptions,
   pgSslWatchedFiles,
+  pgVerifiedName,
 } from '../../src/infrastructure/db/pg-ssl-options';
 import { configurationWarnings, parseEnv } from '../../src/validation/env.schema';
 
@@ -41,8 +44,9 @@ const base = {
 };
 const env = (overrides: Record<string, string> = {}) => ({ ...base, ...overrides });
 const settings = (overrides: Partial<PgSslSettings>): PgSslSettings => ({
-  DB_SSL_MODE: 'verify-full', DB_SSL_CA: root.cert, DB_SSL_CERT: '', DB_SSL_KEY: '', DB_SSL_SERVERNAME: '', ...overrides,
+  DB_HOST: 'postgres.hd-dev.test', DB_SSL_MODE: 'verify-full', DB_SSL_CA: root.cert, DB_SSL_CERT: '', DB_SSL_KEY: '', DB_SSL_SERVERNAME: '', ...overrides,
 });
+const verifies = expect.any(Function);
 
 describe('DB_SSL_MODE and the deprecated DB_SSL', () => {
   it('defaults to verify-full, which needs DB_SSL_CA', () => {
@@ -129,17 +133,34 @@ describe('pgSslOptions', () => {
 
   it('maps verify-full to verification against DB_SSL_CA, given as a path or as PEM content', () => {
     const ca = readFileSync(root.cert);
-    expect(pgSslOptions(settings({}))).toEqual({ rejectUnauthorized: true, ca });
-    expect(pgSslOptions(settings({ DB_SSL_CA: ca.toString('utf8') }))).toEqual({ rejectUnauthorized: true, ca });
+    expect(pgSslOptions(settings({}))).toEqual({ rejectUnauthorized: true, ca, checkServerIdentity: verifies });
+    expect(pgSslOptions(settings({ DB_SSL_CA: ca.toString('utf8') }))).toEqual({ rejectUnauthorized: true, ca, checkServerIdentity: verifies });
     // A one-line value with \n escapes, as a .env file may hold it.
-    expect(pgSslOptions(settings({ DB_SSL_CA: ca.toString('utf8').trim().replace(/\n/g, '\\n') }))).toEqual({ rejectUnauthorized: true, ca: Buffer.from(ca.toString('utf8').trim()) });
+    expect(pgSslOptions(settings({ DB_SSL_CA: ca.toString('utf8').trim().replace(/\n/g, '\\n') }))).toEqual({
+      rejectUnauthorized: true, ca: Buffer.from(ca.toString('utf8').trim()), checkServerIdentity: verifies,
+    });
     expect(pgSslOptions(settings({ DB_SSL_CERT: client.cert, DB_SSL_KEY: client.key }))).toEqual({
-      rejectUnauthorized: true, ca, cert: readFileSync(client.cert), key: readFileSync(client.key),
+      rejectUnauthorized: true, ca, cert: readFileSync(client.cert), key: readFileSync(client.key), checkServerIdentity: verifies,
     });
   });
 
-  it('passes DB_SSL_SERVERNAME on as servername; node-postgres applies it for an IP host only', () => {
-    expect(pgSslOptions(settings({ DB_SSL_SERVERNAME: 'postgres.hd-dev.test' }))).toMatchObject({ servername: 'postgres.hd-dev.test' });
+  it('checks the server certificate against DB_HOST, and against DB_SSL_SERVERNAME only for an IP host', () => {
+    const certificate = { subject: { CN: 'postgres' }, subjectaltname: 'DNS:postgres.hd-dev.test, DNS:postgres, IP Address:10.0.0.5' } as unknown as PeerCertificate;
+    // node-postgres passes no host name for an IP host; Node would check against "localhost".
+    const check = (overrides: Partial<PgSslSettings>) => (pgSslOptions(settings(overrides)) as ConnectionOptions).checkServerIdentity!('localhost', certificate);
+
+    expect(check({})).toBeUndefined();
+    expect(check({ DB_HOST: 'other.hd-dev.test' })).toBeInstanceOf(Error);
+    expect(check({ DB_HOST: '10.0.0.5' })).toBeUndefined();
+    expect(check({ DB_HOST: '10.0.0.6' })).toBeInstanceOf(Error);
+    expect(check({ DB_HOST: '10.0.0.6', DB_SSL_SERVERNAME: 'postgres.hd-dev.test' })).toBeUndefined();
+    expect(check({ DB_HOST: '10.0.0.6', DB_SSL_SERVERNAME: 'other.hd-dev.test' })).toBeInstanceOf(Error);
+    // For a DNS host the override has no effect, as in node-postgres.
+    expect(check({ DB_HOST: 'other.hd-dev.test', DB_SSL_SERVERNAME: 'postgres.hd-dev.test' })).toBeInstanceOf(Error);
+    expect(pgVerifiedName({ DB_HOST: '10.0.0.6', DB_SSL_SERVERNAME: 'postgres.hd-dev.test' })).toBe('postgres.hd-dev.test');
+    expect(pgVerifiedName({ DB_HOST: 'other.hd-dev.test', DB_SSL_SERVERNAME: 'postgres.hd-dev.test' })).toBe('other.hd-dev.test');
+
+    expect(pgSslOptions(settings({ DB_HOST: '10.0.0.6', DB_SSL_SERVERNAME: 'postgres.hd-dev.test' }))).toMatchObject({ servername: 'postgres.hd-dev.test' });
     expect(pgSslOptions(settings({}))).not.toHaveProperty('servername');
   });
 

@@ -46,7 +46,7 @@ describe('ClientAuthGuard', () => {
 
   async function start(env: Record<string, string> = {}): Promise<NestFastifyApplication> {
     const config = parseEnv({
-      DB_HOST: 'test', DB_NAME: 'test', DB_USER: 'test', TLS_MODE: 'off',
+      DB_HOST: 'test', DB_NAME: 'test', DB_USER: 'test', DB_SSL_MODE: 'disable', TLS_MODE: 'off',
       AUTH_CLIENTS: JSON.stringify([
         ...JSON.parse(authClientsJson([reader, writer])),
         { id: rotated.id, scopes: rotated.scopes, secretHashes: [hashSecret(rotated.secret), hashSecret(nextSecret)] },

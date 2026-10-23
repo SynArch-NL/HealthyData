@@ -1069,7 +1069,7 @@ describe('TripleService', () => {
       const core = new CoreValidationService(
         datasets,
         {} as DatabaseService,
-        parseEnv({ DB_HOST: 'test', DB_NAME: 'test', DB_USER: 'test', TLS_MODE: 'off', AUTH_DISABLED: 'true', SHACL_MAX_DATA_TRIPLES: '1000' }),
+        parseEnv({ DB_HOST: 'test', DB_NAME: 'test', DB_USER: 'test', DB_SSL_MODE: 'disable', TLS_MODE: 'off', AUTH_DISABLED: 'true', SHACL_MAX_DATA_TRIPLES: '1000' }),
       );
       vi.spyOn(core, 'validate').mockResolvedValue(validation as never);
       vi.spyOn(core, 'assertDatabase');

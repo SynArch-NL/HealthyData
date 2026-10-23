@@ -51,10 +51,18 @@ describe('Client authentication and scopes against PostgreSQL', () => {
     configureTestAuthEnv();
   });
 
-  it('keeps /health public and reports authentication and TLS', async () => {
+  it('keeps /health public and reports authentication, TLS and the database connection', async () => {
     const response = await as(undefined, 'GET', '/health');
     expect(response.statusCode).toBe(200);
     expect(response.json()).toMatchObject({ authentication: { mode: 'enforced' }, tls: { mode: 'off', clientCertificates: 'off', notAfter: null } });
+    // DB_SSL_MODE=disable against the CI database; verify-full with a client certificate inside HD's Docker stack.
+    const ssl = (response.json() as { database: { ssl: { mode: string; serverCertificateNotAfter: string | null; clientCertificateNotAfter: string | null } } }).database.ssl;
+    expect(ssl.mode).toBe(parseEnv(process.env).DB_SSL_MODE);
+    if (ssl.mode === 'disable') {
+      expect(ssl).toEqual({ mode: 'disable', serverCertificateNotAfter: null, clientCertificateNotAfter: null });
+    } else {
+      expect(Date.parse(ssl.serverCertificateNotAfter ?? '')).toBeGreaterThan(Date.now());
+    }
   });
 
   it('answers 401 without credentials and 200 to a client with triples:read', async () => {

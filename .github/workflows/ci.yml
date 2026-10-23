@@ -37,14 +37,16 @@ jobs:
           --health-retries 20
 
     # There is no .env in CI; these match the service above and the defaults of tests/onedb-test-db.ts.
-    # DB_PORT is set on the test step, where the service's host port is known.
+    # DB_PORT is set on the test step, where the service's host port is known. The service container
+    # has no CA, so the suites connect without TLS; verify-full with a client certificate is checked
+    # against the Docker stack by the tls-smoke job.
     env:
       NODE_ENV: test
       DB_HOST: 127.0.0.1
       DB_NAME: onedb_schema_test_codex
       DB_USER: postgres
       DB_PASSWORD: postgres
-      DB_SSL: 'false'
+      DB_SSL_MODE: disable
 
     steps:
       - uses: actions/checkout@v7

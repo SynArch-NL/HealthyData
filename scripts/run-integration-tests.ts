@@ -11,7 +11,9 @@ const env = {
   DB_NAME: process.env.DB_NAME ?? 'onedb_schema_test_codex',
   DB_USER: process.env.DB_USER ?? 'onedb',
   DB_PASSWORD: process.env.DB_PASSWORD ?? 'change-me',
-  DB_SSL: process.env.DB_SSL ?? 'false',
+  // Without TLS unless the environment chooses: DB_SSL_MODE, or the deprecated DB_SSL. Inside HD's
+  // Docker stack the api container sets DB_SSL_MODE=verify-full with its client certificate.
+  ...(process.env.DB_SSL_MODE || process.env.DB_SSL ? {} : { DB_SSL_MODE: 'disable' }),
 };
 
 const child = spawn(process.execPath, [vitestCli, 'run', 'tests'], {

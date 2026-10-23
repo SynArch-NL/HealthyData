@@ -6,7 +6,7 @@ import { configurationWarnings, parseEnv } from '../../src/validation/env.schema
 
 const HASH = 'a'.repeat(64);
 const OTHER_HASH = 'b'.repeat(64);
-const database = { DB_HOST: 'localhost', DB_NAME: 'onedb', DB_USER: 'onedb' };
+const database = { DB_HOST: 'localhost', DB_NAME: 'onedb', DB_USER: 'onedb', DB_SSL_CA: '/certs/root_ca.crt' };
 const tls = { TLS_CERT_FILE: '/certs/tls.crt', TLS_KEY_FILE: '/certs/tls.key' };
 const client = { id: 'ehr-api', scopes: ['triples:read'], secretHashes: [HASH] };
 const env = (overrides: Record<string, string> = {}) => ({ ...database, ...tls, AUTH_CLIENTS: JSON.stringify([client]), ...overrides });

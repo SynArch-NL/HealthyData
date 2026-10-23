@@ -7,7 +7,7 @@ import { parseEnv } from '../../src/validation/env.schema';
 
 function setup() {
   const queries: { sql: string; params?: unknown[] }[] = [];
-  const service = new DatabaseService(parseEnv({ DB_HOST: 'test', DB_NAME: 'test', DB_USER: 'test', TLS_MODE: 'off', AUTH_DISABLED: 'true' }));
+  const service = new DatabaseService(parseEnv({ DB_HOST: 'test', DB_NAME: 'test', DB_USER: 'test', DB_SSL_MODE: 'disable', TLS_MODE: 'off', AUTH_DISABLED: 'true' }));
   const client = {
     query: async (sql: string, params?: unknown[]) => {
       queries.push({ sql, ...(params ? { params } : {}) });
@@ -15,7 +15,7 @@ function setup() {
     },
     release: () => undefined,
   };
-  (service as unknown as { pool: { connect: () => Promise<typeof client> } }).pool.connect = async () => client;
+  (service as unknown as { active: { pool: { connect: () => Promise<typeof client> } } }).active.pool.connect = async () => client;
   return { service, queries };
 }
 

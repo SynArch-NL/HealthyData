@@ -232,7 +232,7 @@ Between the reload and the new `api`, the old HD (with a password) cannot log in
   ```
 
   HD watches the three files; after a renewal, new work goes to a new connection pool once it has connected, and the previous pool ends when its running queries and transactions are done. No reload command. `/health` reports `database.ssl.mode`, `serverCertificateNotAfter` and `clientCertificateNotAfter`.
-- Before phase 1b.1, HD's development stack connected with `DB_SSL=true`: encrypted, not verified. `DB_SSL` is deprecated (`true` means `DB_SSL_MODE=require`) and ignored when `DB_SSL_MODE` is set, so a stack can set both while it may run an HD from before and after 1b.1.
+- Before phase 1b.1, HD's development stack connected with `DB_SSL=true`: encrypted, not verified. `DB_SSL` (`true` meant `DB_SSL_MODE=require`) was a deprecated alias during the switch and was removed on 2026-10-23: HD refuses to start while it has a value, so a stack sets `DB_SSL_MODE` only.
 - A caller of HD trusts the root its own sidecar bootstrapped: `NODE_EXTRA_CA_CERTS=/certs/root_ca.crt` for Node (including `fetch`), or an explicit `ca` option. Health checks verify the certificate instead of skipping verification.
 - node-postgres verifies the server certificate against `DB_HOST` when that is a DNS name; a different name (`servername`) takes effect only when `DB_HOST` is an IP address. For an IP address node-postgres gives Node no host name, and Node checks the certificate against `localhost`; HD therefore checks the name itself (`DB_HOST`, or `DB_SSL_SERVERNAME` for an IP address), and a consumer that connects to PostgreSQL by IP with its own client must do the same.
 

@@ -369,11 +369,12 @@ Database connection (TLS to PostgreSQL, phase 1b.1):
 | `DB_SSL_CA` | The root that verifies PostgreSQL's certificate: PEM content or a file path. Required for `verify-full`. |
 | `DB_SSL_CERT`, `DB_SSL_KEY` | File paths of HD's client certificate and key; when set, HD presents the certificate (with `require` and `verify-full`). Its CN is the database role (`DB_USER`), which PostgreSQL's `pg_hba` method `cert` compares; `DB_PASSWORD` may then be empty, and is still used with `scram-sha-256`. HD watches the files: after a renewal, new work goes to a new connection pool and the previous pool ends when its running work is done. |
 | `DB_SSL_SERVERNAME` | Optional name verified against PostgreSQL's certificate instead of `DB_HOST`. Takes effect only when `DB_HOST` is an IP address: node-postgres verifies a DNS name in `DB_HOST` itself. |
-| `DB_SSL` | Deprecated: read only when `DB_SSL_MODE` is unset, `true` meaning `require` and `false` meaning `disable`, with a warning at startup. |
 
 `GET /health` reports `authentication.mode` (`enforced` or `disabled`), `tls` (`mode`, `clientCertificates`, and `notAfter` of the certificate it serves) and `database.ssl` (`mode`, and `serverCertificateNotAfter` and `clientCertificateNotAfter` of PostgreSQL's and HD's certificates).
 
 The `x-triple-mutation-token` header and `TRIPLE_MUTATION_TOKEN` were removed on 2026-10-22: the header grants nothing, and HD refuses to start while `TRIPLE_MUTATION_TOKEN` has a value (`Invalid environment configuration: TRIPLE_MUTATION_TOKEN: removed: …`). Unset it and give the caller a client with `triples:transaction`, plus `shapes:write` to change shapes.
+
+`DB_SSL` was removed on 2026-10-23 in the same way: HD refuses to start while it has a value (`Invalid environment configuration: DB_SSL: removed: …`). Set `DB_SSL_MODE` instead (`DB_SSL=true` was `require`, `DB_SSL=false` was `disable`) and unset `DB_SSL`.
 
 ## Development
 
@@ -605,7 +606,7 @@ The e2e tests stay Linux- and CI-friendly:
 - they reset only the mutable OneDB tables between tests
 - they rely exclusively on `dataTypes`, `valueList`, `Triples` and the active `dt*` tables
 
-They run over `app.inject()` without a socket: `tests/auth/test-client.helper.ts` sets `TLS_MODE=off` and an all-scope test client whatever `.env` says, and the suites send its bearer credential. It also sets `DB_SSL_MODE=disable` unless `DB_SSL_MODE` (or the deprecated `DB_SSL`) is set; the test bootstrap's own connection uses the same TLS settings as HD (`src/infrastructure/db/pg-ssl-options.ts`), so inside the Docker stack the suites connect with `verify-full` and the client certificate. Run them only against a disposable database: they empty the mutable OneDB tables of the database that `DB_*` points to. The database name defaults to `onedb_schema_test_codex` and is created if it is missing, but values from `.env` take precedence. Without a reachable PostgreSQL most e2e suites skip themselves; `tests/core-transaction.e2e-spec.ts`, `tests/core-incremental.e2e-spec.ts`, `tests/core-incremental-limit.e2e-spec.ts` and `tests/auth.e2e-spec.ts` fail.
+They run over `app.inject()` without a socket: `tests/auth/test-client.helper.ts` sets `TLS_MODE=off` and an all-scope test client whatever `.env` says, and the suites send its bearer credential. It also sets `DB_SSL_MODE=disable` unless `DB_SSL_MODE` is set, and drops a `DB_SSL` left in `.env`; the test bootstrap's own connection uses the same TLS settings as HD (`src/infrastructure/db/pg-ssl-options.ts`), so inside the Docker stack the suites connect with `verify-full` and the client certificate. Run them only against a disposable database: they empty the mutable OneDB tables of the database that `DB_*` points to. The database name defaults to `onedb_schema_test_codex` and is created if it is missing, but values from `.env` take precedence. Without a reachable PostgreSQL most e2e suites skip themselves; `tests/core-transaction.e2e-spec.ts`, `tests/core-incremental.e2e-spec.ts`, `tests/core-incremental-limit.e2e-spec.ts` and `tests/auth.e2e-spec.ts` fail.
 
 ## Out of scope
 

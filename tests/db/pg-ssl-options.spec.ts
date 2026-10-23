@@ -48,39 +48,49 @@ const settings = (overrides: Partial<PgSslSettings>): PgSslSettings => ({
 });
 const verifies = expect.any(Function);
 
-describe('DB_SSL_MODE and the deprecated DB_SSL', () => {
+describe('DB_SSL_MODE', () => {
   it('defaults to verify-full, which needs DB_SSL_CA', () => {
     expect(parseEnv(env({ DB_SSL_CA: '/certs/root_ca.crt' })).DB_SSL_MODE).toBe('verify-full');
     expect(() => parseEnv(env())).toThrow('Invalid environment configuration: DB_SSL_CA: required when DB_SSL_MODE is verify-full');
     expect(() => parseEnv(env({ DB_SSL_MODE: 'verify-full' }))).toThrow('DB_SSL_CA: required when DB_SSL_MODE is verify-full');
   });
 
-  it('takes DB_SSL_MODE when set, then DB_SSL (true: require, false: disable)', () => {
+  it('takes DB_SSL_MODE when set', () => {
     expect(parseEnv(env({ DB_SSL_MODE: 'disable' })).DB_SSL_MODE).toBe('disable');
     expect(parseEnv(env({ DB_SSL_MODE: 'require' })).DB_SSL_MODE).toBe('require');
-    expect(parseEnv(env({ DB_SSL: 'true' })).DB_SSL_MODE).toBe('require');
-    expect(parseEnv(env({ DB_SSL: 'false' })).DB_SSL_MODE).toBe('disable');
-    expect(parseEnv(env({ DB_SSL: 'true', DB_SSL_MODE: 'verify-full', DB_SSL_CA: root.cert })).DB_SSL_MODE).toBe('verify-full');
-    expect(parseEnv(env({ DB_SSL: 'false', DB_SSL_MODE: 'require' })).DB_SSL_MODE).toBe('require');
-    // Empty values, as in a copied .env.example, count as unset.
-    expect(parseEnv(env({ DB_SSL_MODE: '', DB_SSL: 'true' })).DB_SSL_MODE).toBe('require');
-    expect(parseEnv(env({ DB_SSL_MODE: '', DB_SSL: '', DB_SSL_CA: root.cert })).DB_SSL_MODE).toBe('verify-full');
+    // An empty value, as in a copied .env.example, counts as unset.
+    expect(parseEnv(env({ DB_SSL_MODE: '', DB_SSL_CA: root.cert })).DB_SSL_MODE).toBe('verify-full');
     expect(() => parseEnv(env({ DB_SSL_MODE: 'prefer' }))).toThrow('DB_SSL_MODE');
-    expect(() => parseEnv(env({ DB_SSL: 'yes', DB_SSL_MODE: 'disable' }))).toThrow('DB_SSL');
   });
 
-  it('refuses disable and require in production, also through DB_SSL', () => {
+  it('refuses disable and require in production', () => {
     const production = { NODE_ENV: 'production' };
     expect(() => parseEnv(env({ ...production, DB_SSL_MODE: 'disable' }))).toThrow(
       'Invalid environment configuration: DB_SSL_MODE: DB_SSL_MODE=disable is not allowed when NODE_ENV=production; use verify-full',
     );
     expect(() => parseEnv(env({ ...production, DB_SSL_MODE: 'require' }))).toThrow('DB_SSL_MODE: DB_SSL_MODE=require is not allowed when NODE_ENV=production');
-    expect(() => parseEnv(env({ ...production, DB_SSL: 'true' }))).toThrow(
-      'Invalid environment configuration: DB_SSL: DB_SSL=true means DB_SSL_MODE=require, which is not allowed when NODE_ENV=production; set DB_SSL_MODE=verify-full',
-    );
-    expect(() => parseEnv(env({ ...production, DB_SSL: 'false' }))).toThrow('DB_SSL: DB_SSL=false means DB_SSL_MODE=disable');
-    expect(parseEnv(env({ ...production, DB_SSL: 'true', DB_SSL_MODE: 'verify-full', DB_SSL_CA: root.cert })).DB_SSL_MODE).toBe('verify-full');
     expect(parseEnv(env({ ...production, DB_SSL_CA: root.cert })).DB_SSL_MODE).toBe('verify-full');
+  });
+
+  it('refuses a DB_SSL in every environment now that it is removed, and ignores an empty one', () => {
+    const refusal =
+      'DB_SSL: removed: set DB_SSL_MODE instead (DB_SSL=true was DB_SSL_MODE=require, DB_SSL=false was DB_SSL_MODE=disable; the default is verify-full, with DB_SSL_CA), and unset DB_SSL';
+    for (const NODE_ENV of ['development', 'test', 'production']) {
+      for (const value of ['true', 'false', 'yes']) {
+        expect(() => parseEnv(env({ NODE_ENV, DB_SSL: value, DB_SSL_CA: root.cert }))).toThrow(`Invalid environment configuration: ${refusal}`);
+        // Also next to DB_SSL_MODE, which used to make DB_SSL a warning only.
+        expect(() => parseEnv(env({ NODE_ENV, DB_SSL: value, DB_SSL_MODE: 'verify-full', DB_SSL_CA: root.cert }))).toThrow(
+          `Invalid environment configuration: ${refusal}`,
+        );
+      }
+    }
+    // Next to other issues: one message with all of them.
+    expect(() => parseEnv(env({ DB_SSL: 'true' }))).toThrow(/^Invalid environment configuration: DB_SSL_CA: required .+; DB_SSL: removed: /);
+    // Copies of an older .env.example may carry an empty DB_SSL=.
+    const config = parseEnv(env({ DB_SSL: '', DB_SSL_CA: root.cert }));
+    expect(config).not.toHaveProperty('DB_SSL');
+    expect(config.DB_SSL_MODE).toBe('verify-full');
+    expect(configurationWarnings(config)).toEqual([]);
   });
 
   it('needs DB_SSL_CERT and DB_SSL_KEY together, as file paths, and a DNS name as DB_SSL_SERVERNAME', () => {
@@ -97,14 +107,10 @@ describe('DB_SSL_MODE and the deprecated DB_SSL', () => {
     expect(parseEnv(env({ ...verify, DB_HOST: '10.0.0.5', DB_SSL_SERVERNAME: 'postgres.hd-dev.test' })).DB_SSL_SERVERNAME).toBe('postgres.hd-dev.test');
   });
 
-  it('warns about DB_SSL, the modes without verification and a servername that has no effect', () => {
+  it('warns about the modes without verification and a servername that has no effect', () => {
     expect(configurationWarnings(parseEnv(env({ DB_SSL_CA: root.cert })))).toEqual([]);
-    expect(configurationWarnings(parseEnv(env({ DB_SSL: 'true' })))).toEqual([
-      'DB_SSL=true is deprecated: it means DB_SSL_MODE=require. Set DB_SSL_MODE and remove DB_SSL.',
+    expect(configurationWarnings(parseEnv(env({ DB_SSL_MODE: 'require' })))).toEqual([
       expect.stringContaining("DB_SSL_MODE=require: the connection to PostgreSQL is encrypted, but HD does not verify the server's certificate"),
-    ]);
-    expect(configurationWarnings(parseEnv(env({ DB_SSL: 'true', DB_SSL_MODE: 'verify-full', DB_SSL_CA: root.cert })))).toEqual([
-      'DB_SSL=true is deprecated and ignored: DB_SSL_MODE=verify-full decides. Remove DB_SSL.',
     ]);
     expect(configurationWarnings(parseEnv(env({ DB_SSL_MODE: 'disable', DB_SSL_CERT: client.cert, DB_SSL_KEY: client.key })))).toEqual([
       expect.stringContaining('DB_SSL_MODE=disable: HD connects to PostgreSQL without TLS'),

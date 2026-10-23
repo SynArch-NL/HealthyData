@@ -3,7 +3,7 @@ import { isIP } from 'node:net';
 import { z } from 'zod';
 
 import { authClientsEnvSchema, DEVELOPMENT_SECRET_HASH } from '../auth/auth.config';
-import { DB_SSL_MODES, isPemContent, legacyDbSslMode, resolveDbSslMode } from '../infrastructure/db/pg-ssl-options';
+import { DB_SSL_MODES, isPemContent } from '../infrastructure/db/pg-ssl-options';
 
 const booleanFlag = z
   .enum(['true', 'false'])
@@ -28,10 +28,7 @@ const envSchema = z
     DB_PASSWORD: z.string().default(''),
     // TLS to PostgreSQL (src/infrastructure/db/pg-ssl-options.ts): disable, require or verify-full
     // (the default). disable and require are refused in production.
-    DB_SSL_MODE: z.preprocess(unsetWhenEmpty, z.enum(DB_SSL_MODES).optional()),
-    // Deprecated alias of DB_SSL_MODE (true: require, false: disable), read only when DB_SSL_MODE
-    // is unset.
-    DB_SSL: z.preprocess(unsetWhenEmpty, z.enum(['true', 'false']).optional()),
+    DB_SSL_MODE: z.preprocess(unsetWhenEmpty, z.enum(DB_SSL_MODES).default('verify-full')),
     // The root that verifies PostgreSQL's certificate: PEM content or a file path. Required for
     // verify-full.
     DB_SSL_CA: z.string().trim().default(''),
@@ -101,16 +98,11 @@ const envSchema = z
       if (!env.TLS_CLIENT_CA_FILE) refuse('TLS_CLIENT_CA_FILE', 'required when TLS_CLIENT_CERT is optional or required');
     }
 
-    const dbSslMode = resolveDbSslMode(env);
-    if (production && dbSslMode !== 'verify-full') {
-      if (env.DB_SSL_MODE) {
-        refuse('DB_SSL_MODE', `DB_SSL_MODE=${dbSslMode} is not allowed when NODE_ENV=production; use verify-full`);
-      } else {
-        refuse('DB_SSL', `DB_SSL=${env.DB_SSL} means DB_SSL_MODE=${dbSslMode}, which is not allowed when NODE_ENV=production; set DB_SSL_MODE=verify-full`);
-      }
+    if (production && env.DB_SSL_MODE !== 'verify-full') {
+      refuse('DB_SSL_MODE', `DB_SSL_MODE=${env.DB_SSL_MODE} is not allowed when NODE_ENV=production; use verify-full`);
     }
-    if (dbSslMode === 'verify-full' && !env.DB_SSL_CA) {
-      refuse('DB_SSL_CA', 'required when DB_SSL_MODE is verify-full (the default when neither DB_SSL_MODE nor DB_SSL is set): PEM content or the path of the root certificate');
+    if (env.DB_SSL_MODE === 'verify-full' && !env.DB_SSL_CA) {
+      refuse('DB_SSL_CA', 'required when DB_SSL_MODE is verify-full (the default): PEM content or the path of the root certificate');
     }
     if (env.DB_SSL_CERT && !env.DB_SSL_KEY) refuse('DB_SSL_KEY', 'required when DB_SSL_CERT is set');
     if (env.DB_SSL_KEY && !env.DB_SSL_CERT) refuse('DB_SSL_CERT', 'required when DB_SSL_KEY is set');
@@ -120,9 +112,7 @@ const envSchema = z
     if (env.DB_SSL_SERVERNAME && isIP(env.DB_SSL_SERVERNAME) !== 0) {
       refuse('DB_SSL_SERVERNAME', 'must be a DNS name, the name in the server certificate');
     }
-  })
-  // From here on DB_SSL_MODE is the effective mode; DB_SSL stays for the deprecation warning.
-  .transform((env) => ({ ...env, DB_SSL_MODE: resolveDbSslMode(env) }));
+  });
 
 export type AppConfig = z.output<typeof envSchema>;
 
@@ -134,6 +124,8 @@ export type AppConfig = z.output<typeof envSchema>;
 const REMOVED_VARIABLES: Readonly<Record<string, string>> = {
   TRIPLE_MUTATION_TOKEN:
     'removed: the x-triple-mutation-token header no longer authenticates anything. Give the caller a client in AUTH_CLIENTS with the triples:transaction scope (and shapes:write to change shapes), and unset TRIPLE_MUTATION_TOKEN',
+  DB_SSL:
+    'removed: set DB_SSL_MODE instead (DB_SSL=true was DB_SSL_MODE=require, DB_SSL=false was DB_SSL_MODE=disable; the default is verify-full, with DB_SSL_CA), and unset DB_SSL',
 };
 
 export function parseEnv(env: NodeJS.ProcessEnv): AppConfig {
@@ -174,14 +166,6 @@ export function configurationWarnings(config: AppConfig): string[] {
   if (config.AUTH_CLIENTS.some((client) => client.secretHashes?.includes(DEVELOPMENT_SECRET_HASH))) {
     warnings.push(
       "AUTH_CLIENTS holds the hash of the development client's secret, which is public (README): anyone who reaches this HD can use it. Production refuses it.",
-    );
-  }
-  if (config.DB_SSL !== undefined) {
-    const meaning = legacyDbSslMode(config.DB_SSL);
-    warnings.push(
-      meaning === config.DB_SSL_MODE
-        ? `DB_SSL=${config.DB_SSL} is deprecated: it means DB_SSL_MODE=${meaning}. Set DB_SSL_MODE and remove DB_SSL.`
-        : `DB_SSL=${config.DB_SSL} is deprecated and ignored: DB_SSL_MODE=${config.DB_SSL_MODE} decides. Remove DB_SSL.`,
     );
   }
   if (config.DB_SSL_MODE === 'disable') {

@@ -6,7 +6,7 @@ Phase 0 of the [authentication plan](../architecture/authentication-implementati
 
 - **One CA per environment**, run as [step-ca](https://smallstep.com/docs/step-ca/). A development stack, a test stack, a preview and production never share a CA.
 - **Leaf certificates live 24 hours** (step-ca's default) and are renewed at two thirds of their lifetime. The short lifetime is the revocation mechanism; there is no CRL or OCSP.
-- **Server certificates** carry the DNS names their callers use as SANs. **Client certificates** carry the identity as CN: the HD client id for callers of HD, the database role for callers of PostgreSQL. Both are phase 1b; phase 0 issues server certificates only.
+- **Server certificates** carry the DNS names their callers use as SANs. **Client certificates** carry the identity as CN: the HD client id for callers of HD, the database role for callers of PostgreSQL. Phase 0 issues server certificates; phase 1b.1 adds HD's client certificate for PostgreSQL, phase 1b.2 the client certificates of HD's callers.
 - **Trust is a file**, `root_ca.crt`, obtained over the network from the CA and checked against the root's **fingerprint**, which reaches every host out of band (pinned in configuration, or handed on by the CA's host group in a disposable stack). Never a bare URL, never a copied root.
 - **A companion per certificate** owns the files: a sidecar container in a Compose stack, the `step` CLI with systemd timers on a host.
 - **NTP on every host.** A 24-hour certificate renewed after 16 hours does not survive a clock that is hours off.
@@ -27,7 +27,7 @@ The scripts are POSIX `sh` and run on the `smallstep/step-cli` and `postgres:*-a
 
 A Compose stack is laid out like the hosts in production, so that it tests the production configuration (see "Stacks as if on separate hosts" in the plan):
 
-- **Host groups.** A process and its certificate sidecar(s) form a host group. Its `*_certs` volume is mounted by nobody else. In HD's stack: `ca` (with the one-shot `ca-fingerprint`); `postgres` + `postgres-cert`; `api` + `api-cert`.
+- **Host groups.** A process and its certificate sidecar(s) form a host group. Its `*_certs` volume is mounted by nobody else. In HD's stack: `ca` (with the one-shot `ca-fingerprint`); `postgres` + `postgres-cert`; `api` + `api-cert` (its HTTPS certificate) + `api-db-cert` (its client certificate for PostgreSQL).
 - **One network per hop.** `net-ca` (sidecars ↔ CA, `internal: true`), `net-db` (HD ↔ PostgreSQL, `internal: true`, fixed subnet), `net-api` (HD ↔ its callers). A process that has no business with PostgreSQL is not on `net-db` and cannot resolve or reach it.
 - **Names as in production.** Each host group has a domain-like network alias (`ca.hd-dev.test`, `postgres.hd-dev.test`, `healthydata.hd-dev.test`) next to its service name; certificates carry the aliases as SANs and callers use them.
 - **Published ports** only for what an operator on the machine needs: HD on `127.0.0.1`. PostgreSQL and the CA publish nothing; database administration is `docker compose exec postgres psql -U onedb -d onedb`, the equivalent of a shell on the database host.
@@ -123,7 +123,7 @@ The process mounts the same volume read-only (`api_certs:/certs:ro`) and depends
 | `CA_PROVISIONER_PASSWORD_FILE` | Default `/run/secrets/ca_provisioner_password` |
 | `CERT_SUBJECT` | The CN: a DNS name for a server (list it in `CERT_SANS` as well), the client id or database role for a client |
 | `CERT_SANS` | Comma-separated DNS names; empty for a client certificate |
-| `CERT_DIR`, `CERT_NAME` | Default `/certs` and `tls`: the files are `<CERT_NAME>.crt` (leaf and intermediate), `<CERT_NAME>.key` and `root_ca.crt`. Two sidecars of one host group (a server and a client certificate) use different names in the same volume. |
+| `CERT_DIR`, `CERT_NAME` | Default `/certs` and `tls`: the files are `<CERT_NAME>.crt` (leaf and intermediate), `<CERT_NAME>.key` and `root_ca.crt`. Two sidecars of one host group (a server and a client certificate) use different names in the same volume, as `api-cert` (`tls`) and `api-db-cert` (`db-client`) do in HD's stack; both write the same `root_ca.crt`, and each cleans up only its own staging folder (`.issue.<CERT_NAME>.*`). |
 | `CERT_DURATION` | Optional lifetime such as `10m`, for a renewal test; default the provisioner's 24 hours. A renewal keeps the lifetime of the certificate it renews. |
 | `CERT_OWNER` | Optional `uid:gid` of the process that reads the files (`70:70` for `postgres:*-alpine`, whose server refuses a key that others can read) |
 | `RELOAD_PROCESS` | Optional name of the process to send SIGHUP after each issue and renewal; see PostgreSQL below |
@@ -182,7 +182,7 @@ postgres-cert:
 | `ADMIN_HOST_CIDR`, `PG_HBA_OWNER_USER`, `PG_HBA_OWNER_METHOD` | Optional line for the migration tooling; default role `onedb_owner`, method `cert` (phase 2) |
 | `PG_HBA_LOCAL_METHOD` | The local socket; default `peer` on a host, `trust` in a container, where only `docker compose exec` reaches the socket |
 
-HD's development stack runs it from `docker/postgres/initdb/30-pg-hba.sh` with `PG_HBA_API_USER=onedb` and `PG_HBA_API_METHOD=scram-sha-256`. Like every init script this runs only on an empty data volume. An existing volume keeps its `pg_hba.conf` (the image's default accepts passwords with or without TLS); to apply the new one without touching data:
+HD's development stack runs it from `docker/postgres/initdb/30-pg-hba.sh` with `PG_HBA_API_USER=onedb`, `PG_HBA_API_METHOD=cert` (since phase 1b.1; `scram-sha-256` before) and `PG_HBA_DATABASE=onedb,postgres` (`postgres` is the maintenance database of the test bootstrap). Like every init script this runs only on an empty data volume. An existing volume keeps its `pg_hba.conf` (the image's default accepts passwords with or without TLS; a phase 0 volume has `scram-sha-256` for `onedb`); to apply the new one without touching data:
 
 ```bash
 docker compose exec postgres sh -c 'sh /pki/pg-hba.sh > "$PGDATA/pg_hba.conf"'
@@ -192,12 +192,49 @@ docker compose exec postgres psql -U onedb -d onedb -c 'SELECT * FROM pg_hba_fil
 
 The last query shows the rules PostgreSQL has loaded and an `error` column for a line it could not parse.
 
+**Moving an existing development volume to client certificates (phase 1b.1), once.** The new `api` connects without a password, so `pg_hba.conf` must say `cert` before it starts. Write the file in the running (old) `postgres` container with the new method, then bring up the new stack, which adds `api-db-cert` and recreates `postgres` and `api` with the same data volume:
+
+```bash
+docker compose exec -e PG_HBA_API_METHOD=cert postgres sh -c 'sh /pki/pg-hba.sh > "$PGDATA/pg_hba.conf"'
+docker compose exec postgres psql -U onedb -d onedb -c 'SELECT pg_reload_conf()'
+docker compose up -d --build
+docker compose exec postgres psql -U onedb -d onedb -c "SELECT user_name, auth_method FROM pg_hba_file_rules WHERE type = 'hostssl'"
+```
+
+Between the reload and the new `api`, the old HD (with a password) cannot log in. The data is untouched; to go back, write the file again with `-e PG_HBA_API_METHOD=scram-sha-256` and start the previous stack.
+
 ### HD and other callers
 
-- HD mounts its host group's volume read-only at `/certs`. Phase 1 uses `/certs/tls.crt` and `/certs/tls.key` for its HTTPS listener; phase 1b uses `/certs/root_ca.crt` to verify PostgreSQL (`DB_SSL_MODE=verify-full`) and a second certificate of the same host group as its database client certificate.
-- Until phase 1b, HD's development stack connects with `DB_SSL=true`: encrypted, not verified.
+- HD mounts its host group's volume read-only at `/certs`. Phase 1 uses `/certs/tls.crt` and `/certs/tls.key` for its HTTPS listener; phase 1b.1 uses `/certs/root_ca.crt` to verify PostgreSQL and a second certificate of the same host group, `/certs/db-client.crt` and `.key`, as its database client certificate:
+
+  ```yaml
+  api:
+    environment:
+      DB_HOST: postgres.<stack>.test        # a name in PostgreSQL's certificate
+      DB_USER: onedb                        # the CN of the client certificate (onedb_api from phase 2)
+      DB_PASSWORD: ""                       # pg_hba method cert; may stay set while the method is scram-sha-256
+      DB_SSL_MODE: verify-full
+      DB_SSL_CA: /certs/root_ca.crt
+      DB_SSL_CERT: /certs/db-client.crt
+      DB_SSL_KEY: /certs/db-client.key
+    depends_on:
+      api-db-cert:
+        condition: service_healthy
+
+  api-db-cert:
+    # as api-cert above, plus:
+    environment:
+      CERT_SUBJECT: onedb                   # the database role
+      CERT_SANS: onedb.<stack>.test         # a DNS name the CA's policy allows
+      CERT_NAME: db-client
+    volumes:
+      - api_certs:/certs                    # HD's host group's volume
+  ```
+
+  HD watches the three files; after a renewal, new work goes to a new connection pool once it has connected, and the previous pool ends when its running queries and transactions are done. No reload command. `/health` reports `database.ssl.mode`, `serverCertificateNotAfter` and `clientCertificateNotAfter`.
+- Before phase 1b.1, HD's development stack connected with `DB_SSL=true`: encrypted, not verified. `DB_SSL` is deprecated (`true` means `DB_SSL_MODE=require`) and ignored when `DB_SSL_MODE` is set, so a stack can set both while it may run an HD from before and after 1b.1.
 - A caller of HD trusts the root its own sidecar bootstrapped: `NODE_EXTRA_CA_CERTS=/certs/root_ca.crt` for Node (including `fetch`), or an explicit `ca` option. Health checks verify the certificate instead of skipping verification.
-- node-postgres verifies the server certificate against `DB_HOST` when that is a DNS name; a different name (`servername`) takes effect only when `DB_HOST` is an IP address.
+- node-postgres verifies the server certificate against `DB_HOST` when that is a DNS name; a different name (`servername`) takes effect only when `DB_HOST` is an IP address. For an IP address node-postgres gives Node no host name, and Node checks the certificate against `localhost`; HD therefore checks the name itself (`DB_HOST`, or `DB_SSL_SERVERNAME` for an IP address), and a consumer that connects to PostgreSQL by IP with its own client must do the same.
 
 ### The root on the host
 
@@ -215,11 +252,14 @@ openssl x509 -in .pki/root_ca.crt -outform der | sha256sum   # equals CA_FINGERP
 
 ```bash
 docker compose exec api-cert step certificate inspect /certs/tls.crt --short
+docker compose exec api-db-cert step certificate inspect /certs/db-client.crt --short
 docker compose exec postgres-cert step certificate inspect /certs/tls.crt --short
-docker compose logs api-cert postgres-cert          # issue, renewal and reload lines
+docker compose logs api-cert api-db-cert postgres-cert   # issue, renewal and reload lines
 docker compose exec postgres psql -U onedb -d onedb \
-  -c 'SELECT a.client_addr, s.ssl, s.version FROM pg_stat_activity a JOIN pg_stat_ssl s USING (pid) WHERE a.client_addr IS NOT NULL'
+  -c 'SELECT a.usename, a.client_addr, s.ssl, s.version, s.client_dn FROM pg_stat_activity a JOIN pg_stat_ssl s USING (pid) WHERE a.client_addr IS NOT NULL'
 ```
+
+`client_dn` shows the subject of the client certificate a connection presented (`/CN=onedb` for HD).
 
 To verify PostgreSQL's certificate by name from inside the database host group:
 
@@ -230,7 +270,7 @@ docker compose exec postgres sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql \
 
 ### Testing renewal
 
-Set `CERT_DURATION=10m` for the sidecars (in HD's stack: `CERT_DURATION=10m docker compose up -d`, which recreates the sidecars only). The first renewal follows after about six and a half minutes; the sidecar logs `renewed certificate`, PostgreSQL logs `received SIGHUP, reloading configuration files`, and new connections get the new certificate while existing ones continue. Remove the variable and run `docker compose up -d` again to return to 24 hours.
+Set `CERT_DURATION=10m` for the sidecars (in HD's stack: `CERT_DURATION=10m docker compose up -d`, which recreates the sidecars only). The first renewal follows after about six and a half minutes; the sidecar logs `renewed certificate`, PostgreSQL logs `received SIGHUP, reloading configuration files`, HD logs `New database connections use the renewed TLS files` for its client certificate, and new connections get the new certificates while existing ones continue. Remove the variable and run `docker compose up -d` again to return to 24 hours. `npm run smoke:tls` forces renewals instead of waiting (README, "Continuous integration").
 
 ## Hosts in production
 
@@ -270,7 +310,9 @@ PostgreSQL's unit reloads (`systemctl reload postgresql`), which is what the tem
 
 **Time.** NTP (`chrony` or `systemd-timesyncd`) on every host; `timedatectl` shows `System clock synchronized: yes`. Alert on a drift well below the renewal margin.
 
-**Monitoring.** From phase 1, `/health` reports the expiry of HD's certificate (`tls.notAfter`) and, from phase 1b, of the database's (`database.ssl.serverCertificateNotAfter`). Alert when a certificate has less than six hours left: renewal has then failed for at least two hours.
+**HD's database client certificate on a host** (phase 1b.1): issue it once with the role as subject and an allowed DNS name as SAN, `step ca certificate onedb_api /etc/step/certs/hd-db-client.crt /etc/step/certs/hd-db-client.key --san onedb-api.<domain> --provisioner <application> --provisioner-password-file <file>`, readable by HD's service user, and renew it with `cert-renewer@hd-db-client.timer` and an empty `ExecStartPost=`: HD watches `DB_SSL_CERT` and `DB_SSL_KEY` and moves to a new connection pool by itself.
+
+**Monitoring.** From phase 1, `/health` reports the expiry of HD's certificate (`tls.notAfter`) and, from phase 1b.1, of the database's (`database.ssl.serverCertificateNotAfter`) and of HD's database client certificate (`database.ssl.clientCertificateNotAfter`). Alert when a certificate has less than six hours left: renewal has then failed for at least two hours.
 
 ## Certificate policy
 
@@ -281,9 +323,9 @@ A CA without a policy issues any name to anyone who has the provisioner password
   "policy": {
     "x509": {
       "allow": {
-        "cn": ["healthydata.hd-dev.test", "postgres.hd-dev.test", "onedb_api", "onedb_owner"],
+        "cn": ["healthydata.hd-dev.test", "postgres.hd-dev.test", "onedb", "onedb_api", "onedb_owner"],
         "dns": ["healthydata.hd-dev.test", "postgres.hd-dev.test", "api", "postgres", "localhost",
-                "onedb-api.hd-dev.test", "onedb-owner.hd-dev.test"]
+                "onedb.hd-dev.test", "onedb-api.hd-dev.test", "onedb-owner.hd-dev.test"]
       }
     }
   },
@@ -294,7 +336,7 @@ A CA without a policy issues any name to anyone who has the provisioner password
 followed by a reload (`docker compose kill -s HUP ca`; on a host `systemctl reload step-ca` or SIGHUP to `step-ca`). Tested in HD's development stack:
 
 - A request with a CN or a DNS SAN outside the lists is refused (`cn name "…" not allowed`, `dns name "…" not allowed` in the CA's log). Renewals of allowed certificates continue.
-- A certificate's SANs default to its subject. A client id such as `webarchi-app-api` is a valid DNS name and goes into both lists. A database role such as `onedb_api` is not (the underscore), so its certificate needs an explicit SAN that the policy allows, for example `CERT_SUBJECT=onedb_api` with `CERT_SANS=onedb-api.<stack>.test`; without one the CA refuses it (`cannot parse dns domain`). The CN stays the role name that PostgreSQL's `cert` method compares.
+- A certificate's SANs default to its subject. A client id such as `webarchi-app-api` is a valid DNS name and goes into both lists. A database role such as `onedb_api` is not (the underscore), so its certificate needs an explicit SAN that the policy allows, for example `CERT_SUBJECT=onedb_api` with `CERT_SANS=onedb-api.<stack>.test`; without one the CA refuses it (`cannot parse dns domain`). The CN stays the role name that PostgreSQL's `cert` method compares. HD's development stack connects as `onedb` until phase 2 and issues `CERT_SUBJECT=onedb` with `CERT_SANS=onedb.hd-dev.test`: `onedb` alone would be a valid DNS name, but a policy then has to allow a bare single label, which an explicit SAN in the stack's domain avoids.
 
 Client ids are added to both lists as clients get certificates.
 

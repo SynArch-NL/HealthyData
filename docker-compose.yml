@@ -2,9 +2,10 @@
 # (docs/operations/pki.md). A host group is a process plus its certificate sidecar; its *_certs
 # volume is mounted by nobody else, and it reaches another host group only over a network.
 #
-#   ca                         step-ca, the stack's certificate authority (net-ca)
-#   postgres + postgres-cert   PostgreSQL with TLS (net-db); the sidecar reloads it with SIGHUP
-#   api + api-cert             HD on HTTPS (net-db to PostgreSQL, net-api to its callers)
+#   ca                                 step-ca, the stack's certificate authority (net-ca)
+#   postgres + postgres-cert           PostgreSQL with TLS (net-db); the sidecar reloads it with SIGHUP
+#   api + api-cert + api-db-cert       HD on HTTPS (net-db to PostgreSQL, net-api to its callers);
+#                                      api-db-cert holds HD's client certificate for PostgreSQL
 #
 # Set CA_PROVISIONER_PASSWORD in .env before the first `docker compose up --build`
 # (see .env.example). PostgreSQL and the CA publish no port. HD answers on
@@ -58,14 +59,16 @@ services:
       POSTGRES_DB: onedb
       POSTGRES_USER: onedb
       POSTGRES_PASSWORD: change-me
-      # Read by docker/postgres/initdb/30-pg-hba.sh: TCP over TLS only, from net-db only. HD logs
-      # in with a password until phase 1b switches this line to client certificates.
+      # Read by docker/postgres/initdb/30-pg-hba.sh: TCP over TLS only, from net-db only, and HD
+      # logs in with its client certificate (method cert: the certificate's CN is the role).
+      # Applied on a new data volume only; docs/operations/pki.md shows how to replace the file of
+      # an existing one.
       API_HOST_CIDR: ${HD_NET_DB_SUBNET:-10.231.1.0/24}
       # postgres: the maintenance database of the test bootstrap, for
       # `docker compose exec api npm run test:integration`.
       PG_HBA_DATABASE: onedb,postgres
       PG_HBA_API_USER: onedb
-      PG_HBA_API_METHOD: scram-sha-256
+      PG_HBA_API_METHOD: cert
       PG_HBA_LOCAL_METHOD: trust
     # postgres-cert joins this container's PID namespace, so Compose starts PostgreSQL first;
     # PostgreSQL waits for the sidecar's files instead. The init is PID 1 of the shared namespace:
@@ -146,6 +149,8 @@ services:
         condition: service_healthy
       api-cert:
         condition: service_healthy
+      api-db-cert:
+        condition: service_healthy
     working_dir: /app
     environment:
       NODE_ENV: development
@@ -156,10 +161,14 @@ services:
       DB_PORT: 5432
       DB_NAME: onedb
       DB_USER: onedb
-      DB_PASSWORD: change-me
-      # Encrypted but not yet verified; verify-full against /certs/root_ca.crt arrives with
-      # DB_SSL_MODE in phase 1b.
-      DB_SSL: "true"
+      # No password: PostgreSQL authenticates HD by its client certificate (pg_hba method cert).
+      DB_PASSWORD: ""
+      # PostgreSQL's certificate must chain to the stack's root and name DB_HOST; HD presents the
+      # certificate of api-db-cert, whose CN is DB_USER, and moves to a new pool on its renewal.
+      DB_SSL_MODE: verify-full
+      DB_SSL_CA: /certs/root_ca.crt
+      DB_SSL_CERT: /certs/db-client.crt
+      DB_SSL_KEY: /certs/db-client.key
       DB_POOL_MAX: 10
       DB_IDLE_TIMEOUT_MS: 10000
       # HTTPS with the certificate of api-cert, reloaded on every renewal without a restart.
@@ -175,7 +184,8 @@ services:
     volumes:
       - .:/app
       - api_node_modules:/app/node_modules
-      # The server certificate of the HTTPS listener, and the root HD trusts.
+      # The server certificate of the HTTPS listener, the client certificate for PostgreSQL, and
+      # the root HD trusts.
       - api_certs:/certs:ro
     networks:
       net-db: {}
@@ -212,6 +222,42 @@ services:
       CERT_SUBJECT: healthydata.hd-dev.test
       # localhost is the name the operator on this machine uses through the published port.
       CERT_SANS: healthydata.hd-dev.test,api,localhost
+      CERT_DURATION: ${CERT_DURATION:-}
+    secrets:
+      - ca_provisioner_password
+    volumes:
+      - api_certs:/certs
+      - ./scripts/pki:/pki:ro
+      - ca_fingerprint:/run/ca-fingerprint:ro
+    networks:
+      - net-ca
+    healthcheck:
+      test: ["CMD", "/bin/sh", "/pki/issue-and-renew.sh", "health"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+
+  # HD's client certificate for PostgreSQL, in HD's host group (the same volume as api-cert, its
+  # own file name). The CN is the database role HD connects as; a role name need not be a valid DNS
+  # name, so the certificate carries an explicit SAN, which a CA policy can allow
+  # (docs/operations/pki.md, "Certificate policy"). HD watches the files; no reload command.
+  api-db-cert:
+    image: smallstep/step-cli:0.31.0
+    user: root
+    restart: unless-stopped
+    depends_on:
+      ca-fingerprint:
+        condition: service_completed_successfully
+    entrypoint: ["/bin/sh", "/pki/issue-and-renew.sh"]
+    environment:
+      CA_URL: https://ca.hd-dev.test:9000
+      CA_FINGERPRINT: ${CA_FINGERPRINT:-}
+      CA_FINGERPRINT_FILE: /run/ca-fingerprint/root_ca.fingerprint
+      CA_PROVISIONER: healthydata
+      CERT_SUBJECT: onedb
+      CERT_SANS: onedb.hd-dev.test
+      CERT_NAME: db-client
       CERT_DURATION: ${CERT_DURATION:-}
     secrets:
       - ca_provisioner_password

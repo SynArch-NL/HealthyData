@@ -73,10 +73,11 @@ jobs:
     runs-on: [self-hosted, Linux, X64]
     timeout-minutes: 20
 
-    # A disposable copy of the development stack (CA, PostgreSQL with TLS, HD on HTTPS) next to the
-    # other stacks on the runner's Docker: its own project name, a free published port and its own
-    # net-db subnet. Its CA lives only as long as the job, so its provisioner password is a fixed
-    # value; HD's development client (whose secret is public) authenticates.
+    # A disposable copy of the development stack (CA, PostgreSQL with TLS and client certificates, HD
+    # on HTTPS) next to the other stacks on the runner's Docker: its own project name, a free
+    # published port and its own net-db subnet. Its CA lives only as long as the job, so its
+    # provisioner password is a fixed value; HD's development client (whose secret is public)
+    # authenticates.
     env:
       COMPOSE_PROJECT_NAME: hd-ci-${{ github.run_id }}-${{ github.run_attempt }}
       HD_NET_DB_SUBNET: 10.231.9.0/24
@@ -109,10 +110,15 @@ jobs:
       - name: Export the root certificate
         run: mkdir -p .pki && docker compose exec -T ca cat certs/root_ca.crt > .pki/root_ca.crt
 
-      - name: TLS smoke test, with a forced renewal of HD's certificate
+      # The database checks run inside HD's host group (PostgreSQL publishes no port): verify-full
+      # and pg_hba method cert, then a forced renewal of HD's database client certificate while
+      # requests keep reading the database.
+      - name: TLS smoke test, with forced renewals of HD's certificates
         env:
           HD_CA_FILE: .pki/root_ca.crt
           HD_RENEW_COMMAND: docker compose exec -T api-cert step ca renew --force /certs/tls.crt /certs/tls.key
+          HD_DB_CHECK_COMMAND: docker compose exec -T api npx tsx scripts/smoke-db-tls.ts
+          HD_DB_RENEW_COMMAND: docker compose exec -T api-db-cert step ca renew --force /certs/db-client.crt /certs/db-client.key
         run: HD_URL="https://localhost:${HD_PUBLISHED_PORT}" npm run smoke:tls
 
       - name: Logs of the stack

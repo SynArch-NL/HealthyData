@@ -77,7 +77,7 @@ const errorKeys = (result: ShapeValidationResult) =>
   result.errors.map((e) => [e.focusNode, e.sourceShape, e.constraintComponent, e.path ?? ''].join(' | ')).sort();
 
 describe('incremental validation is equivalent to full validation', () => {
-  const service = new CoreValidationService({} as CoreDatasetRepository, {} as DatabaseService, parseEnv({ DB_HOST: 'test', DB_NAME: 'test', DB_USER: 'test', TLS_MODE: 'off', AUTH_DISABLED: 'true' }));
+  const service = new CoreValidationService({} as CoreDatasetRepository, {} as DatabaseService, parseEnv({ DB_HOST: 'test', DB_NAME: 'test', DB_USER: 'test', DB_SSL_MODE: 'disable', TLS_MODE: 'off', AUTH_DISABLED: 'true' }));
   afterAll(async () => service.onModuleDestroy());
 
   it('gives the same errors for random shapes, valid datasets, and changes', async () => {

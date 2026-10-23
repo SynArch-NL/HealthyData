@@ -38,7 +38,7 @@ describe('authentication before the body is parsed', () => {
   });
 
   async function start(env: Record<string, string> = {}, { preParsing = true } = {}): Promise<NestFastifyApplication> {
-    const config = parseEnv({ DB_HOST: 'test', DB_NAME: 'test', DB_USER: 'test', TLS_MODE: 'off', AUTH_CLIENTS: authClientsJson(), ...env });
+    const config = parseEnv({ DB_HOST: 'test', DB_NAME: 'test', DB_USER: 'test', DB_SSL_MODE: 'disable', TLS_MODE: 'off', AUTH_CLIENTS: authClientsJson(), ...env });
     const moduleRef = await Test.createTestingModule({
       controllers: [ProbeController],
       providers: [
@@ -159,7 +159,7 @@ describe('the audit line of a write that fails before the guard', () => {
   });
 
   async function start(env: Record<string, string> = {}) {
-    const config = parseEnv({ DB_HOST: 'test', DB_NAME: 'test', DB_USER: 'test', TLS_MODE: 'off', AUTH_CLIENTS: authClientsJson([TEST_CLIENT, reader]), ...env });
+    const config = parseEnv({ DB_HOST: 'test', DB_NAME: 'test', DB_USER: 'test', DB_SSL_MODE: 'disable', TLS_MODE: 'off', AUTH_CLIENTS: authClientsJson([TEST_CLIENT, reader]), ...env });
     const moduleRef = await Test.createTestingModule({
       controllers: [ProbeController],
       providers: [

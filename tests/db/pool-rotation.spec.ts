@@ -1,0 +1,281 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { Logger } from '@nestjs/common';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { DatabaseService } from '../../src/infrastructure/db/database.service';
+import { parseEnv } from '../../src/validation/env.schema';
+
+/** A stand-in for pg's Pool that records what DatabaseService does with it. */
+const fake = vi.hoisted(() => {
+  type Listener = (...args: unknown[]) => void;
+
+  class FakePool {
+    static failNextQuery: Error | undefined;
+    readonly options: { ssl: { cert?: Buffer; key?: Buffer; ca?: Buffer } | false };
+    readonly queries: string[] = [];
+    readonly listeners = new Map<string, Listener[]>();
+    checkedOut = 0;
+    ended = false;
+
+    constructor(options: FakePool['options']) {
+      this.options = options;
+      pools.push(this);
+    }
+
+    on(event: string, listener: Listener): this {
+      this.listeners.set(event, [...(this.listeners.get(event) ?? []), listener]);
+      return this;
+    }
+
+    emit(event: string, ...args: unknown[]): void {
+      for (const listener of this.listeners.get(event) ?? []) listener(...args);
+    }
+
+    async query(sql: string) {
+      this.assertOpen();
+      const failure = FakePool.failNextQuery;
+      if (failure) {
+        FakePool.failNextQuery = undefined;
+        throw failure;
+      }
+      this.queries.push(sql);
+      return { rows: [], rowCount: 0 };
+    }
+
+    async connect() {
+      this.assertOpen();
+      this.checkedOut += 1;
+      return {
+        query: async (sql: string) => {
+          this.queries.push(sql);
+          return { rows: [], rowCount: 0 };
+        },
+        release: () => {
+          this.checkedOut -= 1;
+        },
+      };
+    }
+
+    async end() {
+      // pg-pool serves no waiting request after end(); DatabaseService must not end a pool in use.
+      if (this.checkedOut > 0) throw new Error('ended while a client was checked out');
+      this.ended = true;
+    }
+
+    private assertOpen() {
+      if (this.ended) throw new Error('Cannot use a pool after calling end on the pool');
+    }
+  }
+
+  const pools: FakePool[] = [];
+  return { FakePool, pools };
+});
+
+vi.mock('pg', () => ({ Pool: fake.FakePool }));
+
+const dir = mkdtempSync(join(tmpdir(), 'hd-pool-rotation-'));
+const caFile = join(dir, 'root_ca.crt');
+const certFile = join(dir, 'db-client.crt');
+const keyFile = join(dir, 'db-client.key');
+
+function generate(file: string, subject: string, days: number): { cert: string; key: string } {
+  const cert = join(dir, `${file}.pem`);
+  const key = join(dir, `${file}-key.pem`);
+  execFileSync('openssl', [
+    'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes',
+    '-keyout', key, '-out', cert, '-days', String(days), '-subj', `/CN=${subject}`,
+  ], { stdio: 'ignore' });
+  return { cert, key };
+}
+
+const root = generate('root', 'root', 3);
+const first = generate('first', 'onedb', 1);
+const renewed = generate('renewed', 'onedb', 2);
+
+/** Replaces the files the way the certificate sidecar does: written next to them, then renamed. */
+function install(material: { cert: string; key: string }): void {
+  writeFileSync(`${keyFile}.new`, readFileSync(material.key));
+  writeFileSync(`${certFile}.new`, readFileSync(material.cert));
+  renameSync(`${keyFile}.new`, keyFile);
+  renameSync(`${certFile}.new`, certFile);
+}
+
+function notAfter(certificate: { cert: string }): string {
+  const end = execFileSync('openssl', ['x509', '-in', certificate.cert, '-noout', '-enddate'], { encoding: 'utf8' }).trim().split('=')[1]!;
+  return new Date(end).toISOString();
+}
+
+async function waitFor(condition: () => boolean, timeoutMs = 5000): Promise<void> {
+  const started = Date.now();
+  while (!condition()) {
+    if (Date.now() - started > timeoutMs) throw new Error('timed out');
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+
+const config = parseEnv({
+  DB_HOST: 'postgres.hd-dev.test', DB_NAME: 'onedb', DB_USER: 'onedb', TLS_MODE: 'off', AUTH_DISABLED: 'true',
+  DB_SSL_MODE: 'verify-full', DB_SSL_CA: caFile, DB_SSL_CERT: certFile, DB_SSL_KEY: keyFile,
+});
+
+describe('database pool rotation on a renewed client certificate', () => {
+  let service: DatabaseService;
+  let errors: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    writeFileSync(caFile, readFileSync(root.cert));
+    install(first);
+    fake.pools.length = 0;
+    fake.FakePool.failNextQuery = undefined;
+    vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    errors = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    service = new DatabaseService(config);
+  });
+
+  afterEach(async () => {
+    await service.onModuleDestroy();
+    vi.restoreAllMocks();
+  });
+
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+  it('connects with the CA, the client certificate and its key, and reports them', async () => {
+    expect(fake.pools).toHaveLength(1);
+    expect(fake.pools[0]!.options.ssl).toMatchObject({ rejectUnauthorized: true, ca: readFileSync(root.cert), cert: readFileSync(first.cert), key: readFileSync(first.key) });
+    expect(await service.ping()).toMatchObject({
+      status: 'ok',
+      ssl: { mode: 'verify-full', serverCertificateNotAfter: null, clientCertificateNotAfter: notAfter(first) },
+    });
+  });
+
+  it('records the expiry of the server certificate from the handshake of a new connection', () => {
+    const tlsClient = { connection: { stream: { getPeerCertificate: () => ({ valid_to: 'Oct 24 06:00:00 2026 GMT' }) } } };
+    fake.pools[0]!.emit('connect', tlsClient);
+    expect(service.sslStatus().serverCertificateNotAfter).toBe('2026-10-24T06:00:00.000Z');
+
+    // A connection without TLS changes nothing.
+    fake.pools[0]!.emit('connect', { connection: { stream: {} } });
+    expect(service.sslStatus().serverCertificateNotAfter).toBe('2026-10-24T06:00:00.000Z');
+  });
+
+  it('moves new work to a new pool, keeps a running transaction on its pool and ends the old pool after it', async () => {
+    const [old] = fake.pools;
+    let resume!: () => void;
+    const paused = new Promise<void>((resolve) => { resume = resolve; });
+    const transaction = service.transaction(async (executor) => {
+      await executor.query('SELECT 1');
+      await paused;
+      await executor.query('SELECT 3');
+      return 'committed';
+    });
+    await waitFor(() => old!.queries.includes('SELECT 1'));
+
+    install(renewed);
+    expect(await service.reload()).toBe(true);
+
+    const [, next] = fake.pools;
+    expect(fake.pools).toHaveLength(2);
+    expect(next!.options.ssl).toMatchObject({ cert: readFileSync(renewed.cert), key: readFileSync(renewed.key) });
+    // The new pool connected before it took over.
+    expect(next!.queries).toEqual(['select 1 as healthy']);
+    expect(service.sslStatus().clientCertificateNotAfter).toBe(notAfter(renewed));
+
+    // New work goes to the new pool; the old one stays open for the transaction.
+    await service.query('SELECT 2');
+    expect(next!.queries).toContain('SELECT 2');
+    expect(old!.queries).not.toContain('SELECT 2');
+    expect(old!.ended).toBe(false);
+
+    resume();
+    await expect(transaction).resolves.toBe('committed');
+    expect(old!.queries).toEqual(['BEGIN', 'SELECT 1', 'SELECT 3', 'COMMIT']);
+    await waitFor(() => old!.ended);
+    expect(next!.ended).toBe(false);
+  });
+
+  it('ends the old pool at once when nothing runs on it', async () => {
+    install(renewed);
+    expect(await service.reload()).toBe(true);
+    await waitFor(() => fake.pools[0]!.ended);
+    expect(fake.pools[1]!.ended).toBe(false);
+  });
+
+  it('does nothing while the files are unchanged', async () => {
+    expect(await service.reload()).toBe(false);
+    expect(fake.pools).toHaveLength(1);
+  });
+
+  it('keeps the current pool when the replaced files cannot be loaded, and logs it once', async () => {
+    // The renewed certificate with the old key: they do not belong together.
+    writeFileSync(`${certFile}.new`, readFileSync(renewed.cert));
+    renameSync(`${certFile}.new`, certFile);
+
+    expect(await service.reload()).toBe(false);
+    expect(await service.reload()).toBe(false);
+    expect(fake.pools).toHaveLength(1);
+    expect(errors).toHaveBeenCalledTimes(1);
+    expect(String(errors.mock.calls[0]![0])).toContain('does not belong to the certificate');
+    await service.query('SELECT 2');
+    expect(fake.pools[0]!.queries).toContain('SELECT 2');
+
+    // Repaired: the key follows.
+    install(renewed);
+    expect(await service.reload()).toBe(true);
+    expect(fake.pools).toHaveLength(2);
+  });
+
+  it('keeps the current pool when the new one cannot connect, and tries again', async () => {
+    install(renewed);
+    fake.FakePool.failNextQuery = new Error('certificate authentication failed for user "onedb"');
+
+    expect(await service.reload()).toBe(false);
+    expect(fake.pools).toHaveLength(2);
+    expect(fake.pools[1]!.ended).toBe(true);
+    expect(fake.pools[0]!.ended).toBe(false);
+    expect(errors).toHaveBeenCalledTimes(1);
+    expect(String(errors.mock.calls[0]![0])).toContain('certificate authentication failed');
+    expect(service.sslStatus().clientCertificateNotAfter).toBe(notAfter(first));
+
+    // The next check tries again and succeeds.
+    expect(await service.reload()).toBe(true);
+    expect(fake.pools).toHaveLength(3);
+    await service.query('SELECT 2');
+    expect(fake.pools[2]!.queries).toContain('SELECT 2');
+    await waitFor(() => fake.pools[0]!.ended);
+  });
+
+  it('notices a renewal by itself', async () => {
+    install(renewed);
+    await waitFor(() => fake.pools.length === 2 && fake.pools[0]!.ended);
+    expect(service.sslStatus().clientCertificateNotAfter).toBe(notAfter(renewed));
+  });
+
+  it('ends every pool on shutdown, a retired one included', async () => {
+    let resume!: () => void;
+    const paused = new Promise<void>((resolve) => { resume = resolve; });
+    const transaction = service.transaction(async () => paused);
+    await waitFor(() => fake.pools[0]!.queries.includes('BEGIN'));
+    install(renewed);
+    expect(await service.reload()).toBe(true);
+    resume();
+    await transaction;
+
+    await service.onModuleDestroy();
+    expect(fake.pools.map((pool) => pool.ended)).toEqual([true, true]);
+  });
+});
+
+describe('database pool without TLS', () => {
+  it('connects without TLS, watches nothing and reports no certificates', async () => {
+    fake.pools.length = 0;
+    const service = new DatabaseService(parseEnv({ DB_HOST: 'test', DB_NAME: 'test', DB_USER: 'test', DB_SSL_MODE: 'disable', TLS_MODE: 'off', AUTH_DISABLED: 'true' }));
+    expect(fake.pools[0]!.options.ssl).toBe(false);
+    expect(await service.reload()).toBe(false);
+    expect((await service.ping()).ssl).toEqual({ mode: 'disable', serverCertificateNotAfter: null, clientCertificateNotAfter: null });
+    await service.onModuleDestroy();
+  });
+});

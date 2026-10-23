@@ -5,7 +5,7 @@ import type { CoreDatasetRepository } from '../../src/validation/shacl/core-data
 import { CoreValidationService } from '../../src/validation/shacl/core-validation.service';
 import { parseEnv } from '../../src/validation/env.schema';
 
-const base = { DB_HOST: 'localhost', DB_NAME: 'onedb', DB_USER: 'onedb', TLS_MODE: 'off', AUTH_DISABLED: 'true' };
+const base = { DB_HOST: 'localhost', DB_NAME: 'onedb', DB_USER: 'onedb', DB_SSL_MODE: 'disable', TLS_MODE: 'off', AUTH_DISABLED: 'true' };
 
 describe('heap of the SHACL validation worker', () => {
   it('defaults to 512 MB and accepts a larger heap for larger datasets', () => {

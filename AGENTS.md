@@ -26,6 +26,7 @@ To run one file or one test: `npx vitest run tests/validation/core-validation.sp
 
 - `*.spec.ts` are unit tests with mocked executors. `*.e2e-spec.ts` need a real PostgreSQL. `tests/onedb-test-db.ts` is the shared DB bootstrap helper.
 - The DB-backed suites create the database if it is missing, apply `sql/OneDB Postgres.sql`, and **TRUNCATE all OneDB tables** before and after tests. The DB name defaults to `onedb_schema_test_codex`, but `tests/setup.ts` loads `.env` first and its `DB_*` values win. Don't point `.env` at a database whose data you need while running tests.
+- The suites connect without TLS (`DB_SSL_MODE=disable`, set by `configureTestAuthEnv` unless `DB_SSL_MODE` or `DB_SSL` is set), because HD's default is `verify-full`, which needs a CA. A unit test that calls `parseEnv` with an explicit object adds `DB_SSL_MODE: 'disable'` next to `TLS_MODE: 'off'`.
 - The older e2e suites skip themselves when Postgres is unreachable. `tests/core-transaction.e2e-spec.ts`, `tests/core-incremental.e2e-spec.ts`, `tests/core-incremental-limit.e2e-spec.ts` and `tests/auth.e2e-spec.ts` fail instead.
 - Vitest runs strictly serially (`singleFork`) because all suites share one database.
 - The suites run with `TLS_MODE=off` and an all-scope test client (`tests/auth/test-client.helper.ts`), set by `configureOneDbTestEnv()` whatever `.env` says; a suite that builds `AppModule` sends the client's bearer through `authenticateAsTestClient(app)`. A unit test that calls `parseEnv` with an explicit object passes `TLS_MODE: 'off'` and `AUTH_DISABLED: 'true'`. A test that calls `TripleService` directly to write shapes runs it in `runAsSystem(...)`: without a request client the `shapes:write` check fails closed.
@@ -48,6 +49,7 @@ Persistence is limited to `dataTypes`, `valueList`, `Triples` and the 13 `dt*` t
 - `src/infrastructure/onedb-triples`: `TripleService` holds the write and read orchestration (single, batch `all-or-nothing`/`best-effort`, the exact-replace `mutateTriples`). `TripleRepository` holds the SQL. Note that this orchestration lives in infrastructure; `src/application/services` only holds health.
 - `src/domain/**`: pure RDF/XSD lexical and datatype helpers with no Nest or DB code.
 - `DatabaseService.transaction()` passes `HttpException`s through and wraps any other error as a 500. Query errors carry the SQLSTATE in `code` (helpers in `sql-state.util.ts`).
+- TLS to PostgreSQL (`DB_SSL_MODE`, `DB_SSL_CA`, `DB_SSL_CERT`, `DB_SSL_KEY`) is mapped in one place, `src/infrastructure/db/pg-ssl-options.ts`, which `DatabaseService`, `scripts/seed.ts` and the test bootstrap all use; don't build a `pg` `ssl` option anywhere else. `DatabaseService` replaces its pool when the client certificate is renewed and keeps a replaced pool until the work running on it is done, so run database work through `query()` and `transaction()`, never on a pool held elsewhere.
 
 ### SHACL validation (`src/validation/shacl`)
 

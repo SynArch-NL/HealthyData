@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Client } from 'pg';
 
+import { pgSslOptions } from '../src/infrastructure/db/pg-ssl-options';
 import { parseEnv } from '../src/validation/env.schema';
 
 async function main(): Promise<void> {
@@ -42,7 +43,8 @@ async function connectWithRetry(config: ReturnType<typeof parseEnv>): Promise<Cl
       database: config.DB_NAME,
       user: config.DB_USER,
       password: config.DB_PASSWORD,
-      ssl: config.DB_SSL ? { rejectUnauthorized: false } : false,
+      // The API's own TLS settings, client certificate included (DB_SSL_MODE and friends).
+      ssl: pgSslOptions(config),
     });
 
     try {

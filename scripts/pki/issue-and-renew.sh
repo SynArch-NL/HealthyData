@@ -107,7 +107,7 @@ issue() {
   password_file="${CA_PROVISIONER_PASSWORD_FILE:-/run/secrets/ca_provisioner_password}"
   [ -s "$password_file" ] || fail "no provisioner password in $password_file"
 
-  staging="$(mktemp -d "$CERT_DIR/.issue.XXXXXX")"
+  staging="$(mktemp -d "$CERT_DIR/.issue.$CERT_NAME.XXXXXX")"
   trap 'rm -rf "$staging"' EXIT
 
   set -- "$CERT_SUBJECT" "$staging/crt" "$staging/key" \
@@ -155,8 +155,9 @@ run() {
   : "${CERT_SUBJECT:?set CERT_SUBJECT}"
   mkdir -p "$CERT_DIR"
   # A restarted container keeps /tmp; healthy only after this run has issued. Staging folders
-  # of an interrupted earlier run go too.
-  rm -rf "$READY_MARKER" "$CERT_DIR"/.issue.*
+  # of an interrupted earlier run go too: only this certificate's, because another sidecar of the
+  # host group may be issuing into the same volume right now.
+  rm -rf "$READY_MARKER" "$CERT_DIR"/.issue."$CERT_NAME".*
 
   resolve_fingerprint
   bootstrap

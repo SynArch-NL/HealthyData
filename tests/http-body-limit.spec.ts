@@ -11,6 +11,7 @@ describe('HTTP body limit configuration', () => {
       DB_HOST: 'localhost',
       DB_NAME: 'onedb',
       DB_USER: 'onedb',
+      DB_SSL_MODE: 'disable',
       TLS_MODE: 'off',
       AUTH_DISABLED: 'true',
     });

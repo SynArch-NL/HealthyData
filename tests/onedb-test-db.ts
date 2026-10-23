@@ -3,6 +3,8 @@ import { join } from 'node:path';
 import { Client } from 'pg';
 
 import type { DatabaseService } from '../src/infrastructure/db/database.service';
+import { pgSslOptions } from '../src/infrastructure/db/pg-ssl-options';
+import { parseEnv } from '../src/validation/env.schema';
 import { configureTestAuthEnv } from './auth/test-client.helper';
 
 let schemaInitializationPromise: Promise<void> | null = null;
@@ -20,7 +22,7 @@ export function configureOneDbTestEnv(): void {
   process.env.DB_NAME = process.env.DB_NAME ?? 'onedb_schema_test_codex';
   process.env.DB_USER = process.env.DB_USER ?? 'postgres';
   process.env.DB_PASSWORD = process.env.DB_PASSWORD ?? 'postgres';
-  process.env.DB_SSL = process.env.DB_SSL ?? 'false';
+  // configureTestAuthEnv sets DB_SSL_MODE=disable unless DB_SSL_MODE or the deprecated DB_SSL is set.
   configureTestAuthEnv();
 }
 
@@ -123,6 +125,8 @@ async function assertOneDbCoreSchema(databaseService: DatabaseService): Promise<
 
 async function createMaintenanceClient(): Promise<Client> {
   const candidateDatabases = ['postgres', 'template1'];
+  // The same TLS settings as DatabaseService, client certificate included.
+  const ssl = pgSslOptions(parseEnv(process.env));
   let lastError: unknown;
 
   for (const maintenanceDatabase of candidateDatabases) {
@@ -132,7 +136,7 @@ async function createMaintenanceClient(): Promise<Client> {
       database: maintenanceDatabase,
       user: process.env.DB_USER,
       password: process.env.DB_PASSWORD,
-      ssl: process.env.DB_SSL === 'true' ? { rejectUnauthorized: false } : false,
+      ssl,
     });
 
     try {

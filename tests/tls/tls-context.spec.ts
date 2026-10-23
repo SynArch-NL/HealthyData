@@ -60,7 +60,7 @@ function get(port: number, ca: string, agent: Agent | false): Promise<{ status: 
 describe('TLS listener and certificate reload', () => {
   const first = generate('first');
   const second = generate('second', 2);
-  const config = parseEnv({ DB_HOST: 'test', DB_NAME: 'test', DB_USER: 'test', AUTH_DISABLED: 'true', TLS_CERT_FILE: certFile, TLS_KEY_FILE: keyFile });
+  const config = parseEnv({ DB_HOST: 'test', DB_NAME: 'test', DB_USER: 'test', DB_SSL_MODE: 'disable', AUTH_DISABLED: 'true', TLS_CERT_FILE: certFile, TLS_KEY_FILE: keyFile });
   let service: TlsContextService;
   let close: () => Promise<void>;
   let port: number;
@@ -142,7 +142,7 @@ describe('TLS listener and certificate reload', () => {
   });
 
   it('reports no certificate when TLS is off', () => {
-    const off = new TlsContextService(parseEnv({ DB_HOST: 'test', DB_NAME: 'test', DB_USER: 'test', AUTH_DISABLED: 'true', TLS_MODE: 'off' }));
+    const off = new TlsContextService(parseEnv({ DB_HOST: 'test', DB_NAME: 'test', DB_USER: 'test', DB_SSL_MODE: 'disable', AUTH_DISABLED: 'true', TLS_MODE: 'off' }));
     off.attach({});
     expect(off.status()).toEqual({ mode: 'off', clientCertificates: 'off', notAfter: null });
   });
@@ -179,7 +179,7 @@ describe('the minimum TLS version after a reload', () => {
 
   beforeAll(async () => {
     issue('version-first');
-    const config = parseEnv({ DB_HOST: 'test', DB_NAME: 'test', DB_USER: 'test', AUTH_DISABLED: 'true', TLS_CERT_FILE: certPath, TLS_KEY_FILE: keyPath, TLS_MIN_VERSION: 'TLSv1.3' });
+    const config = parseEnv({ DB_HOST: 'test', DB_NAME: 'test', DB_USER: 'test', DB_SSL_MODE: 'disable', AUTH_DISABLED: 'true', TLS_CERT_FILE: certPath, TLS_KEY_FILE: keyPath, TLS_MIN_VERSION: 'TLSv1.3' });
     const fastify = createHttpAdapter(config).getInstance();
     fastify.get('/ping', async () => ({ ok: true }));
     await fastify.listen({ host: '127.0.0.1', port: 0 });

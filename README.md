@@ -361,7 +361,17 @@ TLS:
 | `TLS_MIN_VERSION` | `TLSv1.2` (default) or `TLSv1.3`. |
 | `TLS_CLIENT_CERT`, `TLS_CLIENT_CA_FILE` | Mutual TLS, phase 1b: parsed now, not enforced yet. |
 
-`GET /health` reports `authentication.mode` (`enforced` or `disabled`) and `tls` (`mode`, `clientCertificates`, and `notAfter` of the certificate it serves).
+Database connection (TLS to PostgreSQL, phase 1b.1):
+
+| Variable | Meaning |
+| --- | --- |
+| `DB_SSL_MODE` | `verify-full` (default): TLS, and PostgreSQL's certificate must chain to `DB_SSL_CA` and name `DB_HOST`. `require`: TLS without verifying the server. `disable`: no TLS, for a local PostgreSQL and the tests. `disable` and `require` are refused when `NODE_ENV=production`. |
+| `DB_SSL_CA` | The root that verifies PostgreSQL's certificate: PEM content or a file path. Required for `verify-full`. |
+| `DB_SSL_CERT`, `DB_SSL_KEY` | File paths of HD's client certificate and key; when set, HD presents the certificate (with `require` and `verify-full`). Its CN is the database role (`DB_USER`), which PostgreSQL's `pg_hba` method `cert` compares; `DB_PASSWORD` may then be empty, and is still used with `scram-sha-256`. HD watches the files: after a renewal, new work goes to a new connection pool and the previous pool ends when its running work is done. |
+| `DB_SSL_SERVERNAME` | Optional name verified against PostgreSQL's certificate instead of `DB_HOST`. Takes effect only when `DB_HOST` is an IP address: node-postgres verifies a DNS name in `DB_HOST` itself. |
+| `DB_SSL` | Deprecated: read only when `DB_SSL_MODE` is unset, `true` meaning `require` and `false` meaning `disable`, with a warning at startup. |
+
+`GET /health` reports `authentication.mode` (`enforced` or `disabled`), `tls` (`mode`, `clientCertificates`, and `notAfter` of the certificate it serves) and `database.ssl` (`mode`, and `serverCertificateNotAfter` and `clientCertificateNotAfter` of PostgreSQL's and HD's certificates).
 
 The `x-triple-mutation-token` header and `TRIPLE_MUTATION_TOKEN` were removed on 2026-10-22: the header grants nothing, and HD refuses to start while `TRIPLE_MUTATION_TOKEN` has a value (`Invalid environment configuration: TRIPLE_MUTATION_TOKEN: removed: …`). Unset it and give the caller a client with `triples:transaction`, plus `shapes:write` to change shapes.
 
@@ -373,7 +383,7 @@ Install:
 npm install
 ```
 
-Development server (`.env` from `.env.example`: plain HTTP with `TLS_MODE=off`, and the development client `hd-dev`, see [Local Docker workflow](#local-docker-workflow); the warning about `TLS_MODE=off` in the log is expected):
+Development server (`.env` from `.env.example`: plain HTTP with `TLS_MODE=off`, a database connection without TLS with `DB_SSL_MODE=disable`, and the development client `hd-dev`, see [Local Docker workflow](#local-docker-workflow); the warnings about `TLS_MODE=off` and `DB_SSL_MODE=disable` in the log are expected):
 
 ```bash
 npm run start:dev
@@ -420,8 +430,8 @@ Continuous integration:
 - GitHub Actions (`.github/workflows/ci.yml`) runs on every pull request and on pushes to `main`.
 - It runs on the repository's self-hosted runner (labels `self-hosted`, `Linux`, `X64`) on the development server, not on GitHub-hosted runners. The runner is a systemd service (`actions.runner.SynArch-NL-HealthyData.*`) running as the server's user, with access to Docker and without `sudo`; a job that needs a system package cannot install it.
 - On Node 22 it runs `npm ci`, `npm run typecheck`, `npm run build` and the full Vitest suite (`npx vitest run tests`).
-- The e2e suites run against a disposable `postgres:16-alpine` service container; `DB_*` is set in the workflow, as there is no `.env` in CI. The container gets a free host port of Docker's choice (`DB_PORT` on the test step), because the runner shares the host with other Docker stacks.
-- A second job, `tls-smoke`, starts a disposable copy of the Docker stack (its own Compose project `hd-ci-<run>`, a free published port, `net-db` on `10.231.9.0/24` through `HD_NET_DB_SUBNET`), exports the CA's root and runs `npm run smoke:tls` with a forced renewal of HD's certificate; the stack is removed with its volumes afterwards, also when the job fails.
+- The e2e suites run against a disposable `postgres:16-alpine` service container; `DB_*` is set in the workflow, as there is no `.env` in CI, with `DB_SSL_MODE=disable` because the container has no CA. The container gets a free host port of Docker's choice (`DB_PORT` on the test step), because the runner shares the host with other Docker stacks.
+- A second job, `tls-smoke`, starts a disposable copy of the Docker stack (its own Compose project `hd-ci-<run>`, a free published port, `net-db` on `10.231.9.0/24` through `HD_NET_DB_SUBNET`), exports the CA's root and runs `npm run smoke:tls` with forced renewals of HD's certificate and of its database client certificate, and the database checks inside HD's host group; the stack is removed with its volumes afterwards, also when the job fails.
 
 TLS smoke test against a running stack (`docker compose up` first; the default credential is the development client's):
 
@@ -429,10 +439,12 @@ TLS smoke test against a running stack (`docker compose up` first; the default c
 mkdir -p .pki && docker compose exec -T ca cat certs/root_ca.crt > .pki/root_ca.crt
 HD_URL=https://localhost:3000 HD_CA_FILE=.pki/root_ca.crt \
   HD_RENEW_COMMAND="docker compose exec -T api-cert step ca renew --force /certs/tls.crt /certs/tls.key" \
+  HD_DB_CHECK_COMMAND="docker compose exec -T api npx tsx scripts/smoke-db-tls.ts" \
+  HD_DB_RENEW_COMMAND="docker compose exec -T api-db-cert step ca renew --force /certs/db-client.crt /certs/db-client.key" \
   npm run smoke:tls
 ```
 
-It checks that the certificate chains to the root, that plain HTTP is not served, `/health` (`authentication.mode`, `tls.mode`, `tls.notAfter`), the identical `401` without and with a wrong credential, `200` with the credential, and, with `HD_RENEW_COMMAND` (or `HD_RENEW_WAIT_MS` to wait for the sidecar's own renewal), that new connections get the renewed certificate while a connection opened before keeps working.
+It checks that the certificate chains to the root, that plain HTTP is not served, `/health` (`authentication.mode`, `tls.mode`, `tls.notAfter`, and `database.ssl` with `verify-full` and both certificates' expiry; `HD_DB_SSL_MODE` changes the expected mode, empty skips it), the identical `401` without and with a wrong credential, `200` with the credential, and, with `HD_RENEW_COMMAND` (or `HD_RENEW_WAIT_MS` to wait for the sidecar's own renewal), that new connections get the renewed certificate while a connection opened before keeps working. `HD_DB_CHECK_COMMAND` runs `scripts/smoke-db-tls.ts` inside HD's host group, where PostgreSQL is reachable: with HD's own settings it connects over TLS with the client certificate (`pg_stat_ssl`), and it is refused without the client certificate, without the stack's root, with PostgreSQL's IP address as `DB_HOST` unless `DB_SSL_SERVERNAME` names the certificate, and without TLS. `HD_DB_RENEW_COMMAND` renews the database client certificate while requests that read the database keep running, and checks that `/health` reports the renewed certificate and that no request failed.
 
 Swagger:
 
@@ -459,7 +471,7 @@ docker compose up --build
    - `ca`: the stack's certificate authority (step-ca)
    - `postgres`: PostgreSQL with TLS; it publishes no port
    - `api`: HD on `https://localhost:3000` (`HD_PUBLISHED_PORT` in `.env` chooses another port)
-   - `api-cert`, `postgres-cert`: the certificate sidecars
+   - `api-cert`, `api-db-cert`, `postgres-cert`: the certificate sidecars (HD's server certificate, HD's client certificate for PostgreSQL, PostgreSQL's server certificate)
 
 4. Export the stack's root certificate, which every caller on the machine trusts, and test the generic API flow right away:
 
@@ -482,14 +494,14 @@ docker compose down -v
 
 The stack is laid out as if the CA, PostgreSQL and HD ran on separate hosts, which is phase 0 of the [authentication plan](docs/architecture/authentication-implementation-plan.md); [docs/operations/pki.md](docs/operations/pki.md) describes the pattern, which consuming applications copy for their own stacks:
 
-- `ca` runs step-ca with its data in the `step_ca_data` volume. Every certificate holder has a sidecar (`postgres-cert`, `api-cert`) that fetches the root over the network, checks it against the CA's fingerprint, issues a 24-hour certificate and renews it. After the first start, pin the CA's fingerprint as `CA_FINGERPRINT` in `.env`; this prints it:
+- `ca` runs step-ca with its data in the `step_ca_data` volume. Every certificate holder has a sidecar (`postgres-cert`, `api-cert`, `api-db-cert`) that fetches the root over the network, checks it against the CA's fingerprint, issues a 24-hour certificate and renews it. After the first start, pin the CA's fingerprint as `CA_FINGERPRINT` in `.env`; this prints it:
 
 ```bash
 docker compose exec -T ca step certificate fingerprint certs/root_ca.crt
 ```
 
-- `postgres` initializes the existing OneDB schema through `docker/postgres/initdb/10-onedb-schema.sh`, and writes a `pg_hba.conf` through `docker/postgres/initdb/30-pg-hba.sh` that accepts TCP connections only over TLS and only from the `api` network. Use `docker compose exec postgres psql -U onedb -d onedb` for database access. A data volume from before this layout keeps its old `pg_hba.conf`; `docs/operations/pki.md` shows how to replace it without touching data.
-- `api` starts NestJS + Fastify on HTTPS with the certificate of `api-cert` (mounted at `/certs`, reloaded on every renewal without a restart), connects to PostgreSQL over TLS (`DB_SSL=true`; certificate verification follows in phase 1b), and runs `npm run seed` idempotently for the generic fixtures. Its health check calls `/health` over HTTPS and verifies the certificate against `/certs/root_ca.crt`.
+- `postgres` initializes the existing OneDB schema through `docker/postgres/initdb/10-onedb-schema.sh`, and writes a `pg_hba.conf` through `docker/postgres/initdb/30-pg-hba.sh` that accepts TCP connections only over TLS, only from the `api` network, and authenticates HD by its client certificate (method `cert`, no password). Use `docker compose exec postgres psql -U onedb -d onedb` for database access. A data volume from before this layout, or from before client certificates (phase 1b.1), keeps its old `pg_hba.conf`; `docs/operations/pki.md` shows how to replace it without touching data.
+- `api` starts NestJS + Fastify on HTTPS with the certificate of `api-cert` (mounted at `/certs`, reloaded on every renewal without a restart), connects to PostgreSQL with `DB_SSL_MODE=verify-full` against `/certs/root_ca.crt` and the client certificate of `api-db-cert` (`/certs/db-client.crt`, CN `onedb`, moved to a new connection pool on every renewal) without a password, and runs `npm run seed` idempotently for the generic fixtures. Its health check calls `/health` over HTTPS and verifies the certificate against `/certs/root_ca.crt`.
 - there are no projections or screen-specific helper layers
 
 ## Generic fixtures
@@ -593,7 +605,7 @@ The e2e tests stay Linux- and CI-friendly:
 - they reset only the mutable OneDB tables between tests
 - they rely exclusively on `dataTypes`, `valueList`, `Triples` and the active `dt*` tables
 
-They run over `app.inject()` without a socket: `tests/auth/test-client.helper.ts` sets `TLS_MODE=off` and an all-scope test client whatever `.env` says, and the suites send its bearer credential. Run them only against a disposable database: they empty the mutable OneDB tables of the database that `DB_*` points to. The database name defaults to `onedb_schema_test_codex` and is created if it is missing, but values from `.env` take precedence. Without a reachable PostgreSQL most e2e suites skip themselves; `tests/core-transaction.e2e-spec.ts`, `tests/core-incremental.e2e-spec.ts`, `tests/core-incremental-limit.e2e-spec.ts` and `tests/auth.e2e-spec.ts` fail.
+They run over `app.inject()` without a socket: `tests/auth/test-client.helper.ts` sets `TLS_MODE=off` and an all-scope test client whatever `.env` says, and the suites send its bearer credential. It also sets `DB_SSL_MODE=disable` unless `DB_SSL_MODE` (or the deprecated `DB_SSL`) is set; the test bootstrap's own connection uses the same TLS settings as HD (`src/infrastructure/db/pg-ssl-options.ts`), so inside the Docker stack the suites connect with `verify-full` and the client certificate. Run them only against a disposable database: they empty the mutable OneDB tables of the database that `DB_*` points to. The database name defaults to `onedb_schema_test_codex` and is created if it is missing, but values from `.env` take precedence. Without a reachable PostgreSQL most e2e suites skip themselves; `tests/core-transaction.e2e-spec.ts`, `tests/core-incremental.e2e-spec.ts`, `tests/core-incremental-limit.e2e-spec.ts` and `tests/auth.e2e-spec.ts` fail.
 
 ## Out of scope
 

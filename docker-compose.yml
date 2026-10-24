@@ -6,24 +6,34 @@
 #   postgres + postgres-cert           PostgreSQL with TLS (net-db); the sidecar reloads it with SIGHUP
 #   api + api-cert + api-db-cert       HD on HTTPS (net-db to PostgreSQL, net-api to its callers);
 #                                      api-db-cert holds HD's client certificate for PostgreSQL
+#   client-cert                        the client certificate of hd-dev, the development client, as
+#                                      a caller's host group holds it; the operator copies it out
 #
 # Set CA_PROVISIONER_PASSWORD in .env before the first `docker compose up --build`
 # (see .env.example). PostgreSQL and the CA publish no port. HD answers on
 # https://localhost:${HD_PUBLISHED_PORT:-3000} with a certificate of the stack's CA and requires client
-# credentials (README, "Local Docker workflow").
+# credentials, a bearer secret or a client certificate (README, "Local Docker workflow").
 
 services:
   ca:
     image: smallstep/step-ca:0.30.2
+    # The image's initialisation, then the policy below in config/ca.json, then step-ca.
+    entrypoint: ["/bin/bash", "/pki/ca-entrypoint.sh"]
     environment:
       DOCKER_STEPCA_INIT_NAME: HealthyData development CA
       DOCKER_STEPCA_INIT_DNS_NAMES: ca.hd-dev.test,ca,localhost
       DOCKER_STEPCA_INIT_PROVISIONER_NAME: healthydata
       DOCKER_STEPCA_INIT_PASSWORD_FILE: /run/secrets/ca_provisioner_password
+      # The names this stack's certificates carry and nothing else: a caller holding the provisioner
+      # password still cannot mint a certificate for a client id the list does not name
+      # (docs/operations/pki.md, "Certificate policy").
+      CA_POLICY_ALLOW_CN: healthydata.hd-dev.test,postgres.hd-dev.test,onedb,hd-dev
+      CA_POLICY_ALLOW_DNS: healthydata.hd-dev.test,api,localhost,postgres.hd-dev.test,postgres,onedb.hd-dev.test,hd-dev.hd-dev.test
     secrets:
       - ca_provisioner_password
     volumes:
       - step_ca_data:/home/step
+      - ./scripts/pki:/pki:ro
     networks:
       net-ca:
         aliases: [ca.hd-dev.test]
@@ -176,16 +186,22 @@ services:
       TLS_CERT_FILE: /certs/tls.crt
       TLS_KEY_FILE: /certs/tls.key
       TLS_MIN_VERSION: TLSv1.2
-      # The development client hd-dev with every scope. Its secret is development-only and in the
-      # README; HD holds only the hash. HD_AUTH_CLIENTS in .env replaces the list.
-      AUTH_CLIENTS: ${HD_AUTH_CLIENTS:-[{"id":"hd-dev","scopes":["triples:read","triples:write","triples:transaction","shapes:write","validation:read","validation:audit"],"secretHashes":["7ee077444aca6255ac677b35e6250171295befd5e3b2e6fbee120667b6c19a6c"]}]}
+      # Client certificates of the stack's CA: under optional the certificate of client-cert
+      # authenticates hd-dev, and so does its bearer secret; HD_TLS_CLIENT_CERT=required in .env
+      # leaves the certificate as the only credential.
+      TLS_CLIENT_CERT: ${HD_TLS_CLIENT_CERT:-optional}
+      TLS_CLIENT_CA_FILE: /certs/root_ca.crt
+      # The development client hd-dev with every scope, by its client certificate (CN hd-dev) or its
+      # secret. The secret is development-only and in the README; HD holds only the hash.
+      # HD_AUTH_CLIENTS in .env replaces the list.
+      AUTH_CLIENTS: ${HD_AUTH_CLIENTS:-[{"id":"hd-dev","scopes":["triples:read","triples:write","triples:transaction","shapes:write","validation:read","validation:audit"],"secretHashes":["7ee077444aca6255ac677b35e6250171295befd5e3b2e6fbee120667b6c19a6c"],"certificateSubject":"hd-dev"}]}
     command: >
       sh -lc "npm ci && npm run seed && npm run dev"
     volumes:
       - .:/app
       - api_node_modules:/app/node_modules
       # The server certificate of the HTTPS listener, the client certificate for PostgreSQL, and
-      # the root HD trusts.
+      # the root HD trusts, for PostgreSQL's certificate and its own clients' certificates.
       - api_certs:/certs:ro
     networks:
       net-db: {}
@@ -274,6 +290,43 @@ services:
       retries: 30
       start_period: 10s
 
+  # The client certificate of hd-dev, in a host group of its own as any caller of HD has: its own
+  # volume, nothing shared with HD's. The CN is the client's certificateSubject in AUTH_CLIENTS; a
+  # SAN in the stack's domain, which the CA's policy allows, avoids allowing a bare single label.
+  # The operator copies the files out (README, "Local Docker workflow"); a caller on a host renews
+  # them with the systemd units (docs/operations/pki.md).
+  client-cert:
+    image: smallstep/step-cli:0.31.0
+    user: root
+    restart: unless-stopped
+    depends_on:
+      ca-fingerprint:
+        condition: service_completed_successfully
+    entrypoint: ["/bin/sh", "/pki/issue-and-renew.sh"]
+    environment:
+      CA_URL: https://ca.hd-dev.test:9000
+      CA_FINGERPRINT: ${CA_FINGERPRINT:-}
+      CA_FINGERPRINT_FILE: /run/ca-fingerprint/root_ca.fingerprint
+      CA_PROVISIONER: healthydata
+      CERT_SUBJECT: hd-dev
+      CERT_SANS: hd-dev.hd-dev.test
+      CERT_NAME: hd-dev
+      CERT_DURATION: ${CERT_DURATION:-}
+    secrets:
+      - ca_provisioner_password
+    volumes:
+      - client_certs:/certs
+      - ./scripts/pki:/pki:ro
+      - ca_fingerprint:/run/ca-fingerprint:ro
+    networks:
+      - net-ca
+    healthcheck:
+      test: ["CMD", "/bin/sh", "/pki/issue-and-renew.sh", "health"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+
 networks:
   # The sidecars to the CA, nothing else.
   net-ca:
@@ -300,3 +353,4 @@ volumes:
   postgres_certs:
   api_node_modules:
   api_certs:
+  client_certs:

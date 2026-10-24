@@ -8,7 +8,7 @@ import { createSecureContext, type SecureContextOptions } from 'node:tls';
 import type { AppConfig } from '../../validation/env.schema';
 import { APP_CONFIG } from '../db/database.constants';
 
-export type TlsSettings = Pick<AppConfig, 'TLS_MODE' | 'TLS_CERT_FILE' | 'TLS_KEY_FILE' | 'TLS_MIN_VERSION'>;
+export type TlsSettings = Pick<AppConfig, 'TLS_MODE' | 'TLS_CERT_FILE' | 'TLS_KEY_FILE' | 'TLS_MIN_VERSION' | 'TLS_CLIENT_CERT' | 'TLS_CLIENT_CA_FILE'>;
 
 /** What `/health` reports about the listener. */
 export interface TlsStatus {
@@ -18,14 +18,16 @@ export interface TlsStatus {
   notAfter: string | null;
 }
 
-/** The certificate and key of the listener, checked to belong together. */
+/** The certificate and key of the listener, checked to belong together, and the root of its clients. */
 export interface TlsMaterial {
   cert: Buffer;
   key: Buffer;
+  /** TLS_CLIENT_CA_FILE when client certificates are requested: the roots they must chain to. */
+  clientCa?: Buffer;
   notAfter: Date;
   subject: string;
   fingerprint: string;
-  /** SHA-256 over both files, to recognise unchanged content. */
+  /** SHA-256 over the files, to recognise unchanged content. */
   digest: string;
 }
 
@@ -41,32 +43,54 @@ function isSecureContextTarget(server: object): server is SecureContextTarget {
 }
 const RELOAD_POLL_MS = 10_000;
 
-/** SHA-256 over the certificate and key files, to recognise unchanged content without parsing it. */
-function contentDigest(cert: Buffer, key: Buffer): string {
-  return createHash('sha256').update(cert).update('\0').update(key).digest('hex');
+/** SHA-256 over the files, to recognise unchanged content without parsing it. */
+function contentDigest(...files: Buffer[]): string {
+  const hash = createHash('sha256');
+  for (const file of files) {
+    hash.update(file).update('\0');
+  }
+  return hash.digest('hex');
+}
+
+/** The files of the listener: its certificate and key, and the root of its clients when they present certificates. */
+function listenerFiles(settings: TlsSettings): string[] {
+  return [settings.TLS_CERT_FILE, settings.TLS_KEY_FILE, ...(settings.TLS_CLIENT_CERT !== 'off' ? [settings.TLS_CLIENT_CA_FILE] : [])];
 }
 
 /**
  * Reads the listener's certificate and key and checks them: both parse, the key belongs to the
- * certificate, and Node can build a TLS context from them. Throws otherwise.
+ * certificate, and Node can build a TLS context from them. With client certificates
+ * (`TLS_CLIENT_CERT` optional or required) it reads `TLS_CLIENT_CA_FILE` too, which must hold a
+ * certificate. Throws otherwise.
  */
-export function loadTlsMaterial(certFile: string, keyFile: string): TlsMaterial {
-  const cert = readFileSync(certFile);
-  const key = readFileSync(keyFile);
+export function loadTlsMaterial(settings: TlsSettings): TlsMaterial {
+  const cert = readFileSync(settings.TLS_CERT_FILE);
+  const key = readFileSync(settings.TLS_KEY_FILE);
   const certificate = new X509Certificate(cert);
 
   if (!certificate.checkPrivateKey(createPrivateKey(key))) {
-    throw new Error(`the key in ${keyFile} does not belong to the certificate in ${certFile}`);
+    throw new Error(`the key in ${settings.TLS_KEY_FILE} does not belong to the certificate in ${settings.TLS_CERT_FILE}`);
   }
-  createSecureContext({ cert, key });
+
+  let clientCa: Buffer | undefined;
+  if (settings.TLS_CLIENT_CERT !== 'off') {
+    clientCa = readFileSync(settings.TLS_CLIENT_CA_FILE);
+    try {
+      new X509Certificate(clientCa);
+    } catch (error: unknown) {
+      throw new Error(`${settings.TLS_CLIENT_CA_FILE} (TLS_CLIENT_CA_FILE) holds no certificate: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  createSecureContext({ cert, key, ...(clientCa ? { ca: clientCa } : {}) });
 
   return {
     cert,
     key,
+    ...(clientCa ? { clientCa } : {}),
     notAfter: new Date(certificate.validTo),
     subject: certificate.subject.replace(/\n/g, ', '),
     fingerprint: certificate.fingerprint256,
-    digest: contentDigest(cert, key),
+    digest: contentDigest(cert, key, ...(clientCa ? [clientCa] : [])),
   };
 }
 
@@ -76,24 +100,29 @@ export function httpsServerOptions(settings: TlsSettings): ServerOptions | undef
     return undefined;
   }
 
-  const material = loadTlsMaterial(settings.TLS_CERT_FILE, settings.TLS_KEY_FILE);
+  const material = loadTlsMaterial(settings);
 
   return {
     cert: material.cert,
     key: material.key,
     minVersion: settings.TLS_MIN_VERSION,
-    // Client certificates (phase 1b) are judged by the guard, which can answer 401 with a body
-    // instead of failing the handshake.
+    // With TLS_CLIENT_CERT optional or required, the handshake asks for a client certificate and
+    // OpenSSL verifies it against TLS_CLIENT_CA_FILE. The connection is not refused over it: the
+    // guard judges the verdict and answers 401 with a body, and public routes such as /health stay
+    // reachable without a certificate.
+    requestCert: settings.TLS_CLIENT_CERT !== 'off',
+    ...(material.clientCa ? { ca: material.clientCa } : {}),
     rejectUnauthorized: false,
   };
 }
 
 /**
- * Owns the listener's TLS context: loads the certificate at startup, watches the files (the
- * certificate sidecar or a systemd timer replaces them on every renewal) and swaps the context of
- * the running server with `setSecureContext`. Existing connections keep their session; new
- * handshakes get the new certificate. A replacement that cannot be loaded keeps the current
- * certificate and logs an error; it never takes the listener down.
+ * Owns the listener's TLS context: loads the certificate (and the root of the client
+ * certificates) at startup, watches the files (the certificate sidecar or a systemd timer replaces
+ * them on every renewal) and swaps the context of the running server with `setSecureContext`.
+ * Existing connections keep their session; new handshakes get the new certificate and root. A
+ * replacement that cannot be loaded keeps the current context and logs an error; it never takes the
+ * listener down.
  */
 @Injectable()
 export class TlsContextService implements OnModuleDestroy {
@@ -108,15 +137,14 @@ export class TlsContextService implements OnModuleDestroy {
 
   constructor(@Inject(APP_CONFIG) private readonly config: AppConfig) {
     if (config.TLS_MODE === 'required') {
-      this.material = loadTlsMaterial(config.TLS_CERT_FILE, config.TLS_KEY_FILE);
+      this.material = loadTlsMaterial(config);
     }
   }
 
   status(): TlsStatus {
     return {
       mode: this.config.TLS_MODE,
-      // Client certificates are neither requested nor checked before phase 1b.
-      clientCertificates: 'off',
+      clientCertificates: this.config.TLS_CLIENT_CERT,
       notAfter: this.material ? this.material.notAfter.toISOString() : null,
     };
   }
@@ -142,7 +170,7 @@ export class TlsContextService implements OnModuleDestroy {
     this.target = target;
     target.setSecureContext(this.secureContextOptions(this.material));
 
-    const directories = new Set([dirname(this.config.TLS_CERT_FILE), dirname(this.config.TLS_KEY_FILE)]);
+    const directories = new Set(listenerFiles(this.config).map((file) => dirname(file)));
     for (const directory of directories) {
       try {
         // Renewals replace the files by rename or rewrite them; both show as events on the folder.
@@ -176,7 +204,7 @@ export class TlsContextService implements OnModuleDestroy {
 
     let next: TlsMaterial;
     try {
-      next = loadTlsMaterial(this.config.TLS_CERT_FILE, this.config.TLS_KEY_FILE);
+      next = loadTlsMaterial(this.config);
     } catch (error: unknown) {
       this.failedDigest = digest;
       this.logger.error(
@@ -197,8 +225,13 @@ export class TlsContextService implements OnModuleDestroy {
       return false;
     }
 
+    const certificateChanged = next.fingerprint !== this.material.fingerprint;
     this.material = next;
-    this.logger.log(`Serving the renewed TLS certificate for ${next.subject}, valid until ${next.notAfter.toISOString()} (${next.fingerprint})`);
+    this.logger.log(
+      certificateChanged
+        ? `Serving the renewed TLS certificate for ${next.subject}, valid until ${next.notAfter.toISOString()} (${next.fingerprint})`
+        : `Loaded the replaced root of the client certificates (${this.config.TLS_CLIENT_CA_FILE})`,
+    );
     return true;
   }
 
@@ -220,12 +253,12 @@ export class TlsContextService implements OnModuleDestroy {
   }
 
   private secureContextOptions(material: TlsMaterial): SecureContextOptions {
-    return { cert: material.cert, key: material.key, minVersion: this.config.TLS_MIN_VERSION };
+    return { cert: material.cert, key: material.key, minVersion: this.config.TLS_MIN_VERSION, ...(material.clientCa ? { ca: material.clientCa } : {}) };
   }
 
   private fileDigest(): string {
     try {
-      return contentDigest(readFileSync(this.config.TLS_CERT_FILE), readFileSync(this.config.TLS_KEY_FILE));
+      return contentDigest(...listenerFiles(this.config).map((file) => readFileSync(file)));
     } catch (error: unknown) {
       return `unreadable: ${error instanceof Error ? error.message : String(error)}`;
     }

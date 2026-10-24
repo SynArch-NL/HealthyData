@@ -20,6 +20,16 @@
 //   HD_DB_RENEW_COMMAND optional shell command that renews HD's database client certificate now,
 //                       for example
 //                       docker compose exec -T api-db-cert step ca renew --force /certs/db-client.crt /certs/db-client.key
+//   HD_CLIENT_CERT_FILE, HD_CLIENT_KEY_FILE
+//                       a client certificate of the stack's CA and its key, whose CN is the
+//                       certificateSubject of the client of HD_SMOKE_CREDENTIAL (HD's stack: hd-dev,
+//                       copied out of client-cert); needed when HD asks for client certificates
+//   HD_CLIENT_CERT_MODE the tls.clientCertificates /health must report: off, optional or required
+//                       (default optional with HD_CLIENT_CERT_FILE, off without)
+//   HD_CA_POLICY_REFUSAL_COMMAND
+//                       optional shell commands, one per line, each asking the stack's CA for a
+//                       certificate with a name outside its policy; each must be refused. step-ca
+//                       checks the DNS SANs first, so a CN outside the list needs an allowed SAN
 //
 // Checks: the certificate chains to the root and matches the host name; plain HTTP is not served;
 // /health is public and reports enforced authentication, required TLS and the served certificate's
@@ -28,11 +38,17 @@
 // a renewed certificate is served to new connections while a connection opened before the renewal
 // keeps working; scripts/smoke-db-tls.ts passes against the stack's PostgreSQL (verify-full, pg_hba
 // method cert); and a renewed database client certificate moves HD to a new pool while requests
-// keep running, none of them failing.
-import { exec, execSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+// keep running, none of them failing. With client certificates: the certificate alone
+// authenticates; under optional a bearer credential does too and a certificate of another CA is
+// ignored, under required a bearer credential alone and a certificate of another CA get the 401;
+// and the CA refuses a name outside its policy.
+import { exec, execFileSync, execSync } from 'node:child_process';
+import { X509Certificate } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { get as httpGet } from 'node:http';
 import { Agent, request } from 'node:https';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { TLSSocket } from 'node:tls';
 import { promisify } from 'node:util';
 
@@ -46,7 +62,18 @@ const renewTimeoutMs = Number(process.env.HD_RENEW_TIMEOUT_MS ?? 60_000);
 const expectedDbSslMode = process.env.HD_DB_SSL_MODE ?? 'verify-full';
 const dbCheckCommand = process.env.HD_DB_CHECK_COMMAND ?? '';
 const dbRenewCommand = process.env.HD_DB_RENEW_COMMAND ?? '';
+const policyRefusalCommands = (process.env.HD_CA_POLICY_REFUSAL_COMMAND ?? '').split('\n').map((line) => line.trim()).filter(Boolean);
 const execAsync = promisify(exec);
+
+interface ClientCertificate {
+  cert: Buffer;
+  key: Buffer;
+}
+
+const clientCertificate: ClientCertificate | undefined = process.env.HD_CLIENT_CERT_FILE
+  ? { cert: readFileSync(process.env.HD_CLIENT_CERT_FILE), key: readFileSync(process.env.HD_CLIENT_KEY_FILE ?? '') }
+  : undefined;
+const expectedClientCertMode = process.env.HD_CLIENT_CERT_MODE || (clientCertificate ? 'optional' : 'off');
 
 interface DatabaseSsl {
   mode?: string;
@@ -66,9 +93,10 @@ interface Response {
   localPort: number | undefined;
 }
 
-function call(path: string, headers: Record<string, string> = {}, agent: Agent | false = false): Promise<Response> {
+function call(path: string, headers: Record<string, string> = {}, agent: Agent | false = false, certificate?: ClientCertificate): Promise<Response> {
   return new Promise((resolve, reject) => {
-    const req = request({ hostname: url.hostname, port: url.port || 443, path, headers, ca, agent, timeout: 15_000 }, (res) => {
+    const tls = certificate ? { cert: certificate.cert, key: certificate.key } : {};
+    const req = request({ hostname: url.hostname, port: url.port || 443, path, headers, ca, ...tls, agent, timeout: 15_000 }, (res) => {
       const socket = res.socket as TLSSocket;
       const certificate = socket.getPeerCertificate();
       let body = '';
@@ -176,7 +204,10 @@ async function checkDatabaseRenewal(): Promise<void> {
   const worker = async () => {
     while (running) {
       try {
-        const response = await call('/triples?limit=1', { authorization: `Bearer ${credential}` }, agent);
+        // The client certificate when HD asks for one, so the load runs under required too.
+        const response = expectedClientCertMode !== 'off' && clientCertificate
+          ? await call('/triples?limit=1', {}, agent, clientCertificate)
+          : await call('/triples?limit=1', { authorization: `Bearer ${credential}` }, agent);
         if (response.status === 200) {
           outcomes.ok += 1;
           if (rotated) outcomes.afterRotation += 1;
@@ -213,6 +244,55 @@ async function checkDatabaseRenewal(): Promise<void> {
     `${outcomes.ok} requests reading the database during the renewal, ${outcomes.afterRotation} after the new pool took over, ${outcomes.failed.length} failed${outcomes.failed.length ? `: ${outcomes.failed.slice(0, 3).join('; ')}` : ''}`);
 }
 
+/** A self-signed certificate with the same CN as the client certificate: a certificate of another CA. */
+function foreignCertificate(commonName: string): ClientCertificate {
+  const dir = mkdtempSync(join(tmpdir(), 'hd-smoke-foreign-'));
+  try {
+    execFileSync('openssl', [
+      'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes', '-days', '1',
+      '-keyout', join(dir, 'foreign.key'), '-out', join(dir, 'foreign.crt'), '-subj', `/CN=${commonName}`,
+      '-addext', 'extendedKeyUsage=clientAuth',
+    ], { stdio: 'ignore' });
+    return { cert: readFileSync(join(dir, 'foreign.crt')), key: readFileSync(join(dir, 'foreign.key')) };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** Client certificates (phase 1b.2), against the mode /health reports. */
+async function checkClientCertificates(anonymousBody: string): Promise<void> {
+  if (!clientCertificate) {
+    check(false, `HD asks for client certificates (${expectedClientCertMode}); set HD_CLIENT_CERT_FILE and HD_CLIENT_KEY_FILE`);
+    return;
+  }
+  const subject = new X509Certificate(clientCertificate.cert).subject.replace(/\n/g, ', ');
+  const commonName = /(?:^|, )CN=([^,]+)/.exec(subject)?.[1] ?? '';
+  const bearer = { authorization: `Bearer ${credential}` };
+  const foreign = foreignCertificate(commonName);
+
+  check((await call('/triples?limit=1', {}, false, clientCertificate)).status === 200, `GET /triples with the client certificate of ${commonName} alone answers 200`);
+  if (expectedClientCertMode === 'optional') {
+    check((await call('/triples?limit=1', bearer, false, clientCertificate)).status === 200, 'the client certificate with the bearer credential of the same client answers 200');
+    check((await call('/triples?limit=1', {}, false, foreign)).status === 401, 'a certificate of another CA alone answers 401');
+    check((await call('/triples?limit=1', bearer, false, foreign)).status === 200, 'a certificate of another CA is ignored next to a bearer credential (200)');
+  } else {
+    const bearerOnly = await call('/triples?limit=1', bearer);
+    check(bearerOnly.status === 401 && withoutTimestamp(bearerOnly.body) === anonymousBody, 'TLS_CLIENT_CERT=required: a bearer credential alone gets the same 401');
+    check((await call('/triples?limit=1', bearer, false, foreign)).status === 401, 'TLS_CLIENT_CERT=required: a certificate of another CA with a bearer credential answers 401');
+  }
+  check((await call('/health')).status === 200, '/health answers 200 without a client certificate');
+}
+
+/** The stack's CA refuses a certificate with a name outside its policy. */
+async function checkPolicyRefusal(policyRefusalCommand: string): Promise<void> {
+  console.log(`     outside the CA's policy: ${policyRefusalCommand}`);
+  const outcome = await execAsync(policyRefusalCommand).then(
+    () => ({ refused: false, output: '' }),
+    (error: Error & { stdout?: string; stderr?: string }) => ({ refused: true, output: `${error.stdout ?? ''}${error.stderr ?? ''}` }),
+  );
+  check(outcome.refused && /not allowed/.test(outcome.output), `the CA refuses a name outside its policy${outcome.output ? ` (${outcome.output.split('\n').find((line) => /not allowed/.test(line))?.trim() ?? outcome.output.trim().split('\n').pop()})` : ''}`);
+}
+
 async function main(): Promise<void> {
   console.log(`HD at ${url.origin}`);
 
@@ -229,7 +309,8 @@ async function main(): Promise<void> {
   };
   check(health.status === 200, '/health answers 200 without credentials');
   check(status.authentication?.mode === 'enforced', `/health reports authentication.mode = ${status.authentication?.mode}`);
-  check(status.tls?.mode === 'required', `/health reports tls.mode = ${status.tls?.mode}, clientCertificates = ${status.tls?.clientCertificates}`);
+  check(status.tls?.mode === 'required', `/health reports tls.mode = ${status.tls?.mode}`);
+  check(status.tls?.clientCertificates === expectedClientCertMode, `/health reports tls.clientCertificates = ${status.tls?.clientCertificates}`);
   check(status.tls?.notAfter === notAfter.toISOString(), `/health reports the served certificate's expiry (${status.tls?.notAfter})`);
   if (expectedDbSslMode) {
     const ssl = status.database?.ssl;
@@ -243,7 +324,15 @@ async function main(): Promise<void> {
   const wrong = await call('/triples?limit=1', { authorization: `Bearer ${clientId}.not-the-secret` });
   check(anonymous.status === 401 && anonymous.headers['www-authenticate'] === 'Bearer', 'GET /triples without credentials answers 401 with WWW-Authenticate: Bearer');
   check(wrong.status === 401 && withoutTimestamp(wrong.body) === withoutTimestamp(anonymous.body), 'a wrong secret gets the same 401');
-  check((await call('/triples?limit=1', { authorization: `Bearer ${credential}` })).status === 200, `GET /triples with the credential of ${clientId} answers 200`);
+  if (expectedClientCertMode !== 'required') {
+    check((await call('/triples?limit=1', { authorization: `Bearer ${credential}` })).status === 200, `GET /triples with the credential of ${clientId} answers 200`);
+  }
+  if (expectedClientCertMode !== 'off') {
+    await checkClientCertificates(withoutTimestamp(anonymous.body));
+  }
+  for (const command of policyRefusalCommands) {
+    await checkPolicyRefusal(command);
+  }
 
   if (renewCommand || renewWaitMs > 0) {
     await checkRenewal();

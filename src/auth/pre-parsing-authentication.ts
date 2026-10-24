@@ -5,7 +5,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { APP_CONFIG } from '../infrastructure/db/database.constants';
 import type { AppConfig } from '../validation/env.schema';
 import { isMutating, writeAuditLine } from './audit.interceptor';
-import { AUTHENTICATION_REQUIRED_MESSAGE, ClientAuthenticator, ON_BEHALF_OF_HEADER, parseOnBehalfOf } from './client-authenticator';
+import { AUTHENTICATION_REQUIRED_MESSAGE, ClientAuthenticator, ON_BEHALF_OF_HEADER, parseOnBehalfOf, refusalDetails } from './client-authenticator';
 import { getAuthenticatedBeforeParsing, setAuthenticatedBeforeParsing, wasAudited } from './request-context';
 import { ROUTE_CONFIG_SCOPES } from './require-scopes.decorator';
 
@@ -21,8 +21,8 @@ export function isPublicRoute(routeUrl: string | undefined): boolean {
 /**
  * Refuses a request without valid credentials in Fastify's `onRequest` hook, before its body is
  * parsed: an anonymous caller cannot make HD parse a body up to HTTP_BODY_LIMIT_BYTES, and gets
- * the same 401 for broken JSON as for any other request. A valid bearer credential and
- * AUTH_DISABLED pass; the guard checks the route's scopes. The answer is the body the exception
+ * the same 401 for broken JSON as for any other request. A valid client certificate or bearer
+ * credential and AUTH_DISABLED pass; the guard checks the route's scopes. The answer is the body the exception
  * filter writes for the guard's 401.
  *
  * The hook keeps who it authenticated on the request. A request that Fastify answers before the
@@ -51,7 +51,11 @@ export class PreParsingAuthentication implements OnModuleInit {
         return;
       }
 
-      const authentication = this.authenticator.authenticate(request.headers);
+      const authentication = this.authenticator.authenticate(request.headers, request.raw.socket);
+      if (authentication.certificateExpired) {
+        // The connection outlived its client certificate; the next one presents the renewed one.
+        void reply.header('Connection', 'close');
+      }
       if ('client' in authentication) {
         // The guard checks x-on-behalf-of and answers 400; here a bad value is just left out.
         let onBehalfOf: string | undefined;
@@ -64,7 +68,7 @@ export class PreParsingAuthentication implements OnModuleInit {
         return;
       }
 
-      this.authenticator.logRefusal(request, 401, { reason: authentication.refusal, ...(authentication.clientId ? { client: authentication.clientId } : {}) });
+      this.authenticator.logRefusal(request, 401, refusalDetails(authentication));
       void reply
         .code(401)
         .header('WWW-Authenticate', 'Bearer')

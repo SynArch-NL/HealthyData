@@ -50,7 +50,9 @@ const envSchema = z
     TLS_CERT_FILE: z.string().trim().default(''),
     TLS_KEY_FILE: z.string().trim().default(''),
     TLS_MIN_VERSION: z.enum(['TLSv1.2', 'TLSv1.3']).default('TLSv1.2'),
-    // Client certificates (mutual TLS): parsed now, enforced from phase 1b of the plan.
+    // Client certificates (mutual TLS, src/auth/client-authenticator.ts): off, optional (a verified
+    // certificate authenticates its client, otherwise the bearer credential) or required (every
+    // request outside /health and /docs needs one). The root they must chain to: a file path, watched.
     TLS_CLIENT_CA_FILE: z.string().trim().default(''),
     TLS_CLIENT_CERT: z.enum(['off', 'optional', 'required']).default('off'),
     // The clients of HD with their scopes and hashed secrets (src/auth/auth.config.ts).
@@ -96,6 +98,13 @@ const envSchema = z
     if (env.TLS_CLIENT_CERT !== 'off') {
       if (env.TLS_MODE !== 'required') refuse('TLS_CLIENT_CERT', 'client certificates need TLS_MODE=required');
       if (!env.TLS_CLIENT_CA_FILE) refuse('TLS_CLIENT_CA_FILE', 'required when TLS_CLIENT_CERT is optional or required');
+      if (isPemContent(env.TLS_CLIENT_CA_FILE)) {
+        refuse('TLS_CLIENT_CA_FILE', 'must be a file path, not PEM content: HD watches the file for a replaced root');
+      }
+    }
+    // Under required a request without a certificate has no anonymous fallback to stand in for.
+    if (env.AUTH_DISABLED && env.TLS_CLIENT_CERT === 'required') {
+      refuse('AUTH_DISABLED', 'AUTH_DISABLED=true cannot be combined with TLS_CLIENT_CERT=required');
     }
 
     if (production && env.DB_SSL_MODE !== 'verify-full') {
@@ -158,12 +167,23 @@ export function configurationWarnings(config: AppConfig): string[] {
       'AUTH_DISABLED=true: requests without credentials are accepted as an anonymous client holding every scope. For local development and tests only.',
     );
   }
-  if (config.TLS_CLIENT_CERT !== 'off') {
-    warnings.push(
-      `TLS_CLIENT_CERT=${config.TLS_CLIENT_CERT} is not enforced yet: client certificates are neither requested nor checked until mutual TLS (phase 1b) is implemented.`,
-    );
+  const ids = (clients: readonly { id: string }[]) => clients.map((client) => client.id).join(', ');
+  const withSubject = config.AUTH_CLIENTS.filter((client) => client.certificateSubject !== undefined);
+  if (config.TLS_CLIENT_CERT === 'off' && withSubject.length > 0) {
+    warnings.push(`TLS_CLIENT_CERT=off: the certificateSubject of ${ids(withSubject)} is not used; these clients authenticate with their bearer secret only.`);
   }
-  if (config.AUTH_CLIENTS.some((client) => client.secretHashes?.includes(DEVELOPMENT_SECRET_HASH))) {
+  if (config.TLS_CLIENT_CERT === 'required') {
+    const withoutSubject = config.AUTH_CLIENTS.filter((client) => client.certificateSubject === undefined);
+    if (withoutSubject.length > 0) {
+      warnings.push(`TLS_CLIENT_CERT=required: ${ids(withoutSubject)} cannot authenticate, having no certificateSubject; every request outside /health and /docs needs a client certificate.`);
+    }
+    const withSecrets = withSubject.filter((client) => client.secretHashes !== undefined);
+    if (withSecrets.length > 0) {
+      warnings.push(`TLS_CLIENT_CERT=required: the secretHashes of ${ids(withSecrets)} are not used; remove them.`);
+    }
+  }
+  // Under required no secret authenticates; the warning about unused secretHashes below covers it.
+  if (config.TLS_CLIENT_CERT !== 'required' && config.AUTH_CLIENTS.some((client) => client.secretHashes?.includes(DEVELOPMENT_SECRET_HASH))) {
     warnings.push(
       "AUTH_CLIENTS holds the hash of the development client's secret, which is public (README): anyone who reaches this HD can use it. Production refuses it.",
     );

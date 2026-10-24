@@ -17,6 +17,8 @@ export function createHttpAdapter(config: HttpAdapterConfig): FastifyAdapter {
           TLS_CERT_FILE: config.TLS_CERT_FILE ?? '',
           TLS_KEY_FILE: config.TLS_KEY_FILE ?? '',
           TLS_MIN_VERSION: config.TLS_MIN_VERSION ?? 'TLSv1.2',
+          TLS_CLIENT_CERT: config.TLS_CLIENT_CERT ?? 'off',
+          TLS_CLIENT_CA_FILE: config.TLS_CLIENT_CA_FILE ?? '',
         })
       : undefined;
 

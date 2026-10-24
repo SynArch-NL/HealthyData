@@ -6,7 +6,7 @@ const METHODS = ['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'tr
 const WRITE_SCOPES = new Set(['triples:write', 'triples:transaction']);
 
 export const BEARER_SCHEME_DESCRIPTION =
-  'Client credential: `Authorization: Bearer <clientId>.<secret>`. HD holds only the SHA-256 hash of the secret (AUTH_CLIENTS). A missing, unknown or wrong credential answers 401 with WWW-Authenticate: Bearer; a valid credential without the scope of the operation answers 403 naming the scope.';
+  'Client credential: `Authorization: Bearer <clientId>.<secret>`. HD holds only the SHA-256 hash of the secret (AUTH_CLIENTS). Where HD asks for client certificates (TLS_CLIENT_CERT), a TLS client certificate of its environment\'s CA whose CN is the client\'s certificateSubject authenticates the client instead, and with TLS_CLIENT_CERT=required it is the only credential accepted. A missing, unknown or wrong credential answers 401 with WWW-Authenticate: Bearer; a valid credential without the scope of the operation answers 403 naming the scope.';
 
 /**
  * Completes the OpenAPI document with what the decorators cannot express: each protected

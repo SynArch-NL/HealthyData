@@ -16,7 +16,7 @@ npm test                    # vitest run (all tests in tests/**)
 npm run test:integration    # same suite, with DB env defaults for a local Postgres
 npm run seed                # apply sql/fixtures/*.sql (idempotent)
 npm run smoke:triple-batch-performance
-npm run smoke:tls           # HTTPS listener, 401/200, /health, certificate renewal against a running stack (HD_URL, HD_CA_FILE, HD_RENEW_COMMAND)
+npm run smoke:tls           # HTTPS listener, 401/200, client certificates, /health, certificate renewal against a running stack (HD_URL, HD_CA_FILE, HD_CLIENT_CERT_FILE, HD_RENEW_COMMAND)
 docker compose up --build   # CA, Postgres 16 with TLS, API on https://127.0.0.1:3000 (client hd-dev); needs CA_PROVISIONER_PASSWORD in .env; `docker compose down -v` resets
 ```
 
@@ -62,12 +62,12 @@ Persistence is limited to `dataTypes`, `valueList`, `Triples` and the 13 `dt*` t
 
 ### Authentication and TLS (`src/auth`, `src/infrastructure/tls`)
 
-- HD authenticates services, not people (ADR 0001). The global `ClientAuthGuard` checks `Authorization: Bearer <clientId>.<secret>` against `AUTH_CLIENTS` (SHA-256 hashes only) and the route's scope. **Every route is `@Public()` or names its scopes with `@RequireScopes(...)`**; an undecorated route is refused, and `tests/auth/route-scopes.spec.ts` holds the route table, so add a new route there.
+- HD authenticates services, not people (ADR 0001). The global `ClientAuthGuard` authenticates through `ClientAuthenticator`, a client certificate whose CN is a client's `certificateSubject` (when `TLS_CLIENT_CERT` is `optional` or `required`) or `Authorization: Bearer <clientId>.<secret>` against `AUTH_CLIENTS` (SHA-256 hashes only), and checks the route's scope. **Every route is `@Public()` or names its scopes with `@RequireScopes(...)`**; an undecorated route is refused, and `tests/auth/route-scopes.spec.ts` holds the route table, so add a new route there.
 - `shapes:write` is checked in `TripleService` (`assertShapeScope`: `containsShapeTriples` plus `CoreDatasetRepository.touchesStoredShapes`) inside the write's transaction, right after the validation lock and before anything is written, because only parsed triples and the stored shapes show whether a write touches the shapes.
 - `PreParsingAuthentication` (a Fastify `onRequest` hook) refuses requests without valid credentials with the guard's `401` before the body is parsed; its `PUBLIC_ROUTES` must match the `@Public()` routes (checked by `route-scopes.spec.ts`).
 - `urn:healthydata:onedb:meta:` is HD's annotation namespace: API writes and deletions of triples with a subject or predicate in it answer `400`; only `persistObjectSemantics` writes there.
 - The guard records the client on the request; `RequestContextInterceptor` makes it the current client (`currentRequestClient()`, an `AsyncLocalStorage`) for `TripleService` and for `DatabaseService.transaction()`, which sets `hd.client`, `hd.on_behalf_of` and `application_name` local to the transaction. `AuditInterceptor` writes one JSON line (logger context `Audit`) per write.
-- `TLS_MODE=required` (the default) serves HTTPS; `TlsContextService` watches the certificate files and swaps them with `setSecureContext`. `TLS_MODE=off` and `AUTH_DISABLED=true` exist for development and tests and are refused in production; an empty `AUTH_CLIENTS` without `AUTH_DISABLED` is a startup error.
+- `TLS_MODE=required` (the default) serves HTTPS; `TlsContextService` watches the certificate files (and `TLS_CLIENT_CA_FILE`) and swaps them with `setSecureContext`. With client certificates the listener requests one but never refuses the handshake over it: the guard judges OpenSSL's verdict (`src/auth/client-certificate.ts`) per request and answers `401`, so `/health` stays reachable without one. `tests/tls/mtls.spec.ts` runs a real HTTPS listener with an `openssl` test CA. `TLS_MODE=off` and `AUTH_DISABLED=true` exist for development and tests and are refused in production; an empty `AUTH_CLIENTS` without `AUTH_DISABLED` is a startup error.
 - The `x-triple-mutation-token` header (`TRIPLE_MUTATION_TOKEN`) was removed on 2026-10-22: only client credentials authenticate. `parseEnv` refuses a non-empty `TRIPLE_MUTATION_TOKEN` (`REMOVED_VARIABLES` in `env.schema.ts`), and the client id `triple-mutation-token` stays reserved because older audit lines use it. `DB_SSL`, the predecessor of `DB_SSL_MODE`, was removed the same way on 2026-10-23. Remove a later deprecation the same way, in its own pull request after every consumer has confirmed (plan, coordination rule 4).
 
 ## Conventions

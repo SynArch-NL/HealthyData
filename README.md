@@ -332,7 +332,7 @@ Expanded output:
 
 HD authenticates services, not people ([ADR 0001](docs/architecture/adr-0001-authentication-and-authorization.md)); the application on top of it authenticates and authorizes its end users. [docs/api/api-layer.md](docs/api/api-layer.md#authentication-scopes-and-tls) describes the contract, including the exact `401`, `403` and `400` answers.
 
-- **Credential:** `Authorization: Bearer <clientId>.<secret>`. `GET /health`, `GET /docs` and `GET /docs/openapi.json` are public.
+- **Credential:** `Authorization: Bearer <clientId>.<secret>`, or a TLS client certificate of the environment's CA whose CN is the client's `certificateSubject` (`TLS_CLIENT_CERT`, below). `GET /health`, `GET /docs` and `GET /docs/openapi.json` are public.
 - **Scopes:** `triples:read` (all `GET /triples*` routes and `POST /triples/subjects/search`), `triples:write` (`POST /triples`, `POST /triples/batch`), `triples:transaction` (`POST /triples/transaction`), `shapes:write` (in addition, for any write that inserts or deletes SHACL shape triples), `validation:read` (`GET /validation/capabilities`, `GET /validation/subjects/:id/shapes`), `validation:audit` (the `POST /validation/*` routes). Give each caller its own client with the fewest scopes it needs.
 - **End user:** an optional `x-on-behalf-of` header (at most 256 printable characters) is written to the audit line and set as `hd.on_behalf_of` in the transaction; HD does not interpret it.
 - **Audit:** one JSON log line with logger context `Audit` per write (and per read with `AUDIT_LOG_READS=true`), and one per refused request. Each transaction of a request sets `hd.client`, `hd.on_behalf_of` and `application_name = hd:<clientId>` in PostgreSQL.
@@ -343,7 +343,7 @@ Clients are configured in `AUTH_CLIENTS`, a JSON array; HD holds only the SHA-25
 [{ "id": "ehr-api", "scopes": ["triples:read", "triples:write", "validation:read"], "secretHashes": ["<sha256 hex>"] }]
 ```
 
-The id matches `^[a-z0-9][a-z0-9-]{0,63}$`. `secretHashes` takes one to four hashes, so a secret can be rotated without downtime: add the hash of the new secret, switch the client to it, remove the old hash. `certificateSubject` names the client certificate of mutual TLS (phase 1b). To create a client:
+The id matches `^[a-z0-9][a-z0-9-]{0,63}$`. `secretHashes` takes one to four hashes, so a secret can be rotated without downtime: add the hash of the new secret, switch the client to it, remove the old hash. `certificateSubject` is the CN of the client's TLS client certificate; an entry needs `secretHashes`, `certificateSubject` or both. To create a client:
 
 ```bash
 npx tsx scripts/hash-client-secret.ts < /dev/null              # new secret (line 1) and its hash (line 2)
@@ -359,7 +359,8 @@ TLS:
 | `TLS_MODE` | `required` (default): HTTPS only. `off`: plain HTTP for `npm run dev` outside Docker and the tests; refused when `NODE_ENV=production`. |
 | `TLS_CERT_FILE`, `TLS_KEY_FILE` | The server certificate (leaf, then intermediates) and its key, PEM. HD watches them and serves a renewed certificate without a restart; a replacement it cannot load keeps the current certificate and is logged as an error. |
 | `TLS_MIN_VERSION` | `TLSv1.2` (default) or `TLSv1.3`. |
-| `TLS_CLIENT_CERT`, `TLS_CLIENT_CA_FILE` | Mutual TLS, phase 1b: parsed now, not enforced yet. |
+| `TLS_CLIENT_CERT` | Client certificates (mutual TLS), with `TLS_MODE=required`. `off` (default): none asked for. `optional`: a certificate that chains to `TLS_CLIENT_CA_FILE` authenticates the client whose `certificateSubject` is its CN; a CN that names no client answers `401` (no fallback to the bearer credential), a certificate that does not verify is ignored, and without a certificate the bearer credential applies. `required`: every request outside `/health` and `/docs` needs such a certificate, whatever bearer credential it carries. `AUTH_DISABLED=true` cannot be combined with `required`. |
+| `TLS_CLIENT_CA_FILE` | The root that client certificates must chain to (a file path, PEM); required unless `TLS_CLIENT_CERT=off`. HD watches it like the server certificate. |
 
 Database connection (TLS to PostgreSQL, phase 1b.1):
 
@@ -432,20 +433,20 @@ Continuous integration:
 - It runs on the repository's self-hosted runner (labels `self-hosted`, `Linux`, `X64`) on the development server, not on GitHub-hosted runners. The runner is a systemd service (`actions.runner.SynArch-NL-HealthyData.*`) running as the server's user, with access to Docker and without `sudo`; a job that needs a system package cannot install it.
 - On Node 22 it runs `npm ci`, `npm run typecheck`, `npm run build` and the full Vitest suite (`npx vitest run tests`).
 - The e2e suites run against a disposable `postgres:16-alpine` service container; `DB_*` is set in the workflow, as there is no `.env` in CI, with `DB_SSL_MODE=disable` because the container has no CA. The container gets a free host port of Docker's choice (`DB_PORT` on the test step), because the runner shares the host with other Docker stacks.
-- A second job, `tls-smoke`, starts a disposable copy of the Docker stack (its own Compose project `hd-ci-<run>`, a free published port, `net-db` on `10.231.9.0/24` through `HD_NET_DB_SUBNET`), exports the CA's root and runs `npm run smoke:tls` with forced renewals of HD's certificate and of its database client certificate, and the database checks inside HD's host group; the stack is removed with its volumes afterwards, also when the job fails.
+- A second job, `tls-smoke`, starts a disposable copy of the Docker stack (its own Compose project `hd-ci-<run>`, a free published port, `net-db` on `10.231.9.0/24` through `HD_NET_DB_SUBNET`), exports the CA's root and the development client's certificate, and runs `npm run smoke:tls` with client certificates `optional` (forced renewals of HD's certificate and of its database client certificate, the database checks inside HD's host group, the CA's refusal of a name outside its policy), then recreates HD with `required` and runs it again; the stack is removed with its volumes afterwards, also when the job fails.
 
-TLS smoke test against a running stack (`docker compose up` first; the default credential is the development client's):
+TLS smoke test against a running stack (`docker compose up` first, and the root and the client certificate copied out as in [Local Docker workflow](#local-docker-workflow); the default credential is the development client's):
 
 ```bash
-mkdir -p .pki && docker compose exec -T ca cat certs/root_ca.crt > .pki/root_ca.crt
 HD_URL=https://localhost:3000 HD_CA_FILE=.pki/root_ca.crt \
+  HD_CLIENT_CERT_FILE=.pki/hd-dev.crt HD_CLIENT_KEY_FILE=.pki/hd-dev.key \
   HD_RENEW_COMMAND="docker compose exec -T api-cert step ca renew --force /certs/tls.crt /certs/tls.key" \
   HD_DB_CHECK_COMMAND="docker compose exec -T api npx tsx scripts/smoke-db-tls.ts" \
   HD_DB_RENEW_COMMAND="docker compose exec -T api-db-cert step ca renew --force /certs/db-client.crt /certs/db-client.key" \
   npm run smoke:tls
 ```
 
-It checks that the certificate chains to the root, that plain HTTP is not served, `/health` (`authentication.mode`, `tls.mode`, `tls.notAfter`, and `database.ssl` with `verify-full` and both certificates' expiry; `HD_DB_SSL_MODE` changes the expected mode, empty skips it), the identical `401` without and with a wrong credential, `200` with the credential, and, with `HD_RENEW_COMMAND` (or `HD_RENEW_WAIT_MS` to wait for the sidecar's own renewal), that new connections get the renewed certificate while a connection opened before keeps working. `HD_DB_CHECK_COMMAND` runs `scripts/smoke-db-tls.ts` inside HD's host group, where PostgreSQL is reachable: with HD's own settings it connects over TLS with the client certificate (`pg_stat_ssl`), and it is refused without the client certificate, without the stack's root, with PostgreSQL's IP address as `DB_HOST` unless `DB_SSL_SERVERNAME` names the certificate, and without TLS. `HD_DB_RENEW_COMMAND` renews the database client certificate while requests that read the database keep running, and checks that `/health` reports the renewed certificate and that no request failed.
+It checks that the certificate chains to the root, that plain HTTP is not served, `/health` (`authentication.mode`, `tls.mode`, `tls.clientCertificates`, `tls.notAfter`, and `database.ssl` with `verify-full` and both certificates' expiry; `HD_DB_SSL_MODE` changes the expected mode, empty skips it), the identical `401` without and with a wrong credential, `200` with the credential, and, with client certificates (`HD_CLIENT_CERT_MODE`, default `optional` when `HD_CLIENT_CERT_FILE` is set): `200` with the certificate alone; under `optional` also with the certificate and the bearer credential, `401` for a certificate of another CA alone and `200` when a bearer credential accompanies it; under `required` the same `401` for the bearer credential alone and for a certificate of another CA. `HD_CA_POLICY_REFUSAL_COMMAND` asks the CA for a name outside its policy, which must be refused (the command in `.github/workflows/ci.yml`). With `HD_RENEW_COMMAND` (or `HD_RENEW_WAIT_MS` to wait for the sidecar's own renewal), that new connections get the renewed certificate while a connection opened before keeps working. `HD_DB_CHECK_COMMAND` runs `scripts/smoke-db-tls.ts` inside HD's host group, where PostgreSQL is reachable: with HD's own settings it connects over TLS with the client certificate (`pg_stat_ssl`), and it is refused without the client certificate, without the stack's root, with PostgreSQL's IP address as `DB_HOST` unless `DB_SSL_SERVERNAME` names the certificate, and without TLS. `HD_DB_RENEW_COMMAND` renews the database client certificate while requests that read the database keep running, and checks that `/health` reports the renewed certificate and that no request failed.
 
 Swagger:
 
@@ -473,19 +474,25 @@ docker compose up --build
    - `postgres`: PostgreSQL with TLS; it publishes no port
    - `api`: HD on `https://localhost:3000` (`HD_PUBLISHED_PORT` in `.env` chooses another port)
    - `api-cert`, `api-db-cert`, `postgres-cert`: the certificate sidecars (HD's server certificate, HD's client certificate for PostgreSQL, PostgreSQL's server certificate)
+   - `client-cert`: the client certificate of the development client `hd-dev`, in a host group of its own as any caller's
 
-4. Export the stack's root certificate, which every caller on the machine trusts, and test the generic API flow right away:
+4. Export the stack's root certificate, which every caller on the machine trusts, and the development client's certificate and key, and test the generic API flow right away, with the client certificate or with the bearer secret:
 
 ```bash
 mkdir -p .pki && docker compose exec -T ca cat certs/root_ca.crt > .pki/root_ca.crt
+docker compose exec -T client-cert cat /certs/hd-dev.crt > .pki/hd-dev.crt
+(umask 077 && docker compose exec -T client-cert cat /certs/hd-dev.key > .pki/hd-dev.key)
 curl --cacert .pki/root_ca.crt https://localhost:3000/health
+curl --cacert .pki/root_ca.crt --cert .pki/hd-dev.crt --key .pki/hd-dev.key \
+  "https://localhost:3000/triples?subjectType=uri&subjectValue=https://example.org/resources/observation-1"
 curl --cacert .pki/root_ca.crt -H "Authorization: Bearer hd-dev.development-only-secret-of-the-hd-dev-stack" \
   "https://localhost:3000/triples?subjectType=uri&subjectValue=https://example.org/resources/observation-1"
 ```
 
+   The copied certificate is valid for 24 hours; copy it again after that (the sidecar renews the one in its volume).
    The Swagger UI is at `https://localhost:3000/docs` (the browser does not know the stack's CA; import `.pki/root_ca.crt` or accept the warning for this development stack only).
 
-   The stack's HD has one client, `hd-dev`, with every scope. Its secret, `development-only-secret-of-the-hd-dev-stack`, is public and for this development stack only; `docker-compose.yml` holds only its hash, and HD refuses that hash when `NODE_ENV=production`. Set `HD_AUTH_CLIENTS` in `.env` (the `AUTH_CLIENTS` format) to replace it with your own clients.
+   The stack's HD has one client, `hd-dev`, with every scope, authenticated by its client certificate (CN `hd-dev`) or its secret. The secret, `development-only-secret-of-the-hd-dev-stack`, is public and for this development stack only; `docker-compose.yml` holds only its hash, and HD refuses that hash when `NODE_ENV=production`. Set `HD_AUTH_CLIENTS` in `.env` (the `AUTH_CLIENTS` format) to replace it with your own clients. The stack runs with `TLS_CLIENT_CERT=optional`; `HD_TLS_CLIENT_CERT=required` in `.env` leaves the certificate as the only credential.
 
 5. Reset to a completely clean local state when needed (this also removes the CA):
 
@@ -495,14 +502,14 @@ docker compose down -v
 
 The stack is laid out as if the CA, PostgreSQL and HD ran on separate hosts, which is phase 0 of the [authentication plan](docs/architecture/authentication-implementation-plan.md); [docs/operations/pki.md](docs/operations/pki.md) describes the pattern, which consuming applications copy for their own stacks:
 
-- `ca` runs step-ca with its data in the `step_ca_data` volume. Every certificate holder has a sidecar (`postgres-cert`, `api-cert`, `api-db-cert`) that fetches the root over the network, checks it against the CA's fingerprint, issues a 24-hour certificate and renews it. After the first start, pin the CA's fingerprint as `CA_FINGERPRINT` in `.env`; this prints it:
+- `ca` runs step-ca with its data in the `step_ca_data` volume, under a certificate policy that allows exactly the names of this stack (`CA_POLICY_ALLOW_CN`, `CA_POLICY_ALLOW_DNS`, written into its `ca.json` by `scripts/pki/ca-entrypoint.sh` on every start), so the provisioner password alone cannot mint a certificate for another client. Every certificate holder has a sidecar (`postgres-cert`, `api-cert`, `api-db-cert`, `client-cert`) that fetches the root over the network, checks it against the CA's fingerprint, issues a 24-hour certificate and renews it. After the first start, pin the CA's fingerprint as `CA_FINGERPRINT` in `.env`; this prints it:
 
 ```bash
 docker compose exec -T ca step certificate fingerprint certs/root_ca.crt
 ```
 
 - `postgres` initializes the existing OneDB schema through `docker/postgres/initdb/10-onedb-schema.sh`, and writes a `pg_hba.conf` through `docker/postgres/initdb/30-pg-hba.sh` that accepts TCP connections only over TLS, only from the `api` network, and authenticates HD by its client certificate (method `cert`, no password). Use `docker compose exec postgres psql -U onedb -d onedb` for database access. A data volume from before this layout, or from before client certificates (phase 1b.1), keeps its old `pg_hba.conf`; `docs/operations/pki.md` shows how to replace it without touching data.
-- `api` starts NestJS + Fastify on HTTPS with the certificate of `api-cert` (mounted at `/certs`, reloaded on every renewal without a restart), connects to PostgreSQL with `DB_SSL_MODE=verify-full` against `/certs/root_ca.crt` and the client certificate of `api-db-cert` (`/certs/db-client.crt`, CN `onedb`, moved to a new connection pool on every renewal) without a password, and runs `npm run seed` idempotently for the generic fixtures. Its health check calls `/health` over HTTPS and verifies the certificate against `/certs/root_ca.crt`.
+- `api` starts NestJS + Fastify on HTTPS with the certificate of `api-cert` (mounted at `/certs`, reloaded on every renewal without a restart), connects to PostgreSQL with `DB_SSL_MODE=verify-full` against `/certs/root_ca.crt` and the client certificate of `api-db-cert` (`/certs/db-client.crt`, CN `onedb`, moved to a new connection pool on every renewal) without a password, and runs `npm run seed` idempotently for the generic fixtures. It asks its callers for client certificates of the stack's CA (`TLS_CLIENT_CA_FILE=/certs/root_ca.crt`). Its health check calls `/health` over HTTPS, without a client certificate, and verifies the certificate against `/certs/root_ca.crt`.
 - there are no projections or screen-specific helper layers
 
 ## Generic fixtures

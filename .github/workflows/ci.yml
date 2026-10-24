@@ -73,11 +73,13 @@ jobs:
     runs-on: [self-hosted, Linux, X64]
     timeout-minutes: 20
 
-    # A disposable copy of the development stack (CA, PostgreSQL with TLS and client certificates, HD
-    # on HTTPS) next to the other stacks on the runner's Docker: its own project name, a free
-    # published port and its own net-db subnet. Its CA lives only as long as the job, so its
-    # provisioner password is a fixed value; HD's development client (whose secret is public)
-    # authenticates.
+    # A disposable copy of the development stack (CA with its certificate policy, PostgreSQL with TLS
+    # and client certificates, HD on HTTPS asking for client certificates) next to the other stacks
+    # on the runner's Docker: its own project name, a free published port and its own net-db subnet.
+    # Its CA lives only as long as the job, so its provisioner password is a fixed value; HD's
+    # development client (whose secret is public) authenticates with its secret and with the
+    # certificate of client-cert. The smoke test runs with TLS_CLIENT_CERT=optional, then again
+    # after HD is recreated with required.
     env:
       COMPOSE_PROJECT_NAME: hd-ci-${{ github.run_id }}-${{ github.run_attempt }}
       HD_NET_DB_SUBNET: 10.231.9.0/24
@@ -107,17 +109,43 @@ jobs:
       - name: Start the stack
         run: docker compose up -d --build --wait --wait-timeout 420
 
-      - name: Export the root certificate
-        run: mkdir -p .pki && docker compose exec -T ca cat certs/root_ca.crt > .pki/root_ca.crt
+      - name: Export the root certificate and the development client's certificate
+        run: |
+          mkdir -p .pki
+          docker compose exec -T ca cat certs/root_ca.crt > .pki/root_ca.crt
+          docker compose exec -T client-cert cat /certs/hd-dev.crt > .pki/hd-dev.crt
+          (umask 077 && docker compose exec -T client-cert cat /certs/hd-dev.key > .pki/hd-dev.key)
 
       # The database checks run inside HD's host group (PostgreSQL publishes no port): verify-full
       # and pg_hba method cert, then a forced renewal of HD's database client certificate while
       # requests keep reading the database.
-      - name: TLS smoke test, with forced renewals of HD's certificates
+      - name: TLS smoke test (client certificates optional), with forced renewals of HD's certificates
         env:
           HD_CA_FILE: .pki/root_ca.crt
+          HD_CLIENT_CERT_FILE: .pki/hd-dev.crt
+          HD_CLIENT_KEY_FILE: .pki/hd-dev.key
+          HD_CLIENT_CERT_MODE: optional
           HD_RENEW_COMMAND: docker compose exec -T api-cert step ca renew --force /certs/tls.crt /certs/tls.key
           HD_DB_CHECK_COMMAND: docker compose exec -T api npx tsx scripts/smoke-db-tls.ts
+          HD_DB_RENEW_COMMAND: docker compose exec -T api-db-cert step ca renew --force /certs/db-client.crt /certs/db-client.key
+          # A client id of another stack: the CA's policy must refuse it.
+          HD_CA_POLICY_REFUSAL_COMMAND: >-
+            docker compose exec -T client-cert step ca certificate other-client /tmp/other.crt /tmp/other.key
+            --provisioner healthydata --provisioner-password-file /run/secrets/ca_provisioner_password
+            --ca-url https://ca.hd-dev.test:9000 --root /certs/root_ca.crt
+        run: HD_URL="https://localhost:${HD_PUBLISHED_PORT}" npm run smoke:tls
+
+      - name: Recreate HD with client certificates required
+        env:
+          HD_TLS_CLIENT_CERT: required
+        run: docker compose up -d --wait --wait-timeout 300 api
+
+      - name: TLS smoke test (client certificates required)
+        env:
+          HD_CA_FILE: .pki/root_ca.crt
+          HD_CLIENT_CERT_FILE: .pki/hd-dev.crt
+          HD_CLIENT_KEY_FILE: .pki/hd-dev.key
+          HD_CLIENT_CERT_MODE: required
           HD_DB_RENEW_COMMAND: docker compose exec -T api-db-cert step ca renew --force /certs/db-client.crt /certs/db-client.key
         run: HD_URL="https://localhost:${HD_PUBLISHED_PORT}" npm run smoke:tls
 

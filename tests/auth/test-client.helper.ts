@@ -26,15 +26,16 @@ export function bearer(client: Pick<TestClient, 'id' | 'secret'> = TEST_CLIENT):
 
 /**
  * Plain HTTP and the all-scope test client, whatever `.env` says: the suites use `app.inject()`
- * and never open a socket. A `TRIPLE_MUTATION_TOKEN` left in `.env`, which HD refuses at startup,
- * is dropped as well. The database connection runs without TLS (`DB_SSL_MODE=disable`) unless the
- * environment chooses (`DB_SSL_MODE`, or the deprecated `DB_SSL`): the CI database has no CA, and
- * the default `verify-full` would need one.
+ * and never open a socket. A `TRIPLE_MUTATION_TOKEN` or `DB_SSL` left in `.env`, which HD refuses
+ * at startup, is dropped as well. The database connection runs without TLS (`DB_SSL_MODE=disable`)
+ * unless the environment sets `DB_SSL_MODE`: the CI database has no CA, and the default
+ * `verify-full` would need one.
  */
 export function configureTestAuthEnv(clients: readonly TestClient[] = [TEST_CLIENT]): void {
-  if (!process.env.DB_SSL_MODE && !process.env.DB_SSL) {
+  if (!process.env.DB_SSL_MODE) {
     process.env.DB_SSL_MODE = 'disable';
   }
+  delete process.env.DB_SSL;
   process.env.TLS_MODE = 'off';
   process.env.AUTH_CLIENTS = authClientsJson(clients);
   delete process.env.AUTH_DISABLED;

@@ -16,25 +16,6 @@ export type DbSslMode = (typeof DB_SSL_MODES)[number];
 export type PgSslSettings = Pick<AppConfig, 'DB_HOST' | 'DB_SSL_MODE' | 'DB_SSL_CA' | 'DB_SSL_CERT' | 'DB_SSL_KEY' | 'DB_SSL_SERVERNAME'>;
 
 /**
- * The effective mode: `DB_SSL_MODE` when set; otherwise the deprecated `DB_SSL` (`true` →
- * `require`, `false` → `disable`); otherwise `verify-full`.
- */
-export function resolveDbSslMode(env: { DB_SSL_MODE?: DbSslMode | undefined; DB_SSL?: 'true' | 'false' | undefined }): DbSslMode {
-  if (env.DB_SSL_MODE) {
-    return env.DB_SSL_MODE;
-  }
-  if (env.DB_SSL !== undefined) {
-    return legacyDbSslMode(env.DB_SSL);
-  }
-  return 'verify-full';
-}
-
-/** What the deprecated `DB_SSL` stands for. */
-export function legacyDbSslMode(value: 'true' | 'false'): DbSslMode {
-  return value === 'true' ? 'require' : 'disable';
-}
-
-/**
  * The name `verify-full` checks PostgreSQL's certificate against: `DB_HOST`, or `DB_SSL_SERVERNAME`
  * when `DB_HOST` is an IP address. node-postgres verifies a DNS name in `DB_HOST` itself, so the
  * override has no effect there.

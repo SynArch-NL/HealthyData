@@ -22,7 +22,7 @@ export function configureOneDbTestEnv(): void {
   process.env.DB_NAME = process.env.DB_NAME ?? 'onedb_schema_test_codex';
   process.env.DB_USER = process.env.DB_USER ?? 'postgres';
   process.env.DB_PASSWORD = process.env.DB_PASSWORD ?? 'postgres';
-  // configureTestAuthEnv sets DB_SSL_MODE=disable unless DB_SSL_MODE or the deprecated DB_SSL is set.
+  // configureTestAuthEnv sets DB_SSL_MODE=disable unless DB_SSL_MODE is set.
   configureTestAuthEnv();
 }
 

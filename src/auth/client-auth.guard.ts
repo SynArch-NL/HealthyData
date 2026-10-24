@@ -10,7 +10,7 @@ import { Reflector } from '@nestjs/core';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 
 import { type Scope, scopeRequiredMessage } from './auth.config';
-import { AUTHENTICATION_REQUIRED_MESSAGE, ClientAuthenticator, ON_BEHALF_OF_HEADER, parseOnBehalfOf } from './client-authenticator';
+import { AUTHENTICATION_REQUIRED_MESSAGE, ClientAuthenticator, ON_BEHALF_OF_HEADER, parseOnBehalfOf, refusalDetails } from './client-authenticator';
 import { IS_PUBLIC } from './public.decorator';
 import { type RequestClient, setRequestClient } from './request-context';
 import { REQUIRED_SCOPES } from './require-scopes.decorator';
@@ -18,8 +18,9 @@ import { REQUIRED_SCOPES } from './require-scopes.decorator';
 export { AUTHENTICATION_REQUIRED_MESSAGE, ON_BEHALF_OF_HEADER, parseOnBehalfOf } from './client-authenticator';
 
 /**
- * Authenticates every request to a route that is not `@Public()` and checks the route's scopes
- * (ADR 0001). Requests without valid credentials have been refused already, before their body was
+ * Authenticates every request to a route that is not `@Public()` (a client certificate or a bearer
+ * credential, `ClientAuthenticator`) and checks the route's scopes (ADR 0001). Requests without
+ * valid credentials have been refused already, before their body was
  * parsed (`PreParsingAuthentication`); the guard authenticates again with the same
  * `ClientAuthenticator`, so it does not depend on the hook, and answers the same 401. A valid
  * credential without the scope answers 403 naming the scope. The client is recorded on the
@@ -49,9 +50,13 @@ export class ClientAuthGuard implements CanActivate {
     const reply = http.getResponse<FastifyReply>();
     const required = this.reflector.getAllAndOverride<Scope[] | undefined>(REQUIRED_SCOPES, targets);
 
-    const authentication = this.authenticator.authenticate(request.headers);
+    const authentication = this.authenticator.authenticate(request.headers, request.raw.socket);
+    if (authentication.certificateExpired) {
+      // The connection outlived its client certificate; the next one presents the renewed one.
+      reply.header('Connection', 'close');
+    }
     if (!('client' in authentication)) {
-      this.authenticator.logRefusal(request, 401, { reason: authentication.refusal, ...(authentication.clientId ? { client: authentication.clientId } : {}) });
+      this.authenticator.logRefusal(request, 401, refusalDetails(authentication));
       reply.header('WWW-Authenticate', 'Bearer');
       throw new UnauthorizedException(AUTHENTICATION_REQUIRED_MESSAGE);
     }

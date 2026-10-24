@@ -134,10 +134,10 @@ describe('TLS listener and certificate reload', () => {
   });
 
   it('refuses to start with unreadable or mismatched files', () => {
-    const settings = { TLS_MODE: 'required' as const, TLS_MIN_VERSION: 'TLSv1.2' as const };
+    const settings = { TLS_MODE: 'required' as const, TLS_MIN_VERSION: 'TLSv1.2' as const, TLS_CLIENT_CERT: 'off' as const, TLS_CLIENT_CA_FILE: '' };
     expect(() => httpsServerOptions({ ...settings, TLS_CERT_FILE: join(dir, 'missing.crt'), TLS_KEY_FILE: keyFile })).toThrow('ENOENT');
     expect(() => httpsServerOptions({ ...settings, TLS_CERT_FILE: second.cert, TLS_KEY_FILE: first.key })).toThrow('does not belong to the certificate');
-    expect(httpsServerOptions({ ...settings, TLS_CERT_FILE: second.cert, TLS_KEY_FILE: second.key })).toMatchObject({ minVersion: 'TLSv1.2', rejectUnauthorized: false });
+    expect(httpsServerOptions({ ...settings, TLS_CERT_FILE: second.cert, TLS_KEY_FILE: second.key })).toMatchObject({ minVersion: 'TLSv1.2', requestCert: false, rejectUnauthorized: false });
     expect(httpsServerOptions({ ...settings, TLS_MODE: 'off', TLS_CERT_FILE: '', TLS_KEY_FILE: '' })).toBeUndefined();
   });
 

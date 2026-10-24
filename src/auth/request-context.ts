@@ -8,7 +8,7 @@ import { ALL_SCOPES, ANONYMOUS_CLIENT_ID, type Scope, SYSTEM_CLIENT_ID } from '.
 export { ANONYMOUS_CLIENT_ID, SYSTEM_CLIENT_ID };
 
 /**
- * How a request authenticated: a bearer secret, a client certificate (phase 1b) or nothing
+ * How a request authenticated: a bearer secret, a client certificate (TLS_CLIENT_CERT) or nothing
  * (AUTH_DISABLED); `system` is HD's own work outside a request (`runAsSystem`).
  */
 export type CredentialType = 'bearer' | 'certificate' | 'none' | 'system';

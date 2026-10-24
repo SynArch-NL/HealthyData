@@ -113,10 +113,22 @@ describe('startup refusals', () => {
     expect(() => parseEnv(env({ TLS_MIN_VERSION: 'TLSv1.1' }))).toThrow('TLS_MIN_VERSION');
   });
 
-  it('parses the client-certificate settings of phase 1b and checks that they are complete', () => {
+  it('parses the client-certificate settings of phase 1b.2 and checks that they are complete', () => {
     expect(parseEnv(env({ TLS_CLIENT_CERT: 'optional', TLS_CLIENT_CA_FILE: '/certs/root_ca.crt' }))).toMatchObject({ TLS_CLIENT_CERT: 'optional' });
+    expect(parseEnv(env({ TLS_CLIENT_CERT: 'required', TLS_CLIENT_CA_FILE: '/certs/root_ca.crt' }))).toMatchObject({ TLS_CLIENT_CERT: 'required' });
     expect(() => parseEnv(env({ TLS_CLIENT_CERT: 'required' }))).toThrow('TLS_CLIENT_CA_FILE: required when TLS_CLIENT_CERT is optional or required');
     expect(() => parseEnv(env({ TLS_CLIENT_CERT: 'yes' }))).toThrow('TLS_CLIENT_CERT');
+    expect(() => parseEnv(env({ TLS_MODE: 'off', AUTH_DISABLED: 'true', TLS_CLIENT_CERT: 'optional', TLS_CLIENT_CA_FILE: '/ca' }))).toThrow(
+      'TLS_CLIENT_CERT: client certificates need TLS_MODE=required',
+    );
+    expect(() => parseEnv(env({ TLS_CLIENT_CERT: 'optional', TLS_CLIENT_CA_FILE: '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----' }))).toThrow(
+      'TLS_CLIENT_CA_FILE: must be a file path, not PEM content',
+    );
+    // Without a certificate there is nothing for the anonymous client of AUTH_DISABLED to stand in for.
+    expect(() => parseEnv(env({ AUTH_DISABLED: 'true', TLS_CLIENT_CERT: 'required', TLS_CLIENT_CA_FILE: '/ca' }))).toThrow(
+      'AUTH_DISABLED: AUTH_DISABLED=true cannot be combined with TLS_CLIENT_CERT=required',
+    );
+    expect(parseEnv(env({ AUTH_DISABLED: 'true', TLS_CLIENT_CERT: 'optional', TLS_CLIENT_CA_FILE: '/ca' }))).toMatchObject({ AUTH_DISABLED: true, TLS_CLIENT_CERT: 'optional' });
   });
 
   it('refuses a TRIPLE_MUTATION_TOKEN in every environment now that the token is removed, and ignores an empty one', () => {
@@ -139,7 +151,7 @@ describe('startup refusals', () => {
 });
 
 describe('configuration warnings', () => {
-  it('warns about plain HTTP, disabled authentication, unenforced client certificates and the development secret', () => {
+  it('warns about plain HTTP, disabled authentication and the development secret', () => {
     expect(configurationWarnings(parseEnv(env()))).toEqual([]);
 
     const warnings = configurationWarnings(parseEnv(env({
@@ -152,8 +164,31 @@ describe('configuration warnings', () => {
     ]);
     const development = JSON.stringify([{ id: 'hd-dev', scopes: ['triples:read'], secretHashes: [hashSecret('development-only-secret-of-the-hd-dev-stack')] }]);
     expect(configurationWarnings(parseEnv(env({ AUTH_CLIENTS: development })))).toEqual([expect.stringContaining("the development client's secret, which is public")]);
-    expect(configurationWarnings(parseEnv(env({ TLS_CLIENT_CERT: 'optional', TLS_CLIENT_CA_FILE: '/ca' })))).toEqual([
-      expect.stringContaining('TLS_CLIENT_CERT=optional is not enforced yet'),
+    // Under required no secret authenticates, the public one included.
+    const developmentWithCertificate = JSON.stringify([{ ...JSON.parse(development)[0], certificateSubject: 'hd-dev' }]);
+    expect(configurationWarnings(parseEnv(env({ AUTH_CLIENTS: developmentWithCertificate, TLS_CLIENT_CERT: 'required', TLS_CLIENT_CA_FILE: '/ca' })))).toEqual([
+      'TLS_CLIENT_CERT=required: the secretHashes of hd-dev are not used; remove them.',
     ]);
+    expect(configurationWarnings(parseEnv(env({ TLS_CLIENT_CERT: 'optional', TLS_CLIENT_CA_FILE: '/ca' })))).toEqual([]);
+  });
+
+  it('warns about certificate subjects that are not used and clients that cannot authenticate', () => {
+    const clients = JSON.stringify([
+      { id: 'bearer-only', scopes: ['triples:read'], secretHashes: [HASH] },
+      { id: 'both', scopes: ['triples:read'], secretHashes: [HASH], certificateSubject: 'both' },
+      { id: 'certificate-only', scopes: ['triples:read'], certificateSubject: 'certificate-only' },
+    ]);
+    const certificates = { TLS_CLIENT_CA_FILE: '/ca', AUTH_CLIENTS: clients };
+
+    expect(configurationWarnings(parseEnv(env({ AUTH_CLIENTS: clients })))).toEqual([
+      'TLS_CLIENT_CERT=off: the certificateSubject of both, certificate-only is not used; these clients authenticate with their bearer secret only.',
+    ]);
+    expect(configurationWarnings(parseEnv(env({ ...certificates, TLS_CLIENT_CERT: 'optional' })))).toEqual([]);
+    expect(configurationWarnings(parseEnv(env({ ...certificates, TLS_CLIENT_CERT: 'required' })))).toEqual([
+      'TLS_CLIENT_CERT=required: bearer-only cannot authenticate, having no certificateSubject; every request outside /health and /docs needs a client certificate.',
+      'TLS_CLIENT_CERT=required: the secretHashes of both are not used; remove them.',
+    ]);
+    const switched = JSON.stringify([{ id: 'certificate-only', scopes: ['triples:read'], certificateSubject: 'certificate-only' }]);
+    expect(configurationWarnings(parseEnv(env({ TLS_CLIENT_CA_FILE: '/ca', AUTH_CLIENTS: switched, TLS_CLIENT_CERT: 'required' })))).toEqual([]);
   });
 });

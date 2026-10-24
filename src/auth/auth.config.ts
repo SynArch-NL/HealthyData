@@ -47,7 +47,7 @@ export const RESERVED_CLIENT_IDS: readonly string[] = [REMOVED_MUTATION_TOKEN_CL
 
 /**
  * One entry of `AUTH_CLIENTS`. A client authenticates with a bearer secret (`secretHashes`, one to
- * four, for rotation) or, from phase 1b, with a client certificate whose CN is `certificateSubject`.
+ * four, for rotation) or with a client certificate whose CN is `certificateSubject` (TLS_CLIENT_CERT).
  */
 export const authClientSchema = z
   .object({

@@ -27,8 +27,9 @@
 //   HD_CLIENT_CERT_MODE the tls.clientCertificates /health must report: off, optional or required
 //                       (default optional with HD_CLIENT_CERT_FILE, off without)
 //   HD_CA_POLICY_REFUSAL_COMMAND
-//                       optional shell command that asks the stack's CA for a certificate with a name
-//                       outside its policy, for example a client id of another stack; it must fail
+//                       optional shell commands, one per line, each asking the stack's CA for a
+//                       certificate with a name outside its policy; each must be refused. step-ca
+//                       checks the DNS SANs first, so a CN outside the list needs an allowed SAN
 //
 // Checks: the certificate chains to the root and matches the host name; plain HTTP is not served;
 // /health is public and reports enforced authentication, required TLS and the served certificate's
@@ -61,7 +62,7 @@ const renewTimeoutMs = Number(process.env.HD_RENEW_TIMEOUT_MS ?? 60_000);
 const expectedDbSslMode = process.env.HD_DB_SSL_MODE ?? 'verify-full';
 const dbCheckCommand = process.env.HD_DB_CHECK_COMMAND ?? '';
 const dbRenewCommand = process.env.HD_DB_RENEW_COMMAND ?? '';
-const policyRefusalCommand = process.env.HD_CA_POLICY_REFUSAL_COMMAND ?? '';
+const policyRefusalCommands = (process.env.HD_CA_POLICY_REFUSAL_COMMAND ?? '').split('\n').map((line) => line.trim()).filter(Boolean);
 const execAsync = promisify(exec);
 
 interface ClientCertificate {
@@ -283,7 +284,7 @@ async function checkClientCertificates(anonymousBody: string): Promise<void> {
 }
 
 /** The stack's CA refuses a certificate with a name outside its policy. */
-async function checkPolicyRefusal(): Promise<void> {
+async function checkPolicyRefusal(policyRefusalCommand: string): Promise<void> {
   console.log(`     outside the CA's policy: ${policyRefusalCommand}`);
   const outcome = await execAsync(policyRefusalCommand).then(
     () => ({ refused: false, output: '' }),
@@ -329,8 +330,8 @@ async function main(): Promise<void> {
   if (expectedClientCertMode !== 'off') {
     await checkClientCertificates(withoutTimestamp(anonymous.body));
   }
-  if (policyRefusalCommand) {
-    await checkPolicyRefusal();
+  for (const command of policyRefusalCommands) {
+    await checkPolicyRefusal(command);
   }
 
   if (renewCommand || renewWaitMs > 0) {

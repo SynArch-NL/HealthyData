@@ -128,11 +128,11 @@ jobs:
           HD_RENEW_COMMAND: docker compose exec -T api-cert step ca renew --force /certs/tls.crt /certs/tls.key
           HD_DB_CHECK_COMMAND: docker compose exec -T api npx tsx scripts/smoke-db-tls.ts
           HD_DB_RENEW_COMMAND: docker compose exec -T api-db-cert step ca renew --force /certs/db-client.crt /certs/db-client.key
-          # A client id of another stack: the CA's policy must refuse it.
-          HD_CA_POLICY_REFUSAL_COMMAND: >-
-            docker compose exec -T client-cert step ca certificate other-client /tmp/other.crt /tmp/other.key
-            --provisioner healthydata --provisioner-password-file /run/secrets/ca_provisioner_password
-            --ca-url https://ca.hd-dev.test:9000 --root /certs/root_ca.crt
+          # Names the CA's policy must refuse, one command per line: a CN outside the list with an
+          # allowed SAN (step-ca checks the SANs first), and an allowed CN with a SAN outside the list.
+          HD_CA_POLICY_REFUSAL_COMMAND: |
+            docker compose exec -T client-cert step ca certificate other-client /tmp/other.crt /tmp/other.key --san hd-dev.hd-dev.test --provisioner healthydata --provisioner-password-file /run/secrets/ca_provisioner_password --ca-url https://ca.hd-dev.test:9000 --root /certs/root_ca.crt
+            docker compose exec -T client-cert step ca certificate hd-dev /tmp/other.crt /tmp/other.key --san other-client.hd-dev.test --provisioner healthydata --provisioner-password-file /run/secrets/ca_provisioner_password --ca-url https://ca.hd-dev.test:9000 --root /certs/root_ca.crt
         run: HD_URL="https://localhost:${HD_PUBLISHED_PORT}" npm run smoke:tls
 
       - name: Recreate HD with client certificates required

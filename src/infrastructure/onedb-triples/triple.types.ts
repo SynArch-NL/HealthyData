@@ -57,12 +57,16 @@ export interface ExpandedTripleCollection {
 
 export type TripleBatchMode = (typeof TRIPLE_BATCH_MODES)[number];
 
-export type TripleRawDatatype = ValueStorageInput['type'];
+/** The datatypes of the legacy `type` field of the API. */
+export type TripleRawDatatype = (typeof TRIPLE_RAW_DATATYPES)[number];
+
+/** How a parsed component is stored: a legacy datatype, or a typed literal of a datatype without a table of its own. */
+export type TripleStoredDatatype = TripleRawDatatype | Exclude<ValueStorageInput['type'], TripleRawDatatype>;
 
 export type TripleRawValue = boolean | number | bigint | string;
 
 export interface TripleValueInput {
-  type: TripleRawDatatype;
+  type: TripleStoredDatatype;
   value: TripleRawValue;
   rdfTermType: RdfTermType;
   rdfDatatype?: SupportedRdfLiteralDatatype;

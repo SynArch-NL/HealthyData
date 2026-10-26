@@ -48,26 +48,22 @@ describe('TripleService', () => {
         .mockResolvedValueOnce('103'),
     } as unknown as ValueStorageService;
     const valueReadService = {
-      readValue: vi
-        .fn()
-        .mockResolvedValueOnce({
+      readValues: vi.fn().mockResolvedValue([{
           valueListId: '101',
-          dataTypeId: 11,
-          dataType: 'dtString',
+          dataTypeId: 14,
+          dataType: 'dtIri',
           rawValue: 'https://example.org/Patient/1',
-        })
-        .mockResolvedValueOnce({
+        }, {
           valueListId: '102',
-          dataTypeId: 11,
-          dataType: 'dtString',
+          dataTypeId: 14,
+          dataType: 'dtIri',
           rawValue: 'https://example.org/hasName',
-        })
-        .mockResolvedValueOnce({
+        }, {
           valueListId: '103',
           dataTypeId: 12,
           dataType: 'dtBoolean',
           rawValue: true,
-        }),
+        }]),
     } as unknown as ValueReadService;
     const valueLookupService = {
       findMatchingValueListIds: vi.fn().mockResolvedValue([]),
@@ -101,16 +97,16 @@ describe('TripleService', () => {
       objectValueListId: '103',
       subject: {
         valueListId: '101',
-        dataTypeId: 11,
-        dataType: 'dtString',
+        dataTypeId: 14,
+        dataType: 'dtIri',
         rawValue: 'https://example.org/Patient/1',
         rdfTermType: 'iri',
         rdfTerm: '<https://example.org/Patient/1>',
       },
       predicate: {
         valueListId: '102',
-        dataTypeId: 11,
-        dataType: 'dtString',
+        dataTypeId: 14,
+        dataType: 'dtIri',
         rawValue: 'https://example.org/hasName',
         rdfTermType: 'iri',
         rdfTerm: '<https://example.org/hasName>',
@@ -139,26 +135,22 @@ describe('TripleService', () => {
       ]),
     } as unknown as TripleRepository;
     const valueReadService = {
-      readValue: vi
-        .fn()
-        .mockResolvedValueOnce({
+      readValues: vi.fn().mockResolvedValue([{
           valueListId: '201',
-          dataTypeId: 11,
-          dataType: 'dtString',
+          dataTypeId: 14,
+          dataType: 'dtIri',
           rawValue: 'https://example.org/Observation/1',
-        })
-        .mockResolvedValueOnce({
+        }, {
           valueListId: '202',
-          dataTypeId: 11,
-          dataType: 'dtString',
+          dataTypeId: 14,
+          dataType: 'dtIri',
           rawValue: 'https://example.org/hasValue',
-        })
-        .mockResolvedValueOnce({
+        }, {
           valueListId: '203',
           dataTypeId: 5,
           dataType: 'dtInteger',
           rawValue: '42',
-        }),
+        }]),
     } as unknown as ValueReadService;
     const valueLookupService = {
       findMatchingValueListIds: vi.fn().mockResolvedValue([]),
@@ -181,16 +173,16 @@ describe('TripleService', () => {
         objectValueListId: '203',
         subject: {
           valueListId: '201',
-          dataTypeId: 11,
-          dataType: 'dtString',
+          dataTypeId: 14,
+          dataType: 'dtIri',
           rawValue: 'https://example.org/Observation/1',
           rdfTermType: 'iri',
           rdfTerm: '<https://example.org/Observation/1>',
         },
         predicate: {
           valueListId: '202',
-          dataTypeId: 11,
-          dataType: 'dtString',
+          dataTypeId: 14,
+          dataType: 'dtIri',
           rawValue: 'https://example.org/hasValue',
           rdfTermType: 'iri',
           rdfTerm: '<https://example.org/hasValue>',
@@ -220,26 +212,22 @@ describe('TripleService', () => {
       ]),
     } as unknown as TripleRepository;
     const valueReadService = {
-      readValue: vi
-        .fn()
-        .mockResolvedValueOnce({
+      readValues: vi.fn().mockResolvedValue([{
           valueListId: '211',
-          dataTypeId: 11,
-          dataType: 'dtString',
+          dataTypeId: 14,
+          dataType: 'dtIri',
           rawValue: 'https://example.org/Observation/recordedAt',
-        })
-        .mockResolvedValueOnce({
+        }, {
           valueListId: '212',
-          dataTypeId: 11,
-          dataType: 'dtString',
+          dataTypeId: 14,
+          dataType: 'dtIri',
           rawValue: 'https://example.org/hasRecordedAt',
-        })
-        .mockResolvedValueOnce({
+        }, {
           valueListId: '213',
           dataTypeId: 10,
           dataType: 'dtDateTime',
           rawValue: '2026-04-15T13:45:00.000Z',
-        }),
+        }]),
     } as unknown as ValueReadService;
     const valueLookupService = {
       findMatchingValueListIds: vi.fn().mockResolvedValue([]),
@@ -262,16 +250,16 @@ describe('TripleService', () => {
         objectValueListId: '213',
         subject: {
           valueListId: '211',
-          dataTypeId: 11,
-          dataType: 'dtString',
+          dataTypeId: 14,
+          dataType: 'dtIri',
           rawValue: 'https://example.org/Observation/recordedAt',
           rdfTermType: 'iri',
           rdfTerm: '<https://example.org/Observation/recordedAt>',
         },
         predicate: {
           valueListId: '212',
-          dataTypeId: 11,
-          dataType: 'dtString',
+          dataTypeId: 14,
+          dataType: 'dtIri',
           rawValue: 'https://example.org/hasRecordedAt',
           rdfTermType: 'iri',
           rdfTerm: '<https://example.org/hasRecordedAt>',
@@ -337,26 +325,22 @@ describe('TripleService', () => {
         .mockResolvedValueOnce(['303']),
     } as unknown as ValueLookupService;
     const valueReadService = {
-      readValue: vi
-        .fn()
-        .mockResolvedValueOnce({
+      readValues: vi.fn().mockResolvedValue([{
           valueListId: '301',
-          dataTypeId: 11,
-          dataType: 'dtString',
+          dataTypeId: 14,
+          dataType: 'dtIri',
           rawValue: 'https://example.org/Patient/7',
-        })
-        .mockResolvedValueOnce({
+        }, {
           valueListId: '302',
-          dataTypeId: 11,
-          dataType: 'dtString',
+          dataTypeId: 14,
+          dataType: 'dtIri',
           rawValue: 'https://example.org/hasFlag',
-        })
-        .mockResolvedValueOnce({
+        }, {
           valueListId: '303',
           dataTypeId: 12,
           dataType: 'dtBoolean',
           rawValue: false,
-        }),
+        }]),
     } as unknown as ValueReadService;
 
     const service = new TripleService(
@@ -386,16 +370,16 @@ describe('TripleService', () => {
           objectValueListId: '303',
           subject: {
             valueListId: '301',
-            dataTypeId: 11,
-            dataType: 'dtString',
+            dataTypeId: 14,
+            dataType: 'dtIri',
             rawValue: 'https://example.org/Patient/7',
             rdfTermType: 'iri',
             rdfTerm: '<https://example.org/Patient/7>',
           },
           predicate: {
             valueListId: '302',
-            dataTypeId: 11,
-            dataType: 'dtString',
+            dataTypeId: 14,
+            dataType: 'dtIri',
             rawValue: 'https://example.org/hasFlag',
             rdfTermType: 'iri',
             rdfTerm: '<https://example.org/hasFlag>',
@@ -440,14 +424,14 @@ describe('TripleService', () => {
       readValues: vi.fn().mockResolvedValue([
         {
           valueListId: '401',
-          dataTypeId: 11,
-          dataType: 'dtString',
+          dataTypeId: 14,
+          dataType: 'dtIri',
           rawValue: 'https://example.org/Patient/8',
         },
         {
           valueListId: '402',
-          dataTypeId: 11,
-          dataType: 'dtString',
+          dataTypeId: 14,
+          dataType: 'dtIri',
           rawValue: 'https://example.org/hasStatus',
         },
         {
@@ -484,14 +468,14 @@ describe('TripleService', () => {
           objectValueListId: '403',
           subject: {
             valueListId: '401',
-            dataTypeId: 11,
-            dataType: 'dtString',
+            dataTypeId: 14,
+            dataType: 'dtIri',
             rawValue: 'https://example.org/Patient/8',
           },
           predicate: {
             valueListId: '402',
-            dataTypeId: 11,
-            dataType: 'dtString',
+            dataTypeId: 14,
+            dataType: 'dtIri',
             rawValue: 'https://example.org/hasStatus',
           },
           object: {
@@ -541,14 +525,14 @@ describe('TripleService', () => {
       readValues: vi.fn().mockResolvedValue([
         {
           valueListId: '501',
-          dataTypeId: 11,
-          dataType: 'dtString',
+          dataTypeId: 14,
+          dataType: 'dtIri',
           rawValue: 'https://example.org/Observation/cursor-1',
         },
         {
           valueListId: '502',
-          dataTypeId: 11,
-          dataType: 'dtString',
+          dataTypeId: 14,
+          dataType: 'dtIri',
           rawValue: 'https://example.org/hasStatus',
         },
         {
@@ -559,14 +543,14 @@ describe('TripleService', () => {
         },
         {
           valueListId: '504',
-          dataTypeId: 11,
-          dataType: 'dtString',
+          dataTypeId: 14,
+          dataType: 'dtIri',
           rawValue: 'https://example.org/Observation/cursor-1',
         },
         {
           valueListId: '505',
-          dataTypeId: 11,
-          dataType: 'dtString',
+          dataTypeId: 14,
+          dataType: 'dtIri',
           rawValue: 'https://example.org/hasStatus',
         },
         {
@@ -603,14 +587,14 @@ describe('TripleService', () => {
           objectValueListId: '503',
           subject: {
             valueListId: '501',
-            dataTypeId: 11,
-            dataType: 'dtString',
+            dataTypeId: 14,
+            dataType: 'dtIri',
             rawValue: 'https://example.org/Observation/cursor-1',
           },
           predicate: {
             valueListId: '502',
-            dataTypeId: 11,
-            dataType: 'dtString',
+            dataTypeId: 14,
+            dataType: 'dtIri',
             rawValue: 'https://example.org/hasStatus',
           },
           object: {
@@ -627,14 +611,14 @@ describe('TripleService', () => {
           objectValueListId: '506',
           subject: {
             valueListId: '504',
-            dataTypeId: 11,
-            dataType: 'dtString',
+            dataTypeId: 14,
+            dataType: 'dtIri',
             rawValue: 'https://example.org/Observation/cursor-1',
           },
           predicate: {
             valueListId: '505',
-            dataTypeId: 11,
-            dataType: 'dtString',
+            dataTypeId: 14,
+            dataType: 'dtIri',
             rawValue: 'https://example.org/hasStatus',
           },
           object: {
@@ -658,7 +642,7 @@ describe('TripleService', () => {
     expect(valueReadService.readValues).toHaveBeenCalledWith(['501', '502', '503', '504', '505', '506']);
   });
 
-  it('expands a large page with metadata in chunks of at most 100 triples', async () => {
+  it('expands a large page with one read of all its values', async () => {
     const tripleCount = 250;
     const tripleRepository = {
       findByFilters: vi.fn().mockResolvedValue(
@@ -673,16 +657,10 @@ describe('TripleService', () => {
     const valueLookupService = {
       findMatchingValueListIds: vi.fn().mockResolvedValue([]),
     } as unknown as ValueLookupService;
-    let pendingReads = 0;
-    let mostPendingReads = 0;
     const valueReadService = {
-      readValue: vi.fn(async (valueListId: string) => {
-        pendingReads += 1;
-        mostPendingReads = Math.max(mostPendingReads, pendingReads);
-        await new Promise((resolve) => setTimeout(resolve, 0));
-        pendingReads -= 1;
-        return { valueListId, dataTypeId: 11, dataType: 'dtString', rawValue: `value-${valueListId}` };
-      }),
+      readValues: vi.fn(async (valueListIds: readonly string[]) =>
+        [...new Set(valueListIds)].map((valueListId) => ({ valueListId, dataTypeId: 11, dataType: 'dtString', rawValue: `value-${valueListId}` })),
+      ),
     } as unknown as ValueReadService;
 
     const service = new TripleService(
@@ -703,9 +681,9 @@ describe('TripleService', () => {
     expect(result.items.map((item) => item.tripleId)).toEqual(
       Array.from({ length: tripleCount }, (_, index) => String(1000 + index)),
     );
-    expect(valueReadService.readValue).toHaveBeenCalledTimes(tripleCount * 3);
-    // Three values per triple, for at most 100 triples at a time.
-    expect(mostPendingReads).toBe(300);
+    expect(result.items[0]?.subject).toMatchObject({ rawValue: 'value-10000', rdfTermType: 'literal', rdfDatatype: 'xsd:string', rdfTerm: '"value-10000"' });
+    // The term kind of a value follows from its table, so the values of a page are read in one go.
+    expect(valueReadService.readValues).toHaveBeenCalledTimes(1);
   });
 
   it('creates duplicate items atomically in all-or-nothing batches while reusing the same triple', async () => {
@@ -752,26 +730,22 @@ describe('TripleService', () => {
       findMatchingValueListIds: vi.fn().mockResolvedValue([]),
     } as unknown as ValueLookupService;
     const valueReadService = {
-      readValue: vi
-        .fn()
-        .mockResolvedValueOnce({
+      readValues: vi.fn().mockResolvedValue([{
           valueListId: '601',
-          dataTypeId: 11,
-          dataType: 'dtString',
+          dataTypeId: 14,
+          dataType: 'dtIri',
           rawValue: 'https://example.org/Observation/batch-dedup',
-        })
-        .mockResolvedValueOnce({
+        }, {
           valueListId: '602',
-          dataTypeId: 11,
-          dataType: 'dtString',
+          dataTypeId: 14,
+          dataType: 'dtIri',
           rawValue: 'https://example.org/hasStatus',
-        })
-        .mockResolvedValueOnce({
+        }, {
           valueListId: '603',
           dataTypeId: 11,
           dataType: 'dtString',
           rawValue: 'final',
-        }),
+        }]),
     } as unknown as ValueReadService;
 
     const subjectShapeValidationService = createSubjectShapeValidationService();
@@ -914,26 +888,22 @@ describe('TripleService', () => {
       findMatchingValueListIds: vi.fn().mockResolvedValue([]),
     } as unknown as ValueLookupService;
     const valueReadService = {
-      readValue: vi
-        .fn()
-        .mockResolvedValueOnce({
+      readValues: vi.fn().mockResolvedValue([{
           valueListId: '701',
-          dataTypeId: 11,
-          dataType: 'dtString',
+          dataTypeId: 14,
+          dataType: 'dtIri',
           rawValue: 'https://example.org/Observation/batch-best-effort',
-        })
-        .mockResolvedValueOnce({
+        }, {
           valueListId: '702',
-          dataTypeId: 11,
-          dataType: 'dtString',
+          dataTypeId: 14,
+          dataType: 'dtIri',
           rawValue: 'https://example.org/hasFlag',
-        })
-        .mockResolvedValueOnce({
+        }, {
           valueListId: '703',
           dataTypeId: 12,
           dataType: 'dtBoolean',
           rawValue: true,
-        }),
+        }]),
     } as unknown as ValueReadService;
 
     const service = new TripleService(

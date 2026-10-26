@@ -27,6 +27,7 @@ describe('shared RDF helpers', () => {
       rdfDatatype: 'xsd:dateTime',
     });
 
+    // The table decides the term kind (ADR 0002): a string that looks like an IRI is a string.
     expect(
       inferRdfSemanticsFromStoredValue({
         valueListId: '11',
@@ -34,7 +35,24 @@ describe('shared RDF helpers', () => {
         dataType: 'dtString',
         rawValue: 'https://example.org/resource/1',
       }),
+    ).toEqual({ rdfTermType: 'literal', rdfDatatype: 'xsd:string' });
+    expect(
+      inferRdfSemanticsFromStoredValue({
+        valueListId: '14',
+        dataTypeId: 14,
+        dataType: 'dtIri',
+        rawValue: 'https://example.org/resource/1',
+      }),
     ).toEqual({ rdfTermType: 'iri' });
+    expect(
+      inferRdfSemanticsFromStoredValue({
+        valueListId: '15',
+        dataTypeId: 15,
+        dataType: 'dtTypedLiteral',
+        rawValue: 'https://example.org/resource/1',
+        datatype: 'http://www.w3.org/2001/XMLSchema#anyURI',
+      }),
+    ).toEqual({ rdfTermType: 'literal', rdfDatatype: 'xsd:anyURI' });
     expect(
       inferRdfSemanticsFromStoredValue({
         valueListId: '12',

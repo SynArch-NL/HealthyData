@@ -23,15 +23,30 @@ describe('OneDB value mapping', () => {
       { dataTypeId: 11, dataType: 'dtString', tableName: 'dtString' },
       { dataTypeId: 12, dataType: 'dtBoolean', tableName: 'dtBoolean' },
       { dataTypeId: 13, dataType: 'dtBinary', tableName: 'dtBinary' },
+      { dataTypeId: 14, dataType: 'dtIri', tableName: 'dtIri' },
+      {
+        dataTypeId: 15,
+        dataType: 'dtTypedLiteral',
+        tableName: 'dtTypedLiteral',
+        qualifier: { column: 'datatypeId', lookupTable: 'literalDatatypes', field: 'datatype' },
+      },
     ]);
   });
 
-  it('maps strings and uris to dtString', () => {
+  it('maps strings to dtString, uris to dtIri and typed literals to dtTypedLiteral with their datatype', () => {
     expect(resolveOneDbWriteMapping({ type: 'string', value: 'abc' }).mapping.dataTypeId).toBe(11);
     expect(resolveOneDbWriteMapping({ type: 'string', value: 'übernachtß' }).mapping.dataTypeId).toBe(11);
+    // A string that looks like an IRI is a string: the table, not the value, decides the term kind.
+    expect(resolveOneDbWriteMapping({ type: 'string', value: 'https://example.org/patient/123' }).mapping.dataTypeId).toBe(11);
     expect(
       resolveOneDbWriteMapping({ type: 'uri', value: 'https://example.org/patient/123' }).mapping.dataTypeId,
-    ).toBe(11);
+    ).toBe(14);
+    expect(resolveOneDbWriteMapping({ type: 'typedLiteral', value: 'https://example.org/x', datatype: 'http://www.w3.org/2001/XMLSchema#anyURI' })).toEqual({
+      mapping: { dataTypeId: 15, dataType: 'dtTypedLiteral', tableName: 'dtTypedLiteral', qualifier: { column: 'datatypeId', lookupTable: 'literalDatatypes', field: 'datatype' } },
+      rawValue: 'https://example.org/x',
+      qualifier: 'http://www.w3.org/2001/XMLSchema#anyURI',
+    });
+    expect(() => resolveOneDbWriteMapping({ type: 'typedLiteral', value: 'x', datatype: 'not-an-iri' })).toThrow(BadRequestException);
     expect(resolveOneDbWriteMapping({ type: 'uri', value: '  https://example.org/patient/trimmed  ' }).rawValue).toBe(
       'https://example.org/patient/trimmed',
     );
@@ -143,7 +158,7 @@ describe('OneDB value mapping', () => {
   });
 
   it('returns undefined for unsupported storage ids at read time', () => {
-    expect(getOneDbValueMappingByDataTypeId(14)).toBeUndefined();
+    expect(getOneDbValueMappingByDataTypeId(16)).toBeUndefined();
     expect(getOneDbValueMappingByDataTypeId(999)).toBeUndefined();
   });
 });

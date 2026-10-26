@@ -330,7 +330,11 @@ export class TripleValueResponseDto {
       'dtString',
       'dtBoolean',
       'dtBinary',
+      'dtIri',
+      'dtTypedLiteral',
     ],
+    description:
+      'The typed value table that holds the value. Each table holds one RDF term kind: IRIs in dtIri, xsd:string literals in dtString, literals of another datatype without a table of their own (such as xsd:anyURI) in dtTypedLiteral.',
   })
   dataType!: OneDbDataTypeName;
 
@@ -342,13 +346,13 @@ export class TripleValueResponseDto {
   @ApiPropertyOptional({
     enum: RDF_TERM_TYPES,
     description:
-      'RDF term kind when it can be derived from stored metadata triples or inferred from the stored value. May be missing when a collection read was requested with includeMetadata=false.',
+      'RDF term kind, which follows from the table that holds the value. Missing when the read was requested with includeMetadata=false.',
   })
   rdfTermType?: RdfTermType;
 
   @ApiPropertyOptional({
     description:
-      `Optional RDF datatype for literals when it can be derived from stored metadata triples. Supported values: ${SUPPORTED_RDF_LITERAL_DATATYPES.join(', ')}.`,
+      `RDF datatype of a literal, which follows from the table that holds the value. Supported values: ${SUPPORTED_RDF_LITERAL_DATATYPES.join(', ')}.`,
   })
   rdfDatatype?: string;
 

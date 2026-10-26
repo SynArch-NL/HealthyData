@@ -27,12 +27,11 @@ import { ValueStorageService } from '../onedb-values/value-storage.service';
 import { SubjectShapeValidationService } from '../../validation/shacl/subject-shape-validation.service';
 import type { SubjectValidationGraph, ValidationGraphTriple, ValidationGraphValue } from '../../validation/shacl/validation.types';
 import { TripleRepository } from './triple.repository';
-import { resolveTripleComponentSemantics } from './triple-rdf-semantics.util';
 import { validationLock, inputTriple, stateHash, type CoreTriple } from '../../validation/shacl/core-dataset';
 import { CoreValidationService } from '../../validation/shacl/core-validation.service';
 import { containsShapeTriples, listNodeSubjects } from '../../validation/shacl/core-read-patterns';
 import { ValidationFailedException } from '../../validation/shacl/validation.exception';
-import { getTripleComponentMetadataSubjectUri, RDF_TERM_KIND_PREDICATE_URI, RDF_DATATYPE_PREDICATE_URI, getRdfTermKindUri, isReservedMetadataTriple, RESERVED_NAMESPACE_MESSAGE } from './triple-rdf-metadata';
+import { isReservedMetadataTriple, RESERVED_NAMESPACE_MESSAGE } from './triple-rdf-metadata';
 import { inferRdfSemanticsFromStoredValue } from '../../domain/rdf/rdf-term-semantics';
 import { rdfDatatypeToIri } from '../../domain/rdf/rdf-datatype-registry';
 import type {
@@ -57,11 +56,6 @@ import type {
   TripleValueInput,
   TripleRecord,
 } from './triple.types';
-
-// Expanding a triple with its RDF metadata takes several queries per triple. A page is expanded in
-// chunks of this many triples, so a large page never queues more of them at once on the pool than
-// a page of the earlier maximum of 100 triples did.
-const METADATA_EXPANSION_CHUNK = 100;
 
 @Injectable()
 export class TripleService {
@@ -94,7 +88,7 @@ export class TripleService {
       const deletedTriples = before ? before.filter(t => deleted.has(t.id)) : await core.datasets.readByIds(executor,[...deleted]);
       if (deleted.size !== request.deleteTripleIds.length || deletedTriples.length !== deleted.size) throw new ConflictException('Deleted triples are missing or duplicated');
       const inserts = request.insert.map((input,index) => inputTriple(input,'pending-'+index));
-      // Annotation triples go only with the triple they annotate.
+      // HD's reserved namespace is not for the API to delete from either.
       if (deletedTriples.some(triple => isReservedMetadataTriple(triple.subject.value, triple.predicate.value))) throw new BadRequestException(RESERVED_NAMESPACE_MESSAGE);
       await this.assertShapeScope(executor, inserts, deletedTriples);
       const subjects = [...deletedTriples.map(t => t.subject.value), ...inserts.map(t => t.subject.value)];
@@ -106,13 +100,7 @@ export class TripleService {
       if (request.dryRun) {
         return {...counts,validation:await core.validatePlanned(executor,{deleted:deletedTriples,inserted:inserts},before)};
       }
-      if (deleted.size) {
-        await executor.query('DELETE FROM "Triples" WHERE "id" = ANY($1::bigint[])',[request.deleteTripleIds]);
-        const annotations = new Set(request.deleteTripleIds.flatMap(id => ['subject','predicate','object'].map(component => getTripleComponentMetadataSubjectUri(id,component as 'subject'|'predicate'|'object'))));
-        const annotationTriples = before ? before.filter(triple => annotations.has(triple.subject.value)) : await reader.triplesOfSubjects([...annotations]);
-        const annotationIds = annotationTriples.map(triple => triple.id);
-        if (annotationIds.length) await executor.query('DELETE FROM "Triples" WHERE "id" = ANY($1::bigint[])',[annotationIds]);
-      }
+      if (deleted.size) await executor.query('DELETE FROM "Triples" WHERE "id" = ANY($1::bigint[])',[request.deleteTripleIds]);
       const valueCache = new Map<string,string>();
       const insertedIds: string[] = [];
       for (const input of request.insert) insertedIds.push((await this.createTripleInTransaction(input,executor,valueCache)).tripleId);
@@ -159,7 +147,7 @@ export class TripleService {
   ): Promise<ExpandedTriple[]> {
     const triples = await this.tripleRepository.findBySubject(subjectValueListIdInput);
 
-    return Promise.all(triples.map((triple) => this.expandTriple(triple, includeMetadata)));
+    return this.expandTriples(triples, includeMetadata);
   }
 
   async getExpandedTriplesBySubjectAndPredicate(
@@ -172,7 +160,7 @@ export class TripleService {
       predicateValueListIdInput,
     );
 
-    return Promise.all(triples.map((triple) => this.expandTriple(triple, includeMetadata)));
+    return this.expandTriples(triples, includeMetadata);
   }
 
   async getExpandedTripleById(tripleIdInput: string | number | bigint): Promise<ExpandedTriple> {
@@ -224,9 +212,7 @@ export class TripleService {
 
     const hasMore = shouldResolveNextCursor && triples.length > filters.limit;
     const pageTriples = hasMore ? triples.slice(0, filters.limit) : triples;
-    const items = filters.includeMetadata
-      ? await this.expandTriplesWithMetadata(pageTriples)
-      : await this.expandTriplesWithoutMetadata(pageTriples);
+    const items = await this.expandTriples(pageTriples, filters.includeMetadata);
 
     if (hasMore && pageTriples.length > 0) {
       return {
@@ -270,9 +256,7 @@ export class TripleService {
     const hasMore = subjectValueListIds.length > input.limit;
     const pageSubjectValueListIds = hasMore ? subjectValueListIds.slice(0, input.limit) : subjectValueListIds;
     const triples = await this.tripleRepository.findBySubjects(pageSubjectValueListIds);
-    const expandedTriples = input.includeMetadata
-      ? await this.expandTriplesWithMetadata(triples)
-      : await this.expandTriplesWithoutMetadata(triples);
+    const expandedTriples = await this.expandTriples(triples, input.includeMetadata);
     const triplesBySubject = new Map<string, ExpandedTriple[]>();
     for (const triple of expandedTriples) {
       const subjectTriples = triplesBySubject.get(triple.subjectValueListId) ?? [];
@@ -294,44 +278,27 @@ export class TripleService {
     };
   }
 
-  // The expansions read through the pool, outside any transaction, so the queries that they run at
-  // the same time each get a connection of their own. A transaction's client runs one at a time.
   private async expandTriple(triple: TripleRecord, includeMetadata = true): Promise<ExpandedTriple> {
-    const [subject, predicate, object] = await Promise.all([
-      this.expandTripleValue(triple.id, 'subject', triple.subjectValueListId, includeMetadata),
-      this.expandTripleValue(triple.id, 'predicate', triple.predicateValueListId, includeMetadata),
-      this.expandTripleValue(triple.id, 'object', triple.objectValueListId, includeMetadata),
-    ]);
+    const [expanded] = await this.expandTriples([triple], includeMetadata);
 
-    return {
-      tripleId: triple.id,
-      subjectValueListId: triple.subjectValueListId,
-      predicateValueListId: triple.predicateValueListId,
-      objectValueListId: triple.objectValueListId,
-      subject,
-      predicate,
-      object,
-    };
+    return expanded!;
   }
 
-  private async expandTriplesWithMetadata(triples: readonly TripleRecord[]): Promise<ExpandedTriple[]> {
-    const expandedTriples: ExpandedTriple[] = [];
-
-    for (let start = 0; start < triples.length; start += METADATA_EXPANSION_CHUNK) {
-      const chunk = triples.slice(start, start + METADATA_EXPANSION_CHUNK);
-      expandedTriples.push(...(await Promise.all(chunk.map((triple) => this.expandTriple(triple, true)))));
+  /**
+   * Reads the values of the triples in one go and, with metadata, adds the RDF term of each: the
+   * table that holds a value decides its term kind and datatype, so no further lookup is needed.
+   */
+  private async expandTriples(triples: readonly TripleRecord[], includeMetadata: boolean): Promise<ExpandedTriple[]> {
+    if (triples.length === 0) {
+      return [];
     }
 
-    return expandedTriples;
-  }
-
-  private async expandTriplesWithoutMetadata(triples: readonly TripleRecord[]): Promise<ExpandedTriple[]> {
     const values = await this.valueReadService.readValues(triples.flatMap((triple) => [
       triple.subjectValueListId,
       triple.predicateValueListId,
       triple.objectValueListId,
     ]));
-    const valuesById = new Map(values.map((value) => [value.valueListId, value]));
+    const valuesById = new Map(values.map((value) => [value.valueListId, includeMetadata ? expandStoredValue(value) : value]));
 
     return triples.map((triple) => ({
       tripleId: triple.id,
@@ -395,9 +362,9 @@ export class TripleService {
       const existingSubjects = new Map<string, boolean>();
       const newSubjectGraphs = new Map<string, SubjectValidationGraph>();
       const valueInputs = preparedInputs.flatMap((input) => [
-        toValueStorageInput(input.subject.type, input.subject.value, 'subject'),
-        toValueStorageInput(input.predicate.type, input.predicate.value, 'predicate'),
-        toValueStorageInput(input.object.type, input.object.value, 'object'),
+        toStoredValueInput(input.subject, 'subject'),
+        toStoredValueInput(input.predicate, 'predicate'),
+        toStoredValueInput(input.object, 'object'),
       ]);
       const bulkStore = (this.valueStorageService as Partial<ValueStorageService>).storeValuesInTransaction;
       const valueListIds = bulkStore
@@ -452,7 +419,6 @@ export class TripleService {
         createdTripleIds.push(createdTriple.tripleId);
         affectedSubjectValueListIds.add(createdTriple.subjectValueListId);
       }
-      for (const [index, input] of preparedInputs.entries()) await this.persistObjectSemantics(input, createdTripleIds[index]!, executor);
 
       if (this.core) {
         const core = this.core;
@@ -581,27 +547,11 @@ export class TripleService {
       resolvedValues.objectValueListId,
       executor,
     );
-    await this.persistObjectSemantics(input, tripleId, executor);
 
     return {
       tripleId,
       ...resolvedValues,
     };
-  }
-
-  /** Only store metadata when OneDB's primitive representation would lose RDF semantics. */
-  private async persistObjectSemantics(input: TripleCreateInput, tripleId: string, executor: QueryExecutor): Promise<void> {
-    const stored = resolveOneDbWriteMapping(toValueStorageInput(input.object.type, input.object.value, 'object'));
-    const fallback = inferRdfSemanticsFromStoredValue({ valueListId: '', dataTypeId: stored.mapping.dataTypeId, dataType: stored.mapping.dataType, rawValue: typeof input.object.value === 'boolean' ? input.object.value : String(input.object.value) });
-    if (fallback.rdfTermType === input.object.rdfTermType && fallback.rdfDatatype === input.object.rdfDatatype) return;
-    const pairs = [[RDF_TERM_KIND_PREDICATE_URI, getRdfTermKindUri(input.object.rdfTermType)]];
-    if (input.object.rdfDatatype) pairs.push([RDF_DATATYPE_PREDICATE_URI, rdfDatatypeToIri(input.object.rdfDatatype)]);
-    const subject = await this.valueStorageService.storeValueInTransaction(executor, {type:'uri',value:getTripleComponentMetadataSubjectUri(tripleId,'object')});
-    for (const [predicate,object] of pairs) {
-      const p = await this.valueStorageService.storeValueInTransaction(executor,{type:'uri',value:predicate!});
-      const o = await this.valueStorageService.storeValueInTransaction(executor,{type:'uri',value:object!});
-      await this.tripleRepository.insertTriple(subject,p,o,executor);
-    }
   }
 
   private async resolveTripleValuesInTransaction(
@@ -612,7 +562,7 @@ export class TripleService {
     const storeValue = async (
       value: Parameters<ValueStorageService['storeValueInTransaction']>[1],
     ): Promise<string> => {
-      const cacheKey = `${value.type}\u0000${typeof value.value}\u0000${String(value.value)}`;
+      const cacheKey = storageInputKey(value);
       const cached = valueListIdsByValue?.get(cacheKey);
       if (cached) {
         return cached;
@@ -622,15 +572,9 @@ export class TripleService {
       valueListIdsByValue?.set(cacheKey, stored);
       return stored;
     };
-    const subjectValueListId = await storeValue(
-      toValueStorageInput(input.subject.type, input.subject.value, 'subject'),
-    );
-    const predicateValueListId = await storeValue(
-      toValueStorageInput(input.predicate.type, input.predicate.value, 'predicate'),
-    );
-    const objectValueListId = await storeValue(
-      toValueStorageInput(input.object.type, input.object.value, 'object'),
-    );
+    const subjectValueListId = await storeValue(toStoredValueInput(input.subject, 'subject'));
+    const predicateValueListId = await storeValue(toStoredValueInput(input.predicate, 'predicate'));
+    const objectValueListId = await storeValue(toStoredValueInput(input.object, 'object'));
 
     return {
       subjectValueListId,
@@ -656,7 +600,7 @@ export class TripleService {
 
     const uniqueTripleIds = [...new Set(tripleIds)];
     const storedTriples = await this.tripleRepository.findByIds(uniqueTripleIds);
-    const expandedTriples = await Promise.all(storedTriples.map((triple) => this.expandTriple(triple)));
+    const expandedTriples = await this.expandTriples(storedTriples, true);
     const tripleById = new Map(expandedTriples.map((triple) => [triple.tripleId, triple]));
 
     return tripleIds.map((tripleId) => {
@@ -668,37 +612,6 @@ export class TripleService {
 
       return expandedTriple;
     });
-  }
-
-  private async expandTripleValue(
-    tripleId: string,
-    component: 'subject' | 'predicate' | 'object',
-    valueListId: string,
-    includeMetadata: boolean,
-  ): Promise<ExpandedTripleValue> {
-    const storedValue = await this.valueReadService.readValue(valueListId);
-
-    if (!includeMetadata) {
-      return {
-        ...storedValue,
-      };
-    }
-
-    const semantics = await resolveTripleComponentSemantics({
-      executor: this.databaseService,
-      tripleId,
-      component,
-      storedValue,
-      valueLookupService: this.valueLookupService,
-      valueReadService: this.valueReadService,
-    });
-
-    return {
-      ...storedValue,
-      rdfTermType: semantics.rdfTermType,
-      ...(semantics.rdfDatatype ? { rdfDatatype: semantics.rdfDatatype } : {}),
-      rdfTerm: buildRdfTerm(storedValue.rawValue, semantics.rdfTermType, semantics.rdfDatatype),
-    };
   }
 
   private async resolveValueListFilter(
@@ -713,7 +626,7 @@ export class TripleService {
     }
 
     const matchingIds = await this.valueLookupService.findMatchingValueListIds(
-      toValueStorageInput(semanticFilter.type, semanticFilter.value, position),
+      toStoredValueInput(semanticFilter, position),
     );
 
     return intersectIdSets(exactIds, matchingIds);
@@ -722,6 +635,23 @@ export class TripleService {
 
 function uniqueValueListIds(valueListIds: readonly string[]): string[] {
   return [...new Set(valueListIds)];
+}
+
+/** A stored value with the RDF term it is, as the reads return it with metadata. */
+function expandStoredValue(storedValue: ExpandedTripleValue): ExpandedTripleValue {
+  const semantics = inferRdfSemanticsFromStoredValue(storedValue);
+
+  return {
+    ...storedValue,
+    rdfTermType: semantics.rdfTermType,
+    ...(semantics.rdfDatatype ? { rdfDatatype: semantics.rdfDatatype } : {}),
+    rdfTerm: buildRdfTerm(storedValue.rawValue, semantics.rdfTermType, semantics.rdfDatatype),
+  };
+}
+
+/** The identity of a value to store, for the caches of a transaction. */
+function storageInputKey(input: ValueStorageInput): string {
+  return `${input.type}\u0000${typeof input.value}\u0000${String(input.value)}\u0000${'datatype' in input ? input.datatype : ''}`;
 }
 
 function tripleValueListKey(values: ResolvedTripleValueListIds): string {
@@ -736,7 +666,7 @@ async function storeValuesWithLocalCache(
   const valueListIdsByValue = new Map<string, string>();
   const storedIds: string[] = [];
   for (const input of inputs) {
-    const key = `${input.type}\u0000${typeof input.value}\u0000${String(input.value)}`;
+    const key = storageInputKey(input);
     const cached = valueListIdsByValue.get(key);
     if (cached) {
       storedIds.push(cached);
@@ -791,12 +721,13 @@ function validationGraphValue(
   valueListId: string,
   component: 'subject' | 'predicate' | 'object',
 ): ValidationGraphValue {
-  const stored = resolveOneDbWriteMapping(toValueStorageInput(input.type, input.value, component));
+  const stored = resolveOneDbWriteMapping(toStoredValueInput(input, component));
   return {
     valueListId,
     dataTypeId: stored.mapping.dataTypeId,
     dataType: stored.mapping.dataType,
     rawValue: Buffer.isBuffer(stored.rawValue) ? stored.rawValue.toString('hex').toUpperCase() : stored.rawValue,
+    ...(stored.qualifier !== undefined ? { datatype: stored.qualifier } : {}),
     rdfTermType: input.rdfTermType,
     ...(input.rdfDatatype ? { rdfDatatype: input.rdfDatatype } : {}),
   };
@@ -811,6 +742,19 @@ function createDefaultTripleValueInput(datatype: TripleRawDatatype, value: Tripl
     rdfTermType: semantics.rdfTermType,
     ...(semantics.rdfDatatype ? { rdfDatatype: semantics.rdfDatatype } : {}),
   };
+}
+
+/** The value stored for a component: a typed literal goes to its table with its datatype IRI. */
+function toStoredValueInput(input: TripleValueInput, position: 'subject' | 'predicate' | 'object'): ValueStorageInput {
+  if (input.type === 'typedLiteral') {
+    if (!input.rdfDatatype) {
+      throw new BadRequestException(`${position} must name the datatype of a typed literal`);
+    }
+
+    return { type: 'typedLiteral', value: String(input.value), datatype: rdfDatatypeToIri(input.rdfDatatype) };
+  }
+
+  return toValueStorageInput(input.type, input.value, position);
 }
 
 function toValueStorageInput(

@@ -11,24 +11,24 @@ WITH uri_values("value") AS (
     ('https://example.org/resources/observation-2'),
     ('https://example.org/resources/resource-1')
 ),
-inserted_strings AS (
-  INSERT INTO "dtString" ("value")
+inserted_iris AS (
+  INSERT INTO "dtIri" ("value")
   SELECT "value"
   FROM uri_values
   ON CONFLICT DO NOTHING
   RETURNING "id", "value"
 ),
-resolved_strings AS (
+resolved_iris AS (
   SELECT "id", "value"
-  FROM inserted_strings
+  FROM inserted_iris
 
   UNION
 
-  SELECT ds."id", ds."value"
-  FROM "dtString" ds
-  INNER JOIN uri_values uv ON uv."value" = ds."value"
+  SELECT di."id", di."value"
+  FROM "dtIri" di
+  INNER JOIN uri_values uv ON uv."value" = di."value"
 )
 INSERT INTO "valueList" ("dataTypeId", "valueId")
-SELECT 11, rs."id"
-FROM resolved_strings rs
+SELECT 14, ri."id"
+FROM resolved_iris ri
 ON CONFLICT ("dataTypeId", "valueId") DO NOTHING;

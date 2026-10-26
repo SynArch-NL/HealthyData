@@ -177,8 +177,8 @@ describe('ShapeRepository', () => {
 function iriValue(valueListId: string, rawValue: string) {
   return {
     valueListId,
-    dataTypeId: 11,
-    dataType: 'dtString' as const,
+    dataTypeId: 14,
+    dataType: 'dtIri' as const,
     rawValue,
   };
 }

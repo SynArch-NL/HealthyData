@@ -1,7 +1,6 @@
 import type { RdfTermType, TripleRawDatatype } from '../../infrastructure/onedb-triples/triple.types';
 import type { ValueReadResult } from '../../infrastructure/onedb-values/one-db-value.types';
-import { looksLikeAbsoluteUri } from '../lexical/uri';
-import type { SupportedRdfLiteralDatatype } from './rdf-datatype-registry';
+import { rdfDatatypeIriToPrefixed, type SupportedRdfLiteralDatatype } from './rdf-datatype-registry';
 
 export interface RdfTermSemantics {
   rdfTermType: RdfTermType;
@@ -42,6 +41,10 @@ export function defaultRdfSemanticsForDatatype(datatype: TripleRawDatatype): Rdf
   }
 }
 
+/**
+ * The RDF term that a stored value is: each typed value table holds one term kind (ADR 0002), so the
+ * table decides, and `dtTypedLiteral` carries the datatype of its literal.
+ */
 export function inferRdfSemanticsFromStoredValue(storedValue: ValueReadResult): RdfTermSemantics {
   switch (storedValue.dataType) {
     case 'dtBoolean':
@@ -69,10 +72,14 @@ export function inferRdfSemanticsFromStoredValue(storedValue: ValueReadResult): 
     case 'dtBinary':
       return { rdfTermType: 'literal', rdfDatatype: 'xsd:hexBinary' };
     case 'dtString':
-      if (typeof storedValue.rawValue === 'string' && looksLikeAbsoluteUri(storedValue.rawValue)) {
-        return { rdfTermType: 'iri' };
-      }
-
       return { rdfTermType: 'literal', rdfDatatype: 'xsd:string' };
+    case 'dtIri':
+      return { rdfTermType: 'iri' };
+    case 'dtTypedLiteral':
+      // The API stores only the supported datatypes there, so the datatype is always known.
+      return {
+        rdfTermType: 'literal',
+        rdfDatatype: (storedValue.datatype !== undefined ? rdfDatatypeIriToPrefixed(storedValue.datatype) : undefined) ?? 'xsd:string',
+      };
   }
 }

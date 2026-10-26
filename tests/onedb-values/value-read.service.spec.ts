@@ -9,7 +9,7 @@ describe('ValueReadService', () => {
   it('reads a stored value back through valueList and the mapped dt table', async () => {
     const valueRepository = {
       findValueListById: vi.fn().mockResolvedValue({ dataTypeId: 12, valueId: '217' }),
-      findStoredValueById: vi.fn().mockResolvedValue(true),
+      findStoredValueById: vi.fn().mockResolvedValue({ value: true }),
     } as unknown as OneDbValueRepository;
 
     const service = new ValueReadService(valueRepository);
@@ -25,7 +25,7 @@ describe('ValueReadService', () => {
   it('normalizes dtDateTime values back to canonical UTC ISO strings', async () => {
     const valueRepository = {
       findValueListById: vi.fn().mockResolvedValue({ dataTypeId: 10, valueId: '210' }),
-      findStoredValueById: vi.fn().mockResolvedValue('2026-04-15 13:45:00.000'),
+      findStoredValueById: vi.fn().mockResolvedValue({ value: '2026-04-15 13:45:00.000' }),
     } as unknown as OneDbValueRepository;
 
     const service = new ValueReadService(valueRepository);
@@ -41,7 +41,7 @@ describe('ValueReadService', () => {
   it('normalizes dtDate values back to YYYY-MM-DD strings', async () => {
     const valueRepository = {
       findValueListById: vi.fn().mockResolvedValue({ dataTypeId: 8, valueId: '208' }),
-      findStoredValueById: vi.fn().mockResolvedValue('2026-04-15'),
+      findStoredValueById: vi.fn().mockResolvedValue({ value: '2026-04-15' }),
     } as unknown as OneDbValueRepository;
 
     const service = new ValueReadService(valueRepository);
@@ -57,7 +57,7 @@ describe('ValueReadService', () => {
   it('normalizes dtTime values back to clock strings', async () => {
     const valueRepository = {
       findValueListById: vi.fn().mockResolvedValue({ dataTypeId: 9, valueId: '209' }),
-      findStoredValueById: vi.fn().mockResolvedValue('13:45:00.123'),
+      findStoredValueById: vi.fn().mockResolvedValue({ value: '13:45:00.123' }),
     } as unknown as OneDbValueRepository;
 
     const service = new ValueReadService(valueRepository);
@@ -73,7 +73,7 @@ describe('ValueReadService', () => {
   it('normalizes dtBinary values back to uppercase hex strings', async () => {
     const valueRepository = {
       findValueListById: vi.fn().mockResolvedValue({ dataTypeId: 13, valueId: '213' }),
-      findStoredValueById: vi.fn().mockResolvedValue(Buffer.from('0a0b', 'hex')),
+      findStoredValueById: vi.fn().mockResolvedValue({ value: Buffer.from('0a0b', 'hex') }),
     } as unknown as OneDbValueRepository;
 
     const service = new ValueReadService(valueRepository);
@@ -83,6 +83,23 @@ describe('ValueReadService', () => {
       dataTypeId: 13,
       dataType: 'dtBinary',
       rawValue: '0A0B',
+    });
+  });
+
+  it('reads the datatype of a typed literal from its lookup table', async () => {
+    const valueRepository = {
+      findValueListById: vi.fn().mockResolvedValue({ dataTypeId: 15, valueId: '216' }),
+      findStoredValueById: vi.fn().mockResolvedValue({ value: 'https://example.org/x', qualifier: 'http://www.w3.org/2001/XMLSchema#anyURI' }),
+    } as unknown as OneDbValueRepository;
+
+    const service = new ValueReadService(valueRepository);
+
+    await expect(service.readValue('515')).resolves.toEqual({
+      valueListId: '515',
+      dataTypeId: 15,
+      dataType: 'dtTypedLiteral',
+      rawValue: 'https://example.org/x',
+      datatype: 'http://www.w3.org/2001/XMLSchema#anyURI',
     });
   });
 

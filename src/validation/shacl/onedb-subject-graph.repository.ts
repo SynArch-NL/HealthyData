@@ -4,7 +4,6 @@ import {
   inferRdfSemanticsFromStoredValue,
 } from '../../domain/rdf/rdf-term-semantics';
 import { DatabaseService, type QueryExecutor } from '../../infrastructure/db/database.service';
-import { resolveTripleComponentSemantics } from '../../infrastructure/onedb-triples/triple-rdf-semantics.util';
 import { ValueLookupService } from '../../infrastructure/onedb-values/value-lookup.service';
 import { ValueReadService } from '../../infrastructure/onedb-values/value-read.service';
 import { RDF_TYPE_PREDICATE_URI } from './shacl.constants';
@@ -91,24 +90,9 @@ export class OneDbSubjectGraphRepository implements SubjectGraphRepository {
     executor: QueryExecutor,
   ): Promise<ValidationGraphTriple> {
     const tripleId = String(row.id);
-    const subject = await this.readValidationValue(
-      String(row.subjectId),
-      executor,
-      tripleId,
-      'subject',
-    );
-    const predicate = await this.readValidationValue(
-      String(row.predicateId),
-      executor,
-      tripleId,
-      'predicate',
-    );
-    const object = await this.readValidationValue(
-      String(row.objectId),
-      executor,
-      tripleId,
-      'object',
-    );
+    const subject = await this.readValidationValue(String(row.subjectId), executor);
+    const predicate = await this.readValidationValue(String(row.predicateId), executor);
+    const object = await this.readValidationValue(String(row.objectId), executor);
 
     return {
       tripleId,
@@ -124,25 +108,12 @@ export class OneDbSubjectGraphRepository implements SubjectGraphRepository {
   private async readValidationValue(
     valueListId: string,
     executor: QueryExecutor,
-    tripleId?: string,
-    component?: 'subject' | 'predicate' | 'object',
   ): Promise<ValidationGraphValue> {
     const storedValue = await this.valueReadService.readValue(valueListId, executor);
-    const semantics =
-      tripleId && component
-        ? await resolveTripleComponentSemantics({
-            executor,
-            tripleId,
-            component,
-            storedValue,
-            valueLookupService: this.valueLookupService,
-            valueReadService: this.valueReadService,
-          })
-        : inferRdfSemanticsFromStoredValue(storedValue);
 
     return {
       ...storedValue,
-      ...semantics,
+      ...inferRdfSemanticsFromStoredValue(storedValue),
     };
   }
 }

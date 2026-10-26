@@ -176,7 +176,7 @@ describe('OneDB typed values integration', () => {
     },
     {
       input: { type: 'uri', value: 'https://example.org/fhir/Patient/42' } as const,
-      expected: { dataTypeId: 11, dataType: 'dtString', rawValue: 'https://example.org/fhir/Patient/42' },
+      expected: { dataTypeId: 14, dataType: 'dtIri', rawValue: 'https://example.org/fhir/Patient/42' },
     },
     {
       input: { type: 'string', value: 'plain ascii' } as const,
@@ -311,7 +311,7 @@ describe('OneDB typed values integration', () => {
       [firstValueListId],
     );
     const typedValueCount = await databaseService!.query<{ count: string }>(
-      'SELECT COUNT(*)::text AS "count" FROM "dtString" WHERE "value" = $1',
+      'SELECT COUNT(*)::text AS "count" FROM "dtIri" WHERE "value" = $1',
       ['https://example.org/fhir/Patient/reused'],
     );
 

@@ -369,8 +369,11 @@ BEGIN
     RETURN;
   END IF;
 
-  -- Whether a stored string is an absolute IRI, as the API judged it: a scheme, and for the special
-  -- schemes of the WHATWG URL standard a host with an optional numeric port. Functions in pg_temp
+  -- Whether a stored string is an absolute IRI, as the API judged it: the WHATWG URL parser behind
+  -- `new URL()`. A scheme; and for the special schemes a host that is not empty, has no forbidden
+  -- characters, is a valid IPv6 address when bracketed, parses as an IPv4 address when its last label
+  -- is a number (decimal, 0x hexadecimal or leading-zero octal, at most four parts, the last of which
+  -- fills the remaining bytes), and an optional numeric port of at most 65535. Functions in pg_temp
   -- and temporary tables live for this session only; the schema keeps no persistent structure for
   -- the split.
   CREATE FUNCTION pg_temp.onedb_looks_like_iri(candidate text) RETURNS boolean LANGUAGE plpgsql IMMUTABLE AS $iri$
@@ -380,6 +383,12 @@ BEGIN
     authority text;
     host text;
     port text;
+    labels text[];
+    part text;
+    digit text;
+    value numeric;
+    i integer;
+    j integer;
   BEGIN
     IF scheme IS NULL THEN
       RETURN false;
@@ -394,8 +403,10 @@ BEGIN
     IF host !~ '^(\[[^\]]*\]|[^:\[\]]*)(:[0-9]*)?$' THEN
       RETURN false;
     END IF;
-    port := substring(host FROM ':([0-9]*)$');
-    IF port IS NOT NULL AND port <> '' AND port::bigint > 65535 THEN
+    -- The digits of the port are bounded before they are compared, so that a long number cannot
+    -- overflow: without the leading zeros, more than five digits is more than 65535.
+    port := ltrim(substring(host FROM ':([0-9]*)$'), '0');
+    IF port IS NOT NULL AND port <> '' AND (length(port) > 5 OR port::integer > 65535) THEN
       RETURN false;
     END IF;
     host := regexp_replace(host, ':[0-9]*$', '');
@@ -403,9 +414,53 @@ BEGIN
       RETURN false;
     END IF;
     IF host ~ '^\[' THEN
-      RETURN host ~ '^\[[0-9A-Fa-f:.]+\]$';
+      -- Brackets hold an IPv6 address: PostgreSQL's inet type judges its syntax.
+      host := substring(host FROM 2 FOR length(host) - 2);
+      IF position(':' IN host) = 0 OR host ~ '[%/]' THEN
+        RETURN false;
+      END IF;
+      BEGIN
+        PERFORM host::inet;
+      EXCEPTION WHEN OTHERS THEN
+        RETURN false;
+      END;
+      RETURN true;
     END IF;
-    RETURN host !~ '[\x01-\x20#/<>?@\\^|]';
+    IF host ~ '[\x01-\x20#/<>?@\\^|]' THEN
+      RETURN false;
+    END IF;
+    -- A host whose last label is a number is an IPv4 address, valid or not.
+    labels := string_to_array(host, '.');
+    IF labels[array_length(labels, 1)] = '' AND array_length(labels, 1) > 1 THEN
+      labels := labels[1:array_length(labels, 1) - 1];
+    END IF;
+    IF labels[array_length(labels, 1)] !~ '^([0-9]+|0[xX][0-9a-fA-F]*)$' THEN
+      RETURN true;
+    END IF;
+    IF array_length(labels, 1) > 4 THEN
+      RETURN false;
+    END IF;
+    FOR i IN 1 .. array_length(labels, 1) LOOP
+      part := lower(labels[i]);
+      value := 0;
+      IF part ~ '^0x[0-9a-f]*$' THEN
+        FOR j IN 3 .. length(part) LOOP
+          value := value * 16 + position(substring(part FROM j FOR 1) IN '0123456789abcdef') - 1;
+        END LOOP;
+      ELSIF part ~ '^0[0-7]+$' THEN
+        FOR j IN 2 .. length(part) LOOP
+          value := value * 8 + position(substring(part FROM j FOR 1) IN '01234567') - 1;
+        END LOOP;
+      ELSIF part ~ '^[0-9]+$' AND part !~ '^0[0-9]' THEN
+        value := part::numeric;
+      ELSE
+        RETURN false;
+      END IF;
+      IF i < array_length(labels, 1) AND value > 255 THEN
+        RETURN false;
+      END IF;
+    END LOOP;
+    RETURN value < power(256::numeric, 5 - array_length(labels, 1));
   END
   $iri$;
 

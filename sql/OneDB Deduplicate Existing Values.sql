@@ -22,6 +22,8 @@ DECLARE
     'dtBoolean',
     'dtBinary',
     'dtIri'
+    -- dtTypedLiteral and dtLangString are unique within their datatype or language, not by value
+    -- alone, and have no databases from before their constraints; they are left out.
   ];
   dt_data_type_ids integer[] := ARRAY[
     1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14
@@ -33,6 +35,12 @@ BEGIN
   FOR idx IN 1 .. array_length(dt_table_names, 1) LOOP
     dt_table_name := dt_table_names[idx];
     dt_data_type_id := dt_data_type_ids[idx];
+
+    -- A database from before "OneDB Postgres.sql" added a table (dtIri since ADR 0002) has no
+    -- duplicates in it either.
+    IF to_regclass(format('%I', dt_table_name)) IS NULL THEN
+      CONTINUE;
+    END IF;
 
     EXECUTE format(
       'WITH duplicate_map AS (

@@ -57,6 +57,12 @@ export class PreParsingAuthentication implements OnModuleInit {
         void reply.header('Connection', 'close');
       }
       if ('client' in authentication) {
+        // Here too, not only in the guard: Fastify answers some requests before the guard runs
+        // (a body it cannot parse, one above the limit, a route that does not exist). One line per
+        // connection, whichever logs first.
+        if (authentication.ignoredCertificate) {
+          this.authenticator.logIgnoredCertificate(request, authentication.client, authentication.ignoredCertificate);
+        }
         // The guard checks x-on-behalf-of and answers 400; here a bad value is just left out.
         let onBehalfOf: string | undefined;
         try {

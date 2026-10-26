@@ -61,6 +61,10 @@ export class ClientAuthGuard implements CanActivate {
       throw new UnauthorizedException(AUTHENTICATION_REQUIRED_MESSAGE);
     }
 
+    if (authentication.ignoredCertificate) {
+      this.authenticator.logIgnoredCertificate(request, authentication.client, authentication.ignoredCertificate);
+    }
+
     let onBehalfOf: string | undefined;
     try {
       onBehalfOf = parseOnBehalfOf(request.headers[ON_BEHALF_OF_HEADER]);

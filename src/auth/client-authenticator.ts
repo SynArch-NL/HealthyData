@@ -42,9 +42,27 @@ export interface CertificateDetails {
   error?: string;
 }
 
+/**
+ * A certificate that a request presented under `TLS_CLIENT_CERT=optional` and that did not
+ * authenticate it, so the bearer path decided: OpenSSL did not verify it, or it has expired since
+ * the handshake.
+ */
+export interface IgnoredCertificate extends CertificateDetails {
+  reason: 'certificate-not-verified' | 'certificate-expired';
+}
+
 export type Authentication =
-  | { client: RequestClient; certificateExpired?: true }
-  | { refusal: Refusal; clientId?: string; certificate?: CertificateDetails; certificateExpired?: true };
+  | { client: RequestClient; certificateExpired?: true; ignoredCertificate?: IgnoredCertificate }
+  | {
+      refusal: Refusal;
+      clientId?: string;
+      certificate?: CertificateDetails;
+      certificateExpired?: true;
+      ignoredCertificate?: IgnoredCertificate;
+    };
+
+/** Connections whose ignored certificate has been logged: the certificate is the connection's. */
+const ignoredCertificateLogged = new WeakSet<object>();
 
 /** The fields of the log line of a refused authentication. */
 export function refusalDetails(authentication: Extract<Authentication, { refusal: Refusal }>): Record<string, unknown> {
@@ -52,6 +70,7 @@ export function refusalDetails(authentication: Extract<Authentication, { refusal
     reason: authentication.refusal,
     ...(authentication.clientId ? { client: authentication.clientId } : {}),
     ...(authentication.certificate ? { certificate: authentication.certificate } : {}),
+    ...(authentication.ignoredCertificate ? { ignoredCertificate: authentication.ignoredCertificate } : {}),
   };
 }
 
@@ -132,10 +151,9 @@ export class ClientAuthenticator {
     // A certificate that verified at the handshake but has expired since: the connection outlived
     // it. The answer closes the connection, so the client's next one presents its renewed certificate.
     let certificateExpired: true | undefined;
+    const certificate = mode !== 'off' ? presentedCertificate(socket) : undefined;
 
     if (mode !== 'off') {
-      const certificate = presentedCertificate(socket);
-
       if (certificate?.verified && isCurrent(certificate)) {
         const client = certificate.commonName !== undefined ? this.clientsBySubject.get(certificate.commonName) : undefined;
         if (!client) {
@@ -162,8 +180,18 @@ export class ClientAuthenticator {
       }
     }
 
+    // optional (or off, without a certificate): the bearer path decides. Under optional a presented
+    // certificate that did not authenticate is reported, so that a caller whose certificate, or its
+    // renewal, fails does not fall back to its secret unnoticed.
+    const ignoredCertificate: IgnoredCertificate | undefined = certificate
+      ? { reason: certificateExpired ? 'certificate-expired' : 'certificate-not-verified', ...certificateDetails(certificate) }
+      : undefined;
     const authentication = this.authenticateBearer(authorization);
-    return certificateExpired ? { ...authentication, certificateExpired } : authentication;
+    return {
+      ...authentication,
+      ...(certificateExpired ? { certificateExpired } : {}),
+      ...(ignoredCertificate ? { ignoredCertificate } : {}),
+    };
   }
 
   private authenticateBearer(authorization: string | undefined): Authentication {
@@ -191,6 +219,32 @@ export class ClientAuthenticator {
     }
 
     return { refusal: 'missing' };
+  }
+
+  /**
+   * One warning line with logger context `Audit` when the bearer credential (or, under AUTH_DISABLED,
+   * the anonymous client) authenticated a request whose connection presented a client certificate
+   * that did not (`TLS_CLIENT_CERT=optional`), once per connection. The request itself is served and
+   * audited as usual.
+   */
+  logIgnoredCertificate(request: FastifyRequest, client: RequestClient, certificate: IgnoredCertificate): void {
+    const connection: object = request.raw.socket ?? request.raw;
+    if (ignoredCertificateLogged.has(connection)) {
+      return;
+    }
+    ignoredCertificateLogged.add(connection);
+    const { reason, ...details } = certificate;
+    this.logger.warn(
+      JSON.stringify({
+        event: 'certificate-ignored',
+        reason,
+        client: client.id,
+        credential: client.credential,
+        certificate: details,
+        method: request.method,
+        route: request.routeOptions?.url ?? request.url,
+      }),
+    );
   }
 
   /** One warning line with logger context `Audit` for a refused request. */

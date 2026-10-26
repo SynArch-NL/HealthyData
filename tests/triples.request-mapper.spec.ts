@@ -154,6 +154,64 @@ describe('triples request mapper', () => {
     ).toThrow(BadRequestException);
   });
 
+  it('parses language-tagged literals as rdf:langString with a lower-case tag', () => {
+    const subject = { term: '<https://example.org/Concept/1>' };
+    const predicate = { term: '<http://www.w3.org/2000/01/rdf-schema#label>' };
+    const expected = {
+      subject: { type: 'uri', value: 'https://example.org/Concept/1', rdfTermType: 'iri' },
+      predicate: { type: 'uri', value: 'http://www.w3.org/2000/01/rdf-schema#label', rdfTermType: 'iri' },
+      object: { type: 'langString', value: 'Waarschuwing "rood"', rdfTermType: 'literal', rdfDatatype: 'rdf:langString', language: 'nl-be' },
+    };
+
+    expect(toCreateTripleInput({ subject, predicate, object: { term: '"Waarschuwing \\"rood\\""@nl-BE' } })).toEqual(expected);
+    expect(toCreateTripleInput({ subject, predicate, object: { termType: 'literal', value: 'Waarschuwing "rood"', language: 'NL-be' } })).toEqual(expected);
+    for (const datatype of ['rdf:langString', '<http://www.w3.org/1999/02/22-rdf-syntax-ns#langString>']) {
+      expect(toCreateTripleInput({ subject, predicate, object: { termType: 'literal', value: 'Waarschuwing "rood"', datatype, language: 'nl-BE' } })).toEqual(expected);
+    }
+    // A lexical form that looks like a number or a date stays text: the language makes it explicit.
+    expect(toCreateTripleInput({ subject, predicate, object: { termType: 'literal', value: '2026-04-15', language: 'en' } }).object)
+      .toEqual({ type: 'langString', value: '2026-04-15', rdfTermType: 'literal', rdfDatatype: 'rdf:langString', language: 'en' });
+  });
+
+  it.each([
+    [{ object: { term: '"Hallo"@nl_NL' } }, 'object language "nl_NL" is not a well-formed BCP 47 language tag'],
+    [{ object: { term: '"Hallo"@de-1901-1901' } }, 'object language "de-1901-1901" is not a well-formed BCP 47 language tag'],
+    [{ object: { termType: 'literal', value: 'Hallo', language: 'en-a-foo-A-bar' } }, 'object language "en-a-foo-A-bar" is not a well-formed BCP 47 language tag'],
+    [{ object: { termType: 'literal', value: 'Hallo', language: 'dutch language' } }, 'object language "dutch language" is not a well-formed BCP 47 language tag'],
+    [{ object: { termType: 'literal', value: 'Hallo', datatype: 'xsd:string', language: 'nl' } }, 'object cannot combine a language with datatype xsd:string; a language-tagged literal has datatype rdf:langString'],
+    [{ object: { termType: 'literal', value: 'Hallo', datatype: 'rdf:langString' } }, 'object has datatype rdf:langString without a language; use a term such as "text"@en or the language field'],
+    [{ object: { term: '"Hallo"^^rdf:langString' } }, 'object has datatype rdf:langString without a language; use a term such as "text"@en or the language field'],
+    [{ object: { termType: 'literal', value: 2, language: 'nl' } }, 'object.value must be a string lexical form when a language is supplied'],
+    [{ object: { termType: 'iri', value: 'https://example.org/x', language: 'nl' } }, 'object language is only allowed for literal RDF terms'],
+    [{ object: { term: '"Hallo"@nl', language: 'nl' } }, 'object term cannot be combined with legacy type/value or structured RDF literal fields'],
+    [{ object: { type: 'string', value: 'Hallo', language: 'nl' } }, 'object cannot combine legacy type with RDF termType/datatype/language input'],
+    [{ object: { value: 'Hallo', language: 'nl' } }, 'object must provide termType when datatype or language is used'],
+    [{ object: { termType: 'literal', value: 'Hallo', language: null } }, 'object.language must not be null'],
+    [{ object: { termType: 'literal', value: 'Hallo', datatype: null } }, 'object.datatype must not be null'],
+    [{ subject: { term: '"Hallo"@nl' } }, 'subject cannot be a language-tagged literal; only an object can'],
+    [{ predicate: { termType: 'literal', value: 'Hallo', language: 'nl' } }, 'predicate cannot be a language-tagged literal; only an object can'],
+  ])('refuses the language-tagged input %j', (override, message) => {
+    const input = {
+      subject: { term: '<https://example.org/Concept/1>' },
+      predicate: { term: '<http://www.w3.org/2000/01/rdf-schema#label>' },
+      object: { term: '"Hallo"@nl' },
+      ...override,
+    } as unknown as Parameters<typeof toCreateTripleInput>[0];
+
+    expect(() => toCreateTripleInput(input)).toThrow(message);
+  });
+
+  it('maps language-tagged objects in subject graph patterns', () => {
+    const input = toSubjectGraphSearchInput(plainToInstance(SubjectGraphSearchDto, {
+      patterns: [{ predicate: { term: '<http://www.w3.org/2000/01/rdf-schema#label>' }, objects: [{ term: '"Alert"@EN' }, { term: '"Alert"' }] }],
+    }));
+
+    expect(input.patterns[0]?.objects).toEqual([
+      { type: 'langString', value: 'Alert', rdfTermType: 'literal', rdfDatatype: 'rdf:langString', language: 'en' },
+      { type: 'string', value: 'Alert', rdfTermType: 'literal', rdfDatatype: 'xsd:string' },
+    ]);
+  });
+
   it('keeps the legacy type/value request form working', () => {
     expect(
       toCreateTripleInput({

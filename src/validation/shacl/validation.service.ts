@@ -270,6 +270,11 @@ function matchesAllowedValue(
     return false;
   }
 
+  // "x"@nl, "x"@en and "x" are different literals.
+  if (object.language !== allowedValue.language) {
+    return false;
+  }
+
   if (allowedValue.rdfTermType === 'literal' && allowedValue.rdfDatatype !== undefined) {
     return object.rdfDatatype === allowedValue.rdfDatatype;
   }
@@ -282,9 +287,9 @@ function formatAllowedValues(values: NonNullable<ShapePropertyDefinition['in']>)
 }
 
 function formatAllowedValue(value: NonNullable<ShapePropertyDefinition['in']>[number]): string {
-  return buildRdfTerm(value.rawValue, value.rdfTermType, value.rdfDatatype);
+  return buildRdfTerm(value.rawValue, value.rdfTermType, value.rdfDatatype, value.language);
 }
 
 function formatGraphValue(value: ValidationGraphTriple['object']): string {
-  return buildRdfTerm(value.rawValue, value.rdfTermType, value.rdfDatatype);
+  return buildRdfTerm(value.rawValue, value.rdfTermType, value.rdfDatatype, value.language);
 }

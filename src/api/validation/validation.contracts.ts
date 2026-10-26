@@ -84,7 +84,7 @@ export class ShapeAllowedValueDto {
 
   @ApiPropertyOptional({
     description:
-      'Turtle-like RDF term for an allowed sh:in value. Examples: <https://example.org/status/final>, "final", 2, true',
+      'Turtle-like RDF term for an allowed sh:in value. Examples: <https://example.org/status/final>, "final", "definitief"@nl, 2, true',
   })
   @IsOptional()
   @IsString()
@@ -104,6 +104,13 @@ export class ShapeAllowedValueDto {
   @IsOptional()
   @IsString()
   datatype?: string;
+
+  @ApiPropertyOptional({
+    description: 'Language tag of a language-tagged literal within sh:in, as in the triple API.',
+  })
+  @IsOptional()
+  @IsString()
+  language?: string;
 
   @ApiPropertyOptional({
     enum: [
@@ -291,6 +298,9 @@ export class ShapeAllowedValueResponseDto {
 
   @ApiPropertyOptional()
   rdfDatatype?: string;
+
+  @ApiPropertyOptional({ description: 'Lower-case tag of a language-tagged literal.' })
+  language?: string;
 }
 
 export class ResolvedShapePropertyDefinitionDto {
@@ -338,6 +348,9 @@ export class SubjectValidationGraphValueDto {
 
   @ApiPropertyOptional()
   rdfDatatype?: string;
+
+  @ApiPropertyOptional({ description: 'Lower-case tag of a language-tagged literal.' })
+  language?: string;
 }
 
 export class SubjectValidationGraphTripleDto {

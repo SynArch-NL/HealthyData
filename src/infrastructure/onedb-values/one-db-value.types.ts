@@ -13,7 +13,8 @@ export type OneDbDataTypeName =
   | 'dtBoolean'
   | 'dtBinary'
   | 'dtIri'
-  | 'dtTypedLiteral';
+  | 'dtTypedLiteral'
+  | 'dtLangString';
 
 export type SupportedPrimitiveValue = boolean | number | string;
 export type OneDbWriteValue = SupportedPrimitiveValue | Buffer;
@@ -36,7 +37,9 @@ export type ValueStorageInput =
   | { type: 'string'; value: string }
   | { type: 'uri'; value: string }
   /** A literal of a datatype without a value table of its own; `datatype` is its absolute IRI. */
-  | { type: 'typedLiteral'; value: string; datatype: string };
+  | { type: 'typedLiteral'; value: string; datatype: string }
+  /** A language-tagged literal (rdf:langString); `language` is its well-formed BCP 47 tag in lower case. */
+  | { type: 'langString'; value: string; language: string };
 
 /**
  * A column of a typed value table that refers to a lookup table and qualifies the value, such as
@@ -46,7 +49,7 @@ export type ValueStorageInput =
 export interface OneDbValueQualifier {
   column: string;
   lookupTable: string;
-  field: 'datatype';
+  field: 'datatype' | 'language';
 }
 
 export interface OneDbValueMapping {
@@ -63,6 +66,8 @@ export interface ValueReadResult {
   rawValue: SupportedPrimitiveValue;
   /** The datatype IRI of a `dtTypedLiteral` value. */
   datatype?: string;
+  /** The language tag of a `dtLangString` value, in lower case. */
+  language?: string;
 }
 
 export function isBooleanValueInput(input: ValueStorageInput): input is { type: 'boolean'; value: boolean } {
@@ -141,6 +146,12 @@ export function isStringValueInput(input: ValueStorageInput): input is { type: '
 
 export function isUriValueInput(input: ValueStorageInput): input is { type: 'uri'; value: string } {
   return input.type === 'uri';
+}
+
+export function isLangStringValueInput(
+  input: ValueStorageInput,
+): input is { type: 'langString'; value: string; language: string } {
+  return input.type === 'langString';
 }
 
 export function isTypedLiteralValueInput(

@@ -123,16 +123,16 @@ export class CoreValidationService implements OnModuleDestroy {
     const RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#', SH = 'http://www.w3.org/ns/shacl#', XSD = 'http://www.w3.org/2001/XMLSchema#';
     if (!data.some(t => t.subject.value === subject && t.predicate.value === RDF+'type' && t.object.value === shape.targetClass)) return { valid: false, errors: [{ code: 'TargetClassMismatch', shapeId: shape.id, subject, message: 'Subject does not match explicit targetClass' }], appliedShapeIds: [shape.id] };
     const shapes: CoreTriple[] = [];
-    const add = (s: string, p: string, o: string, literal = false, datatype = XSD+'string') => shapes.push({ id: String(shapes.length), subject: {type:'iri',value:s}, predicate:{type:'iri',value:p}, object: literal ? {type:'literal',value:o,datatype} : {type:'iri',value:o} });
+    const add = (s: string, p: string, o: string, literal = false, datatype = XSD+'string', language?: string) => shapes.push({ id: String(shapes.length), subject: {type:'iri',value:s}, predicate:{type:'iri',value:p}, object: literal ? {type:'literal',value:o,datatype,...(language !== undefined ? {language} : {})} : {type:'iri',value:o} });
     add(shape.id, RDF+'type', SH+'NodeShape'); add(shape.id, SH+'targetNode', subject);
     for (const [i, property] of shape.properties.entries()) {
       const id = shape.id+'/property/'+i;
       add(shape.id, SH+'property', id); add(id, SH+'path', property.path);
-      for (const name of ['class','datatype','nodeKind'] as const) if (property[name]) add(id, SH+name, property[name]!.replace(/^xsd:/,XSD).replace(/^sh:/,SH));
+      for (const name of ['class','datatype','nodeKind'] as const) if (property[name]) add(id, SH+name, property[name]!.replace(/^xsd:/,XSD).replace(/^rdf:/,RDF).replace(/^sh:/,SH));
       for (const name of ['minCount','maxCount'] as const) if (property[name] !== undefined) add(id, SH+name, String(property[name]), true, XSD+'integer');
       if (property.in) {
         add(id, SH+'in', property.in.length ? id+'/list/0' : RDF+'nil');
-        property.in.forEach((value,index) => { const node = id+'/list/'+index; add(node,RDF+'first',String(value.rawValue),value.rdfTermType === 'literal',value.rdfDatatype?.replace(/^xsd:/,XSD) ?? XSD+'string'); add(node,RDF+'rest',index+1 === property.in!.length ? RDF+'nil' : id+'/list/'+(index+1)); });
+        property.in.forEach((value,index) => { const node = id+'/list/'+index; add(node,RDF+'first',String(value.rawValue),value.rdfTermType === 'literal',value.rdfDatatype?.replace(/^xsd:/,XSD).replace(/^rdf:/,RDF) ?? XSD+'string',value.language); add(node,RDF+'rest',index+1 === property.in!.length ? RDF+'nil' : id+'/list/'+(index+1)); });
       }
     }
     return this.validate(data, true, shapes);

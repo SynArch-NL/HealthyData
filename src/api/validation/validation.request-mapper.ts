@@ -55,6 +55,7 @@ function toAllowedValueDefinition(
         ...(dto.term ? { term: dto.term } : {}),
         ...(dto.termType ? { termType: dto.termType } : {}),
         ...(dto.datatype ? { datatype: dto.datatype } : {}),
+        ...(dto.language !== undefined ? { language: dto.language } : {}),
       },
       'object',
     );
@@ -63,6 +64,7 @@ function toAllowedValueDefinition(
       rdfTermType: parsed.rdfTermType,
       rawValue: normalizeAllowedValueRawValue(parsed.type, parsed.value),
       ...(parsed.rdfDatatype ? { rdfDatatype: parsed.rdfDatatype } : {}),
+      ...(parsed.language !== undefined ? { language: parsed.language } : {}),
     };
   } catch (error: unknown) {
     if (error instanceof Error) {
@@ -74,7 +76,7 @@ function toAllowedValueDefinition(
 }
 
 function normalizeAllowedValueRawValue(
-  type: 'boolean' | 'short' | 'int' | 'long' | 'integer' | 'decimal' | 'numeric' | 'double' | 'float' | 'date' | 'time' | 'dateTime' | 'hexBinary' | 'string' | 'uri' | 'typedLiteral',
+  type: 'boolean' | 'short' | 'int' | 'long' | 'integer' | 'decimal' | 'numeric' | 'double' | 'float' | 'date' | 'time' | 'dateTime' | 'hexBinary' | 'string' | 'uri' | 'typedLiteral' | 'langString',
   value: boolean | number | bigint | string,
 ): boolean | number | string {
   if (typeof value === 'bigint') {
@@ -99,6 +101,7 @@ function normalizeAllowedValueRawValue(
     case 'string':
     case 'uri':
     case 'typedLiteral':
+    case 'langString':
       return String(value);
   }
 }

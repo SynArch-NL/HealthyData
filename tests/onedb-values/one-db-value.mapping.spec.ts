@@ -30,7 +30,22 @@ describe('OneDB value mapping', () => {
         tableName: 'dtTypedLiteral',
         qualifier: { column: 'datatypeId', lookupTable: 'literalDatatypes', field: 'datatype' },
       },
+      {
+        dataTypeId: 16,
+        dataType: 'dtLangString',
+        tableName: 'dtLangString',
+        qualifier: { column: 'languageTagId', lookupTable: 'languageTags', field: 'language' },
+      },
     ]);
+  });
+
+  it('maps language-tagged literals to dtLangString with their tag in lower case', () => {
+    expect(resolveOneDbWriteMapping({ type: 'langString', value: 'Hallo', language: 'NL-be' })).toMatchObject({
+      mapping: { dataTypeId: 16, dataType: 'dtLangString', qualifier: { column: 'languageTagId', lookupTable: 'languageTags', field: 'language' } },
+      rawValue: 'Hallo',
+      qualifier: 'nl-be',
+    });
+    expect(() => resolveOneDbWriteMapping({ type: 'langString', value: 'Hallo', language: 'nl_NL' })).toThrow(BadRequestException);
   });
 
   it('maps strings to dtString, uris to dtIri and typed literals to dtTypedLiteral with their datatype', () => {
@@ -158,7 +173,7 @@ describe('OneDB value mapping', () => {
   });
 
   it('returns undefined for unsupported storage ids at read time', () => {
-    expect(getOneDbValueMappingByDataTypeId(16)).toBeUndefined();
+    expect(getOneDbValueMappingByDataTypeId(17)).toBeUndefined();
     expect(getOneDbValueMappingByDataTypeId(999)).toBeUndefined();
   });
 });

@@ -645,13 +645,14 @@ function expandStoredValue(storedValue: ExpandedTripleValue): ExpandedTripleValu
     ...storedValue,
     rdfTermType: semantics.rdfTermType,
     ...(semantics.rdfDatatype ? { rdfDatatype: semantics.rdfDatatype } : {}),
-    rdfTerm: buildRdfTerm(storedValue.rawValue, semantics.rdfTermType, semantics.rdfDatatype),
+    rdfTerm: buildRdfTerm(storedValue.rawValue, semantics.rdfTermType, semantics.rdfDatatype, semantics.language),
   };
 }
 
 /** The identity of a value to store, for the caches of a transaction. */
 function storageInputKey(input: ValueStorageInput): string {
-  return `${input.type}\u0000${typeof input.value}\u0000${String(input.value)}\u0000${'datatype' in input ? input.datatype : ''}`;
+  const qualifier = 'datatype' in input ? input.datatype : 'language' in input ? input.language : '';
+  return `${input.type}\u0000${typeof input.value}\u0000${String(input.value)}\u0000${qualifier}`;
 }
 
 function tripleValueListKey(values: ResolvedTripleValueListIds): string {
@@ -727,9 +728,10 @@ function validationGraphValue(
     dataTypeId: stored.mapping.dataTypeId,
     dataType: stored.mapping.dataType,
     rawValue: Buffer.isBuffer(stored.rawValue) ? stored.rawValue.toString('hex').toUpperCase() : stored.rawValue,
-    ...(stored.qualifier !== undefined ? { datatype: stored.qualifier } : {}),
+    ...(stored.qualifier !== undefined && stored.mapping.qualifier ? { [stored.mapping.qualifier.field]: stored.qualifier } : {}),
     rdfTermType: input.rdfTermType,
     ...(input.rdfDatatype ? { rdfDatatype: input.rdfDatatype } : {}),
+    ...(input.language !== undefined ? { language: input.language } : {}),
   };
 }
 
@@ -744,7 +746,10 @@ function createDefaultTripleValueInput(datatype: TripleRawDatatype, value: Tripl
   };
 }
 
-/** The value stored for a component: a typed literal goes to its table with its datatype IRI. */
+/**
+ * The value stored for a component: a typed literal goes to its table with its datatype IRI, a
+ * language-tagged literal to its table with its language.
+ */
 function toStoredValueInput(input: TripleValueInput, position: 'subject' | 'predicate' | 'object'): ValueStorageInput {
   if (input.type === 'typedLiteral') {
     if (!input.rdfDatatype) {
@@ -752,6 +757,14 @@ function toStoredValueInput(input: TripleValueInput, position: 'subject' | 'pred
     }
 
     return { type: 'typedLiteral', value: String(input.value), datatype: rdfDatatypeToIri(input.rdfDatatype) };
+  }
+
+  if (input.type === 'langString') {
+    if (input.language === undefined) {
+      throw new BadRequestException(`${position} must name the language of a language-tagged literal`);
+    }
+
+    return { type: 'langString', value: String(input.value), language: input.language };
   }
 
   return toValueStorageInput(input.type, input.value, position);

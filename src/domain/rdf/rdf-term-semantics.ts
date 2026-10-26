@@ -5,6 +5,8 @@ import { rdfDatatypeIriToPrefixed, type SupportedRdfLiteralDatatype } from './rd
 export interface RdfTermSemantics {
   rdfTermType: RdfTermType;
   rdfDatatype?: SupportedRdfLiteralDatatype;
+  /** The tag of an `rdf:langString` literal, in lower case. */
+  language?: string;
 }
 
 export function defaultRdfSemanticsForDatatype(datatype: TripleRawDatatype): RdfTermSemantics {
@@ -80,6 +82,12 @@ export function inferRdfSemanticsFromStoredValue(storedValue: ValueReadResult): 
       return {
         rdfTermType: 'literal',
         rdfDatatype: (storedValue.datatype !== undefined ? rdfDatatypeIriToPrefixed(storedValue.datatype) : undefined) ?? 'xsd:string',
+      };
+    case 'dtLangString':
+      return {
+        rdfTermType: 'literal',
+        rdfDatatype: 'rdf:langString',
+        ...(storedValue.language !== undefined ? { language: storedValue.language } : {}),
       };
   }
 }

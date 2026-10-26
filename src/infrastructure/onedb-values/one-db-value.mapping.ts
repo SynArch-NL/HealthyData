@@ -2,6 +2,7 @@ import { BadRequestException } from '@nestjs/common';
 
 import { normalizeDateTimeForOneDbStorage } from '../../domain/lexical/date-time';
 import { normalizeAndValidateAbsoluteUri } from '../../domain/lexical/uri';
+import { normalizeLanguageTag } from '../../domain/rdf/rdf-language-tag';
 import {
   isBooleanValueInput,
   isDateTimeValueInput,
@@ -12,6 +13,7 @@ import {
   isHexBinaryValueInput,
   isIntegerValueInput,
   isIntValueInput,
+  isLangStringValueInput,
   isLongValueInput,
   isNumericValueInput,
   isShortValueInput,
@@ -53,6 +55,12 @@ export const ONE_DB_VALUE_MAPPINGS = Object.freeze([
     dataType: 'dtTypedLiteral',
     tableName: 'dtTypedLiteral',
     qualifier: { column: 'datatypeId', lookupTable: 'literalDatatypes', field: 'datatype' },
+  },
+  {
+    dataTypeId: 16,
+    dataType: 'dtLangString',
+    tableName: 'dtLangString',
+    qualifier: { column: 'languageTagId', lookupTable: 'languageTags', field: 'language' },
   },
 ] satisfies readonly OneDbValueMapping[]);
 
@@ -166,6 +174,20 @@ export function resolveOneDbWriteMapping(input: ValueStorageInput): ResolvedValu
       mapping: requireMapping(15),
       rawValue: input.value,
       qualifier: normalizeAndValidateAbsoluteUri(input.datatype, 'literal datatypes'),
+    };
+  }
+
+  if (isLangStringValueInput(input)) {
+    const language = normalizeLanguageTag(input.language);
+
+    if (language === undefined) {
+      throw new BadRequestException(`language ${JSON.stringify(input.language)} is not a well-formed BCP 47 language tag`);
+    }
+
+    return {
+      mapping: requireMapping(16),
+      rawValue: input.value,
+      qualifier: language,
     };
   }
 

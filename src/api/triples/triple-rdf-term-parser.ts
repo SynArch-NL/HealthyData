@@ -1,6 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 
 import { normalizeRdfDatatype } from '../../domain/rdf/rdf-datatype-registry';
+import { normalizeLanguageTag } from '../../domain/rdf/rdf-language-tag';
 import { defaultRdfSemanticsForDatatype } from '../../domain/rdf/rdf-term-semantics';
 import type { RdfTermType, TripleRawDatatype, TripleValueInput } from '../../infrastructure/onedb-triples/triple.types';
 import {
@@ -21,18 +22,27 @@ interface TripleBodyComponentInput {
   term?: string;
   termType?: RdfTermType;
   datatype?: string;
+  language?: string;
 }
 
 export function parseTripleBodyComponent(
   component: TripleBodyComponentInput,
   fieldName: 'subject' | 'predicate' | 'object',
 ): TripleValueInput {
+  // The DTO refuses null already; a caller without the pipe gets the same answer.
+  for (const field of ['type', 'value', 'term', 'termType', 'datatype', 'language'] as const) {
+    if (component[field] === null) {
+      throw new BadRequestException(`${fieldName}.${field} must not be null`);
+    }
+  }
+
   if (component.term !== undefined) {
     if (
       component.type !== undefined ||
       component.value !== undefined ||
       component.termType !== undefined ||
-      component.datatype !== undefined
+      component.datatype !== undefined ||
+      component.language !== undefined
     ) {
       throw new BadRequestException(
         `${fieldName} term cannot be combined with legacy type/value or structured RDF literal fields`,
@@ -42,9 +52,9 @@ export function parseTripleBodyComponent(
     return parseTurtleLikeTerm(component.term, fieldName);
   }
 
-  if (component.termType !== undefined || component.datatype !== undefined) {
+  if (component.termType !== undefined || component.datatype !== undefined || component.language !== undefined) {
     if (component.type !== undefined) {
-      throw new BadRequestException(`${fieldName} cannot combine legacy type with RDF termType/datatype input`);
+      throw new BadRequestException(`${fieldName} cannot combine legacy type with RDF termType/datatype/language input`);
     }
 
     return parseStructuredRdfInput(component, fieldName);
@@ -72,7 +82,7 @@ function parseStructuredRdfInput(
   fieldName: 'subject' | 'predicate' | 'object',
 ): TripleValueInput {
   if (component.termType === undefined) {
-    throw new BadRequestException(`${fieldName} must provide termType when datatype is used`);
+    throw new BadRequestException(`${fieldName} must provide termType when datatype or language is used`);
   }
 
   if (component.value === undefined) {
@@ -84,11 +94,30 @@ function parseStructuredRdfInput(
       throw new BadRequestException(`${fieldName} datatype is only allowed for literal RDF terms`);
     }
 
+    if (component.language !== undefined) {
+      throw new BadRequestException(`${fieldName} language is only allowed for literal RDF terms`);
+    }
+
     return {
       type: 'uri',
       value: parsePrimitiveValue('uri', component.value, `${fieldName}.value`, 'body'),
       rdfTermType: 'iri',
     };
+  }
+
+  if (component.language !== undefined) {
+    if (typeof component.value !== 'string') {
+      throw new BadRequestException(`${fieldName}.value must be a string lexical form when a language is supplied`);
+    }
+
+    // RDF gives a literal with a language the datatype rdf:langString and no other.
+    if (component.datatype !== undefined && normalizeRdfDatatype(component.datatype) !== 'rdf:langString') {
+      throw new BadRequestException(
+        `${fieldName} cannot combine a language with datatype ${component.datatype.trim()}; a language-tagged literal has datatype rdf:langString`,
+      );
+    }
+
+    return parseLanguageTaggedLiteral(component.value, component.language, fieldName);
   }
 
   if (component.datatype !== undefined) {
@@ -259,12 +288,32 @@ function parseQuotedLiteralTerm(term: string, fieldName: 'subject' | 'predicate'
   }
 
   if (remainder.startsWith('@')) {
-    throw new BadRequestException(
-      `${fieldName}.term uses an RDF language-tagged literal, which is not supported by the current OneDB schema`,
-    );
+    return parseLanguageTaggedLiteral(lexicalForm, remainder.slice(1), fieldName);
   }
 
   throw new BadRequestException(`${fieldName}.term has unsupported Turtle literal syntax`);
+}
+
+/**
+ * A language-tagged literal (`rdf:langString`), stored in `dtLangString` with its language. RDF
+ * allows literals only as the object of a triple, so the subject and predicate refuse it.
+ */
+function parseLanguageTaggedLiteral(
+  lexicalForm: string,
+  tag: string,
+  fieldName: 'subject' | 'predicate' | 'object',
+): TripleValueInput {
+  if (fieldName !== 'object') {
+    throw new BadRequestException(`${fieldName} cannot be a language-tagged literal; only an object can`);
+  }
+
+  const language = typeof tag === 'string' ? normalizeLanguageTag(tag) : undefined;
+
+  if (language === undefined) {
+    throw new BadRequestException(`${fieldName} language ${JSON.stringify(tag)} is not a well-formed BCP 47 language tag`);
+  }
+
+  return { type: 'langString', value: lexicalForm, rdfTermType: 'literal', rdfDatatype: 'rdf:langString', language };
 }
 
 function parseExplicitDatatypeLiteral(
@@ -310,6 +359,10 @@ function parseExplicitDatatypeLiteral(
       return { type: 'dateTime', value: parsePrimitiveValue('dateTime', lexicalForm, valueFieldName, 'body'), rdfTermType: 'literal', rdfDatatype: 'xsd:dateTime' };
     case 'xsd:hexBinary':
       return { type: 'hexBinary', value: parsePrimitiveValue('hexBinary', lexicalForm, valueFieldName, 'body'), rdfTermType: 'literal', rdfDatatype: 'xsd:hexBinary' };
+    case 'rdf:langString':
+      throw new BadRequestException(
+        `${fieldName} has datatype rdf:langString without a language; use a term such as "text"@en or the language field`,
+      );
   }
 }
 

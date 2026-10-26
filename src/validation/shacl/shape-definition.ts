@@ -5,6 +5,8 @@ export interface ShapeAllowedValueDefinition {
   rdfTermType: 'iri' | 'literal';
   rawValue: boolean | number | string;
   rdfDatatype?: SupportedRdfLiteralDatatype;
+  /** The lower-case tag of an `rdf:langString` value. */
+  language?: string;
 }
 
 export interface ShapePropertyDefinition {

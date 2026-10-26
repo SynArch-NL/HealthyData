@@ -13,6 +13,7 @@ INSERT INTO "dataTypes" ("id", "value") VALUES
   (12, 'dtBoolean'),
   (13, 'dtBinary'),
   (14, 'dtIri'),
-  (15, 'dtTypedLiteral')
+  (15, 'dtTypedLiteral'),
+  (16, 'dtLangString')
 ON CONFLICT ("id") DO UPDATE
 SET "value" = EXCLUDED."value";

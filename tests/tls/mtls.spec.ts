@@ -109,13 +109,14 @@ afterEach(async () => {
   app = undefined;
 });
 
-async function start(mode: 'off' | 'optional' | 'required'): Promise<NestFastifyApplication> {
+async function start(mode: 'off' | 'optional' | 'required', env: Record<string, string> = {}): Promise<NestFastifyApplication> {
   installClientCa(stackRoot);
   const config = parseEnv({
     DB_HOST: 'test', DB_NAME: 'test', DB_USER: 'test', DB_SSL_MODE: 'disable',
     TLS_MODE: 'required', TLS_CERT_FILE: server.cert, TLS_KEY_FILE: server.key,
     TLS_CLIENT_CERT: mode, ...(mode !== 'off' ? { TLS_CLIENT_CA_FILE: clientCaFile } : {}),
     AUTH_CLIENTS: clientsJson,
+    ...env,
   });
   const moduleRef = await Test.createTestingModule({
     controllers: [ProbeController],
@@ -174,8 +175,14 @@ function call(path: string, options: { certificate?: Issued; bearer?: string; ag
 
 /** The refusal lines of the Audit logger, parsed. */
 function refusals(): () => Record<string, unknown>[] {
+  const log = auditWarnings();
+  return () => log('refused');
+}
+
+/** The Audit warnings of an event, parsed; one spy per test. */
+function auditWarnings(): (event: string) => Record<string, unknown>[] {
   const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
-  return () => warn.mock.calls.map((args) => JSON.parse(String(args[0])) as Record<string, unknown>).filter((line) => line.event === 'refused');
+  return (event) => warn.mock.calls.map((args) => JSON.parse(String(args[0])) as Record<string, unknown>).filter((line) => line.event === event);
 }
 
 describe('client certificates on the HTTPS listener (TLS_CLIENT_CERT)', () => {
@@ -202,6 +209,59 @@ describe('client certificates on the HTTPS listener (TLS_CLIENT_CERT)', () => {
       expect(await call('/read', { certificate })).toMatchObject({ status: 401, body: { message: 'Authentication required' } });
       expect(await call('/read', { certificate, bearer: `bearer-only.${bearerSecret}` })).toMatchObject({ status: 200, body: { client: 'bearer-only', credential: 'bearer' } });
     }
+  });
+
+  it('optional: reports a certificate that the bearer credential stood in for, once per connection', async () => {
+    await start('optional');
+    const log = auditWarnings();
+    const ignored = () => log('certificate-ignored');
+    const refused = () => log('refused');
+    const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+    try {
+      // Two requests on one connection: one line.
+      expect(await call('/read', { certificate: foreignReader, bearer: `both.${bothSecret}`, agent })).toMatchObject({ status: 200, body: { client: 'both', credential: 'bearer' } });
+      expect(await call('/read', { certificate: foreignReader, bearer: `both.${bothSecret}`, agent })).toMatchObject({ status: 200, reused: true });
+      expect(ignored()).toEqual([
+        {
+          event: 'certificate-ignored',
+          reason: 'certificate-not-verified',
+          client: 'both',
+          credential: 'bearer',
+          certificate: { subject: 'reader', fingerprint: expect.any(String), error: expect.any(String) },
+          method: 'GET',
+          route: '/read',
+        },
+      ]);
+    } finally {
+      agent.destroy();
+    }
+
+    // A new connection with the same certificate and the same client: a line of its own, so the
+    // line is per connection, not per client or per certificate.
+    expect(await call('/read', { certificate: foreignReader, bearer: `both.${bothSecret}` })).toMatchObject({ status: 200, reused: false });
+    expect(ignored()).toHaveLength(2);
+    expect(ignored()[1]).toEqual(ignored()[0]);
+
+    // A new connection with a certificate for server authentication only: a line of its own.
+    expect(await call('/read', { certificate: serverOnly, bearer: `bearer-only.${bearerSecret}` })).toMatchObject({ status: 200 });
+    expect(ignored()).toHaveLength(3);
+    expect(ignored()[2]).toMatchObject({ reason: 'certificate-not-verified', client: 'bearer-only', certificate: { subject: 'reader' } });
+
+    // A request that never reaches the guard (no such route) is reported by the pre-parsing hook.
+    expect(await call('/no-such-route', { certificate: foreignReader, bearer: `both.${bothSecret}` })).toMatchObject({ status: 404 });
+    expect(ignored()).toHaveLength(4);
+    expect(ignored()[3]).toMatchObject({ reason: 'certificate-not-verified', client: 'both', route: '/no-such-route' });
+
+    // Without a certificate, or with one that authenticates, nothing is reported.
+    expect(await call('/read', { bearer: `bearer-only.${bearerSecret}` })).toMatchObject({ status: 200 });
+    expect(await call('/read', { certificate: reader })).toMatchObject({ status: 200, body: { credential: 'certificate' } });
+    expect(ignored()).toHaveLength(4);
+
+    // Without a bearer credential the refusal names the certificate that did not authenticate.
+    expect(await call('/read', { certificate: foreignReader })).toMatchObject({ status: 401 });
+    expect(refused()).toEqual([
+      expect.objectContaining({ reason: 'missing', ignoredCertificate: expect.objectContaining({ reason: 'certificate-not-verified', subject: 'reader' }) }),
+    ]);
   });
 
   it('refuses a verified certificate whose CN names no client, without falling back to a bearer credential', async () => {
@@ -249,6 +309,31 @@ describe('client certificates on the HTTPS listener (TLS_CLIENT_CERT)', () => {
     await start('off');
     expect(await call('/read', { certificate: reader })).toMatchObject({ status: 401 });
     expect(await call('/read', { certificate: reader, bearer: `both.${bothSecret}` })).toMatchObject({ status: 200, body: { client: 'both', credential: 'bearer' } });
+  });
+
+  it('optional with AUTH_DISABLED: the anonymous client standing in for an unverified certificate is reported too', async () => {
+    await start('optional', { AUTH_DISABLED: 'true' });
+    const log = auditWarnings();
+    expect(await call('/read', { certificate: foreignReader })).toMatchObject({ status: 200, body: { client: 'anonymous', credential: 'none' } });
+    expect(log('certificate-ignored')).toEqual([expect.objectContaining({ reason: 'certificate-not-verified', client: 'anonymous', credential: 'none' })]);
+  });
+
+  it('optional: serves a request on a connection whose certificate has expired with the bearer credential, reports it and closes the connection', async () => {
+    await start('optional');
+    const log = auditWarnings();
+    const ignored = () => log('certificate-ignored');
+    const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+    try {
+      expect(await call('/read', { certificate: both, bearer: `both.${bothSecret}`, agent })).toMatchObject({ status: 200, body: { credential: 'certificate' }, reused: false });
+      // The certificates in this test are valid for a day; two days later the connection is still open.
+      vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 2 * 24 * 60 * 60 * 1000 });
+      expect(await call('/read', { certificate: both, bearer: `both.${bothSecret}`, agent })).toMatchObject({
+        status: 200, body: { client: 'both', credential: 'bearer' }, connection: 'close', reused: true,
+      });
+      expect(ignored()).toEqual([expect.objectContaining({ reason: 'certificate-expired', client: 'both', certificate: expect.objectContaining({ subject: 'both' }) })]);
+    } finally {
+      agent.destroy();
+    }
   });
 
   it('closes a keep-alive connection whose certificate has expired since the handshake', async () => {

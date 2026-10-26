@@ -131,6 +131,18 @@ describe('the split of IRIs and typed literals from the strings (ADR 0002)', () 
     expect(await counts()).toBe(after);
   });
 
+  it('repairs duplicates in a database from before the split without the tables it lacks', async () => {
+    const repair = readFileSync(join(process.cwd(), 'sql', 'OneDB Deduplicate Existing Values.sql'), 'utf8');
+    // A database from before ADR 0002 has no dtIri; the repair script runs before the schema adds it.
+    await db.query('DROP TABLE "dtIri"');
+    try {
+      await expect(db.query(repair)).resolves.toBeDefined();
+    } finally {
+      await db.query(schemaSql());
+    }
+    expect((await db.query<{ present: boolean }>(`SELECT to_regclass('"dtIri"') IS NOT NULL AS "present"`)).rows[0]?.present).toBe(true);
+  });
+
   it('judges absolute IRIs as the API does, with the function the split uses', async () => {
     const definition = schemaSql().match(/CREATE FUNCTION pg_temp\.onedb_looks_like_iri[\s\S]*?\$iri\$;/)?.[0];
     expect(definition).toBeDefined();
@@ -140,9 +152,19 @@ describe('the split of IRIs and typed literals from the strings (ADR 0002)', () 
       'http://é.org', 'https://example.org/x y', 'http://x ', ' http://x', 'file://', 'file:///tmp/x', 'mailto:x', 'mailto:', 'urn:a', 'a:',
       'urn:healthydata:onedb:meta:x', 'tel:+31', 'data:text/plain,hi', 'x:y:z', 'Tijd: 13:45', 'Note: hi', 'Error: something went wrong',
       'javascript:alert(1)', 'about:blank', 'C:\\path',
+      // Hosts that the WHATWG parser accepts: IPv4 in its short, hexadecimal and octal forms, a trailing dot,
+      // an IPv4-mapped IPv6 address, a port with leading zeros, a label that only looks numeric.
+      'http://1.2.3', 'http://0x7f.1', 'http://127.1', 'http://1.2.3.4.', 'http://[::ffff:1.2.3.4]', 'http://012.1.1.1', 'http://0x.1',
+      'http://0x', 'http://4294967295', 'http://1.2.65535', 'http://1.a', 'http://h:0000080', 'http://[::1]:80', 'http://1.2.3.4:',
+      'http://exa%41mple.org',
       // Not IRIs.
       '', 'abc', '13:45:00', '2026-04-15T13:45:00Z', 'key=value', '1abc:x', 'http:', 'http://', 'https://exa mple.org', 'https://[bad',
       'https://example.org:abc', 'https://example.org:99999', 'http://a:b:c', 'http://exa<mple.org', 'http://exa|mple.org',
+      // Hosts that the WHATWG parser rejects: an invalid IPv4 address when the last label is a number, an invalid
+      // IPv6 address, a port that does not fit a number.
+      'http://999.999.999.999', 'http://[::::]', 'http://h:999999999999999999999999', 'http://1.2.3.4.5', 'http://12345678901',
+      'http://08.1.1.1', 'http://1.2.3.256', 'http://[1.2.3.4]', 'http://1..2', 'http://4294967296', 'http://1.2.65536', 'http://a.1',
+      'http://a.0x1', 'http://[fe80::1%25eth0]',
     ];
     await db.transaction(async (executor) => {
       await executor.query(definition!);

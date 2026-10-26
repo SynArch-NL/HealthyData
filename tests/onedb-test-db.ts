@@ -91,7 +91,7 @@ export async function ensureOneDbTestSchema(databaseService: DatabaseService): P
 export async function resetOneDbTestData(databaseService: DatabaseService): Promise<void> {
   await assertOneDbCoreSchema(databaseService);
   await databaseService.query(
-    'TRUNCATE TABLE "Triples", "valueList", "dtShort", "dtInt", "dtLong", "dtDecimal", "dtInteger", "dtFloat", "dtDouble", "dtDate", "dtTime", "dtDateTime", "dtString", "dtBoolean", "dtBinary", "dtIri", "dtTypedLiteral", "literalDatatypes" RESTART IDENTITY',
+    'TRUNCATE TABLE "Triples", "valueList", "dtShort", "dtInt", "dtLong", "dtDecimal", "dtInteger", "dtFloat", "dtDouble", "dtDate", "dtTime", "dtDateTime", "dtString", "dtBoolean", "dtBinary", "dtIri", "dtTypedLiteral", "literalDatatypes", "dtLangString", "languageTags" RESTART IDENTITY',
   );
 }
 

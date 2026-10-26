@@ -1053,7 +1053,7 @@ describe('TripleService', () => {
         subjectShapeValidationService,
         core,
       );
-      return { service, executor, tripleRepository, core, read, subjectShapeValidationService };
+      return { service, executor, tripleRepository, valueStorageService, core, read, subjectShapeValidationService };
     }
 
     it('validates an all-or-nothing batch once, without lookups or graphs per subject', async () => {
@@ -1113,6 +1113,32 @@ describe('TripleService', () => {
       expect(core.validate).toHaveBeenCalledOnce();
       expect(vi.mocked(core.validate).mock.calls[0]![0]).toEqual([stored('2', 'new')]);
       expect(core.assertDatabase).not.toHaveBeenCalled();
+    });
+
+    it('stores a language-tagged object in its own table with its language, and validates it with its language', async () => {
+      const { service, valueStorageService, core, read } = setup();
+      read.mockReset().mockResolvedValue([]);
+      const tagged = {
+        ...input('Alert'),
+        object: { type: 'langString' as const, value: 'Alert', rdfTermType: 'literal' as const, rdfDatatype: 'rdf:langString' as const, language: 'nl' },
+      };
+
+      const preview = await service.mutateTriples({ deleteTripleIds: [], insert: [tagged], dryRun: true });
+      expect(vi.mocked(core.validate).mock.calls[0]![0]).toEqual([
+        {
+          id: 'pending-0',
+          subject: { type: 'iri', value: S },
+          predicate: { type: 'iri', value: P },
+          object: { type: 'literal', value: 'Alert', datatype: 'http://www.w3.org/1999/02/22-rdf-syntax-ns#langString', language: 'nl' },
+        },
+      ]);
+
+      await service.mutateTriples({ deleteTripleIds: [], insert: [tagged], dryRun: false, expectedStateHash: preview.expectedStateHash });
+      expect(vi.mocked(valueStorageService.storeValueInTransaction).mock.calls.map(([, value]) => value)).toEqual([
+        { type: 'uri', value: S },
+        { type: 'uri', value: P },
+        { type: 'langString', value: 'Alert', language: 'nl' },
+      ]);
     });
 
     it('refuses a commit whose written dataset violates the shapes, which rolls it back', async () => {

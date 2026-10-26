@@ -1053,14 +1053,14 @@ describe('Triples API', () => {
       url: '/triples',
       payload: {
         ...triple,
-        object: { ...triple.object, language: 'en' },
+        object: { ...triple.object, lang: 'en' },
         graph: 'https://example.org/graph/default',
       },
     });
     expect(unknownBodyFields.statusCode).toBe(400);
     expect(unknownBodyFields.json()).toMatchObject({
       statusCode: 400,
-      message: 'property graph should not exist; object.property language should not exist',
+      message: 'property graph should not exist; object.property lang should not exist',
     });
 
     const storedTriples = await databaseService.query<{ count: string }>(

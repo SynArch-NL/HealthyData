@@ -64,10 +64,11 @@ Persistent schema objects in use:
 - `dtBinary`
 - `dtIri`
 - `dtTypedLiteral`, with the lookup table `literalDatatypes`
+- `dtLangString`, with the lookup table `languageTags`
 
 The core API adds no storage structures beyond a typed value table per RDF term kind ([ADR 0002](./docs/architecture/adr-0002-one-table-per-rdf-term-kind.md)). New logic is handled in services, mapping and validation.
 
-Each value is stored once per `dt*` table and reused. Fixed-size values are unique through a btree constraint (`uq_<table>_value`). Variable-length values (`dtDecimal`, `dtInteger`, `dtString`, `dtBinary`, `dtIri`) are unique through an exclusion constraint over a hash index (`ex_<table>_value`); a typed literal is unique within its datatype through a unique index on `("datatypeId", md5("value"))`. The hash and the digest serve the same purpose: a btree index entry in PostgreSQL is limited to 2704 bytes, which caused longer texts and binary values to be rejected with `500`. A hash index stores only a hash code and compares the values themselves, so long values are now limited only by the request body limit. Re-applying the schema converts existing databases; the values are preserved.
+Each value is stored once per `dt*` table and reused. Fixed-size values are unique through a btree constraint (`uq_<table>_value`). Variable-length values (`dtDecimal`, `dtInteger`, `dtString`, `dtBinary`, `dtIri`) are unique through an exclusion constraint over a hash index (`ex_<table>_value`); a typed literal is unique within its datatype through a unique index on `("datatypeId", md5("value"))`, and a language-tagged literal within its language through one on `("languageTagId", md5("value"))`. The hash and the digest serve the same purpose: a btree index entry in PostgreSQL is limited to 2704 bytes, which caused longer texts and binary values to be rejected with `500`. A hash index stores only a hash code and compares the values themselves, so long values are now limited only by the request body limit. Re-applying the schema converts existing databases; the values are preserved.
 
 ## Typed values
 
@@ -96,6 +97,7 @@ The typed-value layer always writes through:
 | `hexBinary` / `xsd:hexBinary` | `13` | `dtBinary` |
 | `uri`, `<...>`, `termType: "iri"` | `14` | `dtIri` |
 | `xsd:anyURI` (and any later datatype without a table of its own) | `15` | `dtTypedLiteral`, with the datatype IRI in `literalDatatypes` |
+| `rdf:langString` (`"tekst"@nl`) | `16` | `dtLangString`, with the tag in `languageTags` |
 
 Key choices:
 
@@ -185,7 +187,7 @@ higher `SHACL_MAX_DATA_TRIPLES` needs a larger heap.
 `GET /validation/capabilities` reports all four under `limits`
 (`workerMaxOldGenerationMb` for the heap).
 
-Storage limits remain: no native blank nodes or language tags, no
+Storage limits remain: no native blank nodes, no
 arbitrary literal datatypes, and OneDB may normalize numeric/date lexical
 forms. Skolemized RDF lists and path nodes are treated as structural
 blank nodes in the adapter. Shapes must follow the concrete storage contract.
@@ -200,6 +202,7 @@ Shapes are ordinary triples in the same store as the data, written through the s
 - Counts and lengths (`sh:minCount`, `sh:maxCount`, `sh:minLength`, `sh:maxLength`, `sh:qualifiedMinCount`, `sh:qualifiedMaxCount`) are `xsd:integer` literals, `sh:pattern` and `sh:flags` are `xsd:string`, and `sh:closed`, `sh:deactivated`, `sh:uniqueLang` and `sh:qualifiedValueShapesDisjoint` are `xsd:boolean`. `sh:class`, `sh:datatype`, `sh:nodeKind`, `sh:targetClass`, `sh:targetSubjectsOf` and `sh:targetObjectsOf` take an IRI.
 - `rdfs:subClassOf` triples in the store count for `sh:targetClass` and `sh:class`, as SHACL Core defines.
 - Literal values in shapes (`sh:in`, `sh:hasValue`, the range constraints) must match how OneDB stores values; OneDB normalizes some lexical forms, for example `xsd:dateTime` to UTC.
+- The members of `sh:languageIn` are `xsd:string` literals (`"nl"`). `sh:message`, `sh:name` and `sh:description` may be language-tagged; a validation report joins all messages of a result with `; `, whatever their language.
 
 For example, an observation must have exactly one status, `final` or `amended`. In Turtle, with every node an IRI:
 
@@ -248,7 +251,7 @@ Remaining risk inherent to the existing OneDB schema:
 
 ### RDF semantics
 
-OneDB stores each RDF term kind in a table of its own ([ADR 0002](./docs/architecture/adr-0002-one-table-per-rdf-term-kind.md)): IRIs in `dtIri`, `xsd:string` literals in `dtString`, literals of a datatype without a table of its own (`xsd:anyURI`) in `dtTypedLiteral` with their datatype, and each other datatype in its own `dt*` table. A read takes the RDF term from the table that holds the value; nothing is inferred from the value itself, and HD stores no annotation triples. The namespace `urn:healthydata:onedb:meta:`, where HD recorded term kinds before the split, stays reserved: writes into it answer `400`, and the schema migrates older annotations away.
+OneDB stores each RDF term kind in a table of its own ([ADR 0002](./docs/architecture/adr-0002-one-table-per-rdf-term-kind.md)): IRIs in `dtIri`, `xsd:string` literals in `dtString`, literals of a datatype without a table of its own (`xsd:anyURI`) in `dtTypedLiteral` with their datatype, language-tagged literals (`"Bloeddruk"@nl`, `rdf:langString`) in `dtLangString` with their tag, and each other datatype in its own `dt*` table. A read takes the RDF term from the table that holds the value; nothing is inferred from the value itself, and HD stores no annotation triples. The namespace `urn:healthydata:onedb:meta:`, where HD recorded term kinds before the split, stays reserved: writes into it answer `400`, and the schema migrates older annotations away.
 
 Applications that want to record namespace, prefix or other RDF conventions explicitly can store those triples themselves through the same generic endpoints.
 
@@ -268,6 +271,9 @@ Supported RDF literal datatypes:
 - `xsd:anyURI`
 - `xsd:dateTime`
 - `xsd:hexBinary`
+- `rdf:langString`, only with a language tag, and only as object
+
+A language-tagged literal is stored with its tag in lower case (RDF compares tags case-insensitively), so `"x"@nl`, `"x"@en` and the plain `"x"` are three values and three triples on one subject and predicate. Reads return the lexical form as `rawValue` and the tag as `language`, with or without metadata. SHACL validation sees the literal with its language, so `sh:languageIn`, `sh:uniqueLang`, `sh:datatype rdf:langString` and `sh:pattern` work as specified. See `docs/api/api-layer.md` for the input rules.
 
 ## Examples
 
@@ -290,6 +296,18 @@ Turtle-like create form:
   "object": { "term": "\"13:45:00\"^^xsd:time" }
 }
 ```
+
+Language-tagged literal, as a term (`"Bloeddruk"@nl`) or structured:
+
+```json
+{
+  "subject": { "term": "<https://example.org/concept/blood-pressure>" },
+  "predicate": { "term": "<http://www.w3.org/2000/01/rdf-schema#label>" },
+  "object": { "termType": "literal", "value": "Bloeddruk", "language": "nl" }
+}
+```
+
+Its object reads back as `{ "dataType": "dtLangString", "rawValue": "Bloeddruk", "language": "nl", "rdfTermType": "literal", "rdfDatatype": "rdf:langString", "rdfTerm": "\"Bloeddruk\"@nl", ... }`.
 
 Expanded output:
 

@@ -20,6 +20,20 @@ describe('shared RDF helpers', () => {
     expect(rdfDatatypeIriToPrefixed('http://www.w3.org/2001/XMLSchema#dateTime')).toBe('xsd:dateTime');
   });
 
+  it('knows rdf:langString as the datatype of language-tagged literals', () => {
+    const langString = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#langString';
+
+    expect(SUPPORTED_RDF_LITERAL_DATATYPES).toContain('rdf:langString');
+    expect(normalizeRdfDatatype('rdf:langString')).toBe('rdf:langString');
+    expect(normalizeRdfDatatype(`<${langString}>`)).toBe('rdf:langString');
+    expect(rdfDatatypeToIri('rdf:langString')).toBe(langString);
+    expect(rdfDatatypeIriToPrefixed(langString)).toBe('rdf:langString');
+    expect(rdfDatatypeIriToPrefixed('http://www.w3.org/1999/02/22-rdf-syntax-ns#HTML')).toBeUndefined();
+    expect(
+      inferRdfSemanticsFromStoredValue({ valueListId: '16', dataTypeId: 16, dataType: 'dtLangString', rawValue: 'Hallo', language: 'nl' }),
+    ).toEqual({ rdfTermType: 'literal', rdfDatatype: 'rdf:langString', language: 'nl' });
+  });
+
   it('shares default RDF semantics and fallback inference across the stack', () => {
     expect(defaultRdfSemanticsForDatatype('uri')).toEqual({ rdfTermType: 'iri' });
     expect(defaultRdfSemanticsForDatatype('dateTime')).toEqual({
@@ -69,5 +83,6 @@ describe('shared RDF helpers', () => {
     expect(buildRdfTerm('2026-04-15T13:45:00.000Z', 'literal', 'xsd:dateTime')).toBe(
       '"2026-04-15T13:45:00.000Z"^^xsd:dateTime',
     );
+    expect(buildRdfTerm('say "hallo"', 'literal', 'rdf:langString', 'nl-be')).toBe('"say \\"hallo\\""@nl-be');
   });
 });

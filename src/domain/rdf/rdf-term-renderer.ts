@@ -5,9 +5,14 @@ export function buildRdfTerm(
   rawValue: TripleRawValue,
   rdfTermType: RdfTermType,
   rdfDatatype?: SupportedRdfLiteralDatatype,
+  language?: string,
 ): string {
   if (rdfTermType === 'iri') {
     return `<${String(rawValue)}>`;
+  }
+
+  if (language !== undefined) {
+    return `${JSON.stringify(String(rawValue))}@${language}`;
   }
 
   switch (rdfDatatype) {

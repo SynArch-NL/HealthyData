@@ -104,7 +104,7 @@ function serialize(result) {
   const extras = {};
   if (['MinCount','MaxCount'].includes(name)) extras.actualCount = new Set(result.focusNode.executeAll(result.path).terms.map(term => term.termType+':'+term.value)).size;
   if (name === 'Class') extras.expectedClass = parameter('class');
-  if (name === 'Datatype') { extras.expectedDatatype = parameter('datatype')?.replace('http://www.w3.org/2001/XMLSchema#','xsd:'); extras.actualDatatype = result.value?.term.datatype?.value.replace('http://www.w3.org/2001/XMLSchema#','xsd:'); }
+  if (name === 'Datatype') { extras.expectedDatatype = parameter('datatype')?.replace('http://www.w3.org/2001/XMLSchema#','xsd:').replace(RDF,'rdf:'); extras.actualDatatype = result.value?.term.datatype?.value.replace('http://www.w3.org/2001/XMLSchema#','xsd:').replace(RDF,'rdf:'); }
   if (name === 'NodeKind') { extras.expectedNodeKind = parameter('nodeKind')?.replace(SH,'sh:'); extras.actualNodeKind = result.value?.term.termType === 'NamedNode' ? 'iri' : result.value?.term.termType === 'BlankNode' ? 'blank' : 'literal'; }
   return { code: codes[name] || name+'Violation', shapeId: result.shape.ptr.term.value, sourceShape: result.shape.ptr.term.value, subject: result.focusNode.term.value, focusNode: result.focusNode.term.value, constraintComponent: component, severity: result.severity.value, ...(path ? {path} : {}), ...extras, message: result.message.map(m => m.value).join('; ') || 'SHACL '+name+' constraint failed', details: result.results.map(serialize) };
 }
@@ -116,11 +116,11 @@ parentPort.on('message', async ({ triples, explicitShapes, subject, inspect, foc
       factory.dataset = datasets.default.dataset.bind(datasets.default);
     }
     const structuralNodes = new Set([...triples,...(explicitShapes || [])].filter(t => [RDF+'first',RDF+'rest',SH+'inversePath',SH+'alternativePath',SH+'zeroOrMorePath',SH+'oneOrMorePath',SH+'zeroOrOnePath'].includes(t.predicate.value)).map(t => t.subject.value));
-    function term(t) { return t.type === 'iri' ? (structuralNodes.has(t.value) ? factory.blankNode(createHash('sha256').update(t.value).digest('hex')) : factory.namedNode(t.value)) : factory.literal(t.value, factory.namedNode(t.datatype || 'http://www.w3.org/2001/XMLSchema#string')); }
+    function term(t) { return t.type === 'iri' ? (structuralNodes.has(t.value) ? factory.blankNode(createHash('sha256').update(t.value).digest('hex')) : factory.namedNode(t.value)) : t.language ? factory.literal(t.value, t.language) : factory.literal(t.value, factory.namedNode(t.datatype || 'http://www.w3.org/2001/XMLSchema#string')); }
     const data = factory.dataset(triples.map(t => factory.quad(term(t.subject), term(t.predicate), term(t.object))));
     const source = explicitShapes ? factory.dataset(explicitShapes.map(t => factory.quad(term(t.subject), term(t.predicate), term(t.object)))) : data;
     const shapes = checkShapes(source);
-    const hash = createHash('sha256').update(JSON.stringify(shapes.quads.map(q => [q.subject.value,q.predicate.value,q.object.value,q.object.datatype?.value]).sort())).digest('hex');
+    const hash = createHash('sha256').update(JSON.stringify(shapes.quads.map(q => [q.subject.value,q.predicate.value,q.object.value,q.object.datatype?.value,q.object.language]).sort())).digest('hex');
     if (hash !== cachedHash) {
       const { Validator } = await import('shacl-engine');
       cachedValidator = new Validator(factory.dataset(shapes.quads), { factory, details: true });

@@ -236,6 +236,32 @@ describe('ValidationService', () => {
       },
     ]);
   });
+
+  it('matches sh:in values on their language', async () => {
+    const service = new ValidationService();
+    const subject = 'https://example.org/Concept/1';
+    const shape: ShapeDefinition = {
+      id: 'LabelShape',
+      targetClass: 'https://example.org/Concept',
+      properties: [
+        {
+          path: 'http://www.w3.org/2000/01/rdf-schema#label',
+          in: [{ rdfTermType: 'literal', rawValue: 'Alert', rdfDatatype: 'rdf:langString', language: 'nl' }],
+        },
+      ],
+    };
+    const validate = (label: ValidationGraphValue) => service.validateSubjectGraph(createSubjectGraph([
+      createTriple(subject, 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type', iriValue('https://example.org/Concept')),
+      createTriple(subject, 'http://www.w3.org/2000/01/rdf-schema#label', label),
+    ]), shape);
+
+    await expect(validate({ ...literalValue('Alert', 'rdf:langString'), language: 'nl' })).resolves.toMatchObject({ valid: true });
+    await expect(validate({ ...literalValue('Alert', 'rdf:langString'), language: 'en' })).resolves.toMatchObject({
+      valid: false,
+      errors: [{ code: 'InViolation', message: expect.stringContaining('expects one of "Alert"@nl, but found "Alert"@en') }],
+    });
+    await expect(validate(literalValue('Alert', 'xsd:string'))).resolves.toMatchObject({ valid: false });
+  });
 });
 
 function createSubjectGraph(triples: ValidationGraphTriple[]): SubjectValidationGraph {

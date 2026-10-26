@@ -12,6 +12,7 @@ import {
   IsString,
   Max,
   Min,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 
@@ -32,13 +33,19 @@ import { AreFieldsMutuallyExclusive } from '../../validation/mutually-exclusive-
 import { IsOptionalFieldPairComplete } from '../../validation/optional-field-pair.validator';
 import { RDF_TERM_TYPES, SUPPORTED_RDF_LITERAL_DATATYPES, type RdfTermType } from './triple-rdf-term';
 
+/**
+ * An absent field is fine, a `null` is not: `@IsOptional()` would let `null` through to the mapper,
+ * where a string method on it would be an internal error instead of a `400`.
+ */
+const IfPresent = () => ValidateIf((_, value: unknown) => value !== undefined);
+
 export class TripleComponentDto {
   @ApiPropertyOptional({
     enum: TRIPLE_RAW_DATATYPES,
     description:
       'Legacy datatype field for the existing API form. For new clients, RDF term input through term or termType is preferred.',
   })
-  @IsOptional()
+  @IfPresent()
   @IsIn(TRIPLE_RAW_DATATYPES)
   type?: TripleRawDatatype;
 
@@ -52,9 +59,9 @@ export class TripleComponentDto {
 
   @ApiPropertyOptional({
     description:
-      'Turtle-like RDF term. Examples: <https://example.org/Patient/1>, 2, true, "text", "2026-04-15T13:45:00Z"^^xsd:dateTime',
+      'Turtle-like RDF term. Examples: <https://example.org/Patient/1>, 2, true, "text", "tekst"@nl, "2026-04-15T13:45:00Z"^^xsd:dateTime',
   })
-  @IsOptional()
+  @IfPresent()
   @IsString()
   term?: string;
 
@@ -62,17 +69,26 @@ export class TripleComponentDto {
     enum: RDF_TERM_TYPES,
     description: 'Structured RDF form: iri or literal.',
   })
-  @IsOptional()
+  @IfPresent()
   @IsIn(RDF_TERM_TYPES)
   termType?: RdfTermType;
 
   @ApiPropertyOptional({
     description:
-      `Optional RDF datatype for structured literal input. Supported prefixed names: ${SUPPORTED_RDF_LITERAL_DATATYPES.join(', ')}. The full XSD datatype IRI in <...> form is also allowed.`,
+      `Optional RDF datatype for structured literal input. Supported prefixed names: ${SUPPORTED_RDF_LITERAL_DATATYPES.join(', ')}. The full datatype IRI in <...> form is also allowed. rdf:langString needs a language.`,
   })
-  @IsOptional()
+  @IfPresent()
   @IsString()
   datatype?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Language tag of a language-tagged literal (rdf:langString), with termType="literal" and the lexical form as a string value; only an object can be one. It must be a well-formed BCP 47 tag and is stored and returned in lower case. A datatype other than rdf:langString cannot be combined with it.',
+    example: 'nl',
+  })
+  @IfPresent()
+  @IsString()
+  language?: string;
 }
 
 export class CreateTripleDto {
@@ -258,7 +274,7 @@ export class TripleQueryDto {
   @ApiPropertyOptional({
     default: true,
     description:
-      'When false, rdfTermType, rdfDatatype and rdfTerm are not expanded in the collection response, which keeps the read path lighter.',
+      'When false, rdfTermType, rdfDatatype and rdfTerm are left out of the collection response.',
   })
   @IsOptional()
   @Transform(({ value }) => {
@@ -332,9 +348,10 @@ export class TripleValueResponseDto {
       'dtBinary',
       'dtIri',
       'dtTypedLiteral',
+      'dtLangString',
     ],
     description:
-      'The typed value table that holds the value. Each table holds one RDF term kind: IRIs in dtIri, xsd:string literals in dtString, literals of another datatype without a table of their own (such as xsd:anyURI) in dtTypedLiteral.',
+      'The typed value table that holds the value. Each table holds one RDF term kind: IRIs in dtIri, xsd:string literals in dtString, literals of another datatype without a table of their own (such as xsd:anyURI) in dtTypedLiteral, language-tagged literals in dtLangString.',
   })
   dataType!: OneDbDataTypeName;
 
@@ -355,6 +372,12 @@ export class TripleValueResponseDto {
       `RDF datatype of a literal, which follows from the table that holds the value. Supported values: ${SUPPORTED_RDF_LITERAL_DATATYPES.join(', ')}.`,
   })
   rdfDatatype?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Language tag, in lower case, of a language-tagged literal (dtLangString, rdfDatatype rdf:langString); rawValue is its lexical form. Part of the stored value, so present with includeMetadata=false too.',
+  })
+  language?: string;
 
   @ApiPropertyOptional({
     description: 'Canonical RDF term representation of the component in Turtle-like notation.',
@@ -428,7 +451,7 @@ export class ExpandedTripleRetrievalQueryDto {
   @ApiPropertyOptional({
     default: true,
     description:
-      'When false, rdfTermType, rdfDatatype and rdfTerm are not expanded in the response.',
+      'When false, rdfTermType, rdfDatatype and rdfTerm are left out of the response.',
   })
   @IsOptional()
   @Transform(({ value }) => {

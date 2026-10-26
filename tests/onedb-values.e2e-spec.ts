@@ -179,6 +179,14 @@ describe('OneDB typed values integration', () => {
       expected: { dataTypeId: 14, dataType: 'dtIri', rawValue: 'https://example.org/fhir/Patient/42' },
     },
     {
+      input: { type: 'typedLiteral', value: 'https://example.org/fhir/Patient/42', datatype: 'http://www.w3.org/2001/XMLSchema#anyURI' } as const,
+      expected: { dataTypeId: 15, dataType: 'dtTypedLiteral', rawValue: 'https://example.org/fhir/Patient/42', datatype: 'http://www.w3.org/2001/XMLSchema#anyURI' },
+    },
+    {
+      input: { type: 'langString', value: 'Hallo', language: 'NL' } as const,
+      expected: { dataTypeId: 16, dataType: 'dtLangString', rawValue: 'Hallo', language: 'nl' },
+    },
+    {
       input: { type: 'string', value: 'plain ascii' } as const,
       expected: { dataTypeId: 11, dataType: 'dtString', rawValue: 'plain ascii' },
     },
@@ -195,12 +203,7 @@ describe('OneDB typed values integration', () => {
 
     createdValueListIds.push(valueListId);
 
-    await expect(valueReadService!.readValue(valueListId)).resolves.toEqual({
-      valueListId,
-      dataTypeId: expected.dataTypeId,
-      dataType: expected.dataType,
-      rawValue: expected.rawValue,
-    });
+    await expect(valueReadService!.readValue(valueListId)).resolves.toEqual({ valueListId, ...expected });
   });
 
   it('stores, reuses, and reads text far above the btree index entry limit', async () => {

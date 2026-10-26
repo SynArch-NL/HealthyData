@@ -99,7 +99,7 @@ In concrete terms:
 The triple API supports two input forms side by side:
 
 1. Legacy fields: `type` + `value`
-2. RDF-oriented input: `term`, or `termType` + optionally `datatype`
+2. RDF-oriented input: `term`, or `termType` + optionally `datatype` or `language`
 
 Legacy example:
 
@@ -123,6 +123,24 @@ More RDF-oriented example:
 
 The API layer normalizes both forms into an internal `TripleCreateInput`, so the underlying services do not need to know which HTTP form the client used.
 
+### Language-tagged literals
+
+An object can be a language-tagged literal (`rdf:langString`), as a term such as `{ "term": "\"Bloeddruk\"@nl" }` or in the structured form:
+
+```json
+{
+  "subject": { "term": "<https://example.org/concept/blood-pressure>" },
+  "predicate": { "term": "<http://www.w3.org/2000/01/rdf-schema#label>" },
+  "object": { "termType": "literal", "value": "Blood pressure", "language": "en" }
+}
+```
+
+- The tag must be a well-formed BCP 47 language tag (RFC 5646); otherwise the write answers `400`. RDF compares tags case-insensitively, so HD stores, matches and returns them in lower case: `"x"@NL-be` is `"x"@nl-be`.
+- `datatype` may be left out or be `rdf:langString`; any other datatype together with a language answers `400`, and so does `rdf:langString` without a language. A `null` in any of the term fields answers `400` as well.
+- Only an object can be language-tagged: RDF allows literals only there. A language-tagged subject or predicate answers `400`.
+- The literal is stored in its own table, `dtLangString`, with its tag in the lookup table `languageTags` (ADR 0002). `"x"@nl`, `"x"@en` and `"x"` (`xsd:string`, in `dtString`) are three different values and, on one subject and predicate, three triples; a pattern in `POST /triples/subjects/search` matches on value and language, and a transaction that deletes one leaves the others.
+- `POST /triples`, `POST /triples/batch`, `POST /triples/transaction` and `POST /triples/subjects/search` accept them; so does `sh:in` of the legacy `POST /validation/subjects/:subjectValueListId`, and the resolved shape summaries return the language of such a member.
+
 ### Query input
 
 `GET /triples` supports three filter styles:
@@ -138,7 +156,8 @@ Key rules:
 - `cursor` and `offset` are mutually exclusive
 - `limit` is between `1` and `1000`; without `limit` a page contains `50` triples
 - `POST /triples/subjects/search` paginates the same way with `cursor` and `limit` (between `1` and `1000`, default `50`); there `limit` counts subjects, each with all of its triples
-- `includeMetadata=false` makes collection reads lighter
+- `includeMetadata=false` leaves the RDF term fields out of collection reads
+- the semantic filters name a table through the legacy `type`: `objectType=string&objectValue=x` finds the `xsd:string` literal `"x"` in `dtString`, not `"x"@nl` in `dtLangString`; `POST /triples/subjects/search` takes language-tagged terms
 
 ## Response Conventions
 
@@ -146,11 +165,12 @@ The triple responses use an expanded form. Besides IDs, the subject, predicate a
 
 - `valueListId`
 - `dataTypeId`
-- `dataType`: the typed value table, which holds one RDF term kind: IRIs are `dtIri` (`14`), `xsd:string` literals `dtString` (`11`), `xsd:anyURI` literals `dtTypedLiteral` (`15`)
-- `rawValue`
+- `dataType`: the typed value table, which holds one RDF term kind: IRIs are `dtIri` (`14`), `xsd:string` literals `dtString` (`11`), `xsd:anyURI` literals `dtTypedLiteral` (`15`), language-tagged literals `dtLangString` (`16`)
+- `rawValue`: the lexical form
+- `language` for a language-tagged literal: its lower-case tag. It is part of the stored value, so it is present with `includeMetadata=false` too; clients that never write a language-tagged literal never see it
 - optionally `rdfTermType`
-- optionally `rdfDatatype`
-- optionally `rdfTerm`
+- optionally `rdfDatatype` (`rdf:langString` for a language-tagged literal)
+- optionally `rdfTerm`, for example `"Bloeddruk"@nl`
 
 This form matters for higher-level projects, because:
 

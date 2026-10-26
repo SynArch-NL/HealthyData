@@ -30,6 +30,7 @@ const DT_TABLES = [
   'dtBinary',
   'dtIri',
   'dtTypedLiteral',
+  'dtLangString',
 ];
 
 /**

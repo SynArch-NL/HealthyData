@@ -22,6 +22,23 @@ describe('RDF language tags', () => {
     expect(normalizeLanguageTag(tag)).toBe(normalized);
   });
 
+  it.each([
+    ['de-1901-1996', 'de-1901-1996'],
+    ['en-a-foo-b-bar', 'en-a-foo-b-bar'],
+    ['x-a-a', 'x-a-a'],
+    ['en-x-a-a', 'en-x-a-a'],
+  ])('accepts distinct variants and singletons in %s', (tag, normalized) => {
+    expect(normalizeLanguageTag(tag)).toBe(normalized);
+  });
+
+  // RFC 5646 section 2.2.9: no repeated variant, no repeated extension singleton, whatever the case.
+  it.each(['de-1901-1901', 'de-1901-1996-1901', 'en-a-foo-a-bar', 'en-a-foo-A-bar', 'en-A-foo-a-bar-x-y'])(
+    'refuses the repeated subtag in %s',
+    (tag) => {
+      expect(normalizeLanguageTag(tag)).toBeUndefined();
+    },
+  );
+
   it.each(['', 'n', 'nl_NL', 'nl-', '-nl', 'nl--be', 'nl BE', ' nl', 'abcdefghi', '123', 'nl-a', 'en-x', 'nl@be', 'nl"'])(
     'refuses the malformed tag %j',
     (tag) => {

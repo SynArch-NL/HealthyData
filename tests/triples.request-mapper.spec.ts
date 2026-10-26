@@ -175,6 +175,8 @@ describe('triples request mapper', () => {
 
   it.each([
     [{ object: { term: '"Hallo"@nl_NL' } }, 'object language "nl_NL" is not a well-formed BCP 47 language tag'],
+    [{ object: { term: '"Hallo"@de-1901-1901' } }, 'object language "de-1901-1901" is not a well-formed BCP 47 language tag'],
+    [{ object: { termType: 'literal', value: 'Hallo', language: 'en-a-foo-A-bar' } }, 'object language "en-a-foo-A-bar" is not a well-formed BCP 47 language tag'],
     [{ object: { termType: 'literal', value: 'Hallo', language: 'dutch language' } }, 'object language "dutch language" is not a well-formed BCP 47 language tag'],
     [{ object: { termType: 'literal', value: 'Hallo', datatype: 'xsd:string', language: 'nl' } }, 'object cannot combine a language with datatype xsd:string; a language-tagged literal has datatype rdf:langString'],
     [{ object: { termType: 'literal', value: 'Hallo', datatype: 'rdf:langString' } }, 'object has datatype rdf:langString without a language; use a term such as "text"@en or the language field'],

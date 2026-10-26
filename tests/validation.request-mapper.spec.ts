@@ -30,6 +30,24 @@ describe('validation request mapper', () => {
     });
   });
 
+  it('keeps the language of a language-tagged sh:in value', () => {
+    const shape = toShapeDefinition({
+      id: 'https://example.org/shapes/LabelShape',
+      targetClass: 'https://example.org/Concept',
+      properties: [
+        {
+          path: 'http://www.w3.org/2000/01/rdf-schema#label',
+          in: [{ term: '"Alert"@NL' }, { termType: 'literal', value: 'Alert', language: 'en' }],
+        },
+      ],
+    });
+
+    expect(shape.properties[0]?.in).toEqual([
+      { rdfTermType: 'literal', rawValue: 'Alert', rdfDatatype: 'rdf:langString', language: 'nl' },
+      { rdfTermType: 'literal', rawValue: 'Alert', rdfDatatype: 'rdf:langString', language: 'en' },
+    ]);
+  });
+
   it('rejects shapes where minCount exceeds maxCount', () => {
     expect(() =>
       toShapeDefinition({

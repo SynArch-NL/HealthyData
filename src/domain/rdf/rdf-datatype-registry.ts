@@ -2,6 +2,7 @@ import { BadRequestException } from '@nestjs/common';
 
 export const XSD_NAMESPACE = 'http://www.w3.org/2001/XMLSchema#';
 const RDF_NAMESPACE = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
+export const RDF_LANG_STRING_IRI = `${RDF_NAMESPACE}langString`;
 
 export const SUPPORTED_RDF_LITERAL_DATATYPES = [
   'xsd:string',
@@ -18,6 +19,7 @@ export const SUPPORTED_RDF_LITERAL_DATATYPES = [
   'xsd:anyURI',
   'xsd:dateTime',
   'xsd:hexBinary',
+  'rdf:langString',
 ] as const;
 
 export type SupportedRdfLiteralDatatype = (typeof SUPPORTED_RDF_LITERAL_DATATYPES)[number];
@@ -27,10 +29,6 @@ export function normalizeRdfDatatype(datatypeToken: string): SupportedRdfLiteral
 
   if (normalizedToken.length === 0) {
     throw new BadRequestException('RDF literal datatypes must not be empty');
-  }
-
-  if (normalizedToken === 'rdf:langString' || normalizedToken === `<${RDF_NAMESPACE}langString>`) {
-    throw new BadRequestException('rdf:langString literals are not supported by the current OneDB schema');
   }
 
   switch (normalizedToken) {
@@ -76,6 +74,9 @@ export function normalizeRdfDatatype(datatypeToken: string): SupportedRdfLiteral
     case 'xsd:hexBinary':
     case `<${XSD_NAMESPACE}hexBinary>`:
       return 'xsd:hexBinary';
+    case 'rdf:langString':
+    case `<${RDF_LANG_STRING_IRI}>`:
+      return 'rdf:langString';
     default:
       throw new BadRequestException(
         `Unsupported RDF literal datatype ${normalizedToken}. Supported datatypes are ${SUPPORTED_RDF_LITERAL_DATATYPES.join(', ')}`,
@@ -84,10 +85,14 @@ export function normalizeRdfDatatype(datatypeToken: string): SupportedRdfLiteral
 }
 
 export function rdfDatatypeToIri(datatype: SupportedRdfLiteralDatatype): string {
-  return `${XSD_NAMESPACE}${datatype.slice('xsd:'.length)}`;
+  return datatype === 'rdf:langString' ? RDF_LANG_STRING_IRI : `${XSD_NAMESPACE}${datatype.slice('xsd:'.length)}`;
 }
 
 export function rdfDatatypeIriToPrefixed(iri: string): SupportedRdfLiteralDatatype | undefined {
+  if (iri === RDF_LANG_STRING_IRI) {
+    return 'rdf:langString';
+  }
+
   if (!iri.startsWith(XSD_NAMESPACE)) {
     return undefined;
   }

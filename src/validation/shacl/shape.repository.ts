@@ -325,6 +325,7 @@ function allowedValue(
     rdfTermType: semantics.rdfTermType,
     rawValue: value.rawValue,
     ...(semantics.rdfDatatype ? { rdfDatatype: semantics.rdfDatatype } : {}),
+    ...(semantics.language !== undefined ? { language: semantics.language } : {}),
   };
 }
 

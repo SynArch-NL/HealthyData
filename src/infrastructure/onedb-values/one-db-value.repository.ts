@@ -21,6 +21,7 @@ const VALUE_COLUMN_TYPES: Readonly<Record<string, string>> = {
   dtBinary: 'bytea',
   dtIri: 'text',
   dtTypedLiteral: 'text',
+  dtLangString: 'text',
 };
 
 function valueColumnType(tableName: string): string {

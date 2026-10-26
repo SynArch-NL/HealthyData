@@ -13,11 +13,12 @@ const prefixes = '@prefix ex: <https://incremental.test/>. @prefix sh: <http://w
 const EX = 'https://incremental.test/';
 const RDF_TYPE = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type';
 const XSD = 'http://www.w3.org/2001/XMLSchema#';
+const RDF_LANG_STRING = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#langString';
 
 /** Shapes as Turtle; blank nodes become IRIs, as HealthyData stores them. */
 function parse(turtle: string, firstId: number): CoreTriple[] {
   const term = (value: Term) => value.termType === 'Literal'
-    ? { type: 'literal' as const, value: value.value, datatype: value.datatype.value }
+    ? { type: 'literal' as const, value: value.value, datatype: value.datatype.value, ...(value.language ? { language: value.language } : {}) }
     : { type: 'iri' as const, value: value.termType === 'BlankNode' ? 'urn:skolem:' + value.value : value.value };
   return new Parser().parse(prefixes + turtle).map((q, index) => ({ id: String(firstId + index), subject: term(q.subject), predicate: term(q.predicate), object: term(q.object) }));
 }
@@ -43,6 +44,8 @@ const SHAPES = [
   'ex:S16 a sh:NodeShape; sh:targetClass ex:B; sh:property [sh:path ex:p; sh:property [sh:path ex:q; sh:minCount 1]].',
   // A subclass: instances of ex:D are instances of ex:B for sh:class and sh:targetClass.
   'ex:D rdfs:subClassOf ex:B. ex:S17 a sh:NodeShape; sh:targetClass ex:C; sh:property [sh:path ex:p; sh:class ex:B; sh:maxCount 1].',
+  // Language-tagged literals.
+  'ex:S18 a sh:NodeShape; sh:targetSubjectsOf ex:s; sh:property [sh:path ex:s; sh:languageIn ("nl" "en"); sh:uniqueLang true].',
 ];
 const NODES = ['n0', 'n1', 'n2', 'n3', 'n4', 'n5'].map((name) => EX + name);
 const CLASSES = ['A', 'B', 'C', 'D'].map((name) => EX + name);
@@ -94,6 +97,7 @@ describe('incremental validation is equivalent to full validation', () => {
         const predicate = next() < 0.3 ? RDF_TYPE : pick(PREDICATES);
         const object = predicate === RDF_TYPE ? { type: 'iri' as const, value: pick(CLASSES) }
           : predicate === EX + 'q' && next() < 0.6 ? { type: 'literal' as const, value: String(Math.floor(next() * 3)), datatype: XSD + (next() < 0.8 ? 'integer' : 'string') }
+          : predicate === EX + 's' && next() < 0.5 ? { type: 'literal' as const, value: pick(['a', 'b']), datatype: RDF_LANG_STRING, language: pick(['nl', 'en', 'fr']) }
           : { type: 'iri' as const, value: pick(NODES) };
         return { id: String(id++), subject: { type: 'iri', value: pick(NODES) }, predicate: { type: 'iri', value: predicate }, object };
       };

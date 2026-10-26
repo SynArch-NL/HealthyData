@@ -70,6 +70,8 @@ export interface TripleValueInput {
   value: TripleRawValue;
   rdfTermType: RdfTermType;
   rdfDatatype?: SupportedRdfLiteralDatatype;
+  /** The tag of an `rdf:langString` literal (`type` `langString`), in lower case. */
+  language?: string;
 }
 
 export interface TripleCreateInput {

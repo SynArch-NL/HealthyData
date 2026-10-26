@@ -9,7 +9,8 @@ import type { TripleCreateInput } from '../../infrastructure/onedb-triples/tripl
 import type { GraphReader } from './core-incremental';
 import { RDF_FIRST, RDF_REST, SHACL_NAMESPACE } from './core-read-patterns';
 
-export type CoreTerm = { type: 'iri' | 'literal'; value: string; datatype?: string };
+/** An RDF term; `language` is the lower-case tag of an `rdf:langString` literal. */
+export type CoreTerm = { type: 'iri' | 'literal'; value: string; datatype?: string; language?: string };
 export type CoreTriple = { id: string; subject: CoreTerm; predicate: CoreTerm; object: CoreTerm };
 export const validationLock = 'SELECT pg_advisory_xact_lock(184702, 1)';
 
@@ -181,14 +182,14 @@ export class CoreDatasetRepository {
       const value = values.get(id)!;
       const semantics = inferRdfSemanticsFromStoredValue(value);
       const datatype = value.datatype ?? (semantics.rdfDatatype ? rdfDatatypeToIri(semantics.rdfDatatype) : undefined);
-      return { type: semantics.rdfTermType, value: String(value.rawValue), ...(semantics.rdfTermType === 'literal' && datatype ? { datatype } : {}) };
+      return { type: semantics.rdfTermType, value: String(value.rawValue), ...(semantics.rdfTermType === 'literal' && datatype ? { datatype } : {}), ...(semantics.language !== undefined ? { language: semantics.language } : {}) };
     };
     return rows.map(row => ({ id: row.id, subject: term(row.subjectId), predicate: term(row.predicateId), object: term(row.objectId) }));
   }
 }
 
 export function inputTriple(input: TripleCreateInput, id: string): CoreTriple {
-  const term = (value: TripleCreateInput['object']): CoreTerm => ({ type: value.rdfTermType, value: String(value.value), ...(value.rdfDatatype ? { datatype: rdfDatatypeToIri(value.rdfDatatype) } : {}) });
+  const term = (value: TripleCreateInput['object']): CoreTerm => ({ type: value.rdfTermType, value: String(value.value), ...(value.rdfDatatype ? { datatype: rdfDatatypeToIri(value.rdfDatatype) } : {}), ...(value.language !== undefined ? { language: value.language } : {}) });
   return { id, subject: term(input.subject), predicate: term(input.predicate), object: term(input.object) };
 }
 

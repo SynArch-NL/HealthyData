@@ -9,7 +9,7 @@ import { parseEnv } from '../../src/validation/env.schema';
 const prelude = '@prefix ex: <https://generic.test/>. @prefix sh: <http://www.w3.org/ns/shacl#>. @prefix xsd: <http://www.w3.org/2001/XMLSchema#>. @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.';
 export function dataset(turtle: string): CoreTriple[] {
   const parser = new Parser();
-  const term = (value: Term) => value.termType === 'Literal' ? {type:'literal' as const,value:value.value,datatype:value.datatype.value} : {type:'iri' as const,value:value.termType === 'BlankNode' ? 'urn:skolem:'+value.value : value.value};
+  const term = (value: Term) => value.termType === 'Literal' ? {type:'literal' as const,value:value.value,datatype:value.datatype.value,...(value.language ? {language:value.language} : {})} : {type:'iri' as const,value:value.termType === 'BlankNode' ? 'urn:skolem:'+value.value : value.value};
   return parser.parse(prelude+turtle).map((q,i) => ({id:String(i+1),subject:term(q.subject),predicate:term(q.predicate),object:term(q.object)}));
 }
 const services: CoreValidationService[] = [];
@@ -50,6 +50,12 @@ describe('generic SHACL Core adapter', () => {
     ['sh:disjoint ex:q', '"different"', '"same"'],
     ['sh:lessThan ex:n', '2', '8'],
     ['sh:lessThanOrEquals ex:n', '5', '8'],
+    ['sh:languageIn ("nl" "en")', '"hallo"@nl, "hello"@en-gb', '"bonjour"@fr'],
+    ['sh:uniqueLang true', '"hallo"@nl, "hello"@en, "untagged"', '"hallo"@nl, "hoi"@nl'],
+    ['sh:datatype <http://www.w3.org/1999/02/22-rdf-syntax-ns#langString>', '"hallo"@nl', '"hallo"'],
+    ['sh:pattern "^hal";sh:maxLength 5', '"hallo"@nl', '"hello"@en'],
+    ['sh:hasValue "same"@nl', '"same"@nl', '"same"'],
+    ['sh:in ("ja"@nl "yes"@en)', '"yes"@en', '"yes"@nl'],
   ])('enforces Core constraints %s',async (constraint,good,bad) => {
     const prefix = `ex:S a sh:NodeShape;sh:targetNode ex:a;sh:property [sh:path ex:p;${constraint}].ex:a ex:q "same";ex:n 5;ex:p `;
     const engine = service();
@@ -98,5 +104,23 @@ describe('generic SHACL Core adapter', () => {
     const hash = stateHash(data,['https://generic.test/a']);
     expect(stateHash(data.slice(0,1),['https://generic.test/a'])).toBe(hash);
     expect(stateHash([],['https://generic.test/a'])).not.toBe(hash);
+    // A change of only the language of a literal is a change.
+    const tagged = dataset('ex:a ex:p "old"@nl.');
+    expect(stateHash(dataset('ex:a ex:p "old"@en.'),['https://generic.test/a'])).not.toBe(stateHash(tagged,['https://generic.test/a']));
+    expect(stateHash(tagged,['https://generic.test/a'])).not.toBe(hash);
+  });
+  it('reports the datatype of a language-tagged literal with its rdf: prefix',async () => {
+    const result = await service().validate(dataset('ex:S a sh:NodeShape;sh:targetNode ex:a;sh:property [sh:path ex:p;sh:datatype xsd:string]. ex:a ex:p "hallo"@nl.'));
+    expect(result.errors[0]).toMatchObject({code:'DatatypeMismatch',expectedDatatype:'xsd:string',actualDatatype:'rdf:langString'});
+  });
+  it('keeps the language of literals in the shapes, such as multilingual messages',async () => {
+    const messages = 'ex:S a sh:NodeShape;sh:targetNode ex:a;sh:property [sh:path ex:p;sh:minCount 1;sh:message "Verplicht"@nl, "Required"@en].';
+    expect((await service().validate(dataset(messages))).errors[0]?.message.split('; ').sort()).toEqual(['Required','Verplicht']);
+    // Named nodes only: the parser names blank nodes differently on each parse, which changes the shapes.
+    const required = (value: string) => `ex:S a sh:NodeShape;sh:targetNode ex:a;sh:property ex:P. ex:P sh:path ex:p;sh:hasValue ${value}. ex:a ex:p "ja"@nl.`;
+    const engine = service();
+    expect((await engine.validate(dataset(required('"ja"@nl')))).valid).toBe(true);
+    // Only the language in the shapes differs: the compiled shapes must not be reused.
+    expect((await engine.validate(dataset(required('"ja"@en')))).valid).toBe(false);
   });
 });

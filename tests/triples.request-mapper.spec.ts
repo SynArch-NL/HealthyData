@@ -237,7 +237,7 @@ describe('triples request mapper', () => {
       }),
     ).toMatchObject({
       subject: { type: 'uri', value: 'https://example.org/Patient/legacy-trimmed', rdfTermType: 'iri' },
-      object: { type: 'uri', value: 'https://example.org/resource/1', rdfDatatype: 'xsd:anyURI' },
+      object: { type: 'typedLiteral', value: 'https://example.org/resource/1', rdfTermType: 'literal', rdfDatatype: 'xsd:anyURI' },
     });
 
     expect(() =>

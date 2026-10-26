@@ -56,8 +56,8 @@ describe('OneDbSubjectGraphRepository', () => {
       subjectValueListId: '101',
       subject: {
         valueListId: '101',
-        dataTypeId: 11,
-        dataType: 'dtString',
+        dataTypeId: 14,
+        dataType: 'dtIri',
         rawValue: 'https://example.org/Observation/1',
         rdfTermType: 'iri',
       },
@@ -69,22 +69,22 @@ describe('OneDbSubjectGraphRepository', () => {
           objectValueListId: '301',
           subject: {
             valueListId: '101',
-            dataTypeId: 11,
-            dataType: 'dtString',
+            dataTypeId: 14,
+            dataType: 'dtIri',
             rawValue: 'https://example.org/Observation/1',
             rdfTermType: 'iri',
           },
           predicate: {
             valueListId: '201',
-            dataTypeId: 11,
-            dataType: 'dtString',
+            dataTypeId: 14,
+            dataType: 'dtIri',
             rawValue: 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type',
             rdfTermType: 'iri',
           },
           object: {
             valueListId: '301',
-            dataTypeId: 11,
-            dataType: 'dtString',
+            dataTypeId: 14,
+            dataType: 'dtIri',
             rawValue: 'https://example.org/Observation',
             rdfTermType: 'iri',
           },
@@ -137,8 +137,8 @@ describe('OneDbSubjectGraphRepository', () => {
 function iriValue(valueListId: string, rawValue: string) {
   return {
     valueListId,
-    dataTypeId: 11,
-    dataType: 'dtString' as const,
+    dataTypeId: 14,
+    dataType: 'dtIri' as const,
     rawValue,
   };
 }

@@ -240,7 +240,7 @@ describe('Client authentication and scopes against PostgreSQL', () => {
     const stored = await count();
     const expectReserved = (response: Awaited<ReturnType<typeof as>>) => {
       expect(response.statusCode, response.body).toBe(400);
-      expect(response.json().message).toBe(`The ${META} namespace is reserved for HD's own RDF annotations`);
+      expect(response.json().message).toBe(`The ${META} namespace is reserved for HD's own use`);
     };
     for (const client of [writer, admin]) {
       expectReserved(await as(client, 'POST', '/triples', flip));
@@ -256,11 +256,19 @@ describe('Client authentication and scopes against PostgreSQL', () => {
     expect((await as(writer, 'POST', '/triples', invalid)).statusCode).toBe(400);
     expect((await as(admin, 'POST', '/validation/dataset')).json()).toMatchObject({ valid: true });
 
-    // An annotation HD wrote itself (a string literal that looks like an IRI) cannot be deleted on its own either.
-    const annotated = await as(admin, 'POST', '/triples', t(base + 'b', base + 'homepage', 'https://example.org/', true));
-    const annotation = (await as(admin, 'GET', `/triples?subjectType=uri&subjectValue=${encodeURIComponent(`${META}triple:${annotated.json().tripleId}:object`)}`)).json().items[0].tripleId as string;
-    expectReserved(await as(admin, 'POST', '/triples/transaction', { deleteTripleIds: [annotation], insert: [], dryRun: true }));
-    expect((await as(admin, 'GET', `/triples/${annotation}`)).statusCode).toBe(200);
+    // A string literal that looks like an IRI is a string by its table (ADR 0002): no annotation is written.
+    const literal = await as(admin, 'POST', '/triples', t(base + 'b', base + 'homepage', 'https://example.org/', true));
+    expect(literal.json().object).toMatchObject({ dataType: 'dtString', rdfTermType: 'literal', rdfDatatype: 'xsd:string' });
+    expect((await as(admin, 'GET', `/triples?subjectType=uri&subjectValue=${encodeURIComponent(`${META}triple:${literal.json().tripleId}:object`)}`)).json().items).toEqual([]);
+    // A triple in the reserved namespace, as HD's own records would be, cannot be deleted through the API either.
+    const reserved = await db.query<{ id: string }>(
+      `WITH "s" AS (INSERT INTO "dtIri" ("value") VALUES ($1) RETURNING "id"),
+            "v" AS (INSERT INTO "valueList" ("dataTypeId", "valueId") SELECT 14, "id" FROM "s" RETURNING "id")
+       INSERT INTO "Triples" ("subjectId", "predicateId", "objectId") SELECT "v"."id", "v"."id", "v"."id" FROM "v" RETURNING "id"::text AS "id"`,
+      [`${META}own-record`],
+    );
+    expectReserved(await as(admin, 'POST', '/triples/transaction', { deleteTripleIds: [reserved.rows[0]!.id], insert: [], dryRun: true }));
+    expect((await as(admin, 'GET', `/triples/${reserved.rows[0]!.id}`)).statusCode).toBe(200);
   });
 
   it('keeps the clients of concurrent writes apart inside their transactions', async () => {

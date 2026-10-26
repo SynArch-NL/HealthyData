@@ -28,6 +28,8 @@ const DT_TABLES = [
   'dtString',
   'dtBoolean',
   'dtBinary',
+  'dtIri',
+  'dtTypedLiteral',
 ];
 
 /**

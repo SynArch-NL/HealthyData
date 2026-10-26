@@ -214,14 +214,14 @@ describe('Triples API', () => {
           objectValueListId: createdTriple.objectValueListId,
           subject: {
             valueListId: createdTriple.subjectValueListId,
-            dataTypeId: 11,
-            dataType: 'dtString',
+            dataTypeId: 14,
+            dataType: 'dtIri',
             rawValue: 'https://example.org/Observation/retrieve-by-predicate',
           },
           predicate: {
             valueListId: createdTriple.predicateValueListId,
-            dataTypeId: 11,
-            dataType: 'dtString',
+            dataTypeId: 14,
+            dataType: 'dtIri',
             rawValue: 'https://example.org/hasStatus',
           },
           object: {
@@ -874,7 +874,7 @@ describe('Triples API', () => {
     });
   });
 
-  it('preserves literal anyURI intent with metadata when primitive storage would infer an IRI', async () => {
+  it('stores an xsd:anyURI literal in its own table, apart from the IRIs and without annotation triples', async () => {
     const createResponse = await app.inject({
       method: 'POST',
       url: '/triples',
@@ -902,25 +902,24 @@ describe('Triples API', () => {
     );
 
     expect(createdTriple.object).toMatchObject({
-      dataTypeId: 11,
-      dataType: 'dtString',
+      dataTypeId: 15,
+      dataType: 'dtTypedLiteral',
       rawValue: 'https://example.org/not-an-iri-resource',
+      rdfTermType: 'literal',
+      rdfDatatype: 'xsd:anyURI',
+      rdfTerm: '"https://example.org/not-an-iri-resource"^^xsd:anyURI',
     });
 
-    const metadataTriples = await databaseService.query<{ count: string }>(
-      `SELECT COUNT(*)::text AS "count"
-       FROM "Triples" t
-       INNER JOIN "valueList" sp ON sp."id" = t."predicateId"
-       INNER JOIN "dtString" p ON p."id" = sp."valueId" AND sp."dataTypeId" = 11
-       WHERE p."value" IN ($1, $2)`,
-      [
-        'urn:healthydata:onedb:meta:rdf-term-kind',
-        'urn:healthydata:onedb:meta:rdf-datatype',
-      ],
+    // One triple, no annotations; the literal is not an IRI, so it is not in the IRI table.
+    const storedTriples = await databaseService.query<{ count: string }>('SELECT COUNT(*)::text AS "count" FROM "Triples"');
+    expect(storedTriples.rows[0]?.count).toBe('1');
+    const asIri = await databaseService.query<{ count: string }>('SELECT COUNT(*)::text AS "count" FROM "dtIri" WHERE "value" = $1', ['https://example.org/not-an-iri-resource']);
+    expect(asIri.rows[0]?.count).toBe('0');
+    const typed = await databaseService.query<{ datatype: string }>(
+      'SELECT d."value" AS "datatype" FROM "dtTypedLiteral" AS l INNER JOIN "literalDatatypes" AS d ON d."id" = l."datatypeId" WHERE l."value" = $1',
+      ['https://example.org/not-an-iri-resource'],
     );
-
-    expect(metadataTriples.rows[0]?.count).toBe('2');
-    expect(createdTriple.object).toMatchObject({rdfTermType:'literal',rdfDatatype:'xsd:anyURI'});
+    expect(typed.rows.map((row) => row.datatype)).toEqual(['http://www.w3.org/2001/XMLSchema#anyURI']);
   });
 
   it('supports semantically neutral query filters without /specification or /mapping routes', async () => {
@@ -1149,14 +1148,14 @@ describe('Triples API', () => {
           objectValueListId: createdTriple.objectValueListId,
           subject: {
             valueListId: createdTriple.subjectValueListId,
-            dataTypeId: 11,
-            dataType: 'dtString',
+            dataTypeId: 14,
+            dataType: 'dtIri',
             rawValue: 'https://example.org/Observation/lightweight-1',
           },
           predicate: {
             valueListId: createdTriple.predicateValueListId,
-            dataTypeId: 11,
-            dataType: 'dtString',
+            dataTypeId: 14,
+            dataType: 'dtIri',
             rawValue: 'https://example.org/hasStatus',
           },
           object: {

@@ -137,16 +137,16 @@ describe('OneDB triples integration', () => {
     );
     expect(createdTriple.subject).toEqual({
       valueListId: createdTriple.subjectValueListId,
-      dataTypeId: 11,
-      dataType: 'dtString',
+      dataTypeId: 14,
+      dataType: 'dtIri',
       rawValue: 'https://example.org/fhir/Patient/42',
       rdfTermType: 'iri',
       rdfTerm: '<https://example.org/fhir/Patient/42>',
     });
     expect(createdTriple.predicate).toEqual({
       valueListId: createdTriple.predicateValueListId,
-      dataTypeId: 11,
-      dataType: 'dtString',
+      dataTypeId: 14,
+      dataType: 'dtIri',
       rawValue: 'https://example.org/openEHR/value',
       rdfTermType: 'iri',
       rdfTerm: '<https://example.org/openEHR/value>',
@@ -220,8 +220,8 @@ describe('OneDB triples integration', () => {
       },
       {
         valueListId: resourceObjectValueListId,
-        dataTypeId: 11,
-        dataType: 'dtString',
+        dataTypeId: 14,
+        dataType: 'dtIri',
         rawValue: 'https://example.org/fhir/Observation/900',
         rdfTermType: 'iri',
         rdfTerm: '<https://example.org/fhir/Observation/900>',

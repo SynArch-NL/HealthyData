@@ -3,8 +3,8 @@ import { Inject, Injectable, InternalServerErrorException, NotFoundException } f
 import { DatabaseService, type QueryExecutor } from '../db/database.service';
 import { normalizeOneDbId } from './one-db-value.db.util';
 import { getOneDbValueMappingByDataTypeId } from './one-db-value.mapping';
-import { OneDbValueRepository } from './one-db-value.repository';
-import type { StoredPrimitiveValue, SupportedPrimitiveValue, ValueReadResult } from './one-db-value.types';
+import { OneDbValueRepository, type StoredValueRow } from './one-db-value.repository';
+import type { OneDbValueMapping, StoredPrimitiveValue, SupportedPrimitiveValue, ValueReadResult } from './one-db-value.types';
 
 @Injectable()
 export class ValueReadService {
@@ -34,24 +34,19 @@ export class ValueReadService {
       );
     }
 
-    const rawValue = await this.valueRepository.findStoredValueById(
+    const stored = await this.valueRepository.findStoredValueById(
       mapping,
       valueListRow.valueId,
       executor,
     );
 
-    if (rawValue === null) {
+    if (stored === null) {
       throw new InternalServerErrorException(
         `Inconsistent OneDB valueList reference: ${valueListId} -> ${mapping.tableName}.${valueListRow.valueId}`,
       );
     }
 
-    return {
-      valueListId,
-      dataTypeId: mapping.dataTypeId,
-      dataType: mapping.dataType,
-      rawValue: normalizeReadValue(mapping.dataType, rawValue),
-    };
+    return toValueReadResult(valueListId, mapping, stored);
   }
 
   async readValues(
@@ -73,7 +68,7 @@ export class ValueReadService {
       valuesByMapping.set(row.dataTypeId, valueIds);
     }
 
-    const storedValues = new Map<string, StoredPrimitiveValue>();
+    const storedValues = new Map<string, StoredValueRow>();
     const readTable = async ([dataTypeId, valueIds]: [number, string[]]): Promise<void> => {
       const mapping = getOneDbValueMappingByDataTypeId(dataTypeId);
       if (!mapping) {
@@ -85,7 +80,7 @@ export class ValueReadService {
         executor,
       );
       for (const value of values) {
-        storedValues.set(`${dataTypeId}:${value.id}`, value.value);
+        storedValues.set(`${dataTypeId}:${value.id}`, value);
       }
     };
     // One query per typed value table. The pool runs them side by side, each on a connection of
@@ -103,13 +98,23 @@ export class ValueReadService {
       if (!mapping) {
         throw new InternalServerErrorException(`Unsupported OneDB dataTypeId ${row.dataTypeId} for valueList ${valueListId}`);
       }
-      const rawValue = storedValues.get(`${row.dataTypeId}:${row.valueId}`);
-      if (rawValue === undefined) {
+      const stored = storedValues.get(`${row.dataTypeId}:${row.valueId}`);
+      if (stored === undefined) {
         throw new InternalServerErrorException(`Inconsistent OneDB valueList reference: ${valueListId} -> ${mapping.tableName}.${row.valueId}`);
       }
-      return { valueListId, dataTypeId: mapping.dataTypeId, dataType: mapping.dataType, rawValue: normalizeReadValue(mapping.dataType, rawValue) };
+      return toValueReadResult(valueListId, mapping, stored);
     });
   }
+}
+
+function toValueReadResult(valueListId: string, mapping: OneDbValueMapping, stored: StoredValueRow): ValueReadResult {
+  return {
+    valueListId,
+    dataTypeId: mapping.dataTypeId,
+    dataType: mapping.dataType,
+    rawValue: normalizeReadValue(mapping.dataType, stored.value),
+    ...(mapping.qualifier && stored.qualifier !== undefined ? { [mapping.qualifier.field]: stored.qualifier } : {}),
+  };
 }
 
 function normalizeReadValue(

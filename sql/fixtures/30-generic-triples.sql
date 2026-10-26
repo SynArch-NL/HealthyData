@@ -56,44 +56,44 @@ WITH ids AS (
   SELECT
     (SELECT vl."id"
      FROM "valueList" vl
-     INNER JOIN "dtString" ds ON ds."id" = vl."valueId"
-     WHERE vl."dataTypeId" = 11 AND ds."value" = 'https://example.org/resources/observation-1') AS observation_1,
+     INNER JOIN "dtIri" di ON di."id" = vl."valueId"
+     WHERE vl."dataTypeId" = 14 AND di."value" = 'https://example.org/resources/observation-1') AS observation_1,
     (SELECT vl."id"
      FROM "valueList" vl
-     INNER JOIN "dtString" ds ON ds."id" = vl."valueId"
-     WHERE vl."dataTypeId" = 11 AND ds."value" = 'https://example.org/resources/observation-2') AS observation_2,
+     INNER JOIN "dtIri" di ON di."id" = vl."valueId"
+     WHERE vl."dataTypeId" = 14 AND di."value" = 'https://example.org/resources/observation-2') AS observation_2,
     (SELECT vl."id"
      FROM "valueList" vl
-     INNER JOIN "dtString" ds ON ds."id" = vl."valueId"
-     WHERE vl."dataTypeId" = 11 AND ds."value" = 'https://example.org/resources/resource-1') AS resource_1,
+     INNER JOIN "dtIri" di ON di."id" = vl."valueId"
+     WHERE vl."dataTypeId" = 14 AND di."value" = 'https://example.org/resources/resource-1') AS resource_1,
     (SELECT vl."id"
      FROM "valueList" vl
-     INNER JOIN "dtString" ds ON ds."id" = vl."valueId"
-     WHERE vl."dataTypeId" = 11 AND ds."value" = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type') AS rdf_type,
+     INNER JOIN "dtIri" di ON di."id" = vl."valueId"
+     WHERE vl."dataTypeId" = 14 AND di."value" = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type') AS rdf_type,
     (SELECT vl."id"
      FROM "valueList" vl
-     INNER JOIN "dtString" ds ON ds."id" = vl."valueId"
-     WHERE vl."dataTypeId" = 11 AND ds."value" = 'https://example.org/predicates/status') AS status,
+     INNER JOIN "dtIri" di ON di."id" = vl."valueId"
+     WHERE vl."dataTypeId" = 14 AND di."value" = 'https://example.org/predicates/status') AS status,
     (SELECT vl."id"
      FROM "valueList" vl
-     INNER JOIN "dtString" ds ON ds."id" = vl."valueId"
-     WHERE vl."dataTypeId" = 11 AND ds."value" = 'https://example.org/predicates/flag') AS flag,
+     INNER JOIN "dtIri" di ON di."id" = vl."valueId"
+     WHERE vl."dataTypeId" = 14 AND di."value" = 'https://example.org/predicates/flag') AS flag,
     (SELECT vl."id"
      FROM "valueList" vl
-     INNER JOIN "dtString" ds ON ds."id" = vl."valueId"
-     WHERE vl."dataTypeId" = 11 AND ds."value" = 'https://example.org/predicates/relatedTo') AS related_to,
+     INNER JOIN "dtIri" di ON di."id" = vl."valueId"
+     WHERE vl."dataTypeId" = 14 AND di."value" = 'https://example.org/predicates/relatedTo') AS related_to,
     (SELECT vl."id"
      FROM "valueList" vl
-     INNER JOIN "dtString" ds ON ds."id" = vl."valueId"
-     WHERE vl."dataTypeId" = 11 AND ds."value" = 'https://example.org/predicates/label') AS label,
+     INNER JOIN "dtIri" di ON di."id" = vl."valueId"
+     WHERE vl."dataTypeId" = 14 AND di."value" = 'https://example.org/predicates/label') AS label,
     (SELECT vl."id"
      FROM "valueList" vl
-     INNER JOIN "dtString" ds ON ds."id" = vl."valueId"
-     WHERE vl."dataTypeId" = 11 AND ds."value" = 'https://example.org/classes/Observation') AS class_observation,
+     INNER JOIN "dtIri" di ON di."id" = vl."valueId"
+     WHERE vl."dataTypeId" = 14 AND di."value" = 'https://example.org/classes/Observation') AS class_observation,
     (SELECT vl."id"
      FROM "valueList" vl
-     INNER JOIN "dtString" ds ON ds."id" = vl."valueId"
-     WHERE vl."dataTypeId" = 11 AND ds."value" = 'https://example.org/classes/GenericResource') AS class_generic_resource,
+     INNER JOIN "dtIri" di ON di."id" = vl."valueId"
+     WHERE vl."dataTypeId" = 14 AND di."value" = 'https://example.org/classes/GenericResource') AS class_generic_resource,
     (SELECT vl."id"
      FROM "valueList" vl
      INNER JOIN "dtString" ds ON ds."id" = vl."valueId"

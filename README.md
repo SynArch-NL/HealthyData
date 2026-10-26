@@ -62,10 +62,12 @@ Persistent schema objects in use:
 - `dtString`
 - `dtBoolean`
 - `dtBinary`
+- `dtIri`
+- `dtTypedLiteral`, with the lookup table `literalDatatypes`
 
-The core API adds no storage structures. New logic is handled in services, mapping and validation.
+The core API adds no storage structures beyond a typed value table per RDF term kind ([ADR 0002](./docs/architecture/adr-0002-one-table-per-rdf-term-kind.md)). New logic is handled in services, mapping and validation.
 
-Each value is stored once per `dt*` table and reused. Fixed-size values are unique through a btree constraint (`uq_<table>_value`). Variable-length values (`dtDecimal`, `dtInteger`, `dtString`, `dtBinary`) are unique through an exclusion constraint over a hash index (`ex_<table>_value`): a btree index entry in PostgreSQL is limited to 2704 bytes, which caused longer texts and binary values to be rejected with `500`. A hash index stores only a hash code and compares the values themselves, so long values are now limited only by the request body limit. Re-applying the schema converts existing databases; the values are preserved.
+Each value is stored once per `dt*` table and reused. Fixed-size values are unique through a btree constraint (`uq_<table>_value`). Variable-length values (`dtDecimal`, `dtInteger`, `dtString`, `dtBinary`, `dtIri`) are unique through an exclusion constraint over a hash index (`ex_<table>_value`); a typed literal is unique within its datatype through a unique index on `("datatypeId", md5("value"))`. The hash and the digest serve the same purpose: a btree index entry in PostgreSQL is limited to 2704 bytes, which caused longer texts and binary values to be rejected with `500`. A hash index stores only a hash code and compares the values themselves, so long values are now limited only by the request body limit. Re-applying the schema converts existing databases; the values are preserved.
 
 ## Typed values
 
@@ -89,15 +91,17 @@ The typed-value layer always writes through:
 | `date` / `xsd:date` | `8` | `dtDate` |
 | `time` / `xsd:time` | `9` | `dtTime` |
 | `dateTime` / `xsd:dateTime` | `10` | `dtDateTime` |
-| `string`, `uri`, `xsd:string`, `xsd:anyURI` | `11` | `dtString` |
+| `string` / `xsd:string` | `11` | `dtString` |
 | `boolean` / `xsd:boolean` | `12` | `dtBoolean` |
 | `hexBinary` / `xsd:hexBinary` | `13` | `dtBinary` |
+| `uri`, `<...>`, `termType: "iri"` | `14` | `dtIri` |
+| `xsd:anyURI` (and any later datatype without a table of its own) | `15` | `dtTypedLiteral`, with the datatype IRI in `literalDatatypes` |
 
 Key choices:
 
 - `integer` no longer routes to the smallest fitting integer table; explicit `short`, `int` and `long` now exist alongside `integer`.
 - `decimal` and legacy `numeric` both land in `dtDecimal`.
-- `string` and `uri` share `dtString`; applications can model any additional semantic conventions as triples themselves.
+- Each RDF term kind has its own table ([ADR 0002](./docs/architecture/adr-0002-one-table-per-rdf-term-kind.md)): an IRI is never confused with a string that looks like one, and `"x"`, `<x>` and `"x"^^xsd:anyURI` on one subject and predicate are three triples. A database from before the split is migrated once by `sql/OneDB Postgres.sql`.
 - `dateTime` is normalized to UTC before the value is stored in `dtDateTime`.
 - `time` is stored without a time zone, matching `time` in PostgreSQL.
 
@@ -157,7 +161,7 @@ Routes:
   Use that hash for the commit. Missing delete IDs or a stale hash
   return 409. A commit writes within the transaction and then validates
   the dataset as written once; a violation returns 400 and rolls back the whole
-  transaction. A dry run validates the intended end state in memory. Only exactly designated triples and their internal RDF annotations are
+  transaction. A dry run validates the intended end state in memory. Only exactly designated triples are
   deleted; shared values and other graphs are preserved.
 
 The subject routes under `/validation/subjects` are legacy adapters to the same engine (see
@@ -184,10 +188,7 @@ higher `SHACL_MAX_DATA_TRIPLES` needs a larger heap.
 Storage limits remain: no native blank nodes or language tags, no
 arbitrary literal datatypes, and OneDB may normalize numeric/date lexical
 forms. Skolemized RDF lists and path nodes are treated as structural
-blank nodes in the adapter. Existing RDF component annotations are
-read; new writes store them when primitive storage would lose the RDF term kind or
-the datatype. Legacy semantics that were not preserved cannot be
-reconstructed afterwards. Shapes must follow the concrete storage contract.
+blank nodes in the adapter. Shapes must follow the concrete storage contract.
 
 ## Storing shapes
 
@@ -247,9 +248,7 @@ Remaining risk inherent to the existing OneDB schema:
 
 ### RDF semantics
 
-OneDB stores values by datatype table, not by RDF term. A read derives the RDF term from the stored value: a value in `dtString` that is an absolute IRI reads as an IRI, any other `dtString` value as an `xsd:string` literal, and each other `dt*` table as its own XSD datatype.
-
-When that derivation would give a different term than the one written, for example a string literal that looks like an IRI or an `xsd:anyURI` literal, the write stores annotation triples about the object of the triple. Their subject is `urn:healthydata:onedb:meta:triple:<tripleId>:object`; the predicates are `urn:healthydata:onedb:meta:rdf-term-kind` and, for a literal, `urn:healthydata:onedb:meta:rdf-datatype`. Reads and SHACL validation apply these annotations, and deleting the triple through `POST /triples/transaction` deletes them too. Other writes store no extra triples.
+OneDB stores each RDF term kind in a table of its own ([ADR 0002](./docs/architecture/adr-0002-one-table-per-rdf-term-kind.md)): IRIs in `dtIri`, `xsd:string` literals in `dtString`, literals of a datatype without a table of its own (`xsd:anyURI`) in `dtTypedLiteral` with their datatype, and each other datatype in its own `dt*` table. A read takes the RDF term from the table that holds the value; nothing is inferred from the value itself, and HD stores no annotation triples. The namespace `urn:healthydata:onedb:meta:`, where HD recorded term kinds before the split, stays reserved: writes into it answer `400`, and the schema migrates older annotations away.
 
 Applications that want to record namespace, prefix or other RDF conventions explicitly can store those triples themselves through the same generic endpoints.
 
@@ -302,16 +301,16 @@ Expanded output:
   objectValueListId: '103',
   subject: {
     valueListId: '101',
-    dataTypeId: 11,
-    dataType: 'dtString',
+    dataTypeId: 14,
+    dataType: 'dtIri',
     rawValue: 'https://example.org/fhir/Patient/42',
     rdfTermType: 'iri',
     rdfTerm: '<https://example.org/fhir/Patient/42>'
   },
   predicate: {
     valueListId: '102',
-    dataTypeId: 11,
-    dataType: 'dtString',
+    dataTypeId: 14,
+    dataType: 'dtIri',
     rawValue: 'https://example.org/openEHR/value',
     rdfTermType: 'iri',
     rdfTerm: '<https://example.org/openEHR/value>'
@@ -532,6 +531,8 @@ The seed flow uses only existing OneDB storage objects:
 - `dtString`
 - `dtBoolean`
 - `dtBinary`
+- `dtIri`
+- `dtTypedLiteral`
 
 The fixtures consist of:
 

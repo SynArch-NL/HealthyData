@@ -304,7 +304,8 @@ function parseExplicitDatatypeLiteral(
     case 'xsd:time':
       return { type: 'time', value: parsePrimitiveValue('time', lexicalForm, valueFieldName, 'body'), rdfTermType: 'literal', rdfDatatype: 'xsd:time' };
     case 'xsd:anyURI':
-      return { type: 'uri', value: parsePrimitiveValue('uri', lexicalForm, valueFieldName, 'body'), rdfTermType: 'literal', rdfDatatype: 'xsd:anyURI' };
+      // A literal, not an IRI: it is stored as a typed literal, apart from the IRIs.
+      return { type: 'typedLiteral', value: parsePrimitiveValue('uri', lexicalForm, valueFieldName, 'body'), rdfTermType: 'literal', rdfDatatype: 'xsd:anyURI' };
     case 'xsd:dateTime':
       return { type: 'dateTime', value: parsePrimitiveValue('dateTime', lexicalForm, valueFieldName, 'body'), rdfTermType: 'literal', rdfDatatype: 'xsd:dateTime' };
     case 'xsd:hexBinary':

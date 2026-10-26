@@ -60,10 +60,10 @@ The following responsibilities explicitly fall outside this generic core API:
 The codebase maintains the following interfaces:
 
 - Controllers stay generic and speak only in terms of triples, shapes and validation.
-- `CoreValidationService` validates RDF terms (`CoreTriple`); it does not know OneDB tables. `CoreDatasetRepository` is the adapter that reads OneDB rows into RDF terms, including the RDF annotation triples, for both full and targeted reads.
+- `CoreValidationService` validates RDF terms (`CoreTriple`); it does not know OneDB tables. `CoreDatasetRepository` is the adapter that reads OneDB rows into RDF terms, for both full and targeted reads; the table that holds a value gives its term kind and datatype (ADR 0002).
 - The legacy validation services talk to generic contracts such as `ShapeCatalog` and `SubjectGraphRepository`.
 - OneDB/PostgreSQL-specific SQL stays in concrete adapters and repositories.
-- Shared RDF metadata reading for reads belongs in a reusable infrastructure helper, not duplicated across several services or repositories.
+- The mapping from a stored value to its RDF term (`inferRdfSemanticsFromStoredValue`) is the one place that knows which table holds which term kind; readers do not duplicate it.
 - The API logic may know that it works with triples and typed values, but does not need to know that only PostgreSQL is possible.
 
 ## Validation contracts

@@ -146,7 +146,7 @@ The triple responses use an expanded form. Besides IDs, the subject, predicate a
 
 - `valueListId`
 - `dataTypeId`
-- `dataType`
+- `dataType`: the typed value table, which holds one RDF term kind: IRIs are `dtIri` (`14`), `xsd:string` literals `dtString` (`11`), `xsd:anyURI` literals `dtTypedLiteral` (`15`)
 - `rawValue`
 - optionally `rdfTermType`
 - optionally `rdfDatatype`
@@ -166,7 +166,7 @@ Functionally, the write flow is:
 1. The API input is validated and mapped.
 2. The service opens a transaction and takes the validation lock, which serializes all validated writes.
 3. It stores subject, predicate and object through the correct `dt*` table and `valueList`, reusing existing values.
-4. Then the actual `Triples` record is written, plus annotation triples when OneDB storage would otherwise lose the RDF term kind or datatype of the object.
+4. Then the actual `Triples` record is written. The table that holds each value records its RDF term kind and datatype (ADR 0002), so nothing else is written.
 5. The result is validated with SHACL Core against the stored shapes: the complete dataset, or with `SHACL_INCREMENTAL_VALIDATION=true` only what the write can affect. A violation returns `400` and rolls back the transaction.
 6. After the commit, the newly written triple is read back and returned in expanded form.
 
@@ -197,7 +197,7 @@ By default, batch writes return the expanded triple for each successful input. A
 1. Send the change with `dryRun: true`. The response contains `expectedStateHash` (a SHA-256 of the exact graphs of all affected subjects), the counts and the validation report of the intended end state. Nothing is written.
 2. Send the same change with `dryRun: false` and that hash. If an ID to delete is missing or duplicated, or the affected graphs have changed since the dry run, the route answers `409`. A violation answers `400` and rolls back the whole transaction.
 
-Only the designated triples and their annotation triples are deleted; shared values and other graphs stay.
+Only the designated triples are deleted; shared values and other graphs stay.
 
 ## Validation API
 
@@ -297,7 +297,7 @@ A write that Fastify answers before HD's handler runs, with a body it cannot par
 
 `authentication.mode` is `enforced` or `disabled` (`AUTH_DISABLED=true`: a request without credentials counts as an anonymous client with every scope, while a presented credential is still checked). `tls.mode` is `required` or `off`; `tls.notAfter` is the expiry of the certificate served now (`null` without TLS); `tls.clientCertificates` is `TLS_CLIENT_CERT` (`off`, `optional` or `required`). `database.ssl.mode` is the effective `DB_SSL_MODE` (`disable`, `require` or `verify-full`); `database.ssl.serverCertificateNotAfter` is the expiry of PostgreSQL's certificate at the most recent TLS handshake (`null` before the first one and without TLS); `database.ssl.clientCertificateNotAfter` is the expiry of the client certificate that new connections present (`null` without one). All times are ISO 8601. When the database is unreachable, `/health` answers `503` instead.
 
-**Reserved namespace.** `urn:healthydata:onedb:meta:` belongs to HD's own annotation triples, which record the RDF term kind and datatype of a stored object. A write whose triple has a subject or predicate in it answers `400` with `"message":"The urn:healthydata:onedb:meta: namespace is reserved for HD's own RDF annotations"`, for every client, on all three write routes and in a dry run (in a best-effort batch the item fails with that `400`); so does a deletion of such a triple by id. Reads return them as before.
+**Reserved namespace.** `urn:healthydata:onedb:meta:` is reserved for HD. Until ADR 0002 it held HD's annotation triples, which recorded the RDF term kind and datatype of a stored object; the schema migrates those away, and HD writes nothing there now. A write whose triple has a subject or predicate in it still answers `400` with `"message":"The urn:healthydata:onedb:meta: namespace is reserved for HD's own use"`, for every client, on all three write routes and in a dry run (in a best-effort batch the item fails with that `400`); so does a deletion of such a triple by id.
 
 **Removed: `x-triple-mutation-token`** (2026-10-22). The header and `TRIPLE_MUTATION_TOKEN` were deprecated by client authentication and are gone. HD ignores the header on every route: alone it answers the `401` above, next to a bearer credential it adds no scope. A non-empty `TRIPLE_MUTATION_TOKEN` stops HD at startup with `Invalid environment configuration: TRIPLE_MUTATION_TOKEN: removed: …`, so a forgotten value cannot silently grant nothing; an empty one is ignored. Give the caller a client in `AUTH_CLIENTS` with `triples:transaction` (and `shapes:write` to change shapes) instead. Audit lines written before the removal may show client `triple-mutation-token` with credential `mutation-token`; that id stays reserved.
 

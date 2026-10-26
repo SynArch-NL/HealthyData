@@ -74,7 +74,7 @@ function toAllowedValueDefinition(
 }
 
 function normalizeAllowedValueRawValue(
-  type: 'boolean' | 'short' | 'int' | 'long' | 'integer' | 'decimal' | 'numeric' | 'double' | 'float' | 'date' | 'time' | 'dateTime' | 'hexBinary' | 'string' | 'uri',
+  type: 'boolean' | 'short' | 'int' | 'long' | 'integer' | 'decimal' | 'numeric' | 'double' | 'float' | 'date' | 'time' | 'dateTime' | 'hexBinary' | 'string' | 'uri' | 'typedLiteral',
   value: boolean | number | bigint | string,
 ): boolean | number | string {
   if (typeof value === 'bigint') {
@@ -98,6 +98,7 @@ function normalizeAllowedValueRawValue(
     case 'hexBinary':
     case 'string':
     case 'uri':
+    case 'typedLiteral':
       return String(value);
   }
 }

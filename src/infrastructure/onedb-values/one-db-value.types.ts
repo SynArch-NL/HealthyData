@@ -11,7 +11,9 @@ export type OneDbDataTypeName =
   | 'dtDateTime'
   | 'dtString'
   | 'dtBoolean'
-  | 'dtBinary';
+  | 'dtBinary'
+  | 'dtIri'
+  | 'dtTypedLiteral';
 
 export type SupportedPrimitiveValue = boolean | number | string;
 export type OneDbWriteValue = SupportedPrimitiveValue | Buffer;
@@ -32,12 +34,26 @@ export type ValueStorageInput =
   | { type: 'dateTime'; value: string }
   | { type: 'hexBinary'; value: string }
   | { type: 'string'; value: string }
-  | { type: 'uri'; value: string };
+  | { type: 'uri'; value: string }
+  /** A literal of a datatype without a value table of its own; `datatype` is its absolute IRI. */
+  | { type: 'typedLiteral'; value: string; datatype: string };
+
+/**
+ * A column of a typed value table that refers to a lookup table and qualifies the value, such as
+ * the datatype of a typed literal. The value is unique within its qualifier, and reads return the
+ * qualifier under `field`.
+ */
+export interface OneDbValueQualifier {
+  column: string;
+  lookupTable: string;
+  field: 'datatype';
+}
 
 export interface OneDbValueMapping {
   dataTypeId: number;
   dataType: OneDbDataTypeName;
   tableName: OneDbDataTypeName;
+  qualifier?: OneDbValueQualifier;
 }
 
 export interface ValueReadResult {
@@ -45,6 +61,8 @@ export interface ValueReadResult {
   dataTypeId: number;
   dataType: OneDbDataTypeName;
   rawValue: SupportedPrimitiveValue;
+  /** The datatype IRI of a `dtTypedLiteral` value. */
+  datatype?: string;
 }
 
 export function isBooleanValueInput(input: ValueStorageInput): input is { type: 'boolean'; value: boolean } {
@@ -123,4 +141,10 @@ export function isStringValueInput(input: ValueStorageInput): input is { type: '
 
 export function isUriValueInput(input: ValueStorageInput): input is { type: 'uri'; value: string } {
   return input.type === 'uri';
+}
+
+export function isTypedLiteralValueInput(
+  input: ValueStorageInput,
+): input is { type: 'typedLiteral'; value: string; datatype: string } {
+  return input.type === 'typedLiteral';
 }

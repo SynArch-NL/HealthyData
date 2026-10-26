@@ -17,6 +17,7 @@ import {
   isShortValueInput,
   isStringValueInput,
   isTimeValueInput,
+  isTypedLiteralValueInput,
   isUriValueInput,
   type OneDbValueMapping,
   type OneDbWriteValue,
@@ -44,6 +45,15 @@ export const ONE_DB_VALUE_MAPPINGS = Object.freeze([
   { dataTypeId: 11, dataType: 'dtString', tableName: 'dtString' },
   { dataTypeId: 12, dataType: 'dtBoolean', tableName: 'dtBoolean' },
   { dataTypeId: 13, dataType: 'dtBinary', tableName: 'dtBinary' },
+  // One table per RDF term kind (ADR 0002): IRIs apart from strings, and literals of a datatype
+  // without a table of its own with their datatype IRI from literalDatatypes.
+  { dataTypeId: 14, dataType: 'dtIri', tableName: 'dtIri' },
+  {
+    dataTypeId: 15,
+    dataType: 'dtTypedLiteral',
+    tableName: 'dtTypedLiteral',
+    qualifier: { column: 'datatypeId', lookupTable: 'literalDatatypes', field: 'datatype' },
+  },
 ] satisfies readonly OneDbValueMapping[]);
 
 const mappingsById = new Map(ONE_DB_VALUE_MAPPINGS.map((mapping) => [mapping.dataTypeId, mapping]));
@@ -51,6 +61,8 @@ const mappingsById = new Map(ONE_DB_VALUE_MAPPINGS.map((mapping) => [mapping.dat
 export interface ResolvedValueWrite {
   mapping: OneDbValueMapping;
   rawValue: OneDbWriteValue;
+  /** The value of the mapping's qualifier column, such as the datatype IRI of a typed literal. */
+  qualifier?: string;
 }
 
 export function getOneDbValueMappingByDataTypeId(dataTypeId: number): OneDbValueMapping | undefined {
@@ -144,8 +156,16 @@ export function resolveOneDbWriteMapping(input: ValueStorageInput): ResolvedValu
 
   if (isUriValueInput(input)) {
     return {
-      mapping: requireMapping(11),
+      mapping: requireMapping(14),
       rawValue: normalizeAndValidateAbsoluteUri(input.value, 'URI values'),
+    };
+  }
+
+  if (isTypedLiteralValueInput(input)) {
+    return {
+      mapping: requireMapping(15),
+      rawValue: input.value,
+      qualifier: normalizeAndValidateAbsoluteUri(input.datatype, 'literal datatypes'),
     };
   }
 

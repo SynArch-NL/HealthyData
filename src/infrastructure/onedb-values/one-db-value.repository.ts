@@ -19,6 +19,8 @@ const VALUE_COLUMN_TYPES: Readonly<Record<string, string>> = {
   dtString: 'text',
   dtBoolean: 'boolean',
   dtBinary: 'bytea',
+  dtIri: 'text',
+  dtTypedLiteral: 'text',
 };
 
 function valueColumnType(tableName: string): string {
@@ -35,6 +37,29 @@ interface ValueListRow {
   valueId: string;
 }
 
+/** A value to store in a typed value table, with the value of the table's qualifier column if it has one. */
+export interface TypedValueWrite {
+  rawValue: OneDbWriteValue;
+  qualifier?: string;
+}
+
+/** A row of a typed value table: the value, and the qualifier it is stored under if the table has one. */
+export interface StoredValueRow {
+  value: StoredPrimitiveValue;
+  qualifier?: string;
+}
+
+/**
+ * A value is unique within its table, or within its qualifier in a table that has one. The tables
+ * of variable-length values index a hash of the value (see `sql/OneDB Postgres.sql`); a qualified
+ * table indexes `(qualifier, md5(value))`, so a lookup compares the hash first to use that index.
+ */
+function valueMatch(table: string, input: string, mapping: OneDbValueMapping): string {
+  return mapping.qualifier
+    ? `md5("${table}"."value") = md5(${input}) AND "${table}"."value" = ${input}`
+    : `"${table}"."value" = ${input}`;
+}
+
 @Injectable()
 export class OneDbValueRepository {
   constructor(
@@ -46,51 +71,83 @@ export class OneDbValueRepository {
     executor: QueryExecutor,
     mapping: OneDbValueMapping,
     rawValue: OneDbWriteValue,
+    qualifier?: string,
   ): Promise<string> {
-    const [row] = await this.insertTypedValues(executor, mapping, [rawValue]);
+    const [row] = await this.insertTypedValues(executor, mapping, [
+      { rawValue, ...(qualifier !== undefined ? { qualifier } : {}) },
+    ]);
 
     return normalizeOneDbId(row?.id, `${mapping.tableName}.id`);
   }
 
   /**
    * Stores typed values that are not stored yet and returns the ID of every value, in the order of
-   * `rawValues`. `ON CONFLICT DO NOTHING` serves both the unique constraints and the exclusion
+   * `values`. `ON CONFLICT DO NOTHING` serves both the unique constraints and the exclusion
    * constraints of the variable-length tables (a conflict target would rule out the latter), and
-   * leaves stored values untouched. A second statement sees the new and the existing values.
+   * leaves stored values untouched. A second statement sees the new and the existing values. A
+   * qualified table first stores the qualifiers in its lookup table.
    */
   async insertTypedValues(
     executor: QueryExecutor,
     mapping: OneDbValueMapping,
-    rawValues: readonly OneDbWriteValue[],
-  ): Promise<Array<{ id: string; value: OneDbWriteValue }>> {
-    if (rawValues.length === 0) return [];
+    values: readonly TypedValueWrite[],
+  ): Promise<Array<{ id: string; value: OneDbWriteValue; qualifier?: string }>> {
+    if (values.length === 0) return [];
     // One array parameter instead of one per value: PostgreSQL takes at most 65,535 parameters
     // per statement.
     const columnType = valueColumnType(mapping.tableName);
+    const rawValues = values.map((value) => value.rawValue);
+    const qualifier = mapping.qualifier;
+    if (!qualifier) {
+      await executor.query(
+        `INSERT INTO "${mapping.tableName}" ("value")
+         SELECT "input"."value"
+         FROM unnest($1::${columnType}[]) WITH ORDINALITY AS "input"("value", "position")
+         ORDER BY "input"."position"
+         ON CONFLICT DO NOTHING`,
+        [rawValues],
+      );
+      const result = await executor.query<{ id: string | number | bigint; value: OneDbWriteValue }>(
+        `SELECT "stored"."id", "stored"."value"
+         FROM unnest($1::${columnType}[]) WITH ORDINALITY AS "input"("value", "position")
+         INNER JOIN "${mapping.tableName}" AS "stored" ON "stored"."value" = "input"."value"
+         ORDER BY "input"."position"`,
+        [rawValues],
+      );
+      return mapStoredRows(mapping, values.length, result.rows);
+    }
+
+    const qualifiers = values.map((value) => {
+      if (value.qualifier === undefined) {
+        throw new Error(`A value in ${mapping.tableName} needs its ${qualifier.column}`);
+      }
+      return value.qualifier;
+    });
     await executor.query(
-      `INSERT INTO "${mapping.tableName}" ("value")
-       SELECT "input"."value"
-       FROM unnest($1::${columnType}[]) WITH ORDINALITY AS "input"("value", "position")
+      `INSERT INTO "${qualifier.lookupTable}" ("value")
+       SELECT DISTINCT "input"."value" FROM unnest($1::text[]) AS "input"("value")
+       ON CONFLICT ("value") DO NOTHING`,
+      [qualifiers],
+    );
+    await executor.query(
+      `INSERT INTO "${mapping.tableName}" ("value", "${qualifier.column}")
+       SELECT "input"."value", "lookup"."id"
+       FROM unnest($1::${columnType}[], $2::text[]) WITH ORDINALITY AS "input"("value", "qualifier", "position")
+       INNER JOIN "${qualifier.lookupTable}" AS "lookup" ON "lookup"."value" = "input"."qualifier"
        ORDER BY "input"."position"
        ON CONFLICT DO NOTHING`,
-      [rawValues],
+      [rawValues, qualifiers],
     );
-    const result = await executor.query<{ id: string | number | bigint; value: OneDbWriteValue }>(
-      `SELECT "stored"."id", "stored"."value"
-       FROM unnest($1::${columnType}[]) WITH ORDINALITY AS "input"("value", "position")
-       INNER JOIN "${mapping.tableName}" AS "stored" ON "stored"."value" = "input"."value"
+    const result = await executor.query<{ id: string | number | bigint; value: OneDbWriteValue; qualifier: string }>(
+      `SELECT "stored"."id", "stored"."value", "lookup"."value" AS "qualifier"
+       FROM unnest($1::${columnType}[], $2::text[]) WITH ORDINALITY AS "input"("value", "qualifier", "position")
+       INNER JOIN "${qualifier.lookupTable}" AS "lookup" ON "lookup"."value" = "input"."qualifier"
+       INNER JOIN "${mapping.tableName}" AS "stored"
+         ON "stored"."${qualifier.column}" = "lookup"."id" AND ${valueMatch('stored', '"input"."value"', mapping)}
        ORDER BY "input"."position"`,
-      [rawValues],
+      [rawValues, qualifiers],
     );
-    if (result.rows.length !== rawValues.length) {
-      throw new Error(
-        `Storing ${rawValues.length} values in ${mapping.tableName} found ${result.rows.length} IDs`,
-      );
-    }
-    return result.rows.map((row) => ({
-      id: normalizeOneDbId(row.id, `${mapping.tableName}.id`),
-      value: row.value,
-    }));
+    return mapStoredRows(mapping, values.length, result.rows);
   }
 
   async insertValueList(
@@ -190,82 +247,114 @@ export class OneDbValueRepository {
     mapping: OneDbValueMapping,
     valueId: string,
     executor: QueryExecutor = this.databaseService,
-  ): Promise<StoredPrimitiveValue | null> {
-    const result = await executor.query<{ value: StoredPrimitiveValue }>(
-      `SELECT "value" FROM "${mapping.tableName}" WHERE "id" = $1`,
-      [valueId],
-    );
+  ): Promise<StoredValueRow | null> {
+    const [row] = await this.findStoredValuesByIds(mapping, [valueId], executor);
 
-    return result.rows[0]?.value ?? null;
+    return row ? { value: row.value, ...(row.qualifier !== undefined ? { qualifier: row.qualifier } : {}) } : null;
   }
 
   async findStoredValuesByIds(
     mapping: OneDbValueMapping,
     valueIdsInput: readonly string[],
     executor: QueryExecutor = this.databaseService,
-  ): Promise<Array<{ id: string; value: StoredPrimitiveValue }>> {
+  ): Promise<Array<StoredValueRow & { id: string }>> {
     if (valueIdsInput.length === 0) {
       return [];
     }
 
     const valueIds = valueIdsInput.map((id) => normalizeOneDbId(id, `${mapping.tableName}.id`));
-    const result = await executor.query<{ id: string | number | bigint; value: StoredPrimitiveValue }>(
-      `SELECT "id", "value" FROM "${mapping.tableName}" WHERE "id" = ANY($1::bigint[])`,
+    const qualifier = mapping.qualifier;
+    const result = await executor.query<{ id: string | number | bigint; value: StoredPrimitiveValue; qualifier?: string }>(
+      qualifier
+        ? `SELECT "stored"."id", "stored"."value", "lookup"."value" AS "qualifier"
+           FROM "${mapping.tableName}" AS "stored"
+           INNER JOIN "${qualifier.lookupTable}" AS "lookup" ON "lookup"."id" = "stored"."${qualifier.column}"
+           WHERE "stored"."id" = ANY($1::bigint[])`
+        : `SELECT "id", "value" FROM "${mapping.tableName}" WHERE "id" = ANY($1::bigint[])`,
       [valueIds],
     );
 
     return result.rows.map((row) => ({
       id: normalizeOneDbId(row.id, `${mapping.tableName}.id`),
       value: row.value,
+      ...(row.qualifier !== undefined ? { qualifier: row.qualifier } : {}),
     }));
   }
 
   async findValueListIdsByExactValue(
-    dataTypeId: number,
-    tableName: string,
+    mapping: OneDbValueMapping,
     rawValue: OneDbWriteValue,
+    qualifier?: string,
     executor: QueryExecutor = this.databaseService,
   ): Promise<string[]> {
     const result = await executor.query<{ id: string | number | bigint }>(
       `SELECT "valueList"."id"
        FROM "valueList"
-       INNER JOIN "${tableName}" ON "${tableName}"."id" = "valueList"."valueId"
-       WHERE "valueList"."dataTypeId" = $1 AND "${tableName}"."value" = $2
+       INNER JOIN "${mapping.tableName}" ON "${mapping.tableName}"."id" = "valueList"."valueId"
+       ${qualifierJoin(mapping)}
+       WHERE "valueList"."dataTypeId" = $1 AND ${valueMatch(mapping.tableName, '$2', mapping)}
+       ${qualifierCondition(mapping, '$3')}
        ORDER BY "valueList"."id" ASC`,
-      [dataTypeId, rawValue],
+      [mapping.dataTypeId, rawValue, ...(mapping.qualifier ? [qualifier] : [])],
     );
 
     return result.rows.map((row) => normalizeOneDbId(row.id, 'valueList.id'));
   }
 
   async findStoredValueIdsByExactValue(
-    dataTypeId: number,
-    tableName: string,
+    mapping: OneDbValueMapping,
     rawValue: OneDbWriteValue,
+    qualifier?: string,
     executor: QueryExecutor = this.databaseService,
   ): Promise<string[]> {
     const result = await executor.query<{ id: string | number | bigint }>(
-      `SELECT "id" FROM "${tableName}" WHERE "value" = $1 ORDER BY "id" ASC`,
-      [rawValue],
+      `SELECT "${mapping.tableName}"."id" FROM "${mapping.tableName}"
+       ${qualifierJoin(mapping)}
+       WHERE ${valueMatch(mapping.tableName, '$1', mapping)}
+       ${qualifierCondition(mapping, '$2')}
+       ORDER BY "${mapping.tableName}"."id" ASC`,
+      [rawValue, ...(mapping.qualifier ? [qualifier] : [])],
     );
 
-    return result.rows.map((row) => normalizeOneDbId(row.id, `${tableName}.id`));
+    return result.rows.map((row) => normalizeOneDbId(row.id, `${mapping.tableName}.id`));
   }
 
   async findTypedValueIdByExactValue(
     executor: QueryExecutor,
     mapping: OneDbValueMapping,
     rawValue: OneDbWriteValue,
+    qualifier?: string,
   ): Promise<string | null> {
-    const result = await executor.query<{ id: string | number | bigint }>(
-      `SELECT "id" FROM "${mapping.tableName}" WHERE "value" = $1 ORDER BY "id" ASC LIMIT 1`,
-      [rawValue],
-    );
+    const [id] = await this.findStoredValueIdsByExactValue(mapping, rawValue, qualifier, executor);
 
-    return result.rows[0]
-      ? normalizeOneDbId(result.rows[0].id, `${mapping.tableName}.id`)
-      : null;
+    return id ?? null;
   }
+}
+
+function qualifierJoin(mapping: OneDbValueMapping): string {
+  const qualifier = mapping.qualifier;
+  return qualifier
+    ? `INNER JOIN "${qualifier.lookupTable}" AS "lookup" ON "lookup"."id" = "${mapping.tableName}"."${qualifier.column}"`
+    : '';
+}
+
+function qualifierCondition(mapping: OneDbValueMapping, parameter: string): string {
+  return mapping.qualifier ? `AND "lookup"."value" = ${parameter}` : '';
+}
+
+function mapStoredRows(
+  mapping: OneDbValueMapping,
+  expected: number,
+  rows: Array<{ id: string | number | bigint; value: OneDbWriteValue; qualifier?: string }>,
+): Array<{ id: string; value: OneDbWriteValue; qualifier?: string }> {
+  if (rows.length !== expected) {
+    throw new Error(`Storing ${expected} values in ${mapping.tableName} found ${rows.length} IDs`);
+  }
+  return rows.map((row) => ({
+    id: normalizeOneDbId(row.id, `${mapping.tableName}.id`),
+    value: row.value,
+    ...(row.qualifier !== undefined ? { qualifier: row.qualifier } : {}),
+  }));
 }
 
 function mapValueListRow(

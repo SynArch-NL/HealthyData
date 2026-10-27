@@ -120,7 +120,9 @@ services:
       net-db:
         aliases: [postgres.hd-dev.test]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      # Not healthy while the init scripts run: the image's temporary server listens on the socket
+      # only (listen_addresses empty), and the schema step connects over TCP.
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB && [ -n \"$$(psql -U $$POSTGRES_USER -d $$POSTGRES_DB -tAc 'SHOW listen_addresses')\" ]"]
       interval: 5s
       timeout: 5s
       retries: 20

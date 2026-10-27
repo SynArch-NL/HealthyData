@@ -221,14 +221,16 @@ HD connects as `onedb_api`, which reads and writes rows and nothing else: no `CR
 ```bash
 docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U onedb -d onedb \
   -f "/workspace/sql/OneDB Owner Role.sql" -f "/workspace/sql/OneDB API Role.sql"
+docker compose exec postgres sh -c 'cp -p "$PGDATA/pg_hba.conf" "$PGDATA/pg_hba.conf.before-roles"'
 docker compose exec -e PG_HBA_API_USER=onedb_api -e PG_HBA_DATABASE=onedb -e ADMIN_HOST_CIDR=10.231.1.0/24 \
   postgres sh -c 'sh /pki/pg-hba.sh > "$PGDATA/pg_hba.conf"'
+docker compose exec postgres psql -U onedb -d onedb -c 'SELECT line_number, type, user_name, auth_method, error FROM pg_hba_file_rules'
 docker compose exec postgres psql -U onedb -d onedb -c 'SELECT pg_reload_conf()'
 docker compose up -d --build
 docker compose exec postgres psql -U onedb -d onedb -c "SELECT user_name, address, auth_method FROM pg_hba_file_rules WHERE type = 'hostssl'"
 ```
 
-Set `POSTGRES_PASSWORD` in `.env` first (the compose file requires it; on an existing volume the value is not used). Between the reload and the new `api`, the old HD (as `onedb`) cannot log in. The data is untouched. To go back, write `pg_hba.conf` again with `-e PG_HBA_API_USER=onedb` and start the previous stack: the roles may stay, and the old HD, as the superuser `onedb`, keeps every right on tables now owned by `onedb_owner`. To remove the roles as well, as the superuser in the OneDB database (`DROP OWNED` works per database; run it in every database where the roles own or were granted something):
+Set `POSTGRES_PASSWORD` in `.env` first (the compose file requires it; on an existing volume the value is not used). Check `pg_hba_file_rules` before the reload: a line PostgreSQL cannot parse shows in its `error` column, and the copy `pg_hba.conf.before-roles` is the way back. A PostgreSQL container without HD's `sql/` mounted (a consumer's) takes the role files over stdin instead: `docker exec -i <postgres> psql -v ON_ERROR_STOP=1 -U onedb -d onedb < "OneDB Owner Role.sql"`, then the same for `OneDB API Role.sql`. Between the reload and the new `api`, the old HD (as `onedb`) cannot log in. The data is untouched. To go back, write `pg_hba.conf` again with `-e PG_HBA_API_USER=onedb` and start the previous stack: the roles may stay, and the old HD, as the superuser `onedb`, keeps every right on tables now owned by `onedb_owner`. To remove the roles as well, as the superuser in the OneDB database (`DROP OWNED` works per database; run it in every database where the roles own or were granted something):
 
 ```sql
 REASSIGN OWNED BY onedb_owner TO onedb;   -- the database and its objects back to the bootstrap superuser
@@ -237,7 +239,7 @@ DROP OWNED BY onedb_api;
 DROP ROLE onedb_api, onedb_owner;
 ```
 
-- **The bootstrap superuser's password on an existing volume.** `POSTGRES_PASSWORD` is read by initdb only; an existing volume keeps the password it was created with (in older stacks the `change-me` of the compose file). Over TCP the superuser has no `pg_hba` line, so the password opens nothing; to replace it anyway, set it from the secret without putting it on a command line, for example in `docker compose exec postgres psql -U onedb -d onedb` with `\password onedb`.
+- **The bootstrap superuser's password on an existing volume.** `POSTGRES_PASSWORD` is read by initdb only; an existing volume keeps the password it was created with (in older stacks the `change-me` of the compose file). Over TCP the superuser has no `pg_hba` line, so the password opens nothing; to replace it anyway, set it from the secret without putting it on a command line: interactively in `docker compose exec postgres psql -U onedb -d onedb` with `\password onedb`, or without a prompt from the container's environment with psql's `\getenv pw POSTGRES_PASSWORD` followed by `ALTER ROLE onedb PASSWORD :'pw';` (after the `.env` value reached the container).
 - **`ANALYZE` in a migration step.** `onedb_owner` owns the database, not the cluster's shared catalogs, so a database-wide `ANALYZE` (or `vacuumdb --analyze-only` without a schema) run as `onedb_owner` warns about every shared catalog it may not analyze. Restrict it to the public schema (`vacuumdb --analyze-only --schema=public`). HD's own schema step runs no `ANALYZE`.
 
 ### HD and other callers

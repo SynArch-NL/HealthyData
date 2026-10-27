@@ -85,6 +85,33 @@ describe('database roles onedb_owner and onedb_api', () => {
     expect(owners.rows.map((row) => row.owner)).toEqual(['onedb_owner']);
   });
 
+  it('hands enums, domains, ranges and composite types to onedb_owner too, should the schema add one', async () => {
+    const types = ['roles_e2e_kind', 'roles_e2e_positive', 'roles_e2e_span', 'roles_e2e_pair'];
+    try {
+      await client!.query(`CREATE TYPE roles_e2e_kind AS ENUM ('a', 'b')`);
+      await client!.query('CREATE DOMAIN roles_e2e_positive AS integer CHECK (VALUE > 0)');
+      await client!.query('CREATE TYPE roles_e2e_span AS RANGE (subtype = integer)');
+      await client!.query('CREATE TYPE roles_e2e_pair AS (a integer, b text)');
+      await client!.query(sql('OneDB Owner Role.sql'));
+
+      const owners = await client!.query<{ name: string; owner: string }>(
+        `SELECT typname AS name, pg_get_userbyid(typowner) AS owner FROM pg_type
+         WHERE typname = ANY($1::text[]) OR typname = 'roles_e2e_span_multirange' ORDER BY typname`,
+        [types],
+      );
+      expect(owners.rows).toEqual([
+        { name: 'roles_e2e_kind', owner: 'onedb_owner' },
+        { name: 'roles_e2e_pair', owner: 'onedb_owner' },
+        { name: 'roles_e2e_positive', owner: 'onedb_owner' },
+        { name: 'roles_e2e_span', owner: 'onedb_owner' },
+        { name: 'roles_e2e_span_multirange', owner: 'onedb_owner' },
+      ]);
+    } finally {
+      await client!.query('DROP TYPE IF EXISTS roles_e2e_kind, roles_e2e_span, roles_e2e_pair');
+      await client!.query('DROP DOMAIN IF EXISTS roles_e2e_positive');
+    }
+  });
+
   it('lets onedb_api read and write rows, and nothing else', async () => {
     const insertString = `INSERT INTO "dtString" ("value") VALUES ('roles-e2e') RETURNING "id"`;
     expect(await attempt(client!, 'onedb_api', insertString)).toBe('ok');

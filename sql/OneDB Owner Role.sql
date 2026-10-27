@@ -61,6 +61,28 @@ BEGIN
   END LOOP;
 END $$;
 
+-- Types and domains of the public schema that do not belong to a table (enums, domains, ranges,
+-- composite types created on their own), should a schema version add one. Array types follow
+-- their element type; the multirange type of a range does not follow its range (PostgreSQL 16)
+-- and is handed over itself.
+DO $$
+DECLARE
+  item record;
+BEGIN
+  FOR item IN
+    SELECT t.oid::regtype AS name, t.typtype
+    FROM pg_type AS t
+    JOIN pg_namespace AS n ON n.oid = t.typnamespace
+    LEFT JOIN pg_class AS c ON c.oid = t.typrelid
+    WHERE n.nspname = 'public'
+      AND t.typtype IN ('e', 'd', 'r', 'm', 'c')
+      AND (t.typrelid = 0 OR c.relkind = 'c')
+      AND pg_get_userbyid(t.typowner) <> 'onedb_owner'
+  LOOP
+    EXECUTE format('ALTER %s %s OWNER TO onedb_owner', CASE item.typtype WHEN 'd' THEN 'DOMAIN' ELSE 'TYPE' END, item.name);
+  END LOOP;
+END $$;
+
 -- Functions and procedures of the public schema, should a schema version add one.
 DO $$
 DECLARE

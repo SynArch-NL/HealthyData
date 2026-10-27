@@ -38,6 +38,13 @@ Phase 2 of the authentication plan, HD's side. Until now HD connected to Postgre
   - `pg_stat_ssl` shows HD as `onedb_api` with `/CN=onedb_api`;
   - `npm run smoke:tls` passes, client certificates, CA policy and database renewal under load (2,449 requests, 0 failed) included, as do the new checks: `onedb_api is no superuser`, `cannot create a table (42501)`, `cannot truncate Triples (42501)`, `HD's certificate does not log in as onedb_owner (certificate authentication failed …)`, `… as onedb (no pg_hba.conf entry …)`.
 
+## Follow-up from the consumers' W6 and S6 work
+
+- `docker-compose.yml`: PostgreSQL is healthy only once it listens on TCP (`SHOW listen_addresses` not empty). During the init scripts the image's temporary server listens on the socket only, so `pg_isready` passed there while the schema step, which connects over TCP, failed.
+- `sql/OneDB Owner Role.sql`: enums, domains, ranges, their multiranges (which do not follow their range in PostgreSQL 16) and composite types created on their own are handed over too, should a schema version add one; `tests/onedb-roles.e2e-spec.ts` checks it with one of each.
+- `docs/operations/pki.md`: a copy of `pg_hba.conf` and a look at `pg_hba_file_rules` before the reload, the role files over stdin for a PostgreSQL without HD's `sql/` mounted, the recipe to remove the roles again, the superuser's password from the secret without a prompt (`\getenv` and `ALTER ROLE … PASSWORD :'pw'`), and `ANALYZE` restricted to the public schema when run as `onedb_owner`.
+- Verification: `npx vitest run tests` against a disposable PostgreSQL 16, 50 files, 446 tests pass.
+
 ## Remarks
 
 - An existing development volume has no roles and the old `pg_hba.conf`; `docs/operations/pki.md` ("Database roles") gives the one-time steps (roles by the superuser over the socket, `pg_hba.conf` rewritten and reloaded, then `docker compose up -d --build`) and the way back. `POSTGRES_PASSWORD` must be set in `.env` before the next `up`, also on an existing volume.

@@ -228,7 +228,17 @@ docker compose up -d --build
 docker compose exec postgres psql -U onedb -d onedb -c "SELECT user_name, address, auth_method FROM pg_hba_file_rules WHERE type = 'hostssl'"
 ```
 
-Set `POSTGRES_PASSWORD` in `.env` first (the compose file requires it; on an existing volume the value is not used). Between the reload and the new `api`, the old HD (as `onedb`) cannot log in. The data is untouched. To go back, write `pg_hba.conf` again with `-e PG_HBA_API_USER=onedb` and start the previous stack: the roles may stay, and the old HD, as the superuser `onedb`, keeps every right on tables now owned by `onedb_owner`.
+Set `POSTGRES_PASSWORD` in `.env` first (the compose file requires it; on an existing volume the value is not used). Between the reload and the new `api`, the old HD (as `onedb`) cannot log in. The data is untouched. To go back, write `pg_hba.conf` again with `-e PG_HBA_API_USER=onedb` and start the previous stack: the roles may stay, and the old HD, as the superuser `onedb`, keeps every right on tables now owned by `onedb_owner`. To remove the roles as well, as the superuser in the OneDB database (`DROP OWNED` works per database; run it in every database where the roles own or were granted something):
+
+```sql
+REASSIGN OWNED BY onedb_owner TO onedb;   -- the database and its objects back to the bootstrap superuser
+DROP OWNED BY onedb_owner;                -- what is left: default privileges, grants
+DROP OWNED BY onedb_api;
+DROP ROLE onedb_api, onedb_owner;
+```
+
+- **The bootstrap superuser's password on an existing volume.** `POSTGRES_PASSWORD` is read by initdb only; an existing volume keeps the password it was created with (in older stacks the `change-me` of the compose file). Over TCP the superuser has no `pg_hba` line, so the password opens nothing; to replace it anyway, set it from the secret without putting it on a command line, for example in `docker compose exec postgres psql -U onedb -d onedb` with `\password onedb`.
+- **`ANALYZE` in a migration step.** `onedb_owner` owns the database, not the cluster's shared catalogs, so a database-wide `ANALYZE` (or `vacuumdb --analyze-only` without a schema) run as `onedb_owner` warns about every shared catalog it may not analyze. Restrict it to the public schema (`vacuumdb --analyze-only --schema=public`). HD's own schema step runs no `ANALYZE`.
 
 ### HD and other callers
 

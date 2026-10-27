@@ -8,9 +8,15 @@
 #                                      api-db-cert holds HD's client certificate for PostgreSQL
 #   client-cert                        the client certificate of hd-dev, the development client, as
 #                                      a caller's host group holds it; the operator copies it out
+#   schema + schema-cert               the migration step: applies sql/OneDB Postgres.sql as
+#                                      onedb_owner on every up, then exits
 #
-# Set CA_PROVISIONER_PASSWORD in .env before the first `docker compose up --build`
-# (see .env.example). PostgreSQL and the CA publish no port. HD answers on
+# Database roles (phase 2): HD connects as onedb_api (rows only), the schema step as onedb_owner
+# (owns the database), each with a client certificate whose CN is the role; the image's bootstrap
+# superuser (POSTGRES_USER) is used only by the init scripts and `docker compose exec postgres psql`.
+#
+# Set CA_PROVISIONER_PASSWORD and POSTGRES_PASSWORD in .env before the first
+# `docker compose up --build` (see .env.example). PostgreSQL and the CA publish no port. HD answers on
 # https://localhost:${HD_PUBLISHED_PORT:-3000} with a certificate of the stack's CA and requires client
 # credentials, a bearer secret or a client certificate (README, "Local Docker workflow").
 
@@ -27,8 +33,8 @@ services:
       # The names this stack's certificates carry and nothing else: a caller holding the provisioner
       # password still cannot mint a certificate for a client id the list does not name
       # (docs/operations/pki.md, "Certificate policy").
-      CA_POLICY_ALLOW_CN: healthydata.hd-dev.test,postgres.hd-dev.test,onedb,hd-dev
-      CA_POLICY_ALLOW_DNS: healthydata.hd-dev.test,api,localhost,postgres.hd-dev.test,postgres,onedb.hd-dev.test,hd-dev.hd-dev.test
+      CA_POLICY_ALLOW_CN: healthydata.hd-dev.test,postgres.hd-dev.test,onedb_api,onedb_owner,hd-dev
+      CA_POLICY_ALLOW_DNS: healthydata.hd-dev.test,api,localhost,postgres.hd-dev.test,postgres,onedb-api.hd-dev.test,onedb-owner.hd-dev.test,hd-dev.hd-dev.test
     secrets:
       - ca_provisioner_password
     volumes:
@@ -67,18 +73,24 @@ services:
     image: postgres:16-alpine
     environment:
       POSTGRES_DB: onedb
+      # The bootstrap superuser: it runs the init scripts and `docker compose exec postgres psql`
+      # over the local socket, and has no pg_hba line over TCP. Its password is needed for initdb
+      # only and comes from .env.
       POSTGRES_USER: onedb
-      POSTGRES_PASSWORD: change-me
-      # Read by docker/postgres/initdb/30-pg-hba.sh: TCP over TLS only, from net-db only, and HD
-      # logs in with its client certificate (method cert: the certificate's CN is the role).
-      # Applied on a new data volume only; docs/operations/pki.md shows how to replace the file of
-      # an existing one.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env (see .env.example)}
+      # Read by docker/postgres/initdb/30-pg-hba.sh: TCP over TLS only, from net-db only; HD logs
+      # in as onedb_api and the schema step as onedb_owner, each with its client certificate
+      # (method cert: the certificate's CN is the role). Applied on a new data volume only;
+      # docs/operations/pki.md shows how to replace the file of an existing one.
       API_HOST_CIDR: ${HD_NET_DB_SUBNET:-10.231.1.0/24}
-      # postgres: the maintenance database of the test bootstrap, for
-      # `docker compose exec api npm run test:integration`.
-      PG_HBA_DATABASE: onedb,postgres
-      PG_HBA_API_USER: onedb
+      PG_HBA_DATABASE: onedb
+      PG_HBA_API_USER: onedb_api
       PG_HBA_API_METHOD: cert
+      # The migration host group (schema) shares net-db with HD; the role in the certificate keeps
+      # them apart.
+      ADMIN_HOST_CIDR: ${HD_NET_DB_SUBNET:-10.231.1.0/24}
+      PG_HBA_OWNER_USER: onedb_owner
+      PG_HBA_OWNER_METHOD: cert
       PG_HBA_LOCAL_METHOD: trust
     # postgres-cert joins this container's PID namespace, so Compose starts PostgreSQL first;
     # PostgreSQL waits for the sidecar's files instead. The init is PID 1 of the shared namespace:
@@ -157,6 +169,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      schema:
+        condition: service_completed_successfully
       api-cert:
         condition: service_healthy
       api-db-cert:
@@ -170,7 +184,8 @@ services:
       DB_HOST: postgres.hd-dev.test
       DB_PORT: 5432
       DB_NAME: onedb
-      DB_USER: onedb
+      # Rows only: no DDL, no TRUNCATE, the datatype catalog read-only (sql/OneDB API Role.sql).
+      DB_USER: onedb_api
       # No password: PostgreSQL authenticates HD by its client certificate (pg_hba method cert).
       DB_PASSWORD: ""
       # PostgreSQL's certificate must chain to the stack's root and name DB_HOST; HD presents the
@@ -271,14 +286,73 @@ services:
       CA_FINGERPRINT: ${CA_FINGERPRINT:-}
       CA_FINGERPRINT_FILE: /run/ca-fingerprint/root_ca.fingerprint
       CA_PROVISIONER: healthydata
-      CERT_SUBJECT: onedb
-      CERT_SANS: onedb.hd-dev.test
+      CERT_SUBJECT: onedb_api
+      CERT_SANS: onedb-api.hd-dev.test
       CERT_NAME: db-client
       CERT_DURATION: ${CERT_DURATION:-}
     secrets:
       - ca_provisioner_password
     volumes:
       - api_certs:/certs
+      - ./scripts/pki:/pki:ro
+      - ca_fingerprint:/run/ca-fingerprint:ro
+    networks:
+      - net-ca
+    healthcheck:
+      test: ["CMD", "/bin/sh", "/pki/issue-and-renew.sh", "health"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+
+  # The migration step, in a host group of its own: applies the schema file as onedb_owner, the
+  # owner of the database, on every `up` (idempotent), then exits; HD starts after it. On a new
+  # volume the init scripts have applied the schema and created the roles already. The role
+  # cannot create roles: the roles of an existing volume are created once by hand
+  # (docs/operations/pki.md, "Database roles").
+  schema:
+    image: postgres:16-alpine
+    depends_on:
+      postgres:
+        condition: service_healthy
+      schema-cert:
+        condition: service_healthy
+    entrypoint: ["psql", "-v", "ON_ERROR_STOP=1", "-q", "-f", "/workspace/sql/OneDB Postgres.sql"]
+    environment:
+      PGHOST: postgres.hd-dev.test
+      PGDATABASE: onedb
+      PGUSER: onedb_owner
+      PGSSLMODE: verify-full
+      PGSSLROOTCERT: /certs/root_ca.crt
+      PGSSLCERT: /certs/tls.crt
+      PGSSLKEY: /certs/tls.key
+    volumes:
+      - schema_certs:/certs:ro
+      - ./sql:/workspace/sql:ro
+    networks:
+      - net-db
+
+  schema-cert:
+    image: smallstep/step-cli:0.31.0
+    user: root
+    restart: unless-stopped
+    depends_on:
+      ca-fingerprint:
+        condition: service_completed_successfully
+    entrypoint: ["/bin/sh", "/pki/issue-and-renew.sh"]
+    environment:
+      CA_URL: https://ca.hd-dev.test:9000
+      CA_FINGERPRINT: ${CA_FINGERPRINT:-}
+      CA_FINGERPRINT_FILE: /run/ca-fingerprint/root_ca.fingerprint
+      CA_PROVISIONER: healthydata
+      # The owner role; a role name is no DNS name, so an explicit SAN the policy allows.
+      CERT_SUBJECT: onedb_owner
+      CERT_SANS: onedb-owner.hd-dev.test
+      CERT_DURATION: ${CERT_DURATION:-}
+    secrets:
+      - ca_provisioner_password
+    volumes:
+      - schema_certs:/certs
       - ./scripts/pki:/pki:ro
       - ca_fingerprint:/run/ca-fingerprint:ro
     networks:
@@ -354,3 +428,4 @@ volumes:
   api_node_modules:
   api_certs:
   client_certs:
+  schema_certs:

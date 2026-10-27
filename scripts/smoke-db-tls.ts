@@ -9,7 +9,9 @@
 // the certificate's subject; the same connection without the certificate is refused (pg_hba method
 // cert); the server certificate is verified (without the stack's root, and by IP address without
 // DB_SSL_SERVERNAME, the handshake fails; by IP address with DB_SSL_SERVERNAME=<DB_HOST> it
-// succeeds); a connection without TLS is refused.
+// succeeds); a connection without TLS is refused. Phase 2: HD's role is no superuser and cannot
+// create a table or truncate one; HD's certificate does not log in as the owner role or as the
+// bootstrap superuser (HD_DB_OWNER_ROLE, default onedb_owner; HD_DB_BOOTSTRAP_ROLE, default onedb).
 import { lookup } from 'node:dns/promises';
 import type { ConnectionOptions } from 'node:tls';
 
@@ -63,6 +65,46 @@ async function attempt(overrides: Partial<ClientConfig> & { settings?: Partial<A
   }
 }
 
+interface Privileges {
+  superuser: boolean;
+  createTable: string;
+  truncate: string;
+}
+
+/** What HD's own role may do: its attributes, and the SQLSTATE of DDL tried in a rolled-back transaction. */
+async function privileges(): Promise<Privileges | string> {
+  const client = new Client({
+    host: config.DB_HOST, port: config.DB_PORT, database: config.DB_NAME, user: config.DB_USER, password: config.DB_PASSWORD,
+    connectionTimeoutMillis: 10_000, ssl: pgSslOptions(config),
+  });
+  client.on('error', () => undefined);
+  const tryInTransaction = async (statement: string): Promise<string> => {
+    await client.query('BEGIN');
+    try {
+      await client.query(statement);
+      return 'ok';
+    } catch (error: unknown) {
+      return (error as { code?: string }).code ?? String(error);
+    } finally {
+      await client.query('ROLLBACK');
+    }
+  };
+  try {
+    await client.connect();
+    const role = await client.query<{ superuser: boolean }>('SELECT rolsuper AS superuser FROM pg_roles WHERE rolname = current_user');
+    return {
+      superuser: role.rows[0]?.superuser ?? true,
+      createTable: await tryInTransaction('CREATE TABLE smoke_db_tls_probe (x int)'),
+      // Rolled back, should it ever be allowed.
+      truncate: await tryInTransaction('TRUNCATE "Triples"'),
+    };
+  } catch (error: unknown) {
+    return error instanceof Error ? error.message : String(error);
+  } finally {
+    await client.end().catch(() => undefined);
+  }
+}
+
 function describe(result: Attempt): string {
   return result.ok ? `connected as ${result.row.user}` : result.error;
 }
@@ -93,6 +135,21 @@ async function main(): Promise<void> {
 
   const plain = await attempt({ ssl: false });
   check(!plain.ok && plain.error.includes('no encryption'), `a connection without TLS is refused (${describe(plain)})`);
+
+  // Phase 2: HD's role reads and writes rows, nothing else; its certificate opens no other role.
+  const rights = await privileges();
+  if (typeof rights === 'string') {
+    check(false, `the privileges of ${config.DB_USER} can be read (${rights})`);
+  } else {
+    check(!rights.superuser, `${config.DB_USER} is no superuser`);
+    check(rights.createTable === '42501', `${config.DB_USER} cannot create a table (${rights.createTable})`);
+    check(rights.truncate === '42501', `${config.DB_USER} cannot truncate Triples (${rights.truncate})`);
+  }
+  for (const role of [process.env.HD_DB_OWNER_ROLE || 'onedb_owner', process.env.HD_DB_BOOTSTRAP_ROLE || 'onedb']) {
+    if (role === config.DB_USER) continue;
+    const other = await attempt({ user: role });
+    check(!other.ok, `HD's certificate does not log in as ${role} (${describe(other)})`);
+  }
 
   if (failures > 0) {
     throw new Error(`${failures} database check(s) failed`);

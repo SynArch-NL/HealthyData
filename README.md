@@ -385,7 +385,7 @@ Database connection (TLS to PostgreSQL, phase 1b.1):
 | --- | --- |
 | `DB_SSL_MODE` | `verify-full` (default): TLS, and PostgreSQL's certificate must chain to `DB_SSL_CA` and name `DB_HOST`. `require`: TLS without verifying the server. `disable`: no TLS, for a local PostgreSQL and the tests. `disable` and `require` are refused when `NODE_ENV=production`. |
 | `DB_SSL_CA` | The root that verifies PostgreSQL's certificate: PEM content or a file path. Required for `verify-full`. |
-| `DB_SSL_CERT`, `DB_SSL_KEY` | File paths of HD's client certificate and key; when set, HD presents the certificate (with `require` and `verify-full`). Its CN is the database role (`DB_USER`), which PostgreSQL's `pg_hba` method `cert` compares; `DB_PASSWORD` may then be empty, and is still used with `scram-sha-256`. HD watches the files: after a renewal, new work goes to a new connection pool and the previous pool ends when its running work is done. |
+| `DB_SSL_CERT`, `DB_SSL_KEY` | File paths of HD's client certificate and key; when set, HD presents the certificate (with `require` and `verify-full`). Its CN is the database role (`DB_USER`, `onedb_api` in HD's stack), which PostgreSQL's `pg_hba` method `cert` compares; `DB_PASSWORD` may then be empty, and is still used with `scram-sha-256`. HD watches the files: after a renewal, new work goes to a new connection pool and the previous pool ends when its running work is done. |
 | `DB_SSL_SERVERNAME` | Optional name verified against PostgreSQL's certificate instead of `DB_HOST`. Takes effect only when `DB_HOST` is an IP address: node-postgres verifies a DNS name in `DB_HOST` itself. |
 
 `GET /health` reports `authentication.mode` (`enforced` or `disabled`), `tls` (`mode`, `clientCertificates`, and `notAfter` of the certificate it serves) and `database.ssl` (`mode`, and `serverCertificateNotAfter` and `clientCertificateNotAfter` of PostgreSQL's and HD's certificates).
@@ -474,7 +474,7 @@ Swagger:
 
 For a reproducible development start from a clean environment:
 
-1. Set `CA_PROVISIONER_PASSWORD` in `.env` (see `.env.example`); Compose reads it from there and refuses to start without it. Generate a value with:
+1. Set `CA_PROVISIONER_PASSWORD` and `POSTGRES_PASSWORD` in `.env` (see `.env.example`); Compose reads them from there and refuses to start without them. Generate a value for each with:
 
 ```bash
 openssl rand -hex 32
@@ -490,7 +490,8 @@ docker compose up --build
    - `ca`: the stack's certificate authority (step-ca)
    - `postgres`: PostgreSQL with TLS; it publishes no port
    - `api`: HD on `https://localhost:3000` (`HD_PUBLISHED_PORT` in `.env` chooses another port)
-   - `api-cert`, `api-db-cert`, `postgres-cert`: the certificate sidecars (HD's server certificate, HD's client certificate for PostgreSQL, PostgreSQL's server certificate)
+   - `schema`: the migration step; applies `sql/OneDB Postgres.sql` as `onedb_owner` on every `up` and exits (`Exited (0)`); HD starts after it
+   - `api-cert`, `api-db-cert`, `postgres-cert`, `schema-cert`: the certificate sidecars (HD's server certificate, HD's client certificate for PostgreSQL as `onedb_api`, PostgreSQL's server certificate, the schema step's client certificate as `onedb_owner`)
    - `client-cert`: the client certificate of the development client `hd-dev`, in a host group of its own as any caller's
 
 4. Export the stack's root certificate, which every caller on the machine trusts, and the development client's certificate and key, and test the generic API flow right away, with the client certificate or with the bearer secret:
@@ -525,8 +526,9 @@ The stack is laid out as if the CA, PostgreSQL and HD ran on separate hosts, whi
 docker compose exec -T ca step certificate fingerprint certs/root_ca.crt
 ```
 
-- `postgres` initializes the existing OneDB schema through `docker/postgres/initdb/10-onedb-schema.sh`, and writes a `pg_hba.conf` through `docker/postgres/initdb/30-pg-hba.sh` that accepts TCP connections only over TLS, only from the `api` network, and authenticates HD by its client certificate (method `cert`, no password). Use `docker compose exec postgres psql -U onedb -d onedb` for database access. A data volume from before this layout, or from before client certificates (phase 1b.1), keeps its old `pg_hba.conf`; `docs/operations/pki.md` shows how to replace it without touching data.
-- `api` starts NestJS + Fastify on HTTPS with the certificate of `api-cert` (mounted at `/certs`, reloaded on every renewal without a restart), connects to PostgreSQL with `DB_SSL_MODE=verify-full` against `/certs/root_ca.crt` and the client certificate of `api-db-cert` (`/certs/db-client.crt`, CN `onedb`, moved to a new connection pool on every renewal) without a password, and runs `npm run seed` idempotently for the generic fixtures. It asks its callers for client certificates of the stack's CA (`TLS_CLIENT_CA_FILE=/certs/root_ca.crt`). Its health check calls `/health` over HTTPS, without a client certificate, and verifies the certificate against `/certs/root_ca.crt`.
+- `postgres` initializes the existing OneDB schema through `docker/postgres/initdb/10-onedb-schema.sh`, creates the roles `onedb_owner` (owner of the database and every table) and `onedb_api` (rows only) through `docker/postgres/initdb/20-onedb-roles.sh` with `sql/OneDB Owner Role.sql` and `sql/OneDB API Role.sql`, and writes a `pg_hba.conf` through `docker/postgres/initdb/30-pg-hba.sh` that accepts TCP connections only over TLS, only from `net-db`, and only for these two roles, each authenticated by its client certificate (method `cert`, no password). The image's bootstrap superuser `onedb` has no line over TCP: use `docker compose exec postgres psql -U onedb -d onedb` for administration. A data volume from before this layout, from before client certificates (phase 1b.1) or from before the roles (phase 2) keeps its old `pg_hba.conf` and has no roles; `docs/operations/pki.md` ("Database roles") shows how to add them without touching data.
+- `schema` applies the schema file as `onedb_owner` on every start of the stack, with the client certificate of `schema-cert`, so a newer HD's schema reaches an existing volume; the role cannot create roles or databases.
+- `api` starts NestJS + Fastify on HTTPS with the certificate of `api-cert` (mounted at `/certs`, reloaded on every renewal without a restart), connects to PostgreSQL as `onedb_api` with `DB_SSL_MODE=verify-full` against `/certs/root_ca.crt` and the client certificate of `api-db-cert` (`/certs/db-client.crt`, CN `onedb_api`, moved to a new connection pool on every renewal) without a password, and runs `npm run seed` idempotently for the generic fixtures. It asks its callers for client certificates of the stack's CA (`TLS_CLIENT_CA_FILE=/certs/root_ca.crt`). Its health check calls `/health` over HTTPS, without a client certificate, and verifies the certificate against `/certs/root_ca.crt`.
 - there are no projections or screen-specific helper layers
 
 ## Generic fixtures
@@ -554,13 +556,11 @@ The seed flow uses only existing OneDB storage objects:
 
 The fixtures consist of:
 
-- `sql/fixtures/10-minimal-datatype-catalog.sql`
 - `sql/fixtures/20-generic-uri-values.sql`
 - `sql/fixtures/30-generic-triples.sql`
 
-They are idempotent and stay generic:
+They are idempotent and stay generic (the datatype catalog `dataTypes` comes from the schema file itself; HD's role `onedb_api` may only read it):
 
-- a minimal datatype catalog
 - generic URI values
 - generic triples for development and testing
 
@@ -615,13 +615,14 @@ curl --cacert .pki/root_ca.crt -X POST https://localhost:3000/triples \
   }'
 ```
 
-4. Run the integration tests against the stack's PostgreSQL server:
+4. The integration tests do not run inside the stack: they create their database, apply the schema and empty the tables, which `onedb_api` may not do (phase 2). Run them as CI does, against a disposable PostgreSQL:
 
 ```bash
-docker compose exec api npm run test:integration
+docker run -d --rm --name hd-testdb -p 127.0.0.1::5432 -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres postgres:16-alpine
+DB_HOST=127.0.0.1 DB_PORT=$(docker port hd-testdb 5432/tcp | head -1 | sed 's/.*://') DB_NAME=onedb_schema_test_codex \
+  DB_USER=postgres DB_PASSWORD=postgres DB_SSL_MODE=disable npx vitest run tests
+docker stop hd-testdb
 ```
-
-The `api` container sets `DB_NAME=onedb`, so the tests run against the development database and empty it. Reload the fixtures afterwards with `docker compose exec api npm run seed`.
 
 ## Test bootstrap
 

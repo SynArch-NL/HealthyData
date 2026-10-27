@@ -17,7 +17,7 @@ npm run test:integration    # same suite, with DB env defaults for a local Postg
 npm run seed                # apply sql/fixtures/*.sql (idempotent)
 npm run smoke:triple-batch-performance
 npm run smoke:tls           # HTTPS listener, 401/200, client certificates, /health, certificate renewal against a running stack (HD_URL, HD_CA_FILE, HD_CLIENT_CERT_FILE, HD_RENEW_COMMAND)
-docker compose up --build   # CA, Postgres 16 with TLS, API on https://127.0.0.1:3000 (client hd-dev); needs CA_PROVISIONER_PASSWORD in .env; `docker compose down -v` resets
+docker compose up --build   # CA, Postgres 16 with TLS, API on https://127.0.0.1:3000 (client hd-dev); needs CA_PROVISIONER_PASSWORD and POSTGRES_PASSWORD in .env; `docker compose down -v` resets
 ```
 
 To run one file or one test: `npx vitest run tests/validation/core-validation.spec.ts` or `npx vitest run -t "test name"`. There is no linter configured.
@@ -40,6 +40,7 @@ Persistence is limited to `dataTypes`, `valueList`, `Triples`, the `dt*` typed v
 - Each literal or IRI is stored once in its `dt*` table and deduplicated (reuse lookup, then upsert). `valueList(dataTypeId, valueId)` points to it polymorphically, and `Triples.subjectId/predicateId/objectId` reference `valueList.id`. `valueList.valueId` can't have a foreign key, so read paths check integrity at runtime.
 - **One table per RDF term kind** (ADR 0002): the table that holds a value decides its term kind and datatype (`inferRdfSemanticsFromStoredValue`). IRIs are in `dtIri` (14), `xsd:string` literals in `dtString` (11), literals of a datatype without a table of its own (`xsd:anyURI`) in `dtTypedLiteral` (15) with their datatype IRI in `literalDatatypes`, language-tagged literals in `dtLangString` (16) with their tag in `languageTags`. A datatype with a native table is never stored as a typed literal. The mapping (`one-db-value.mapping.ts`) describes a qualified table with a `qualifier` (column, lookup table, read field), and `OneDbValueRepository` handles the lookup table, the unique index on `(qualifier, md5(value))` and the reads. Nothing infers a term kind from a value, and HD writes no annotation triples; `urn:healthydata:onedb:meta:` stays reserved.
 - Bulk SQL passes lists as one array parameter each (`unnest($1::…[]) WITH ORDINALITY`, `= ANY($1::bigint[])`). Never expand per-row placeholders: PostgreSQL allows at most 65,535 parameters per statement.
+- HD connects as `onedb_api`, which reads and writes rows and nothing else (phase 2: `sql/OneDB API Role.sql`); `onedb_owner` owns the database and applies the schema file (`sql/OneDB Owner Role.sql`, the stack's `schema` step). So runtime code and the seed fixtures do DML only: no DDL, no `TRUNCATE`, no writes to `dataTypes`. A schema change goes into `sql/OneDB Postgres.sql`, which runs as the owner; `tests/onedb-roles.e2e-spec.ts` checks what each role may do.
 - The executor of `DatabaseService.transaction()` is one pooled client, which runs one query at a time. Await its queries one after the other, never `Promise.all` over them: pg queues an overlapping query, deprecates that, and pg 9 will refuse it. Parallel reads are fine on the pool, outside a transaction. `tests/pg-client-concurrency.e2e-spec.ts` fails on any overlap.
 
 ### Layers

@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { Controller, Get, Logger } from '@nestjs/common';
+import { Controller, Get, Logger, Post } from '@nestjs/common';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { Test } from '@nestjs/testing';
@@ -54,7 +54,7 @@ function leaf(ca: Issued, file: string, subject: string, extensions: string[]): 
   const csr = join(dir, `${file}.csr`);
   const ext = join(dir, `${file}.ext`);
   writeFileSync(ext, `${extensions.join('\n')}\n`);
-  openssl('req', '-new', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes', '-keyout', key, '-out', csr, '-subj', subject);
+  openssl('req', '-new', '-utf8', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes', '-keyout', key, '-out', csr, '-subj', subject);
   openssl('x509', '-req', '-in', csr, '-CA', ca.cert, '-CAkey', ca.key, '-CAcreateserial', '-days', '1', '-out', cert, '-extfile', ext);
   return { cert, key };
 }
@@ -80,6 +80,9 @@ const reader = client(stackRoot, 'reader', '/CN=reader');
 const both = client(stackRoot, 'both', '/CN=both');
 const stranger = client(stackRoot, 'stranger', '/CN=stranger');
 const twoNames = client(stackRoot, 'two-names', '/CN=reader/CN=both');
+// A CN that would disguise a log line: a right-to-left override and a line separator.
+const DISGUISED_NAME = 'admin\u202e evil\u2028[Nest] forged';
+const disguised = client(stackRoot, 'disguised', `/CN=${DISGUISED_NAME}`);
 const foreignReader = client(otherRoot, 'foreign-reader', '/CN=reader');
 // Chains to the stack's root, but may only authenticate a server.
 const serverOnly = leaf(stackRoot, 'server-only', '/CN=reader', ['basicConstraints=CA:FALSE', 'keyUsage=critical,digitalSignature', 'extendedKeyUsage=serverAuth']);
@@ -100,6 +103,7 @@ class ProbeController {
     const current = currentRequestClient();
     return { client: current?.id ?? null, credential: current?.credential ?? null };
   }
+  @RequireScopes('triples:write') @Post('write') write() { return { tripleId: '1' }; }
 }
 
 /** The CA file the listener reads, replaced the way a sidecar replaces it. */
@@ -157,13 +161,27 @@ interface Answer {
   reused: boolean;
 }
 
-function call(path: string, options: { certificate?: Issued; bearer?: string; agent?: Agent } = {}): Promise<Answer> {
+interface CallOptions {
+  certificate?: Issued;
+  bearer?: string;
+  agent?: Agent;
+  /** A JSON body, sent with POST. */
+  body?: string;
+  headers?: Record<string, string>;
+}
+
+function call(path: string, options: CallOptions = {}): Promise<Answer> {
   return new Promise((resolve, reject) => {
     const req = request(
       {
         host: '127.0.0.1', servername: 'localhost', port, path, ca: readFileSync(stackRoot.cert),
+        method: options.body !== undefined ? 'POST' : 'GET',
         ...(options.certificate ? { cert: readFileSync(options.certificate.cert), key: readFileSync(options.certificate.key) } : {}),
-        headers: options.bearer ? { authorization: `Bearer ${options.bearer}` } : {},
+        headers: {
+          ...(options.bearer ? { authorization: `Bearer ${options.bearer}` } : {}),
+          ...(options.body !== undefined ? { 'content-type': 'application/json' } : {}),
+          ...options.headers,
+        },
         agent: options.agent ?? false,
       },
       (res) => {
@@ -180,7 +198,7 @@ function call(path: string, options: { certificate?: Issued; bearer?: string; ag
       },
     );
     req.on('error', reject);
-    req.end();
+    req.end(options.body);
   });
 }
 
@@ -238,7 +256,7 @@ describe('client certificates on the HTTPS listener (TLS_CLIENT_CERT)', () => {
           reason: 'certificate-not-verified',
           client: 'both',
           credential: 'bearer',
-          certificate: { subject: 'reader', fingerprint: expect.any(String), error: expect.any(String) },
+          certificate: { subject: 'reader', fingerprint: described(foreignReader).fingerprint, error: expect.any(String) },
           method: 'GET',
           route: '/read',
         },
@@ -315,6 +333,41 @@ describe('client certificates on the HTTPS listener (TLS_CLIENT_CERT)', () => {
     expect(refused()).toEqual([
       expect.objectContaining({ reason: 'unknown-certificate', certificate: { subject: 'stranger', fingerprint: described(stranger).fingerprint } }),
     ]);
+  });
+
+  it('names the authenticating certificate in the 403 and 400 refusal lines and in the line of a write Fastify answers itself', async () => {
+    await start('optional');
+    const lines = vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    const requests = () => lines.mock.calls
+      .filter((_, index) => (lines.mock.contexts[index] as { context?: string }).context === 'Audit')
+      .map(([line]) => JSON.parse(String(line)) as Record<string, unknown>);
+    const refused = refusals();
+
+    // A read-only client on a write route.
+    expect(await call('/write', { certificate: reader, body: '{}' })).toMatchObject({ status: 403 });
+    // An x-on-behalf-of longer than 256 characters.
+    expect(await call('/read', { certificate: reader, headers: { 'x-on-behalf-of': 'x'.repeat(300) } })).toMatchObject({ status: 400 });
+    expect(refused()).toEqual([
+      expect.objectContaining({ status: 403, reason: 'missing triples:write', client: 'reader', credential: 'certificate', certificate: described(reader) }),
+      expect.objectContaining({ status: 400, reason: 'invalid-on-behalf-of', client: 'reader', credential: 'certificate', certificate: described(reader) }),
+    ]);
+
+    // A body Fastify cannot parse: answered before the guard, logged by the onResponse hook.
+    expect(await call('/write', { certificate: both, body: '{' })).toMatchObject({ status: 400 });
+    expect(requests()).toEqual([
+      expect.objectContaining({ event: 'request', client: 'both', credential: 'certificate', certificate: described(both), route: '/write', status: 400 }),
+    ]);
+  });
+
+  it('escapes characters that would disguise an audit line, so the line parses to what the certificate says', async () => {
+    await start('optional');
+    const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    expect(await call('/read', { certificate: disguised })).toMatchObject({ status: 401 });
+    const raw = warn.mock.calls.map(([line]) => String(line));
+    expect(raw).toHaveLength(1);
+    expect(raw[0]).not.toMatch(/[\u202e\u2028]/u);
+    expect(raw[0]).toContain('admin\\u202e evil\\u2028[Nest] forged');
+    expect(JSON.parse(raw[0]!)).toMatchObject({ reason: 'unknown-certificate', certificate: { subject: DISGUISED_NAME } });
   });
 
   it('refuses a bearer credential of another client next to a certificate', async () => {

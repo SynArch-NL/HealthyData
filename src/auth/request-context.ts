@@ -17,7 +17,8 @@ export type CredentialType = 'bearer' | 'certificate' | 'none' | 'system';
 export interface AuthenticatingCertificate {
   /** Lowercase hex without colons, as `step certificate fingerprint` prints it. */
   readonly fingerprint: string;
-  readonly notAfter: Date;
+  /** ISO 8601; a copy for the log, not the `Date` that the per-connection check uses. */
+  readonly notAfter: string;
 }
 
 /** The authenticated caller of a request. */

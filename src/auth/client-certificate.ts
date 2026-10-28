@@ -15,7 +15,10 @@ export interface PresentedCertificate {
   commonName?: string;
   notBefore: Date;
   notAfter: Date;
-  /** SHA-256 fingerprint, for the log. */
+  /**
+   * SHA-256 fingerprint of the certificate, for the log: lowercase hex without colons, as
+   * `step certificate fingerprint` prints it, so it compares directly with a caller's certificate file.
+   */
   fingerprint: string;
 }
 
@@ -24,6 +27,11 @@ const certificates = new WeakMap<object, PresentedCertificate | null>();
 
 function isTlsSocket(socket: unknown): socket is TLSSocket {
   return typeof socket === 'object' && socket !== null && typeof (socket as Partial<TLSSocket>).getPeerCertificate === 'function';
+}
+
+/** Node's `fingerprint256` (`AB:CD:…`) in the form `step certificate fingerprint` prints (`abcd…`). */
+export function normalizeFingerprint(fingerprint256: string): string {
+  return fingerprint256.replaceAll(':', '').toLowerCase();
 }
 
 function commonNameOf(certificate: PeerCertificate): string | undefined {
@@ -61,7 +69,7 @@ export function presentedCertificate(socket: unknown): PresentedCertificate | un
     ...(commonName !== undefined ? { commonName } : {}),
     notBefore: new Date(peer.valid_from),
     notAfter: new Date(peer.valid_to),
-    fingerprint: peer.fingerprint256,
+    fingerprint: normalizeFingerprint(peer.fingerprint256),
   };
   certificates.set(socket, certificate);
   return certificate;

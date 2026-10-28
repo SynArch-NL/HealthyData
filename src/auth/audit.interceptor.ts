@@ -103,14 +103,27 @@ export function isMutating(scopes: readonly string[] | undefined): boolean {
   return (scopes ?? []).some((scope) => MUTATING_SCOPES.has(scope as Scope));
 }
 
+/**
+ * The fields that name a client in an audit line: its id, its credential type and, for a client
+ * certificate, the certificate's fingerprint and expiry.
+ */
+export function clientFields(client: RequestClient): Record<string, unknown> {
+  return {
+    client: client.id,
+    credential: client.credential,
+    ...(client.certificate
+      ? { certificate: { fingerprint: client.certificate.fingerprint, notAfter: client.certificate.notAfter.toISOString() } }
+      : {}),
+  };
+}
+
 /** The audit line of a request (`event: request`); marks the request as audited. */
 export function writeAuditLine(logger: Logger, client: RequestClient, request: FastifyRequest, status: number, durationMs: number, counts: AuditCounts = {}): void {
   markAudited(request);
   logger.log(
     JSON.stringify({
       event: 'request',
-      client: client.id,
-      credential: client.credential,
+      ...clientFields(client),
       ...(client.onBehalfOf !== undefined ? { onBehalfOf: client.onBehalfOf } : {}),
       method: request.method,
       route: request.routeOptions?.url ?? request.url,

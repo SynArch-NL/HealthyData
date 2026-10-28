@@ -52,6 +52,7 @@ The decision applies to this repository and to every application API that connec
 - The database password disappears in favour of a client certificate; the remaining secrets are the CA provisioner password and the bootstrap superuser password.
 - Existing deployments must configure at least one client before upgrading; in production the API refuses to start without one.
 - Tests and local Docker stacks need a configured test client or an explicit development-only switch that disables authentication with a logged warning.
+- An environment may add an identity provider (the plan's optional phase 3): access tokens are then accepted only together with the client certificate of the same client, and scopes stay capped by `AUTH_CLIENTS`, but the provider's signing keys become a trust anchor and the provider part of HD's availability for its token callers. The certificate method stays complete as the fallback.
 - Consumers follow HD's `main` closely (their CI and stacks build it), so every enforcing change is coordinated with all known consumers before it merges, and deprecations are removed only after they have switched. The rules are in the implementation plan; the consumers' own plans live in their repositories.
 
 ## Options considered

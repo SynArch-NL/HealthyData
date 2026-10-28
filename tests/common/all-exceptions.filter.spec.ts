@@ -120,7 +120,7 @@ describe('AllExceptionsFilter', () => {
       statusCode: 415,
       code: 'FST_ERR_CTP_INVALID_MEDIA_TYPE',
     });
-    const { host, send } = createHttpHost('POST', '/write', '/write');
+    const { host, send } = createHttpHost('POST', '/write?FAKE=1', '/write');
 
     new AllExceptionsFilter().catch(refused, host);
 
@@ -129,17 +129,41 @@ describe('AllExceptionsFilter', () => {
     expect(errorSpy).not.toHaveBeenCalled();
   });
 
+  it('names no code for a refused request whose code is missing, too long or not plain', () => {
+    const warnSpy = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    for (const code of [undefined, 'A'.repeat(65), 'X\u009b2JFAKE', 'fst_err_lowercase']) {
+      const refused = Object.assign(new Error('refused'), { statusCode: 400, ...(code !== undefined ? { code } : {}) });
+      new AllExceptionsFilter().catch(refused, createHttpHost('POST', '/write', '/write').host);
+    }
+    expect(warnSpy.mock.calls.map(([line]) => String(line))).toEqual(Array(4).fill('Refused request 400 on POST /write: no error code'));
+  });
+
+  it('bounds and escapes the message of a handled 5xx, which can come from the validation worker', () => {
+    const warnSpy = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const message = `worker failed: x\u009b2J\n[Nest] forged ${'z'.repeat(300)}`;
+    const { host } = createHttpHost('POST', '/validation/dataset', '/validation/dataset');
+
+    new AllExceptionsFilter().catch(new ServiceUnavailableException({ code: 'ValidationEngineFailure', message }), host);
+
+    const line = String(warnSpy.mock.calls[0]?.[0]);
+    expect(line).not.toMatch(RAW_DISGUISING);
+    expect(line).toContain('worker failed: x\\u009b2J\\u000a[Nest] forged');
+    expect(line.endsWith('…[truncated]')).toBe(true);
+  });
+
   it('escapes disguising characters in the stack of an unhandled error and keeps its lines', () => {
     const errorSpy = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
-    const { host } = createHttpHost('POST', '/triples', '/triples');
+    const { host } = createHttpHost('POST', '/triples?FAKE=1', '/triples');
 
-    new AllExceptionsFilter().catch(new Error('invalid value admin\u202e evil\u2028[Nest] forged'), host);
+    new AllExceptionsFilter().catch(new Error('invalid value admin\u202e evil\u2028[Nest] forged\n[Nest] second'), host);
 
     const [line, stack] = errorSpy.mock.calls[0] as [string, string];
     expect(line).toBe('Unhandled exception on POST /triples: Internal server error');
     expect(stack).not.toMatch(RAW_DISGUISING);
-    expect(stack).toContain('invalid value admin\\u202e evil\\u2028[Nest] forged');
-    expect(stack.split('\n').length).toBeGreaterThan(1);
+    // The message, the stack's first line, is escaped completely; the frames keep their lines.
+    const [first, ...frames] = stack.split('\n');
+    expect(first).toBe('Error: invalid value admin\\u202e evil\\u2028[Nest] forged\\u000a[Nest] second');
+    expect(frames.length).toBeGreaterThan(0);
   });
 
   it('keeps a header the caller chose out of the log of a real refused request', async () => {
@@ -152,7 +176,7 @@ describe('AllExceptionsFilter', () => {
     const errorSpy = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
     try {
       // Node hands header bytes 0x80-0xFF over as Latin-1, so a header can carry C1 controls.
-      const response = await app.inject({ method: 'POST', url: '/write', headers: { 'content-type': 'text/x\u009b2J\u0085FAKE' }, payload: 'x' });
+      const response = await app.inject({ method: 'POST', url: '/write?FAKE=1', headers: { 'content-type': 'text/x\u009b2J\u0085FAKE' }, payload: 'x' });
       expect(response.statusCode).toBe(415);
     } finally {
       await app.close();

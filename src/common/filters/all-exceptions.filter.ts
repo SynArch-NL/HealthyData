@@ -9,7 +9,7 @@ import {
 import type { FastifyReply, FastifyRequest } from 'fastify';
 
 import { resolveHttpExceptionMessage } from '../errors/http-error.util';
-import { escapeLogText, routeForLog } from '../log-text';
+import { boundedText, escapeLogText, routeForLog, stackForLog } from '../log-text';
 
 interface ErrorPayload {
   statusCode: number;
@@ -39,22 +39,21 @@ export class AllExceptionsFilter implements ExceptionFilter {
     if (exception instanceof HttpException) {
       if (statusCode >= HttpStatus.INTERNAL_SERVER_ERROR) {
         this.logger.warn(
-          `Handled HTTP exception ${statusCode} on ${request.method} ${route}: ${escapeLogText(message)}`,
+          `Handled HTTP exception ${statusCode} on ${request.method} ${route}: ${escapeLogText(boundedText(message))}`,
         );
       }
     } else if (statusCode < HttpStatus.INTERNAL_SERVER_ERROR) {
-      // A request Fastify refused before HD's handler (a body it cannot parse, one above the limit,
-      // an unsupported media type): the caller's error, not HD's. Its message can quote a header
-      // the caller chose, so the line names only its code.
+      // A request Fastify refused before HD's handler (an empty JSON body, a wrong Content-Length,
+      // one above the limit, an unsupported media type): the caller's error, not HD's. Its message
+      // can quote a header the caller chose, so the line names only its code. Invalid JSON is not
+      // among them: Nest turns it into a BadRequestException, a 400 that is not logged.
       this.logger.warn(
         `Refused request ${statusCode} on ${request.method} ${route}: ${errorCode(exception)}`,
       );
     } else {
-      const stack = exception instanceof Error && exception.stack ? escapeLogText(exception.stack, true) : undefined;
-
       this.logger.error(
         `Unhandled exception on ${request.method} ${route}: ${message}`,
-        stack,
+        stackForLog(exception),
       );
     }
 

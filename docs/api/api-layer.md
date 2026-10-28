@@ -363,11 +363,12 @@ The status codes clients should handle:
 | `404` | a triple or `valueList` record that does not exist |
 | `409` | `POST /triples/transaction` with missing or duplicated delete IDs, or a stale `expectedStateHash` |
 | `413` | a request body above `HTTP_BODY_LIMIT_BYTES` |
+| `415` | a request body of a media type HD does not parse (`Content-Type` other than JSON or text) |
 | `503` | validation could not complete (`code`: `ValidationEngineFailure`, `ValidationTimeout` or `ValidationResourceLimit`); nothing is written |
 
 Validation errors can also return extra fields such as `errors` and `appliedShapeIds`. An error with a machine-readable reason returns it in `code`, possibly with `retryable`; this lets clients distinguish, for example, an exceeded triple limit (`ValidationResourceLimit`) from a validation timeout (`ValidationTimeout`) without relying on the message text. For client software this is the recommended error shape to integrate against.
 
-The filter's own log lines name the route pattern of the request, not its URL, which can carry data values (an unmatched path is cut to 256 characters). It logs a `5xx` that HD answers as a warning, an unexpected error with its stack as an error, and a request Fastify refused before HD's handler (a body it cannot parse, one above the limit, an unsupported media type) as a warning with the error code only, since its message can quote a header the caller chose. Characters that could disguise a line in a log viewer are written as `\uXXXX` escapes, as in the audit lines; a stack keeps its line breaks.
+The filter's own log lines name the route pattern of the request, not its URL, which can carry data values (an unmatched path is cut to 256 characters). It logs a `5xx` that HD answers as a warning, with its message cut to 256 characters; an unexpected error with its stack as an error; and a request Fastify refused before HD's handler (an empty JSON body, a wrong `Content-Length`, one above the limit, an unsupported media type) as a warning with the error code only, since its message can quote a header the caller chose. Invalid JSON is a `400` that is not logged. Characters that could disguise a line in a log viewer are written as `\uXXXX` escapes, as in the audit lines. A stack's first line, the error's message, which can quote a caller's value (one PostgreSQL refused, for example), is escaped completely and cut to 256 characters; only the frames below it keep their line breaks. `DatabaseService` logs the stacks of PostgreSQL errors the same way.
 
 ### Swagger And OpenAPI
 

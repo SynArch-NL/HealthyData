@@ -30,7 +30,9 @@ const dir = mkdtempSync(join(tmpdir(), 'hd-mtls-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 function openssl(...args: string[]): void {
-  execFileSync('openssl', args, { stdio: 'ignore' });
+  // A native Windows openssl reads its arguments in the ANSI code page unless told to take UTF-8,
+  // which the non-ASCII subject below needs; other platforms ignore the variable.
+  execFileSync('openssl', args, { stdio: 'ignore', env: { ...process.env, OPENSSL_WIN32_UTF8: '1' } });
 }
 
 interface Issued {
@@ -83,6 +85,8 @@ const twoNames = client(stackRoot, 'two-names', '/CN=reader/CN=both');
 // A CN that would disguise a log line: a right-to-left override and a line separator.
 const DISGUISED_NAME = 'admin\u202e evil\u2028[Nest] forged';
 const disguised = client(stackRoot, 'disguised', `/CN=${DISGUISED_NAME}`);
+// The same CN from another root: what an unauthenticated caller can present.
+const foreignDisguised = client(otherRoot, 'foreign-disguised', `/CN=${DISGUISED_NAME}`);
 const foreignReader = client(otherRoot, 'foreign-reader', '/CN=reader');
 // Chains to the stack's root, but may only authenticate a server.
 const serverOnly = leaf(stackRoot, 'server-only', '/CN=reader', ['basicConstraints=CA:FALSE', 'keyUsage=critical,digitalSignature', 'extendedKeyUsage=serverAuth']);
@@ -368,6 +372,33 @@ describe('client certificates on the HTTPS listener (TLS_CLIENT_CERT)', () => {
     expect(raw[0]).not.toMatch(/[\u202e\u2028]/u);
     expect(raw[0]).toContain('admin\\u202e evil\\u2028[Nest] forged');
     expect(JSON.parse(raw[0]!)).toMatchObject({ reason: 'unknown-certificate', certificate: { subject: DISGUISED_NAME } });
+  });
+
+  it('escapes and bounds caller-chosen text in certificate-ignored and refused lines', async () => {
+    await start('optional');
+    const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const auditLines = () => warn.mock.calls
+      .filter((_, index) => (warn.mock.contexts[index] as { context?: string }).context === 'Audit')
+      .map(([line]) => String(line));
+    const longPath = `/${'a'.repeat(1000)}`;
+
+    // A certificate of another root, whose CN the caller chose freely, next to a valid bearer credential.
+    expect(await call('/read', { certificate: foreignDisguised, bearer: `both.${bothSecret}` })).toMatchObject({ status: 200 });
+    // A path that matches no route, without credentials, and with them and an ignored certificate.
+    expect(await call(longPath)).toMatchObject({ status: 401 });
+    expect(await call(longPath, { certificate: foreignReader, bearer: `both.${bothSecret}` })).toMatchObject({ status: 404 });
+
+    const raw = auditLines();
+    expect(raw).toHaveLength(3);
+    for (const line of raw) {
+      expect(line).not.toMatch(/[\u202e\u2028]/u);
+    }
+    const bounded = `/${'a'.repeat(255)}…[truncated]`;
+    expect(raw.map((line) => JSON.parse(line) as Record<string, unknown>)).toEqual([
+      expect.objectContaining({ event: 'certificate-ignored', certificate: expect.objectContaining({ subject: DISGUISED_NAME }) }),
+      expect.objectContaining({ event: 'refused', reason: 'missing', route: bounded }),
+      expect.objectContaining({ event: 'certificate-ignored', route: bounded }),
+    ]);
   });
 
   it('refuses a bearer credential of another client next to a certificate', async () => {

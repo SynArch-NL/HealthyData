@@ -7,7 +7,7 @@ describe('audit lines', () => {
   it('escapes characters that could break or disguise a line, and parses back to the same value', () => {
     // DEL, a C1 control (NEL), a right-to-left override, a zero-width space, line and paragraph
     // separators, and a format character outside the BMP (a language tag).
-    const value = 'a\u007fb\u0085c‮d​e f g\u{E0001}h';
+    const value = 'a\u007fb\u0085c\u202ed\u200be\u2028f\u2029g\u{E0001}h';
     const json = auditJson({ subject: value, count: 2 });
 
     expect(json).not.toMatch(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u);

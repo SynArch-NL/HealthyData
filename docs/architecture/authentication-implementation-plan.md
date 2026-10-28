@@ -365,15 +365,15 @@ An `AUTH_CLIENTS` entry gains `tokenClientId`, the value of `AUTH_JWT_CLIENT_CLA
 - `src/auth/auth.config.ts`: `tokenClientId` and its refinements; `src/validation/env.schema.ts`: the variables above, their refusals and warnings.
 - `src/auth/access-token.ts` (new): the verifier (key set from discovery, URI or file; claim and scope mapping; thumbprint comparison with the fingerprint that `client-certificate.ts` already computes).
 - `src/auth/client-authenticator.ts`: the token path and the new refusal reasons; credential type `token` on the request client and in the audit line (`credential: token`).
-- `/health`: `authentication.tokens: { mode, binding, keys: 'ok' | 'unavailable' | 'not-loaded' }`.
-- OpenAPI: the `bearer` scheme's description names the token and its certificate; a contract change consumers with a snapshot must know (coordination rule 3).
+- `/health`: `authentication.tokens: { mode, binding, keys: 'ok' | 'unavailable' | 'not-loaded' }`, only when `AUTH_JWT` is not `off`.
+- OpenAPI: only when `AUTH_JWT` is not `off` does the `bearer` scheme's description name the token and its certificate. Under `off` the document is the same, byte for byte, as without phase 3, so a consumer that stays on certificates and keeps a contract snapshot sees no change and regenerates nothing. An environment that turns tokens on changes its own document; its consumers chose that and know it (coordination rule 3).
 
 ### Tests
 
 - `tests/auth/auth-config.spec.ts`: `tokenClientId` (requires `certificateSubject`, unique), the refusals (`AUTH_JWT` without client certificates, `required` without `TLS_CLIENT_CERT=required`, missing issuer or audience, `none`/`HS*`, URI and file together, `http` issuer in production), the warnings.
 - `tests/auth/access-token.spec.ts` (new): keys generated in the test with `jose`, served as a file and from an in-process HTTPS server with a discovery document. Valid token; wrong issuer, audience, algorithm and `kid`; expired and not yet valid; unknown client; scopes as string and array, mapped and intersected; key rotation (a new `kid` fetched once, then the cooldown); keys unavailable (`503`).
 - `tests/tls/mtls.spec.ts`: the real HTTPS listener with certificate and token. `client` binding with the CN of another client (`401`); `confirmation` with and without a matching `cnf` computed from the test certificate; a token without certificate (`401`); `optional` with certificate only (`200`, as now); `required` with certificate only (`401`).
-- With `AUTH_JWT=off`, a test that the authenticator makes no outbound request; every existing suite unchanged.
+- With `AUTH_JWT=off`, a test that the authenticator makes no outbound request, and that the OpenAPI document and the `/health` answer equal those of HD before phase 3 (a snapshot of both taken before the first change); every existing suite unchanged.
 - **The token path runs in CI on every pull request**, also while no environment uses it, so it cannot rot unnoticed. HD's stack gets an `idp` Compose profile with a small test issuer (`scripts/dev-token-issuer.ts`: a discovery document, a JWKS and tokens for the stack's clients, with and without `cnf`), never used outside the stacks. `npm run smoke:tls` gets the token checks with `HD_TOKEN_COMMAND` (a command that prints a token), and the CI job runs them under `optional` and `required`. The interplay with a real provider is checked at an environment's rollout, against that provider.
 
 ### Order of work
@@ -387,7 +387,7 @@ An `AUTH_CLIENTS` entry gains `tokenClientId`, the value of `AUTH_JWT_CLIENT_CLA
 
 ### Acceptance criteria
 
-- With `AUTH_JWT=off` nothing changes: no outbound request, every existing test and the smoke test green without change.
+- With `AUTH_JWT=off` nothing changes: no outbound request, the OpenAPI document and `/health` unchanged, every existing test and the smoke test green without change.
 - In HD's development stack with the test issuer: under `optional` a certificate alone authenticates as in 1b.2, certificate and token authenticate with `credential: token` and the intersected scopes, a token without certificate and a token of another client answer `401`; under `confirmation` a token bound to another certificate answers `401`; under `required` a certificate alone answers `401`.
 - With the issuer stopped: certificate-only requests keep working, token requests answer `503`, and HD recovers without a restart when the issuer is back.
 
@@ -396,7 +396,7 @@ An `AUTH_CLIENTS` entry gains `tokenClientId`, the value of `AUTH_JWT_CLIENT_CLA
 - Per environment, as in 1b.2: `off` → `optional` (callers switch one at a time; the audit line shows `credential: token` per caller) → `required`. Under `optional` a caller that sends no token still authenticates with its certificate alone, which bypasses revocation at the provider, so an environment that adopts tokens ends on `required`.
 - **No silent fallback in the caller.** A caller configured for tokens that cannot get one fails visibly; it does not quietly call with its certificate alone (the lesson of `certificate-ignored` in 1b.2).
 - **The provider becomes part of the availability.** When it is down, token callers keep working until their cached tokens expire, so the token lifetime (a provider setting: often 60 to 90 minutes in Entra ID, 5 minutes by default in Keycloak) is the outage HD's callers survive. The rollback is configuration only: `AUTH_JWT=optional` (or `off`) in HD and the callers back on their certificates, which every client still has.
-- **What a consumer adds:** per caller a client at the provider, the client-credentials flow (authenticating to the provider as the provider requires; with its certificate or a private key where the provider allows it, otherwise a client secret in the caller's secret store), a token cache that renews before `exp`, the token next to the certificate on every request, and a configuration switch between certificate and token, so one build serves both kinds of environment. HD with phase 3 under `off` changes nothing for a consumer, so HD's pull request does not wait for consumer readiness; an environment switches to `optional` once its callers can.
+- **What a consumer adds:** per caller a client at the provider, the client-credentials flow (authenticating to the provider as the provider requires; with its certificate or a private key where the provider allows it, otherwise a client secret in the caller's secret store), a token cache that renews before `exp`, the token next to the certificate on every request, and a configuration switch between certificate and token, so one build serves both kinds of environment. HD with phase 3 under `off` changes nothing for a consumer, not its configuration, its client entries or its contract snapshot, so HD's pull request does not wait for consumer readiness, and a consumer that stays on certificates adds nothing at all; an environment switches to `optional` once its callers can.
 - **Secrets.** HD holds none for phase 3: the key set is public. A caller's credential at the provider is the caller's (table "Secrets after phase 2").
 
 ### Not offered

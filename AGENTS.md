@@ -83,3 +83,9 @@ Persistence is limited to `dataTypes`, `valueList`, `Triples`, the `dt*` typed v
 - Keep the API generic: no domain-specific, screen-oriented or `/dataset`/`/mapping`/`/specification` endpoint families, and no SQL outside infrastructure repositories and adapters.
 - Write documentation, commit notes and OpenAPI descriptions in English.
 - Commit messages use Conventional Commits (`feat:`, `fix:`, `perf:`, `docs:`). Per `CONTRIBUTING.md`, every code commit includes a Markdown note `docs/commits/YYYY-MM-DD-<topic>.md` with the sections Summary, Changes included, Verification and Remarks. Update `docs/api/api-layer.md` and the README when API behavior changes.
+
+## Review before a pull request is ready
+
+- A pull request with code gets an independent review before it is marked ready or put forward for merging, also when it is small and also when a background agent built it. Reviewer agents each take one lens: correctness and edge cases, security, tests and documentation. A second agent then tries to refute every finding before anything is changed for it.
+- Fix what survives the check, or record why it stays, and name the review and its outcome in the commit note (Verification or Remarks).
+- A documentation change that makes design decisions (security choices, configuration or API contracts) gets one lighter review of the same kind. A purely editorial change needs none.

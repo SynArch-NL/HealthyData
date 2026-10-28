@@ -4,6 +4,7 @@ import type { IncomingHttpHeaders } from 'node:http';
 
 import { APP_CONFIG } from '../infrastructure/db/database.constants';
 import type { AppConfig } from '../validation/env.schema';
+import { auditJson, auditRoute, boundedText } from './audit-line';
 import { ALL_SCOPES, ANONYMOUS_CLIENT_ID, type AuthClient } from './auth.config';
 import { isCurrent, type PresentedCertificate, presentedCertificate } from './client-certificate';
 import { matchSecret, parseBearer } from './client-credentials';
@@ -68,7 +69,7 @@ const ignoredCertificateLogged = new WeakSet<object>();
 export function refusalDetails(authentication: Extract<Authentication, { refusal: Refusal }>): Record<string, unknown> {
   return {
     reason: authentication.refusal,
-    ...(authentication.clientId ? { client: authentication.clientId } : {}),
+    ...(authentication.clientId ? { client: boundedText(authentication.clientId) } : {}),
     ...(authentication.certificate ? { certificate: authentication.certificate } : {}),
     ...(authentication.ignoredCertificate ? { ignoredCertificate: authentication.ignoredCertificate } : {}),
   };
@@ -102,7 +103,8 @@ export function parseOnBehalfOf(value: string | string[] | undefined): string | 
 
 function certificateDetails(certificate: PresentedCertificate): CertificateDetails {
   return {
-    ...(certificate.commonName !== undefined ? { subject: certificate.commonName } : {}),
+    // The CN of a certificate that did not authenticate is the caller's choice.
+    ...(certificate.commonName !== undefined ? { subject: boundedText(certificate.commonName) } : {}),
     fingerprint: certificate.fingerprint,
     ...(certificate.verifyError !== undefined ? { error: certificate.verifyError } : {}),
   };
@@ -167,7 +169,7 @@ export class ClientAuthenticator {
             id: client.id,
             scopes: new Set(client.scopes),
             credential: 'certificate',
-            certificate: { fingerprint: certificate.fingerprint, notAfter: certificate.notAfter },
+            certificate: { fingerprint: certificate.fingerprint, notAfter: certificate.notAfter.toISOString() },
           },
         };
       }
@@ -242,14 +244,14 @@ export class ClientAuthenticator {
     ignoredCertificateLogged.add(connection);
     const { reason, ...details } = certificate;
     this.logger.warn(
-      JSON.stringify({
+      auditJson({
         event: 'certificate-ignored',
         reason,
         client: client.id,
         credential: client.credential,
         certificate: details,
         method: request.method,
-        route: request.routeOptions?.url ?? request.url,
+        route: auditRoute(request),
       }),
     );
   }
@@ -258,12 +260,12 @@ export class ClientAuthenticator {
   logRefusal(request: FastifyRequest, status: number, details: Record<string, unknown>): void {
     markAudited(request);
     this.logger.warn(
-      JSON.stringify({
+      auditJson({
         event: 'refused',
         status,
         ...details,
         method: request.method,
-        route: request.routeOptions?.url ?? request.url,
+        route: auditRoute(request),
       }),
     );
   }

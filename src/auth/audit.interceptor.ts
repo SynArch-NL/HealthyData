@@ -13,6 +13,7 @@ import { type Observable, tap } from 'rxjs';
 import { resolveStatusCode } from '../common/filters/all-exceptions.filter';
 import { APP_CONFIG } from '../infrastructure/db/database.constants';
 import type { AppConfig } from '../validation/env.schema';
+import { auditJson, auditRoute } from './audit-line';
 import type { Scope } from './auth.config';
 import { getRequestClient, markAudited, type RequestClient } from './request-context';
 import { REQUIRED_SCOPES } from './require-scopes.decorator';
@@ -112,7 +113,7 @@ export function clientFields(client: RequestClient): Record<string, unknown> {
     client: client.id,
     credential: client.credential,
     ...(client.certificate
-      ? { certificate: { fingerprint: client.certificate.fingerprint, notAfter: client.certificate.notAfter.toISOString() } }
+      ? { certificate: { fingerprint: client.certificate.fingerprint, notAfter: client.certificate.notAfter } }
       : {}),
   };
 }
@@ -121,12 +122,12 @@ export function clientFields(client: RequestClient): Record<string, unknown> {
 export function writeAuditLine(logger: Logger, client: RequestClient, request: FastifyRequest, status: number, durationMs: number, counts: AuditCounts = {}): void {
   markAudited(request);
   logger.log(
-    JSON.stringify({
+    auditJson({
       event: 'request',
       ...clientFields(client),
       ...(client.onBehalfOf !== undefined ? { onBehalfOf: client.onBehalfOf } : {}),
       method: request.method,
-      route: request.routeOptions?.url ?? request.url,
+      route: auditRoute(request),
       status,
       durationMs,
       ...counts,

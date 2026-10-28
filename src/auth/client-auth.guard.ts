@@ -70,7 +70,7 @@ export class ClientAuthGuard implements CanActivate {
     try {
       onBehalfOf = parseOnBehalfOf(request.headers[ON_BEHALF_OF_HEADER]);
     } catch (error: unknown) {
-      this.authenticator.logRefusal(request, 400, { reason: 'invalid-on-behalf-of', client: authentication.client.id });
+      this.authenticator.logRefusal(request, 400, { reason: 'invalid-on-behalf-of', ...clientFields(authentication.client) });
       throw error;
     }
     const client: RequestClient = { ...authentication.client, ...(onBehalfOf !== undefined ? { onBehalfOf } : {}) };

@@ -1,6 +1,6 @@
 # Authentication, authorization and transport security: implementation plan
 
-Implements [ADR 0001](adr-0001-authentication-and-authorization.md). The plan is written so that each phase can be picked up as a pull request without further design work: every phase lists its configuration, code, tests, documentation, order of work and acceptance criteria. Phase 0 is a precondition for everything else; phase 1 and 2 are independent of each other; phase 1b builds on 0 and 1; phase 3 is optional.
+Implements [ADR 0001](adr-0001-authentication-and-authorization.md). The plan is written so that each phase can be picked up as a pull request without further design work: every phase lists its configuration, code, tests, documentation, order of work and acceptance criteria. Phase 0 is a precondition for everything else; phase 1 and 2 are independent of each other; phase 1b builds on 0 and 1; phase 3 builds on 1b and is optional, chosen per environment.
 
 Throughout the plan, HD, PostgreSQL and the consuming application API are treated as **three processes that may run on three different hosts**. The test and preview stacks run everything in Docker on one machine, but **as if on separate hosts**: every process and its certificate sidecar form a "host group" with its own Docker network per hop, trust is obtained from the CA over the network and never through a shared volume, and the only things a host group shares with another are a network connection and the CA fingerprint. The configuration of a stack and of a real multi-host deployment is therefore the same text with different host names and address ranges; see "Stacks as if on separate hosts" under the rollout section.
 
@@ -13,8 +13,9 @@ Throughout the plan, HD, PostgreSQL and the consuming application API are treate
 | Service identity, phase 1 | `Authorization: Bearer <clientId>.<secret>` with hashed secrets and scopes |
 | Service identity, phase 1b | mTLS: a client certificate whose CN is the client id; bearer and certificate are two credential types of one `AUTH_CLIENTS` entry |
 | Certificate authority | step-ca, one CA per environment, 24-hour leaf certificates with automatic renewal; `openssl` only for the throw-away test database |
+| Service identity, phase 3 (optional) | an access token from the environment's identity provider, accepted only together with the client certificate of the same client; `off` by default, chosen per environment; the certificate method of 1b stays the fallback |
 | Hardware-bound keys (TPM) | not now; the extension point when a concrete device scenario arrives |
-| Not chosen | service mesh, SPIFFE/SPIRE, CRL/OCSP, an identity provider before the consumers authenticate end users |
+| Not chosen | service mesh, SPIFFE/SPIRE, CRL/OCSP, an identity provider as a requirement, access tokens without a client certificate |
 
 ## Phase 0: PKI and trust (precondition)
 
@@ -304,7 +305,108 @@ As built in HD (2026-10-27, branch `feat/database-roles`; the consumers follow i
 
 ## Phase 3 (optional): identity provider
 
-When the consumers run an OIDC provider, HD accepts JWTs from the client-credentials flow in the same `Authorization: Bearer` header: `AUTH_JWT_ISSUER`, `AUTH_JWT_AUDIENCE`, JWKS fetched and cached, scopes from the `scope` claim, client id from `client_id`/`azp`. With phase 1b in place, the natural profile is RFC 8705: the token bound to the client certificate (`cnf.x5t#S256`), so a stolen token is useless without the key. Rate limiting per client (`@nestjs/throttler` keyed on the client id) fits the same guard chain and is worth adding when HD gets a client outside the trusted network.
+**Not built.** Designed on 2026-10-28; built when an environment chooses to authenticate HD's callers through an identity provider. Builds on 1b.2.
+
+An environment with an OIDC provider can have HD accept access tokens (JWTs from the client-credentials flow) next to the client certificate, so that the provider manages which services may call HD and with which scopes. Phase 3 adds central management, not strength: the certificate already proves the caller's identity, and a token never replaces it.
+
+### Design
+
+- **Optional per environment, `off` by default.** `AUTH_JWT=off` leaves HD exactly as after 1b.2: no request to any provider, no new behaviour. The choice is configuration at rollout, never a different build.
+- **The certificate method is the permanent fallback.** In an enterprise environment the identity provider is given: HD's operators choose neither the product nor its features. The method of phase 1b (client certificate, scopes in `AUTH_CLIENTS`) therefore stays complete, and phase 3 never removes it. An environment whose provider cannot issue tokens for services, or that has no provider, stays on it.
+- **A token never authenticates alone.** HD accepts a token only on a connection with a verified client certificate of the same client. A stolen token is then useless without the private key of that client's certificate, whatever the provider supports.
+- **Two binding levels, chosen by what the provider supports.** With `client`, HD checks that the certificate's CN is the `certificateSubject` of the client the token names. With `confirmation` (RFC 8705), HD also requires the token's `cnf.x5t#S256` to equal the SHA-256 thumbprint of the presented certificate, so the token is bound to that certificate, not only to the client. A `cnf` claim is checked whenever a token carries one, at both levels.
+- **HD keeps the ceiling on scopes.** A client's effective scopes are the scopes in its token intersected with the `scopes` of its `AUTH_CLIENTS` entry. The provider can narrow and revoke (a disabled client gets no new token), but a mistake in a provider that HD's operators do not control cannot grant `shapes:write` to a client that HD's configuration does not allow it.
+- **HD's client list stays authoritative.** A token is accepted only when its client claim matches the `tokenClientId` of an `AUTH_CLIENTS` entry. Audit lines, `hd.client` and `application_name` keep naming HD's client ids, whatever ids the provider uses.
+
+| Situation in an environment | Configuration | Scopes managed in |
+| --- | --- | --- |
+| No provider, or the provider issues no tokens for services | `AUTH_JWT=off` (method of 1b.2) | `AUTH_CLIENTS` |
+| Provider issues tokens, without RFC 8705 | `AUTH_JWT_CERTIFICATE_BINDING=client` | provider, within `AUTH_CLIENTS` |
+| Provider issues certificate-bound tokens (RFC 8705) | `AUTH_JWT_CERTIFICATE_BINDING=confirmation` | provider, within `AUTH_CLIENTS` |
+
+### Configuration
+
+| Variable | Meaning |
+| --- | --- |
+| `AUTH_JWT` | `off` (default), `optional` or `required`. `optional`: a request with a verified certificate is authenticated by its token when it carries one, by the certificate as in 1b.2 when not, so callers switch one at a time. `required`: every request outside `/health` and `/docs` needs a token and a certificate. A value other than `off` needs `TLS_CLIENT_CERT` other than `off`; `required` needs `TLS_CLIENT_CERT=required`; `AUTH_DISABLED=true` with `required` is refused. |
+| `AUTH_JWT_ISSUER` | The provider's issuer URL, compared exactly with `iss`; required when `AUTH_JWT` is not `off`; `https` only in production. |
+| `AUTH_JWT_AUDIENCE` | HD's audience at the provider (for example an application ID URI); must occur in `aud`. Required with the issuer. A token issued for another API, or an ID token, fails on it. |
+| `AUTH_JWT_JWKS_URI` | Optional; default the `jwks_uri` of the provider's discovery document (`<issuer>/.well-known/openid-configuration`). |
+| `AUTH_JWT_JWKS_FILE` | Optional, instead of the URI: a JWKS file, watched like the certificate files, for an environment where HD cannot reach the provider. The provider's key rotation then needs the file updated. |
+| `AUTH_JWT_ALGORITHMS` | Accepted signature algorithms; default `RS256,PS256,ES256`. `none` and the `HS*` family are refused, since HD holds no shared key. |
+| `AUTH_JWT_CLIENT_CLAIM` | The claim that names the client; default `client_id` (RFC 9068). Entra ID uses `azp` (v2.0 tokens) or `appid` (v1.0). |
+| `AUTH_JWT_SCOPES_CLAIM` | The claim that holds the scopes, a space-separated string or an array of strings; default `scope`. Entra ID puts the permissions of a service in `roles`. |
+| `AUTH_JWT_SCOPE_MAP` | Optional JSON object from the provider's names to HD's scopes (`{"Triples.Read": "triples:read"}`), for providers whose naming rules or conventions do not allow HD's names. Without it the names are HD's own; unknown names are ignored. |
+| `AUTH_JWT_CERTIFICATE_BINDING` | `confirmation` (default) or `client`, see the design. |
+| `AUTH_JWT_CLOCK_TOLERANCE_SECONDS` | Allowed clock skew for `exp`, `nbf` and `iat`; default `30`. |
+
+An `AUTH_CLIENTS` entry gains `tokenClientId`, the value of `AUTH_JWT_CLIENT_CLAIM` in this client's tokens (often a GUID). It requires `certificateSubject` and is unique. With `AUTH_JWT=off` a `tokenClientId` is a startup warning (not used), like a `certificateSubject` under `TLS_CLIENT_CERT=off`; under `required`, a client without `tokenClientId` cannot authenticate and is named in the startup log.
+
+```json
+{
+  "id": "ehr-api",
+  "scopes": ["triples:read", "triples:write", "validation:read"],
+  "certificateSubject": "ehr-api",
+  "tokenClientId": "3f0c9a52-1d7e-4b8a-9c65-0e2b7d41a9f3"
+}
+```
+
+### Verification
+
+- **Telling a token from a secret.** A JWT's first segment is base64url JSON and begins with `eyJ`; client ids are lowercase, so `Authorization: Bearer` cannot be read both ways. Once the bearer secrets are removed (coordination rule 4), every bearer value is a token.
+- **Checks, in order.** Signature with a key from the key set (`kid`, algorithm on the allow list), `iss`, `aud`, `exp` (required), `nbf` and `iat` (when present), the client claim against `tokenClientId`, the certificate against the client (`certificateSubject`) and, with `confirmation` or a `cnf` claim, the thumbprint. The library is `jose` (`jwtVerify`, `createRemoteJWKSet`), not hand-written JWT parsing.
+- **Keys.** Fetched on first use and cached; an unknown `kid` refetches the key set at most once per cooldown (`jose`'s default 30 s), so a caller cannot make HD hammer the provider. When the key set cannot be loaded, a request with a token answers `503` (`code: token-keys-unavailable`, `retryable: true`) rather than `401`, so the caller keeps its valid token. Certificate-only requests under `optional` are unaffected, `/health` reports it, and HD starts without the provider.
+- **Where.** In `ClientAuthenticator`, so the pre-parsing hook (an async `onRequest` hook) and the guard decide the same: certificate first, then the token. A token whose client is not the certificate's answers `401` with `conflicting-credentials`, as a bearer credential of another client does since 1b.2. HD never logs a token, only its client claim, `jti` when present, and the reason of a refusal.
+- **Refusal reasons** in the audit warning, next to those of 1b.2: `token-invalid` (with the failed check: signature, issuer, audience, expired, not yet valid, algorithm), `unknown-token-client`, `token-without-certificate`, `token-not-bound` (`confirmation` and no `cnf`), `token-binding-mismatch`, `token-required`. The `401` body and `WWW-Authenticate: Bearer` are the same as for every refusal.
+
+### Code
+
+- `src/auth/auth.config.ts`: `tokenClientId` and its refinements; `src/validation/env.schema.ts`: the variables above, their refusals and warnings.
+- `src/auth/access-token.ts` (new): the verifier (key set from discovery, URI or file; claim and scope mapping; thumbprint comparison with the fingerprint that `client-certificate.ts` already computes).
+- `src/auth/client-authenticator.ts`: the token path and the new refusal reasons; credential type `token` on the request client and in the audit line (`credential: token`).
+- `/health`: `authentication.tokens: { mode, binding, keys: 'ok' | 'unavailable' | 'not-loaded' }`.
+- OpenAPI: the `bearer` scheme's description names the token and its certificate; a contract change consumers with a snapshot must know (coordination rule 3).
+
+### Tests
+
+- `tests/auth/auth-config.spec.ts`: `tokenClientId` (requires `certificateSubject`, unique), the refusals (`AUTH_JWT` without client certificates, `required` without `TLS_CLIENT_CERT=required`, missing issuer or audience, `none`/`HS*`, URI and file together, `http` issuer in production), the warnings.
+- `tests/auth/access-token.spec.ts` (new): keys generated in the test with `jose`, served as a file and from an in-process HTTPS server with a discovery document. Valid token; wrong issuer, audience, algorithm and `kid`; expired and not yet valid; unknown client; scopes as string and array, mapped and intersected; key rotation (a new `kid` fetched once, then the cooldown); keys unavailable (`503`).
+- `tests/tls/mtls.spec.ts`: the real HTTPS listener with certificate and token. `client` binding with the CN of another client (`401`); `confirmation` with and without a matching `cnf` computed from the test certificate; a token without certificate (`401`); `optional` with certificate only (`200`, as now); `required` with certificate only (`401`).
+- With `AUTH_JWT=off`, a test that the authenticator makes no outbound request; every existing suite unchanged.
+- **The token path runs in CI on every pull request**, also while no environment uses it, so it cannot rot unnoticed. HD's stack gets an `idp` Compose profile with a small test issuer (`scripts/dev-token-issuer.ts`: a discovery document, a JWKS and tokens for the stack's clients, with and without `cnf`), never used outside the stacks. `npm run smoke:tls` gets the token checks with `HD_TOKEN_COMMAND` (a command that prints a token), and the CI job runs them under `optional` and `required`. The interplay with a real provider is checked at an environment's rollout, against that provider.
+
+### Order of work
+
+1. Configuration, `tokenClientId`, refusals and warnings, unit tests.
+2. Verifier with key set, claim and scope mapping; its unit tests.
+3. Authenticator, hook and guard: binding, intersection, refusal reasons, `503`; the mTLS tests.
+4. Audit, `/health`, OpenAPI.
+5. Test issuer, `idp` profile, smoke test and CI job.
+6. Documentation: `docs/api/api-layer.md`, README, `.env.example`, and this section marked as built.
+
+### Acceptance criteria
+
+- With `AUTH_JWT=off` nothing changes: no outbound request, every existing test and the smoke test green without change.
+- In HD's development stack with the test issuer: under `optional` a certificate alone authenticates as in 1b.2, certificate and token authenticate with `credential: token` and the intersected scopes, a token without certificate and a token of another client answer `401`; under `confirmation` a token bound to another certificate answers `401`; under `required` a certificate alone answers `401`.
+- With the issuer stopped: certificate-only requests keep working, token requests answer `503`, and HD recovers without a restart when the issuer is back.
+
+### Rollout and fallback
+
+- Per environment, as in 1b.2: `off` → `optional` (callers switch one at a time; the audit line shows `credential: token` per caller) → `required`. Under `optional` a caller that sends no token still authenticates with its certificate alone, which bypasses revocation at the provider, so an environment that adopts tokens ends on `required`.
+- **No silent fallback in the caller.** A caller configured for tokens that cannot get one fails visibly; it does not quietly call with its certificate alone (the lesson of `certificate-ignored` in 1b.2).
+- **The provider becomes part of the availability.** When it is down, token callers keep working until their cached tokens expire, so the token lifetime (a provider setting: often 60 to 90 minutes in Entra ID, 5 minutes by default in Keycloak) is the outage HD's callers survive. The rollback is configuration only: `AUTH_JWT=optional` (or `off`) in HD and the callers back on their certificates, which every client still has.
+- **What a consumer adds:** per caller a client at the provider, the client-credentials flow (authenticating to the provider as the provider requires; with its certificate or a private key where the provider allows it, otherwise a client secret in the caller's secret store), a token cache that renews before `exp`, the token next to the certificate on every request, and a configuration switch between certificate and token, so one build serves both kinds of environment. HD with phase 3 under `off` changes nothing for a consumer, so HD's pull request does not wait for consumer readiness; an environment switches to `optional` once its callers can.
+- **Secrets.** HD holds none for phase 3: the key set is public. A caller's credential at the provider is the caller's (table "Secrets after phase 2").
+
+### Not offered
+
+- **A token without a client certificate.** It would be a bearer credential again, a step back from 1b.2. If an environment ever cannot give its callers certificates, allowing that is a decision for an amendment of ADR 0001, not a configuration value.
+- **Opaque tokens** that only the provider can read (RFC 7662 introspection would cost a request to the provider per call); JWT access tokens only.
+- **Tokens of end users and token exchange** (RFC 8693). End users stay in the application API, and `x-on-behalf-of` stays the way to name them (ADR 0001, decisions 3 and 4).
+
+### Rate limiting
+
+Rate limiting per client (`@nestjs/throttler` keyed on the client id) fits the same guard chain and is worth adding when HD gets a client outside the trusted network; it does not depend on tokens.
 
 ## Rollout per environment
 
@@ -385,3 +487,4 @@ What HD expects of a consumer, in generic terms:
 - Row-level security or per-user database roles.
 - Hardware-bound keys (TPM, HSM) for devices; the client-certificate path is the extension point when a device scenario arrives.
 - A service mesh or SPIFFE/SPIRE; CRL or OCSP distribution.
+- Access tokens without a client certificate, opaque tokens, and tokens of end users (phase 3, "Not offered").

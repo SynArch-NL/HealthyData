@@ -367,6 +367,8 @@ The status codes clients should handle:
 
 Validation errors can also return extra fields such as `errors` and `appliedShapeIds`. An error with a machine-readable reason returns it in `code`, possibly with `retryable`; this lets clients distinguish, for example, an exceeded triple limit (`ValidationResourceLimit`) from a validation timeout (`ValidationTimeout`) without relying on the message text. For client software this is the recommended error shape to integrate against.
 
+The filter's own log lines name the route pattern of the request, not its URL, which can carry data values (an unmatched path is cut to 256 characters). It logs a `5xx` that HD answers as a warning, an unexpected error with its stack as an error, and a request Fastify refused before HD's handler (a body it cannot parse, one above the limit, an unsupported media type) as a warning with the error code only, since its message can quote a header the caller chose. Characters that could disguise a line in a log viewer are written as `\uXXXX` escapes, as in the audit lines; a stack keeps its line breaks.
+
 ### Swagger And OpenAPI
 
 The API layer publishes its contract through Swagger, without credentials:

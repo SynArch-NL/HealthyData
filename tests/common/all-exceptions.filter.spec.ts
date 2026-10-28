@@ -1,7 +1,17 @@
-import { ArgumentsHost, Logger, ServiceUnavailableException } from '@nestjs/common';
+import { ArgumentsHost, Controller, HttpCode, Logger, Post, ServiceUnavailableException } from '@nestjs/common';
+import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
+import { Test } from '@nestjs/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { AllExceptionsFilter } from '../../src/common/filters/all-exceptions.filter';
+
+/** Characters a log line must never carry raw: controls (C0 other than line feed and tab, C1), format characters, separators. */
+const RAW_DISGUISING = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\p{Cf}\p{Zl}\p{Zp}]/u;
+
+@Controller()
+class WriteController {
+  @Post('write') @HttpCode(200) write() { return { ok: true }; }
+}
 
 describe('AllExceptionsFilter', () => {
   afterEach(() => {
@@ -87,9 +97,77 @@ describe('AllExceptionsFilter', () => {
     );
     expect(warnSpy).not.toHaveBeenCalled();
   });
+
+  it('logs the route pattern of a matched route, not its URL, and the bounded path of an unmatched one', () => {
+    const warnSpy = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const matched = createHttpHost('GET', '/triples/urn:patient:42', '/triples/:id');
+    new AllExceptionsFilter().catch(new ServiceUnavailableException('Database is unavailable'), matched.host);
+    const unmatched = createHttpHost('GET', `/${'a'.repeat(1000)}`);
+    new AllExceptionsFilter().catch(new ServiceUnavailableException('Database is unavailable'), unmatched.host);
+
+    expect(warnSpy.mock.calls.map(([line]) => String(line))).toEqual([
+      'Handled HTTP exception 503 on GET /triples/:id: Database is unavailable',
+      `Handled HTTP exception 503 on GET /${'a'.repeat(255)}…[truncated]: Database is unavailable`,
+    ]);
+    // The caller still gets its own path back.
+    expect(matched.send).toHaveBeenCalledWith(expect.objectContaining({ path: '/triples/urn:patient:42' }));
+  });
+
+  it('logs a request Fastify refused with its code only, not its message, which can quote a header', () => {
+    const warnSpy = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const errorSpy = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const refused = Object.assign(new Error('Unsupported Media Type: text/x\u009b2J\u0085FAKE LOG LINE'), {
+      statusCode: 415,
+      code: 'FST_ERR_CTP_INVALID_MEDIA_TYPE',
+    });
+    const { host, send } = createHttpHost('POST', '/write', '/write');
+
+    new AllExceptionsFilter().catch(refused, host);
+
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ statusCode: 415 }));
+    expect(warnSpy).toHaveBeenCalledWith('Refused request 415 on POST /write: FST_ERR_CTP_INVALID_MEDIA_TYPE');
+    expect(errorSpy).not.toHaveBeenCalled();
+  });
+
+  it('escapes disguising characters in the stack of an unhandled error and keeps its lines', () => {
+    const errorSpy = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const { host } = createHttpHost('POST', '/triples', '/triples');
+
+    new AllExceptionsFilter().catch(new Error('invalid value admin\u202e evil\u2028[Nest] forged'), host);
+
+    const [line, stack] = errorSpy.mock.calls[0] as [string, string];
+    expect(line).toBe('Unhandled exception on POST /triples: Internal server error');
+    expect(stack).not.toMatch(RAW_DISGUISING);
+    expect(stack).toContain('invalid value admin\\u202e evil\\u2028[Nest] forged');
+    expect(stack.split('\n').length).toBeGreaterThan(1);
+  });
+
+  it('keeps a header the caller chose out of the log of a real refused request', async () => {
+    const moduleRef = await Test.createTestingModule({ controllers: [WriteController] }).compile();
+    const app = moduleRef.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
+    app.useGlobalFilters(new AllExceptionsFilter());
+    await app.init();
+    await app.getHttpAdapter().getInstance().ready();
+    const warnSpy = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const errorSpy = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    try {
+      // Node hands header bytes 0x80-0xFF over as Latin-1, so a header can carry C1 controls.
+      const response = await app.inject({ method: 'POST', url: '/write', headers: { 'content-type': 'text/x\u009b2J\u0085FAKE' }, payload: 'x' });
+      expect(response.statusCode).toBe(415);
+    } finally {
+      await app.close();
+    }
+
+    const logged = [...warnSpy.mock.calls, ...errorSpy.mock.calls].flat().map(String);
+    expect(logged).toContain('Refused request 415 on POST /write: FST_ERR_CTP_INVALID_MEDIA_TYPE');
+    for (const text of logged) {
+      expect(text).not.toMatch(RAW_DISGUISING);
+      expect(text).not.toContain('FAKE');
+    }
+  });
 });
 
-function createHttpHost(method: string, url: string): {
+function createHttpHost(method: string, url: string, routePattern?: string): {
   host: ArgumentsHost;
   send: ReturnType<typeof vi.fn>;
 } {
@@ -99,7 +177,7 @@ function createHttpHost(method: string, url: string): {
       send,
     }),
   };
-  const request = { method, url };
+  const request = { method, url, routeOptions: routePattern !== undefined ? { url: routePattern } : {} };
 
   return {
     host: {

@@ -13,11 +13,20 @@ export { ANONYMOUS_CLIENT_ID, SYSTEM_CLIENT_ID };
  */
 export type CredentialType = 'bearer' | 'certificate' | 'none' | 'system';
 
+/** The client certificate that authenticated a request (`credential: certificate`), for the audit line. */
+export interface AuthenticatingCertificate {
+  /** Lowercase hex without colons, as `step certificate fingerprint` prints it. */
+  readonly fingerprint: string;
+  readonly notAfter: Date;
+}
+
 /** The authenticated caller of a request. */
 export interface RequestClient {
   readonly id: string;
   readonly scopes: ReadonlySet<Scope>;
   readonly credential: CredentialType;
+  /** With `credential: certificate`: the certificate, which shows whether a caller uses its renewed one. */
+  readonly certificate?: AuthenticatingCertificate;
   /** The opaque end-user identifier of `x-on-behalf-of`, verbatim. */
   readonly onBehalfOf?: string;
 }

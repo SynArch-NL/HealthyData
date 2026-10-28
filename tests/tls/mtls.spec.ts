@@ -11,6 +11,7 @@ import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { Test } from '@nestjs/testing';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 
+import { AuditInterceptor } from '../../src/auth/audit.interceptor';
 import { ClientAuthGuard } from '../../src/auth/client-auth.guard';
 import { ClientAuthenticator } from '../../src/auth/client-authenticator';
 import { generateSecret, hashSecret } from '../../src/auth/client-credentials';
@@ -56,6 +57,15 @@ function leaf(ca: Issued, file: string, subject: string, extensions: string[]): 
   openssl('req', '-new', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes', '-keyout', key, '-out', csr, '-subj', subject);
   openssl('x509', '-req', '-in', csr, '-CA', ca.cert, '-CAkey', ca.key, '-CAcreateserial', '-days', '1', '-out', cert, '-extfile', ext);
   return { cert, key };
+}
+
+/** The SHA-256 fingerprint (lowercase hex without colons) and the expiry of a certificate, by openssl. */
+function described(certificate: Issued): { fingerprint: string; notAfter: string } {
+  const out = execFileSync('openssl', ['x509', '-in', certificate.cert, '-noout', '-fingerprint', '-sha256', '-enddate'], { encoding: 'utf8' });
+  return {
+    fingerprint: /Fingerprint=([0-9A-F:]+)/i.exec(out)![1]!.replaceAll(':', '').toLowerCase(),
+    notAfter: new Date(/notAfter=(.+)/.exec(out)![1]!.trim()).toISOString(),
+  };
 }
 
 const client = (ca: Issued, file: string, subject: string) =>
@@ -127,6 +137,7 @@ async function start(mode: 'off' | 'optional' | 'required', env: Record<string, 
       TlsContextService,
       { provide: APP_GUARD, useClass: ClientAuthGuard },
       { provide: APP_INTERCEPTOR, useClass: RequestContextInterceptor },
+      { provide: APP_INTERCEPTOR, useClass: AuditInterceptor },
     ],
   }).compile();
   app = moduleRef.createNestApplication<NestFastifyApplication>(createHttpAdapter(config));
@@ -278,6 +289,31 @@ describe('client certificates on the HTTPS listener (TLS_CLIENT_CERT)', () => {
       expect.objectContaining({ status: 401, reason: 'missing' }),
       expect.objectContaining({ status: 401, reason: 'unknown-certificate', certificate: expect.objectContaining({ subject: 'stranger', fingerprint: expect.any(String) }) }),
       expect.objectContaining({ status: 401, reason: 'unknown-certificate', certificate: expect.not.objectContaining({ subject: expect.anything() }) }),
+    ]);
+  });
+
+  it('names the certificate that authenticated a request in its audit line, and fingerprints in the form step prints them', async () => {
+    await start('optional', { AUDIT_LOG_READS: 'true' });
+    const lines = vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    const requests = () => lines.mock.calls
+      .filter((_, index) => (lines.mock.contexts[index] as { context?: string }).context === 'Audit')
+      .map(([line]) => JSON.parse(String(line)) as Record<string, unknown>);
+    const refused = refusals();
+
+    expect(await call('/read', { certificate: reader })).toMatchObject({ status: 200 });
+    expect(await call('/read', { bearer: `bearer-only.${bearerSecret}` })).toMatchObject({ status: 200 });
+    const expected = described(reader);
+    expect(expected.fingerprint).toMatch(/^[0-9a-f]{64}$/);
+    expect(requests()).toEqual([
+      expect.objectContaining({ event: 'request', client: 'reader', credential: 'certificate', certificate: expected }),
+      expect.objectContaining({ event: 'request', client: 'bearer-only', credential: 'bearer' }),
+    ]);
+    expect(requests()[1]).not.toHaveProperty('certificate');
+
+    // A refusal names the presented certificate in the same form.
+    expect(await call('/read', { certificate: stranger })).toMatchObject({ status: 401 });
+    expect(refused()).toEqual([
+      expect.objectContaining({ reason: 'unknown-certificate', certificate: { subject: 'stranger', fingerprint: described(stranger).fingerprint } }),
     ]);
   });
 

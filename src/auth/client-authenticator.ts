@@ -162,7 +162,14 @@ export class ClientAuthenticator {
         if (bearerPresented && parseBearer(authorization)?.clientId !== client.id) {
           return { refusal: 'conflicting-credentials', clientId: client.id, certificate: certificateDetails(certificate) };
         }
-        return { client: { id: client.id, scopes: new Set(client.scopes), credential: 'certificate' } };
+        return {
+          client: {
+            id: client.id,
+            scopes: new Set(client.scopes),
+            credential: 'certificate',
+            certificate: { fingerprint: certificate.fingerprint, notAfter: certificate.notAfter },
+          },
+        };
       }
 
       if (certificate?.verified) {

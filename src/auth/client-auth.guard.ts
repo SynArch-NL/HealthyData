@@ -9,6 +9,7 @@ import {
 import { Reflector } from '@nestjs/core';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 
+import { clientFields } from './audit.interceptor';
 import { type Scope, scopeRequiredMessage } from './auth.config';
 import { AUTHENTICATION_REQUIRED_MESSAGE, ClientAuthenticator, ON_BEHALF_OF_HEADER, parseOnBehalfOf, refusalDetails } from './client-authenticator';
 import { IS_PUBLIC } from './public.decorator';
@@ -77,7 +78,7 @@ export class ClientAuthGuard implements CanActivate {
     // Fail closed: a route that names no scope is a mistake, not an open route.
     const missing = required ? required.find((scope) => !client.scopes.has(scope)) : undefined;
     if (!required || missing) {
-      this.authenticator.logRefusal(request, 403, { reason: missing ? `missing ${missing}` : 'route without scope', client: client.id, credential: client.credential, ...(onBehalfOf !== undefined ? { onBehalfOf } : {}) });
+      this.authenticator.logRefusal(request, 403, { reason: missing ? `missing ${missing}` : 'route without scope', ...clientFields(client), ...(onBehalfOf !== undefined ? { onBehalfOf } : {}) });
       throw new ForbiddenException(missing ? scopeRequiredMessage(missing) : 'No scope is defined for this route');
     }
 

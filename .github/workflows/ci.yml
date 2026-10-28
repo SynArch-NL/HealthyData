@@ -85,6 +85,7 @@ jobs:
       COMPOSE_PROJECT_NAME: hd-ci-${{ github.run_id }}-${{ github.run_attempt }}
       HD_NET_DB_SUBNET: 10.231.9.0/24
       CA_PROVISIONER_PASSWORD: ci-only-password-of-a-disposable-ca
+      POSTGRES_PASSWORD: ci-only-password-of-a-disposable-database
 
     steps:
       - uses: actions/checkout@v7

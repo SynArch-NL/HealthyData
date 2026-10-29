@@ -12,6 +12,7 @@ import type { PoolClient, QueryResult, QueryResultRow } from 'pg';
 import { Pool } from 'pg';
 
 import { currentRequestClient, type RequestClient } from '../../auth/request-context';
+import { stackForLog } from '../../common/log-text';
 import type { AppConfig } from '../../validation/env.schema';
 import { type FileWatch, watchFiles } from '../files/watch-files';
 import { APP_CONFIG } from './database.constants';
@@ -166,7 +167,7 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
 
       this.logger.error(
         `PostgreSQL transaction failed${sqlState ? ` (SQLSTATE ${sqlState})` : ''}`,
-        error instanceof Error ? error.stack : undefined,
+        stackForLog(error),
       );
 
       throw new InternalServerErrorException('Database transaction failed');
@@ -191,7 +192,7 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
 
       this.logger.error(
         `PostgreSQL ping failed${sqlState ? ` (SQLSTATE ${sqlState})` : ''}`,
-        error instanceof Error ? error.stack : undefined,
+        stackForLog(error),
       );
 
       throw new ServiceUnavailableException('Database is unavailable');
@@ -291,7 +292,7 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
     });
 
     pool.on('error', (error: Error) => {
-      this.logger.error('Unexpected PostgreSQL pool error', error.stack);
+      this.logger.error('Unexpected PostgreSQL pool error', stackForLog(error));
     });
     pool.on('connect', (client: PoolClient) => this.recordServerCertificate(client));
 
@@ -365,7 +366,7 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
 
       this.logger.error(
         `PostgreSQL query failed${sqlState ? ` (SQLSTATE ${sqlState})` : ''}: ${sql}`,
-        error instanceof Error ? error.stack : undefined,
+        stackForLog(error),
       );
 
       const wrappedError = new InternalServerErrorException('Database query failed');

@@ -7,7 +7,7 @@ Both reviews now live on the pull request itself. The agent posts its own review
 ## Changes included
 
 - `AGENTS.md`: `### Codex review and auto-merge` becomes `### Reviews on the pull request`.
-  - New: the own review as a COMMENT review with one inline comment per surviving finding (file, line, failure scenario; a finding outside the diff in the review body); a reply with the commit and what changed, or why it stays, and a resolved thread for every finding; a behavior-changing fix gets the own review again; auto-merge only after Codex has reviewed the head commit.
+  - New: the own review as a COMMENT review with one inline comment per surviving finding (file, line, failure scenario; a finding outside the diff in the review body); a reply with the commit and what changed, or why it stays, and a resolved thread for every finding (a finding in the review body, which has no thread, gets the reply as a comment on the pull request); a behavior-changing fix gets the own review again; auto-merge only after Codex has reviewed the head commit.
   - Removed: reading Codex's comments through the API, and asking the user to comment `@codex review`. If Codex does not review, the agent now just asks the user, and it never comments `@codex review` itself.
   - Unchanged: auto-merge with a merge commit only on the agent's own pull requests with base `main`, never on one the user opened, and the agent never approves.
 
@@ -18,4 +18,4 @@ Both reviews now live on the pull request itself. The agent posts its own review
 
 ## Remarks
 
-- None.
+- Codex's review found one P2: a finding outside the diff sits in the review body, which has no thread to reply to and resolve. Fixed: such a finding gets its reply as a comment on the pull request.

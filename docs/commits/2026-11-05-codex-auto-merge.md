@@ -12,8 +12,10 @@ The agent's pull request flow now ends in auto-merge: after its own review on th
 ## Verification
 
 - Documentation only; no code or tests are affected.
-- One light agent review; see Remarks for its outcome.
+- One light agent review (rules against the codebase, consistency with AGENTS.md, the auto-merge flow against the repository settings and the `main-via-pr` ruleset), each finding checked for refutation first. Held: every route carries `@Public()` or `@RequireScopes(...)`; the `Promise.all` and placeholder rules match the storage section; merge commits and auto-merge are allowed; the ruleset dismisses an approval on a later push, so auto-merge then waits for a new approval, and it has no bypass actors.
+- Applied: the storage rule names the tables ADR 0002 allows (typed value tables and their lookup tables), not only term-kind tables, so Codex does not flag a permitted new datatype table; after a new Codex review the agent handles its result before enabling auto-merge, because Codex is not a required check.
 
 ## Remarks
 
-- The section text is the owner's wording. It drops three details of the previous version (reading Codex's summary from `pulls/<n>/reviews`, the GraphQL call that resolves a thread, approval given after the last push) and the P1 rule for undocumented contract changes.
+- The section text is the owner's wording, with the two changes under Verification. It drops three details of the previous version (reading Codex's summary from `pulls/<n>/reviews`, the GraphQL call that resolves a thread, approval given after the last push) and the P1 rule for undocumented contract changes.
+- Kept as worded by the owner: the read commands without `--paginate` (a long pull request may need it).

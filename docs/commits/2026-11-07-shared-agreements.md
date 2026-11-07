@@ -13,7 +13,7 @@
 
 - Documentation only; no code or tests are affected.
 - The block equals its source byte for byte.
-- Own review and the external review run on the pull request.
+- Own review on the pull request: no findings on this repository. The external review runs on the pull request.
 
 ## Remarks
 

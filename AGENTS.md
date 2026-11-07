@@ -117,7 +117,7 @@ Limits:
 
 ### Data, secrets and what the project writes down
 
-- Test data is synthetic: no real patient or personal data, also not anonymised extracts, in fixtures, logs, screenshots or messages.
+- No real patient or personal data in fixtures, logs, screenshots or messages.
 - No tokens, keys or secrets in code, commits or messages. They live only in ignored files.
 - Commit notes, pull requests and project documents describe the project. They do not name the development environment: its machines, users, runners, shared port ranges or review tooling. Ports, paths and tools the project itself defines remain project documentation.
 <!-- shared-block:end -->

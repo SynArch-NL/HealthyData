@@ -18,3 +18,4 @@
 ## Remarks
 
 - The block is maintained centrally, not in this repository.
+- The external review found that the rule on the environment contradicted existing text in this repository. The rule now covers new text; the existing text moves later.

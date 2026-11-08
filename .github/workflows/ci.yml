@@ -18,7 +18,7 @@ jobs:
   # and the TLS smoke test. Any other event, and a pull request with no changed files, counts as code.
   changes:
     name: Determine changed paths
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || fromJSON(vars.CI_RUNS_ON || '["self-hosted","Linux","X64"]') }}
     outputs:
       code: ${{ steps.filter.outputs.code }}
     steps:
@@ -68,8 +68,8 @@ jobs:
     # Runs when the changes job found code, and also when that job failed: a failed classification
     # never skips the tests, since a skipped required check counts as passed.
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true') }}
-    # The repository's self-hosted runner on the development server (README, "Continuous integration").
-    runs-on: [self-hosted, Linux, X64]
+    # The configured runner (README, "Continuous integration"); a fork always goes to a GitHub-hosted one.
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || fromJSON(vars.CI_RUNS_ON || '["self-hosted","Linux","X64"]') }}
     timeout-minutes: 20
 
     # Disposable database for the e2e suites. They create DB_NAME through the `postgres`
@@ -126,7 +126,7 @@ jobs:
     needs: test
     # Only after tests that ran and passed: skipped for documentation only, and never on a failure.
     if: ${{ !cancelled() && needs.test.result == 'success' }}
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || fromJSON(vars.CI_RUNS_ON || '["self-hosted","Linux","X64"]') }}
     timeout-minutes: 20
 
     # A disposable copy of the development stack (CA with its certificate policy, PostgreSQL with TLS

@@ -1,7 +1,7 @@
 # Request: phase 4 trial
 
 - **Filed by:** OneDB-Scheduler
-- **Issue:** to be assigned
+- **Issue:** #62
 - **Kind:** documentation
 - **Urgency:** nice to have
 

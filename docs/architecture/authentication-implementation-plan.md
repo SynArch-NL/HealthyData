@@ -442,7 +442,7 @@ An `AUTH_CLIENTS` entry gains `tokenClientId`, the value of `AUTH_JWT_CLIENT_CLA
 
 ## Rollout per environment
 
-### Development (this machine)
+### Development
 
 - `npm run dev` outside Docker: `TLS_MODE=off`, `DB_SSL_MODE=disable` against a local PostgreSQL, `AUTH_CLIENTS` with one development client; the warning in the log is expected.
 - `docker compose up`: the full chain (CA, TLS, `verify-full`, `cert`); the only way to exercise phase 0 and 1b locally.

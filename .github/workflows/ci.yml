@@ -13,7 +13,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # A pull request that only changes documentation (docs/** and Markdown files) skips the tests
+  # A pull request against main that only changes documentation (docs/** and Markdown files in the
+  # root) skips the tests
   # and the TLS smoke test. Any other event, and a pull request with no changed files, counts as code.
   changes:
     name: Determine changed paths
@@ -37,8 +38,14 @@ jobs:
             echo "code=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          if [ "$BASE_REF" != main ]; then
+            echo "Base $BASE_REF is not main: the checks run in full."
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           range="origin/${BASE_REF}...HEAD"
-          changed=$(git diff --name-only "$range")
+          # Without renames, a file moved into docs/ also shows its old path.
+          changed=$(git diff --no-renames --name-only "$range")
           if [ -z "$changed" ]; then
             echo "No changed files in $range; treating the change set as code."
             echo "code=true" >> "$GITHUB_OUTPUT"
@@ -46,7 +53,8 @@ jobs:
           fi
           echo "Changed files in $range:"
           echo "$changed"
-          code=$(echo "$changed" | grep -Ev '^docs/|(^|/)[^/]+\.md$' || true)
+          # Documentation: docs/** and Markdown in the root; Markdown elsewhere may be read by a test.
+          code=$(echo "$changed" | grep -Ev '^docs/|^[^/]+\.md$' || true)
           if [ -z "$code" ]; then
             echo "Documentation only: the checks and the smoke suite are skipped."
             echo "code=false" >> "$GITHUB_OUTPUT"

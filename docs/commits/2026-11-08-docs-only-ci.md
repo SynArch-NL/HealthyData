@@ -17,3 +17,4 @@ A pull request that only changes documentation no longer runs the tests and the 
 ## Remarks
 
 - No own code or tests are affected.
+- The own review found that renamed files, Markdown outside the root and a base other than `main` could skip the checks wrongly; the job now lists renames under both names, counts only Markdown in the root, and runs in full for another base.

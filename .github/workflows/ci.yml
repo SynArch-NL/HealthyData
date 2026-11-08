@@ -13,8 +13,61 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # A pull request against main that only changes documentation (docs/** and Markdown files in the
+  # root) skips the tests
+  # and the TLS smoke test. Any other event, and a pull request with no changed files, counts as code.
+  changes:
+    name: Determine changed paths
+    runs-on: [self-hosted, Linux, X64]
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Classify the changed files
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" != pull_request ]; then
+            echo "Not a pull request: the checks run in full."
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$BASE_REF" != main ]; then
+            echo "Base $BASE_REF is not main: the checks run in full."
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          range="origin/${BASE_REF}...HEAD"
+          # Without renames, a file moved into docs/ also shows its old path.
+          changed=$(git diff --no-renames --name-only "$range")
+          if [ -z "$changed" ]; then
+            echo "No changed files in $range; treating the change set as code."
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "Changed files in $range:"
+          echo "$changed"
+          # Documentation: docs/** and Markdown in the root; Markdown elsewhere may be read by a test.
+          code=$(echo "$changed" | grep -Ev '^docs/|^[^/]+\.md$' || true)
+          if [ -z "$code" ]; then
+            echo "Documentation only: the checks and the smoke suite are skipped."
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          fi
+
   test:
     name: Typecheck, build and test
+    needs: changes
+    # Runs when the changes job found code, and also when that job failed: a failed classification
+    # never skips the tests, since a skipped required check counts as passed.
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true') }}
     # The repository's self-hosted runner on the development server (README, "Continuous integration").
     runs-on: [self-hosted, Linux, X64]
     timeout-minutes: 20
@@ -71,6 +124,8 @@ jobs:
   tls-smoke:
     name: TLS smoke test of the Docker stack
     needs: test
+    # Only after tests that ran and passed: skipped for documentation only, and never on a failure.
+    if: ${{ !cancelled() && needs.test.result == 'success' }}
     runs-on: [self-hosted, Linux, X64]
     timeout-minutes: 20
 

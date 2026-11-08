@@ -18,10 +18,12 @@ jobs:
   # and the TLS smoke test. Any other event, and a pull request with no changed files, counts as code.
   changes:
     name: Determine changed paths
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: ubuntu-latest
     outputs:
       code: ${{ steps.filter.outputs.code }}
     steps:
+      - name: Trial on a hosted runner, provide the lock files
+        run: sudo install -d /var/lib/ci-locks && sudo touch /var/lib/ci-locks/scheduler.lock /var/lib/ci-locks/webarchi.lock /var/lib/ci-locks/onehealth.lock && sudo chmod 0666 /var/lib/ci-locks/*.lock
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
@@ -69,7 +71,7 @@ jobs:
     # never skips the tests, since a skipped required check counts as passed.
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true') }}
     # The repository's self-hosted runner on the development server (README, "Continuous integration").
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: ubuntu-latest
     timeout-minutes: 20
 
     # Disposable database for the e2e suites. They create DB_NAME through the `postgres`
@@ -103,6 +105,8 @@ jobs:
       DB_SSL_MODE: disable
 
     steps:
+      - name: Trial on a hosted runner, provide the lock files
+        run: sudo install -d /var/lib/ci-locks && sudo touch /var/lib/ci-locks/scheduler.lock /var/lib/ci-locks/webarchi.lock /var/lib/ci-locks/onehealth.lock && sudo chmod 0666 /var/lib/ci-locks/*.lock
       - uses: actions/checkout@v7
 
       - uses: actions/setup-node@v7
@@ -126,7 +130,7 @@ jobs:
     needs: test
     # Only after tests that ran and passed: skipped for documentation only, and never on a failure.
     if: ${{ !cancelled() && needs.test.result == 'success' }}
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: ubuntu-latest
     timeout-minutes: 20
 
     # A disposable copy of the development stack (CA with its certificate policy, PostgreSQL with TLS
@@ -143,6 +147,8 @@ jobs:
       POSTGRES_PASSWORD: ci-only-password-of-a-disposable-database
 
     steps:
+      - name: Trial on a hosted runner, provide the lock files
+        run: sudo install -d /var/lib/ci-locks && sudo touch /var/lib/ci-locks/scheduler.lock /var/lib/ci-locks/webarchi.lock /var/lib/ci-locks/onehealth.lock && sudo chmod 0666 /var/lib/ci-locks/*.lock
       - uses: actions/checkout@v7
 
       - uses: actions/setup-node@v7

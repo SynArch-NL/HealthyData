@@ -1,6 +1,6 @@
 # HealthyData OneDB API MVP
 
-This project provides a generic backend API on top of a OneDB-based EHR concept, with PostgreSQL as the database and without extending the storage model beyond the existing OneDB schema.
+This project provides a generic backend API on top of a OneDB-based EHR concept, with PostgreSQL as the database and without extending the storage model beyond the OneDB schema and what [ADR 0002](./docs/architecture/adr-0002-one-table-per-rdf-term-kind.md) allows.
 
 ## Principles
 
@@ -66,7 +66,7 @@ Persistent schema objects in use:
 - `dtTypedLiteral`, with the lookup table `literalDatatypes`
 - `dtLangString`, with the lookup table `languageTags`
 
-The core API adds no storage structures beyond a typed value table per RDF term kind ([ADR 0002](./docs/architecture/adr-0002-one-table-per-rdf-term-kind.md)). New logic is handled in services, mapping and validation.
+The core API adds no storage structures beyond a typed value table or lookup table for a new RDF term kind or datatype ([ADR 0002](./docs/architecture/adr-0002-one-table-per-rdf-term-kind.md)). New logic is handled in services, mapping and validation.
 
 Each value is stored once per `dt*` table and reused. Fixed-size values are unique through a btree constraint (`uq_<table>_value`). Variable-length values (`dtDecimal`, `dtInteger`, `dtString`, `dtBinary`, `dtIri`) are unique through an exclusion constraint over a hash index (`ex_<table>_value`); a typed literal is unique within its datatype through a unique index on `("datatypeId", md5("value"))`, and a language-tagged literal within its language through one on `("languageTagId", md5("value"))`. The hash and the digest serve the same purpose: a btree index entry in PostgreSQL is limited to 2704 bytes, which caused longer texts and binary values to be rejected with `500`. A hash index stores only a hash code and compares the values themselves, so long values are now limited only by the request body limit. Re-applying the schema converts existing databases; the values are preserved.
 
@@ -131,7 +131,7 @@ All triple storage uses only:
 - `Triples`
 - `valueList`
 - `dataTypes`
-- the existing `dt*` tables
+- the existing `dt*` tables and their lookup tables
 
 `subjectId`, `predicateId` and `objectId` always refer to `valueList.id`.
 
@@ -367,7 +367,7 @@ npx tsx scripts/hash-client-secret.ts < /dev/null              # new secret (lin
 printf '%s' "$SECRET" | npx tsx scripts/hash-client-secret.ts  # the hash of an existing secret (at least 32 characters)
 ```
 
-The secret goes to the client only, the hash into `AUTH_CLIENTS`. The ids `anonymous`, `triple-mutation-token` (the removed token's, in older audit lines) and `system` are HD's own and cannot be configured. The namespace `urn:healthydata:onedb:meta:` is reserved for HD's annotation triples; writes into it answer `400`. Without any client HD does not start, unless `AUTH_DISABLED=true`, which accepts requests without credentials as an anonymous client holding every scope; it is refused when `NODE_ENV=production`.
+The secret goes to the client only, the hash into `AUTH_CLIENTS`. The ids `anonymous`, `triple-mutation-token` (the removed token's, in older audit lines) and `system` are HD's own and cannot be configured. The namespace `urn:healthydata:onedb:meta:` is reserved for HD; writes into it answer `400`. Without any client HD does not start, unless `AUTH_DISABLED=true`, which accepts requests without credentials as an anonymous client holding every scope; it is refused when `NODE_ENV=production`.
 
 TLS:
 
@@ -632,7 +632,7 @@ The e2e tests stay Linux- and CI-friendly:
 - they use only PostgreSQL and the schema file from `sql/`
 - they apply the schema idempotently
 - they reset only the mutable OneDB tables between tests
-- they rely exclusively on `dataTypes`, `valueList`, `Triples` and the active `dt*` tables
+- they rely exclusively on `dataTypes`, `valueList`, `Triples` and the active `dt*` tables with their lookup tables
 
 They run over `app.inject()` without a socket: `tests/auth/test-client.helper.ts` sets `TLS_MODE=off` and an all-scope test client whatever `.env` says, and the suites send its bearer credential. It also sets `DB_SSL_MODE=disable` unless `DB_SSL_MODE` is set, and drops a `DB_SSL` left in `.env`; the test bootstrap's own connection uses the same TLS settings as HD (`src/infrastructure/db/pg-ssl-options.ts`), so inside the Docker stack the suites connect with `verify-full` and the client certificate. Run them only against a disposable database: they empty the mutable OneDB tables of the database that `DB_*` points to. The database name defaults to `onedb_schema_test_codex` and is created if it is missing, but values from `.env` take precedence. Without a reachable PostgreSQL most e2e suites skip themselves; `tests/core-transaction.e2e-spec.ts`, `tests/core-incremental.e2e-spec.ts`, `tests/core-incremental-limit.e2e-spec.ts` and `tests/auth.e2e-spec.ts` fail.
 
@@ -649,7 +649,7 @@ Decisions are indexed in [docs/architecture/README.md](./docs/architecture/READM
 
 What belongs in the core API:
 
-- generic triple storage and retrieval over `Triples`, `valueList`, `dataTypes` and the existing `dt*` tables
+- generic triple storage and retrieval over `Triples`, `valueList`, `dataTypes` and the existing `dt*` tables with their lookup tables
 - generic mapping of RDF-like terms to typed values
 - generic validation and shape resolution patterns
 - OpenAPI contracts for generic endpoints

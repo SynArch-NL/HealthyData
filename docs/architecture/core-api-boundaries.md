@@ -81,7 +81,7 @@ The codebase maintains the following interfaces:
   - supplies subject graphs and generic class checks to the legacy validation orchestration
   - shields the OneDB/PostgreSQL read details from that logic
 
-The concrete implementations in this repository read exclusively from `Triples`, `valueList`, `dataTypes` and the existing `dt*` tables.
+The concrete implementations in this repository read exclusively from `Triples`, `valueList`, `dataTypes` and the existing `dt*` tables with their lookup tables.
 
 ## What the core API explicitly does not solve
 

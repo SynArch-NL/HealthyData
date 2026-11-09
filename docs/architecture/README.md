@@ -1,6 +1,6 @@
 # Decisions
 
-The one entry point for the decisions of this repository. A decision that touches the architecture, a contract, security or the long-term direction is an ADR. Any other decision is a row in the second table, with a link to where it is worked out. An open decision is an issue with the label `waiting-for-user`; the pull request that settles it records the outcome here. Working agreements are in [AGENTS.md](../../AGENTS.md).
+The one entry point for the decisions of this repository. A new decision that touches the architecture, a contract, security or the long-term direction becomes an ADR. Any other decision is a row in the second table, with a link to where it is worked out. Decisions from before this index stay where they were recorded and are rows in the second table; they are not rewritten as ADRs. An open decision is an issue with the label `waiting-for-user`; the pull request that settles it records the outcome here. Working agreements are in [AGENTS.md](../../AGENTS.md).
 
 ## Architecture decision records
 
@@ -14,9 +14,10 @@ The one entry point for the decisions of this repository. A decision that touche
 | Decision | Where |
 | --- | --- |
 | The choices of the authentication work: transport, service identity, certificate authority, and what was not chosen | [Authentication plan, "Summary of the decisions"](authentication-implementation-plan.md#summary-of-the-decisions) |
-| An identity provider is an optional mode per environment; the certificate method stays the fallback | [Authentication plan, "Phase 3 (optional): identity provider"](authentication-implementation-plan.md#phase-3-optional-identity-provider) |
+| `rdfs:subClassOf` is not a shape change for the `shapes:write` check | [Authentication plan, "`shapes:write`"](authentication-implementation-plan.md#shapeswrite) |
+| An identity provider is designed as an optional mode per environment, not built; the certificate method stays the fallback | [Authentication plan, "Phase 3 (optional): identity provider"](authentication-implementation-plan.md#phase-3-optional-identity-provider) |
 | The CA's certificate policy applies per CA, not per requester; in the Compose stacks this limitation stays as described | [Authentication plan, "1b.2 Clients of HD with client certificates"](authentication-implementation-plan.md#1b2-clients-of-hd-with-client-certificates) |
-| HD, PostgreSQL and the application API are treated as separate hosts in production | [Authentication plan, "Production: HD and PostgreSQL on different hosts"](authentication-implementation-plan.md#production-hd-and-postgresql-on-different-hosts) |
+| HD, PostgreSQL and the application API are treated as separate hosts in production, and the Docker stacks are laid out as if they were | [Authentication plan, "Production: HD and PostgreSQL on different hosts"](authentication-implementation-plan.md#production-hd-and-postgresql-on-different-hosts) and ["Stacks as if on separate hosts"](authentication-implementation-plan.md#stacks-as-if-on-separate-hosts) |
 | How changes that affect consumers are rolled out; deprecations last until the consumers have switched | [Authentication plan, "Coordination with consumers"](authentication-implementation-plan.md#coordination-with-consumers) |
 | What the authentication work leaves out, among which end-user authorization, per-tenant isolation, hardware-bound keys and rate limiting per client | [Authentication plan, "Out of scope"](authentication-implementation-plan.md#out-of-scope) |
 | `TRIPLE_MUTATION_TOKEN` and the `x-triple-mutation-token` header are removed (2026-10-22) | [Commit note](../commits/2026-10-22-remove-mutation-token.md) |

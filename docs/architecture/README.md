@@ -1,0 +1,29 @@
+# Decisions
+
+The one entry point for the decisions of this repository. A decision that touches the architecture, a contract, security or the long-term direction is an ADR. Any other decision is a row in the second table, with a link to where it is worked out. An open decision is an issue with the label `waiting-for-user`; the pull request that settles it records the outcome here. Working agreements are in [AGENTS.md](../../AGENTS.md).
+
+## Architecture decision records
+
+| ADR | Decision | Status |
+| --- | --- | --- |
+| [ADR 0001](adr-0001-authentication-and-authorization.md) | Authentication, authorization and transport security | accepted (2026-10-19) |
+| [ADR 0002](adr-0002-one-table-per-rdf-term-kind.md) | One typed value table per RDF term kind | accepted (2026-10-26) |
+
+## Other decisions and decision sections
+
+| Decision | Where |
+| --- | --- |
+| The choices of the authentication work: transport, service identity, certificate authority, and what was not chosen | [Authentication plan, "Summary of the decisions"](authentication-implementation-plan.md#summary-of-the-decisions) |
+| An identity provider is an optional mode per environment; the certificate method stays the fallback | [Authentication plan, "Phase 3 (optional): identity provider"](authentication-implementation-plan.md#phase-3-optional-identity-provider) |
+| The CA's certificate policy applies per CA, not per requester; in the Compose stacks this limitation stays as described | [Authentication plan, "1b.2 Clients of HD with client certificates"](authentication-implementation-plan.md#1b2-clients-of-hd-with-client-certificates) |
+| HD, PostgreSQL and the application API are treated as separate hosts in production | [Authentication plan, "Production: HD and PostgreSQL on different hosts"](authentication-implementation-plan.md#production-hd-and-postgresql-on-different-hosts) |
+| How changes that affect consumers are rolled out; deprecations last until the consumers have switched | [Authentication plan, "Coordination with consumers"](authentication-implementation-plan.md#coordination-with-consumers) |
+| What the authentication work leaves out, among which end-user authorization, per-tenant isolation, hardware-bound keys and rate limiting per client | [Authentication plan, "Out of scope"](authentication-implementation-plan.md#out-of-scope) |
+| `TRIPLE_MUTATION_TOKEN` and the `x-triple-mutation-token` header are removed (2026-10-22) | [Commit note](../commits/2026-10-22-remove-mutation-token.md) |
+| `DB_SSL` is removed in favour of `DB_SSL_MODE` (2026-10-23) | [Commit note](../commits/2026-10-23-remove-db-ssl.md) |
+| What belongs in the core API and what falls outside it | [Core API boundaries, "What explicitly falls outside the core API"](core-api-boundaries.md#what-explicitly-falls-outside-the-core-api) |
+| Integrity between `valueList` and the `dt*` tables stays a runtime responsibility, with no extra tables to normalize it | [Core API boundaries, "What the core API explicitly does not solve"](core-api-boundaries.md#what-the-core-api-explicitly-does-not-solve) |
+| The project's principles and what is out of scope | [README, "Principles"](../../README.md#principles) and ["Out of scope"](../../README.md#out-of-scope) |
+| The legacy JSON shape routes stay for existing clients, on the SHACL Core engine | [README, "Legacy JSON shape adapters"](../../README.md#legacy-json-shape-adapters) |
+| Incremental validation is optional and off by default, and falls back to a full validation | [Incremental SHACL validation, "When to validate in full after all"](incremental-validation.md#when-to-validate-in-full-after-all) |
+| `@swc/core` stays pinned to 1.16.2 | [Commit note](../commits/2026-10-11-dto-validation-in-tests.md) |

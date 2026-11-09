@@ -6,6 +6,8 @@ Throughout the plan, HD, PostgreSQL and the consuming application API are treate
 
 ## Summary of the decisions
 
+The [decision index](README.md) is the entry point; ADR 0001 records the decisions, and this table summarizes the choices for the plan.
+
 | Decision | Choice |
 | --- | --- |
 | Transport to HD | TLS mandatory; HD terminates TLS itself (no plain-HTTP listener in production) |

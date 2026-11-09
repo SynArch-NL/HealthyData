@@ -14,7 +14,7 @@ This project provides a generic backend API on top of a OneDB-based EHR concept,
 The API explicitly remains a service layer:
 
 - no direct database exposure
-- no extra storage tables beyond the OneDB schema
+- no extra storage tables beyond the OneDB schema and a typed value table or lookup table for a new RDF term kind or datatype ([ADR 0002](./docs/architecture/adr-0002-one-table-per-rdf-term-kind.md))
 - no domain-specific dataset endpoints in the core API
 - triples, typed values and validation are handled in code
 - substantive RDF semantics remain primarily the responsibility of the application layer on top of this generic API
@@ -640,8 +640,10 @@ They run over `app.inject()` without a socket: `tests/auth/test-client.helper.ts
 
 - domain-specific EHR endpoints in the core API
 - screen models or composition endpoints
-- extending the storage model with extra tables
+- extending the storage model with extra tables, other than a typed value table or lookup table for a new RDF term kind or datatype ([ADR 0002](./docs/architecture/adr-0002-one-table-per-rdf-term-kind.md))
 - heavy ORM abstraction over OneDB
+
+Decisions are indexed in [docs/architecture/README.md](./docs/architecture/README.md); open work and open decisions are GitHub issues.
 
 ## Core API boundaries
 

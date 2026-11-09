@@ -22,8 +22,11 @@ Persistent storage in this repository remains strictly limited to the existing O
 - `dtString`
 - `dtBoolean`
 - `dtBinary`
+- `dtIri`
+- `dtTypedLiteral`, with the lookup table `literalDatatypes`
+- `dtLangString`, with the lookup table `languageTags`
 
-The core API adds no new storage tables, materialized views or domain-specific storage structures.
+The core API adds no new storage tables, materialized views or domain-specific storage structures, other than a typed value table or lookup table for a new RDF term kind or datatype ([ADR 0002](adr-0002-one-table-per-rdf-term-kind.md)). Decisions are indexed in [README.md](README.md).
 
 ## Responsibilities of the core API
 
@@ -78,7 +81,7 @@ The codebase maintains the following interfaces:
   - supplies subject graphs and generic class checks to the legacy validation orchestration
   - shields the OneDB/PostgreSQL read details from that logic
 
-The concrete implementations in this repository read exclusively from `Triples`, `valueList`, `dataTypes` and the existing `dt*` tables.
+The concrete implementations in this repository read exclusively from `Triples`, `valueList`, `dataTypes` and the existing `dt*` tables with their lookup tables.
 
 ## What the core API explicitly does not solve
 

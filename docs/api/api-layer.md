@@ -325,6 +325,8 @@ A write that Fastify answers before HD's handler runs, with a body it cannot par
 
 **Removed: `DB_SSL`** (2026-10-23). The boolean predecessor of `DB_SSL_MODE` (`true` meant `require`, `false` meant `disable`) was deprecated by phase 1b.1 and is gone. A non-empty `DB_SSL` stops HD at startup with `Invalid environment configuration: DB_SSL: removed: …`, also next to `DB_SSL_MODE`, so a forgotten value cannot silently change the connection's TLS; an empty one is ignored. Set `DB_SSL_MODE` instead.
 
+These removals are decisions in the [index](../architecture/README.md).
+
 ### DTO validation
 
 The application uses a global `ValidationPipe` with:

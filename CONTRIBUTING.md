@@ -1,5 +1,9 @@
 # Contributing
 
+## Work and decisions
+
+Work is tracked in GitHub issues, and every pull request has one; the rules are in `AGENTS.md`, "Work and decisions". Decisions are indexed in [docs/architecture/README.md](docs/architecture/README.md).
+
 ## Commit notes
 
 Every code change included in a commit comes with a short Markdown summary of that commit in the repository.
@@ -14,7 +18,7 @@ Use the `docs/commits/` folder for this.
    - the summary of the change
    - the files or areas of change included
    - the verification or tests performed
-   - relevant remarks or local points of attention
+   - relevant remarks or local points of attention, with a link to its issue for anything that is still work
 4. Include this Markdown file in the same commit as the code changes it relates to.
 
 Write documentation and commit notes in English.

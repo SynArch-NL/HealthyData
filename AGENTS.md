@@ -4,7 +4,7 @@ Instructions for coding agents (Claude Code, Codex) working in this repository. 
 
 ## What this is
 
-A generic NestJS + Fastify API over a fixed PostgreSQL "OneDB" schema that stores RDF-like triples with typed values, plus SHACL Core validation on every write. For depth, read `docs/architecture/core-api-boundaries.md` (scope rules), `docs/api/api-layer.md` (HTTP contracts, authentication and request flow), `docs/architecture/incremental-validation.md`, `docs/architecture/adr-0002-one-table-per-rdf-term-kind.md` (why each RDF term kind has its own table) and `docs/architecture/adr-0001-authentication-and-authorization.md` (who authenticates whom; the plan is in `authentication-implementation-plan.md`, the CA and certificates in `docs/operations/pki.md`).
+A generic NestJS + Fastify API over a fixed PostgreSQL "OneDB" schema that stores RDF-like triples with typed values, plus SHACL Core validation on every write. For depth, read `docs/architecture/core-api-boundaries.md` (scope rules), `docs/api/api-layer.md` (HTTP contracts, authentication and request flow), `docs/architecture/incremental-validation.md`, `docs/architecture/adr-0002-one-table-per-rdf-term-kind.md` (why each RDF term kind has its own table) and `docs/architecture/adr-0001-authentication-and-authorization.md` (who authenticates whom; the plan is in `authentication-implementation-plan.md`, the CA and certificates in `docs/operations/pki.md`). All decisions are indexed in `docs/architecture/README.md`.
 
 ## Commands
 
@@ -87,8 +87,10 @@ Persistence is limited to `dataTypes`, `valueList`, `Triples`, the `dt*` typed v
 ## Review before a pull request is ready
 
 - A pull request with code gets an independent review before it is marked ready or put forward for merging, also when it is small and also when a background agent built it. Reviewer agents each take one lens: correctness and edge cases, security, tests and documentation. A second agent then tries to refute every finding before anything is changed for it.
-- Fix what survives the check, or record why it stays, and name the review and its outcome in the commit note (Verification or Remarks).
-- A documentation change that makes design decisions (security choices, configuration or API contracts) gets one lighter review of the same kind. A purely editorial change needs none.
+- Fix what survives the check, or record why it stays, and name the review and its outcome in the commit note (Verification or Remarks). A finding that stays and is still work later becomes an issue, and the note links to it.
+- A documentation change that makes design decisions (security choices, configuration or API contracts) gets one lighter review of the same kind. A correction, as "Work and decisions" defines it, needs none.
+
+This repository has moved to the way of working in "Work and decisions".
 
 <!-- shared-block:start. Do not edit this block here: it is maintained centrally. -->
 ## Shared agreements

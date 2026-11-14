@@ -43,6 +43,8 @@ class Unbounded extends Error {}
  * A nested shape reads only what its constraints read at the node it applies to, since targets do
  * not apply there: all of that node's triples only for `sh:closed` and the pair constraints, so a
  * change to a node that is checked only with `sh:class` affects its referrers only through `rdf:type`.
+ * Two reads follow from how the worker and shacl-engine run, not from SHACL: whether that node is an
+ * RDF list node, and the reads of a qualified value shape at the node of its property shape too.
  */
 export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
   const bySubject = new Map<string, CoreTriple[]>();
@@ -106,6 +108,10 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
   const collect = (shape: string, prefix: readonly PathStep[], stack: ReadonlySet<string>) => {
     if (stack.has(shape)) throw new Unbounded('a recursive shape');
     const inner = new Set([...stack, shape]);
+    // The worker gives an RDF list node the term kind of a blank node, which it sees from the node's
+    // rdf:first and rdf:rest, so a nested shape reads those at its node. A change to them is a shape
+    // change, which validates in full; this read only puts the node's triples in the subgraph.
+    if (prefix.length > 0) add(prefix, RDF + 'first', false);
     const constraints = bySubject.get(shape) ?? [];
     for (const triple of constraints) {
       const name = triple.predicate.value.startsWith(SH) ? triple.predicate.value.slice(SH.length) : undefined;
@@ -139,6 +145,11 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
       ];
       for (const member of nested) collect(member, values, inner);
     }
+    // shacl-engine 1.1.2 validates a qualified value shape with the qualified value as focus node, but
+    // keeps the value node of the enclosing context, on which the qualified shape's own constraints
+    // and nested shapes then run. Below a value node that is the node this shape applies to, or,
+    // through nested qualified shapes, the node one of them applies to; collecting there covers both.
+    for (const member of objects(shape, SH + 'qualifiedValueShape')) collect(member, prefix, inner);
     // An object target reads the triples that point at the focus node.
     for (const predicate of objects(shape, SH + 'targetObjectsOf')) add(prefix, predicate, true);
   };

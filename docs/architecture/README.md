@@ -26,5 +26,6 @@ The one entry point for the decisions of this repository. A new decision that to
 | Integrity between `valueList` and the `dt*` tables stays a runtime responsibility, with no extra tables to normalize it | [Core API boundaries, "What the core API explicitly does not solve"](core-api-boundaries.md#what-the-core-api-explicitly-does-not-solve) |
 | The project's principles and what is out of scope | [README, "Principles"](../../README.md#principles) and ["Out of scope"](../../README.md#out-of-scope) |
 | The legacy JSON shape routes stay for existing clients, on the SHACL Core engine | [README, "Legacy JSON shape adapters"](../../README.md#legacy-json-shape-adapters) |
+| When a query fails, PostgreSQL's message stays in the log, escaped and cut to 256 characters, rather than only its SQLSTATE (2026-11-14) | [API layer, "Error handling"](../api/api-layer.md#error-handling) |
 | Incremental validation is optional and off by default, and falls back to a full validation | [Incremental SHACL validation, "When to validate in full after all"](incremental-validation.md#when-to-validate-in-full-after-all) |
 | `@swc/core` stays pinned to 1.16.2 | [Commit note](../commits/2026-10-11-dto-validation-in-tests.md) |

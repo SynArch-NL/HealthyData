@@ -308,7 +308,7 @@ As built in HD (2026-10-27, branch `feat/database-roles`; the consumers follow i
 
 ## Phase 3 (optional): identity provider
 
-**Not built.** It is built when an environment chooses to authenticate HD's callers through an identity provider, and until then the client certificate is the only method; the provider notes below are checked again at that time (decided on 2026-11-14, [decision index](README.md)). Designed on 2026-10-28 and revised the same day after an independent review (security, standards and provider facts, consistency; each finding checked by a second agent); built when an environment chooses to authenticate HD's callers through an identity provider. Builds on 1b.2.
+**Not built.** It is built when an environment chooses to authenticate HD's callers through an identity provider; until then the client certificate method stands, and the provider notes below are checked again at that time (decided on 2026-11-14, [decision index](README.md)). Designed on 2026-10-28 and revised the same day after an independent review (security, standards and provider facts, consistency; each finding checked by a second agent). Builds on 1b.2.
 
 An environment with an OIDC provider can have HD accept access tokens (JWTs from the client-credentials flow) next to the client certificate, so that the provider manages which services may call HD and with which scopes. Phase 3 adds central management, not strength: the certificate already proves the caller's identity, and a token never replaces it.
 

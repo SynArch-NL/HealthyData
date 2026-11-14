@@ -40,6 +40,9 @@ class Unbounded extends Error {}
  * make. Each property shape reads its path step by step and then whatever its value constraints
  * read at the value nodes: `sh:class` the `rdf:type`, nested shapes their own reads. A focus node
  * always reads its own triples, which covers its targets, `sh:closed` and the pair constraints.
+ * A nested shape reads only what its constraints read at the node it applies to, since targets do
+ * not apply there: all of that node's triples only for `sh:closed` and the pair constraints, so a
+ * change to a node that is checked only with `sh:class` affects its referrers only through `rdf:type`.
  */
 export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
   const bySubject = new Map<string, CoreTriple[]>();
@@ -103,11 +106,12 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
   const collect = (shape: string, prefix: readonly PathStep[], stack: ReadonlySet<string>) => {
     if (stack.has(shape)) throw new Unbounded('a recursive shape');
     const inner = new Set([...stack, shape]);
-    if (prefix.length > 0) add(prefix, undefined, false);
     const constraints = bySubject.get(shape) ?? [];
     for (const triple of constraints) {
       const name = triple.predicate.value.startsWith(SH) ? triple.predicate.value.slice(SH.length) : undefined;
       if (name === 'qualifiedValueShapesDisjoint') throw new Unbounded('sh:qualifiedValueShapesDisjoint');
+      // Apart from the paths below and the rdf:type of sh:class, these are the only constraints that
+      // read triples of the node the shape applies to; the others look only at the value node's term.
       if (name === 'closed' || name === 'equals' || name === 'disjoint' || name === 'lessThan' || name === 'lessThanOrEquals') {
         add(prefix, undefined, false);
       }

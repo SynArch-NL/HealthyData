@@ -17,7 +17,7 @@ The stored dataset conforms before the write. Every validated write and the audi
 - **Own triples:** a focus node always reads all of its own triples. This covers the targets (`sh:targetClass`, `sh:targetSubjectsOf`), `sh:closed` and the pair constraints (`sh:equals`, `sh:disjoint`, `sh:lessThan`, `sh:lessThanOrEquals`).
 - **Paths:** a property shape reads its path step by step. Sequences, alternatives, `sh:inversePath` and `sh:zeroOrOnePath` are expanded into step sequences.
 - **`sh:class`:** reads the `rdf:type` of the value nodes.
-- **Nested shapes:** `sh:node`, `sh:property`, `sh:and`, `sh:or`, `sh:xone`, `sh:not` and `sh:qualifiedValueShape` add their own patterns after the steps that lead to their focus node. On a node shape that is the focus node itself; on a property shape it is the value nodes.
+- **Nested shapes:** `sh:node`, `sh:property`, `sh:and`, `sh:or`, `sh:xone`, `sh:not` and `sh:qualifiedValueShape` add their own patterns after the steps that lead to their focus node. On a node shape that is the focus node itself; on a property shape it is the value nodes. A nested shape reads only what its own constraints read there, because targets do not apply to it: all triples of that node only for `sh:closed` and the pair constraints. `sh:or ( [ sh:class ex:A ] [ sh:class ex:B ] )` on a property thus reads the `rdf:type` of the value nodes and nothing else of them.
 - **`sh:targetObjectsOf`:** reads the triples that point to the focus node.
 
 `rdfs:subClassOf` belongs to the shapes: `shacl-engine` resolves subclasses when it compiles the shapes.
@@ -28,7 +28,7 @@ The stored dataset conforms before the write. Every validated write and the audi
 
 - **Affected focus nodes** (`affectedFocusNodes`). For each pattern and each changed triple with the predicate that is read, the pattern is walked back from the node read in the dataset after the write. The nodes where that ends are the affected focus nodes.
   - The subjects of all changed triples always belong to them.
-  - A label change of a node thus affects only that node. Referrers through an `sh:class` path are affected only when the `rdf:type` changes.
+  - A label change of a node thus affects only that node. Referrers through an `sh:class` path are affected only when the `rdf:type` changes, also when the `sh:class` sits in a nested shape.
 - **Subgraph** (`focusSubgraph`). All triples of the affected nodes and of every node their patterns reach going forward, plus the triples that point to a reached node for inverse reads.
 - **Validation.** The worker validates the subgraph against the known shapes. Per shape it validates only the targets that are affected, with everything that follows from them. This is because results of nested shapes name the value node as `focusNode`, not the affected node.
 
@@ -52,11 +52,11 @@ A full validation rejects a dataset above `SHACL_MAX_DATA_TRIPLES` when it reads
 
 `tests/validation/incremental-equivalence.spec.ts` compares the incremental validation with the full one in 3,000 random cases. Each case has:
 
-- one to three of seventeen shape templates, together covering all the constructs above, also nested on value nodes and with a subclass;
+- one to three of twenty-six shape templates, together covering all the constructs above, also nested on value nodes (including `sh:closed` and the pair constraints there) and with a subclass;
 - a valid dataset;
 - a random change.
 
-Both approaches must give exactly the same errors, both for the written dataset and for a planned change. To check that the test really covers the engine, each part of the analysis and the engine was broken separately (eleven variants); the test failed for every variant.
+Both approaches must give exactly the same errors, both for the written dataset and for a planned change. To check that the test really covers the engine, each part of the analysis and the engine was broken separately (eleven variants, and later the reads of `sh:class` and of `sh:closed` and the pair constraints on nested shapes); the test failed for every variant. Separate tests check that a `sh:class` under `sh:and`, `sh:or`, `sh:xone`, `sh:not`, `sh:node` or `sh:qualifiedValueShape` reads only the `rdf:type` of the value nodes, and that `sh:closed` and a pair constraint there still read all of their triples.
 
 ## What changes for consumers
 

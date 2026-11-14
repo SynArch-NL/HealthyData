@@ -46,6 +46,16 @@ const SHAPES = [
   'ex:D rdfs:subClassOf ex:B. ex:S17 a sh:NodeShape; sh:targetClass ex:C; sh:property [sh:path ex:p; sh:class ex:B; sh:maxCount 1].',
   // Language-tagged literals.
   'ex:S18 a sh:NodeShape; sh:targetSubjectsOf ex:s; sh:property [sh:path ex:s; sh:languageIn ("nl" "en"); sh:uniqueLang true].',
+  // Nested shapes whose constraints read more of a value node than its type: sh:closed and the pair
+  // constraints, also mixed with sh:class, under an inverse path and in a shape with targets of its own.
+  'ex:S19 a sh:NodeShape; sh:targetClass ex:A; sh:property [sh:path ex:r; sh:node [sh:closed true; sh:ignoredProperties (rdf:type); sh:property [sh:path ex:q]; sh:property [sh:path ex:s]]].',
+  'ex:S20 a sh:NodeShape; sh:targetClass ex:C; sh:property [sh:path ex:p; sh:node [sh:property [sh:path ex:r; sh:disjoint ex:p]]].',
+  'ex:S21 a sh:NodeShape; sh:targetClass ex:B; sh:property [sh:path ex:r; sh:xone ([sh:class ex:A] [sh:disjoint ex:p])].',
+  'ex:S22 a sh:NodeShape; sh:targetClass ex:A; sh:property [sh:path ex:p; sh:qualifiedValueShape [sh:property [sh:path ex:s; sh:minCount 1]]; sh:qualifiedMaxCount 1].',
+  'ex:S23 a sh:NodeShape; sh:targetClass ex:D; sh:property [sh:path ex:q; sh:or ([sh:datatype xsd:integer] [sh:class ex:A])].',
+  'ex:S24 a sh:NodeShape; sh:targetClass ex:C; sh:property [sh:path ex:s; sh:node ex:N24]. ex:N24 a sh:NodeShape; sh:targetSubjectsOf ex:p; sh:class ex:B.',
+  'ex:S25 a sh:NodeShape; sh:targetClass ex:B; sh:property [sh:path ex:q; sh:node [sh:property [sh:path ex:p; sh:equals ex:r]]].',
+  'ex:S26 a sh:NodeShape; sh:targetClass ex:A; sh:property [sh:path [sh:inversePath ex:p]; sh:not [sh:closed true; sh:ignoredProperties (rdf:type ex:p)]].',
 ];
 const NODES = ['n0', 'n1', 'n2', 'n3', 'n4', 'n5'].map((name) => EX + name);
 const CLASSES = ['A', 'B', 'C', 'D'].map((name) => EX + name);
@@ -78,6 +88,9 @@ function memoryReader(triples: readonly CoreTriple[]): GraphReader {
 
 const errorKeys = (result: ShapeValidationResult) =>
   result.errors.map((e) => [e.focusNode, e.sourceShape, e.constraintComponent, e.path ?? ''].join(' | ')).sort();
+
+/** A triple about `ex:` nodes; `o` is a node, or a string literal when `literal`. */
+const fact = (id: string, s: string, p: string, o: string, literal = false): CoreTriple => ({ id, subject: { type: 'iri', value: EX + s }, predicate: { type: 'iri', value: p.startsWith('http') ? p : EX + p }, object: literal ? { type: 'literal', value: o, datatype: XSD + 'string' } : { type: 'iri', value: EX + o } });
 
 describe('incremental validation is equivalent to full validation', () => {
   const service = new CoreValidationService({} as CoreDatasetRepository, {} as DatabaseService, parseEnv({ DB_HOST: 'test', DB_NAME: 'test', DB_USER: 'test', DB_SSL_MODE: 'disable', TLS_MODE: 'off', AUTH_DISABLED: 'true' }));
@@ -152,12 +165,41 @@ describe('incremental validation is equivalent to full validation', () => {
   it('reads only the rdf:type of a node that sh:class checks, so other changes there do not spread', async () => {
     const shapes = parse('ex:S a sh:NodeShape; sh:targetSubjectsOf ex:inModel; sh:property [sh:path ex:inModel; sh:class ex:Model].', 1);
     const model = analyzeShapes(shapes);
-    const t = (id: string, s: string, p: string, o: string, literal = false): CoreTriple => ({ id, subject: { type: 'iri', value: EX + s }, predicate: { type: 'iri', value: p.startsWith('http') ? p : EX + p }, object: literal ? { type: 'literal', value: o, datatype: XSD + 'string' } : { type: 'iri', value: EX + o } });
-    const data = [t('1', 'model', RDF_TYPE, 'Model'), t('2', 'e1', 'inModel', 'model'), t('3', 'e2', 'inModel', 'model'), t('4', 'model', 'name', 'old', true)];
+    const data = [fact('1', 'model', RDF_TYPE, 'Model'), fact('2', 'e1', 'inModel', 'model'), fact('3', 'e2', 'inModel', 'model'), fact('4', 'model', 'name', 'old', true)];
     const reader = memoryReader([...shapes, ...data]);
-    const rename = await affectedFocusNodes(model, { deleted: [data[3]!], inserted: [t('5', 'model', 'name', 'new', true)] }, reader);
+    const rename = await affectedFocusNodes(model, { deleted: [data[3]!], inserted: [fact('5', 'model', 'name', 'new', true)] }, reader);
     expect([...rename]).toEqual([EX + 'model']);
     const retype = await affectedFocusNodes(model, { deleted: [data[0]!], inserted: [] }, reader);
     expect([...retype].sort()).toEqual([EX + 'e1', EX + 'e2', EX + 'model'].sort());
+  });
+
+  // A nested shape on the value nodes reads only what its own constraints read there (#72).
+  it.each([
+    ['sh:or', 'sh:or ([sh:class ex:Person] [sh:class ex:User])'],
+    ['sh:and', 'sh:and ([sh:class ex:User])'],
+    ['sh:xone', 'sh:xone ([sh:class ex:Person] [sh:class ex:User])'],
+    ['sh:not', 'sh:not [sh:class ex:Person]'],
+    ['sh:node', 'sh:node [sh:class ex:User]'],
+    ['sh:qualifiedValueShape', 'sh:qualifiedValueShape [sh:class ex:User]; sh:qualifiedMinCount 1'],
+  ])('reads only the rdf:type of a node that a nested sh:class checks (%s)', async (_construct, constraint) => {
+    const shapes = parse(`ex:S a sh:NodeShape; sh:targetSubjectsOf ex:attributedTo; sh:property [sh:path ex:attributedTo; ${constraint}].`, 1);
+    const model = analyzeShapes(shapes);
+    expect(model.incremental).toBe(true);
+    const data = [fact('1', 'user', RDF_TYPE, 'User'), fact('2', 'r1', 'attributedTo', 'user'), fact('3', 'r2', 'attributedTo', 'user'), fact('4', 'user', 'name', 'old', true)];
+    const reader = memoryReader([...shapes, ...data]);
+    const rename = await affectedFocusNodes(model, { deleted: [data[3]!], inserted: [fact('5', 'user', 'name', 'new', true)] }, reader);
+    expect([...rename]).toEqual([EX + 'user']);
+    const retype = await affectedFocusNodes(model, { deleted: [data[0]!], inserted: [fact('6', 'user', RDF_TYPE, 'Person')] }, reader);
+    expect([...retype].sort()).toEqual([EX + 'r1', EX + 'r2', EX + 'user'].sort());
+  });
+
+  it('still reads all triples of a nested node that sh:closed or a pair constraint checks', async () => {
+    for (const nested of ['sh:node [sh:closed true; sh:ignoredProperties (rdf:type)]', 'sh:node [sh:property [sh:path ex:knows; sh:disjoint ex:blocks]]']) {
+      const shapes = parse(`ex:S a sh:NodeShape; sh:targetSubjectsOf ex:attributedTo; sh:property [sh:path ex:attributedTo; ${nested}].`, 1);
+      const model = analyzeShapes(shapes);
+      const data = [fact('1', 'user', RDF_TYPE, 'User'), fact('2', 'r1', 'attributedTo', 'user')];
+      const change = await affectedFocusNodes(model, { deleted: [], inserted: [fact('3', 'user', 'blocks', 'r1')] }, memoryReader([...shapes, ...data]));
+      expect([...change].sort(), nested).toEqual([EX + 'r1', EX + 'user'].sort());
+    }
   });
 });

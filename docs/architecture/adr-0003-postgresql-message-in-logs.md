@@ -18,7 +18,7 @@ PostgreSQL's message stays in the log in every environment, escaped and with its
 
 - A value PostgreSQL quotes can reach the log. HD's logs therefore need the same protection as the data: who may read them, how long they are kept, and where they are sent.
 - The full message stays available for finding the cause of a failure, also in production.
-- A failed `ROLLBACK` is not yet logged with the same escaping and bound: [#88](https://github.com/SynArch-NL/HealthyData/issues/88).
+- A failed `ROLLBACK` and the connection check after a certificate reload are not yet logged with the same escaping and bound: [#88](https://github.com/SynArch-NL/HealthyData/issues/88).
 - Changing what is logged is a new decision that supersedes this one.
 
 ## Options considered

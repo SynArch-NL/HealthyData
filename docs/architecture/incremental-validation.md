@@ -19,7 +19,7 @@ The stored dataset conforms before the write. Every validated write and the audi
 - **`sh:class`:** reads the `rdf:type` of the value nodes.
 - **Nested shapes:** `sh:node`, `sh:property`, `sh:and`, `sh:or`, `sh:xone`, `sh:not` and `sh:qualifiedValueShape` add their own patterns after the steps that lead to their focus node. On a node shape that is the focus node itself; on a property shape it is the value nodes. A nested shape reads only what its own constraints read there, because targets do not apply to it: all triples of that node only for `sh:closed` and the pair constraints. `sh:or ( [ sh:class ex:A ] [ sh:class ex:B ] )` on a property thus reads the `rdf:type` of the value nodes and nothing else of them. Two reads follow from how the validation runs rather than from SHACL:
   - The worker gives an RDF list node in data the term kind of a blank node, which it sees from the node's `rdf:first` and `rdf:rest`. A nested shape therefore reads `rdf:first` at its node, which puts the node's triples in the subgraph; a change to it is a shape change anyway. For the value nodes of a shape that is not nested, the two modes can still differ ([#75](https://github.com/SynArch-NL/HealthyData/issues/75)).
-  - `shacl-engine` 1.1.2 validates a `sh:qualifiedValueShape` with the qualified value as focus node, but runs the qualified shape's own constraints and nested shapes on the value node of the enclosing context. Below a value node that is the node of the property shape that holds the qualified shape. The analysis therefore also collects the qualified shape at that node.
+  - `shacl-engine` 1.1.2 validates a `sh:qualifiedValueShape` with the qualified value as focus node, but keeps the value node of the context of the property shape that holds it, and runs the qualified shape's value constraints and nested shapes on that node. Below a value node, and at every level of qualified shapes nested in each other, that is the same node. The analysis follows the engine: it carries that node along while it collects a qualified shape, so the work stays proportional to the shapes.
 - **`sh:targetObjectsOf`:** reads the triples that point to the focus node.
 
 `rdfs:subClassOf` belongs to the shapes: `shacl-engine` resolves subclasses when it compiles the shapes.
@@ -63,6 +63,7 @@ Both approaches must give exactly the same errors, both for the written dataset 
 - a `sh:class` under `sh:and`, `sh:or`, `sh:xone`, `sh:not`, `sh:node` or `sh:qualifiedValueShape` reads only the `rdf:type` of the value nodes;
 - `sh:closed` and each pair constraint on a nested shape still read all triples of its node;
 - a qualified value shape below a value node, and a nested `sh:nodeKind` on an RDF list node in data, give the same errors in both modes.
+- qualified value shapes nested twelve levels deep are analysed without doubling the work per level.
 
 ## What changes for consumers
 

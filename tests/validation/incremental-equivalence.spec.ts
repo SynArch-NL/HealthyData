@@ -254,6 +254,16 @@ describe('incremental validation is equivalent to full validation', () => {
     expect((await expectSameErrors(shapes, data, deletes, insert)).valid).toBe(valid);
   });
 
+  // Collecting a qualified value shape twice per level doubled the work at every level of nesting.
+  it('analyses nested qualified value shapes without doubling the work per level', () => {
+    let chain = '[sh:class ex:B]';
+    for (let level = 0; level < 12; level++) chain = `[sh:path ex:p${level}; sh:qualifiedValueShape ${chain}; sh:qualifiedMinCount 1]`;
+    const model = analyzeShapes(parse(`${owner}[sh:path ex:r; sh:node [sh:property ${chain}]].`, 1));
+    expect(model.incremental).toBe(true);
+    // Twelve levels: about two hundred patterns, against more than twenty thousand when doubled.
+    expect(model.patterns.length).toBeLessThan(1000);
+  });
+
   // The worker gives an RDF list node in data the term kind of a blank node, so the subgraph must hold
   // the triples of the node a nested shape checks.
   it.each([

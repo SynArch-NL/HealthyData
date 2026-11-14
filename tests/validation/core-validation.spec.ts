@@ -124,3 +124,24 @@ describe('generic SHACL Core adapter', () => {
     expect((await engine.validate(dataset(required('"ja"@en')))).valid).toBe(false);
   });
 });
+
+describe('sh:datatype on large literal values', () => {
+  const XSD = 'http://www.w3.org/2001/XMLSchema#';
+  const shape = (datatype: string) => dataset(`ex:S a sh:NodeShape;sh:targetNode ex:a;sh:property [sh:path ex:p;sh:datatype xsd:${datatype}].`);
+  // The large value is built directly: the Turtle parser is not what these tests are about.
+  const value = (lexical: string, datatype: string): CoreTriple => ({id:'value',subject:{type:'iri',value:'https://generic.test/a'},predicate:{type:'iri',value:'https://generic.test/p'},object:{type:'literal',value:lexical,datatype:XSD+datatype}});
+  // 16 MiB of hex digits, 8 MiB of binary data: an image of the size a consumer stores.
+  const hex = 'AB'.repeat(8 * 1024 * 1024);
+  it.each([
+    ['16,777,216 hex digits', 'hexBinary', hex, true],
+    ['16,777,217 hex digits', 'hexBinary', hex + 'A', false],
+    ['16,777,216 characters ending in a non-hex character', 'hexBinary', hex.slice(0, -1) + 'G', false],
+    ['8,388,608 code points with one above U+00FF', 'string', 'a'.repeat(8 * 1024 * 1024 - 1) + '€', true],
+    ['a character above U+FFFF', 'string', 'Zoë 😀', true],
+    ['a lone surrogate', 'string', 'a\ud800b', false],
+  ])('checks a value of %s', async (_label, datatype, lexical, valid) => {
+    const result = await service().validate([...shape(datatype), value(lexical, datatype)]);
+    expect(result.valid).toBe(valid);
+    if (!valid) expect(result.errors[0]).toMatchObject({code:'DatatypeMismatch',expectedDatatype:'xsd:'+datatype,actualDatatype:'xsd:'+datatype});
+  });
+});

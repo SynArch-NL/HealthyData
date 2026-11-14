@@ -1,7 +1,7 @@
 # Request: incremental validation reads only `rdf:type` through a nested `sh:class`
 
 - **Filed by:** OneDB-Scheduler
-- **Issue:** (follows)
+- **Issue:** #72
 - **Kind:** bug
 - **Urgency:** needed: editing a user takes longer than clients wait once a database is populated
 

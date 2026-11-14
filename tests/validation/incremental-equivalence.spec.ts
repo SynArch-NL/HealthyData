@@ -46,6 +46,22 @@ const SHAPES = [
   'ex:D rdfs:subClassOf ex:B. ex:S17 a sh:NodeShape; sh:targetClass ex:C; sh:property [sh:path ex:p; sh:class ex:B; sh:maxCount 1].',
   // Language-tagged literals.
   'ex:S18 a sh:NodeShape; sh:targetSubjectsOf ex:s; sh:property [sh:path ex:s; sh:languageIn ("nl" "en"); sh:uniqueLang true].',
+  // More nested shapes on value nodes: sh:closed and the pair constraints, also mixed with sh:class and
+  // under an inverse path, a nested property shape in sh:qualifiedValueShape, a datatype or a class,
+  // and a nested shape with targets of its own.
+  'ex:S19 a sh:NodeShape; sh:targetClass ex:A; sh:property [sh:path ex:r; sh:node [sh:closed true; sh:ignoredProperties (rdf:type); sh:property [sh:path ex:q]; sh:property [sh:path ex:s]]].',
+  'ex:S20 a sh:NodeShape; sh:targetClass ex:C; sh:property [sh:path ex:p; sh:node [sh:property [sh:path ex:r; sh:disjoint ex:p]]].',
+  'ex:S21 a sh:NodeShape; sh:targetClass ex:B; sh:property [sh:path ex:r; sh:xone ([sh:class ex:A] [sh:disjoint ex:p])].',
+  'ex:S22 a sh:NodeShape; sh:targetClass ex:A; sh:property [sh:path ex:p; sh:qualifiedValueShape [sh:property [sh:path ex:s; sh:minCount 1]]; sh:qualifiedMaxCount 1].',
+  'ex:S23 a sh:NodeShape; sh:targetClass ex:D; sh:property [sh:path ex:q; sh:or ([sh:datatype xsd:integer] [sh:class ex:A])].',
+  'ex:S24 a sh:NodeShape; sh:targetClass ex:C; sh:property [sh:path ex:s; sh:node ex:N24]. ex:N24 a sh:NodeShape; sh:targetSubjectsOf ex:p; sh:class ex:B.',
+  'ex:S25 a sh:NodeShape; sh:targetClass ex:B; sh:property [sh:path ex:q; sh:node [sh:property [sh:path ex:p; sh:equals ex:r]]].',
+  'ex:S26 a sh:NodeShape; sh:targetClass ex:A; sh:property [sh:path [sh:inversePath ex:p]; sh:not [sh:closed true; sh:ignoredProperties (rdf:type ex:p)]].',
+  'ex:S27 a sh:NodeShape; sh:targetClass ex:B; sh:property [sh:path ex:p; sh:and ([sh:property [sh:path ex:q; sh:lessThanOrEquals ex:q]] [sh:class ex:C])].',
+  'ex:S28 a sh:NodeShape; sh:targetClass ex:D; sh:property [sh:path ex:r; sh:node [sh:property [sh:path ex:q; sh:lessThan ex:s]]].',
+  // A qualified value shape below a value node, which shacl-engine also applies to the enclosing value node.
+  'ex:S29 a sh:NodeShape; sh:targetClass ex:A; sh:property [sh:path ex:r; sh:node [sh:property [sh:path ex:p; sh:qualifiedValueShape [sh:class ex:B]; sh:qualifiedMinCount 1]]].',
+  'ex:S30 a sh:NodeShape; sh:targetClass ex:C; sh:property [sh:path ex:s; sh:node [sh:property [sh:path ex:p; sh:qualifiedValueShape [sh:property [sh:path ex:q; sh:minCount 1]]; sh:qualifiedMaxCount 1]]].',
 ];
 const NODES = ['n0', 'n1', 'n2', 'n3', 'n4', 'n5'].map((name) => EX + name);
 const CLASSES = ['A', 'B', 'C', 'D'].map((name) => EX + name);
@@ -79,14 +95,45 @@ function memoryReader(triples: readonly CoreTriple[]): GraphReader {
 const errorKeys = (result: ShapeValidationResult) =>
   result.errors.map((e) => [e.focusNode, e.sourceShape, e.constraintComponent, e.path ?? ''].join(' | ')).sort();
 
+/** A triple about `ex:` nodes; `o` is a node, or a string literal when `literal`. */
+const fact = (id: string, s: string, p: string, o: string, literal = false): CoreTriple => ({ id, subject: { type: 'iri', value: EX + s }, predicate: { type: 'iri', value: p.startsWith('http') ? p : EX + p }, object: literal ? { type: 'literal', value: o, datatype: XSD + 'string' } : { type: 'iri', value: EX + o } });
+
 describe('incremental validation is equivalent to full validation', () => {
   const service = new CoreValidationService({} as CoreDatasetRepository, {} as DatabaseService, parseEnv({ DB_HOST: 'test', DB_NAME: 'test', DB_USER: 'test', DB_SSL_MODE: 'disable', TLS_MODE: 'off', AUTH_DISABLED: 'true' }));
   afterAll(async () => service.onModuleDestroy());
 
+  /**
+   * Validates a change of a valid dataset in full and incrementally (written and planned), expects the
+   * same errors, and returns the full result. `deletes` picks the deleted triples from the data.
+   */
+  const expectSameErrors = async (shapesTurtle: string, dataTurtle: string, deletes: (t: CoreTriple) => boolean, insertTurtle = '') => {
+    const shapes = parse(shapesTurtle, 1);
+    const data = parse(dataTurtle, 1000);
+    const before = [...shapes, ...data];
+    const inspected = await service.validate(before, false, undefined, undefined, true);
+    expect(inspected.valid).toBe(true);
+    const model = analyzeShapes(inspected.shapeTriples ?? []);
+    const change: DatasetChange = { deleted: data.filter(deletes), inserted: insertTurtle ? parse(insertTurtle, 2000) : [] };
+    expect([...change.deleted, ...change.inserted].some((t) => isShapeChange(t, model))).toBe(false);
+    const removed = new Set(change.deleted.map((t) => t.id));
+    const after = [...before.filter((t) => !removed.has(t.id)), ...change.inserted];
+    const full = await service.validate(after);
+    for (const reader of [memoryReader(after), plannedReader(memoryReader(before), change)]) {
+      const focus = await affectedFocusNodes(model, change, reader);
+      const incremental = focus.size === 0
+        ? { valid: true, errors: [], appliedShapeIds: [] }
+        : await service.validate(await focusSubgraph(model, focus, reader), false, inspected.shapeTriples, undefined, false, [...focus]);
+      expect(errorKeys(incremental)).toEqual(errorKeys(full));
+    }
+    return full;
+  };
+  /** Matches a triple by its `ex:` subject and predicate (`a` for `rdf:type`). */
+  const about = (s: string, p: string) => (t: CoreTriple) => t.subject.value === EX + s && t.predicate.value === (p === 'a' ? RDF_TYPE : EX + p);
+
   it('gives the same errors for random shapes, valid datasets, and changes', async () => {
     let compared = 0;
     let invalidChanges = 0;
-    for (let seed = 1; seed <= 3000; seed++) {
+    for (let seed = 1; seed <= 6000; seed++) {
       const next = random(seed);
       const pick = <T>(items: readonly T[]): T => items[Math.floor(next() * items.length)]!;
       // Few shapes per case, so that the reads of one shape do not hide a gap in another's.
@@ -140,8 +187,8 @@ describe('incremental validation is equivalent to full validation', () => {
       if (!full.valid) invalidChanges++;
     }
     // The cases must exercise both outcomes.
-    expect(compared).toBeGreaterThan(2000);
-    expect(invalidChanges).toBeGreaterThan(300);
+    expect(compared).toBeGreaterThan(4000);
+    expect(invalidChanges).toBeGreaterThan(500);
   }, 300_000);
 
   it('falls back for shapes whose reads are unbounded', () => {
@@ -152,12 +199,78 @@ describe('incremental validation is equivalent to full validation', () => {
   it('reads only the rdf:type of a node that sh:class checks, so other changes there do not spread', async () => {
     const shapes = parse('ex:S a sh:NodeShape; sh:targetSubjectsOf ex:inModel; sh:property [sh:path ex:inModel; sh:class ex:Model].', 1);
     const model = analyzeShapes(shapes);
-    const t = (id: string, s: string, p: string, o: string, literal = false): CoreTriple => ({ id, subject: { type: 'iri', value: EX + s }, predicate: { type: 'iri', value: p.startsWith('http') ? p : EX + p }, object: literal ? { type: 'literal', value: o, datatype: XSD + 'string' } : { type: 'iri', value: EX + o } });
-    const data = [t('1', 'model', RDF_TYPE, 'Model'), t('2', 'e1', 'inModel', 'model'), t('3', 'e2', 'inModel', 'model'), t('4', 'model', 'name', 'old', true)];
+    const data = [fact('1', 'model', RDF_TYPE, 'Model'), fact('2', 'e1', 'inModel', 'model'), fact('3', 'e2', 'inModel', 'model'), fact('4', 'model', 'name', 'old', true)];
     const reader = memoryReader([...shapes, ...data]);
-    const rename = await affectedFocusNodes(model, { deleted: [data[3]!], inserted: [t('5', 'model', 'name', 'new', true)] }, reader);
+    const rename = await affectedFocusNodes(model, { deleted: [data[3]!], inserted: [fact('5', 'model', 'name', 'new', true)] }, reader);
     expect([...rename]).toEqual([EX + 'model']);
     const retype = await affectedFocusNodes(model, { deleted: [data[0]!], inserted: [] }, reader);
     expect([...retype].sort()).toEqual([EX + 'e1', EX + 'e2', EX + 'model'].sort());
+  });
+
+  // A nested shape on the value nodes reads only what its own constraints read there (#72).
+  it.each([
+    ['sh:or', 'sh:or ([sh:class ex:Person] [sh:class ex:User])'],
+    ['sh:and', 'sh:and ([sh:class ex:User])'],
+    ['sh:xone', 'sh:xone ([sh:class ex:Person] [sh:class ex:User])'],
+    ['sh:not', 'sh:not [sh:class ex:Person]'],
+    ['sh:node', 'sh:node [sh:class ex:User]'],
+    ['sh:qualifiedValueShape', 'sh:qualifiedValueShape [sh:class ex:User]; sh:qualifiedMinCount 1'],
+  ])('reads only the rdf:type of a node that a nested sh:class checks (%s)', async (_construct, constraint) => {
+    const shapes = parse(`ex:S a sh:NodeShape; sh:targetSubjectsOf ex:attributedTo; sh:property [sh:path ex:attributedTo; ${constraint}].`, 1);
+    const model = analyzeShapes(shapes);
+    expect(model.incremental).toBe(true);
+    const data = [fact('1', 'user', RDF_TYPE, 'User'), fact('2', 'r1', 'attributedTo', 'user'), fact('3', 'r2', 'attributedTo', 'user'), fact('4', 'user', 'name', 'old', true)];
+    const reader = memoryReader([...shapes, ...data]);
+    const rename = await affectedFocusNodes(model, { deleted: [data[3]!], inserted: [fact('5', 'user', 'name', 'new', true)] }, reader);
+    expect([...rename]).toEqual([EX + 'user']);
+    const retype = await affectedFocusNodes(model, { deleted: [data[0]!], inserted: [fact('6', 'user', RDF_TYPE, 'Person')] }, reader);
+    expect([...retype].sort()).toEqual([EX + 'r1', EX + 'r2', EX + 'user'].sort());
+  });
+
+  it.each([
+    ['sh:closed', 'sh:node [sh:closed true; sh:ignoredProperties (rdf:type)]'],
+    ...['equals', 'disjoint', 'lessThan', 'lessThanOrEquals'].map((pair) => [`sh:${pair}`, `sh:node [sh:property [sh:path ex:knows; sh:${pair} ex:blocks]]`]),
+  ])('still reads all triples of a nested node that %s checks', async (_constraint, nested) => {
+    const shapes = parse(`ex:S a sh:NodeShape; sh:targetSubjectsOf ex:attributedTo; sh:property [sh:path ex:attributedTo; ${nested}].`, 1);
+    const model = analyzeShapes(shapes);
+    const data = [fact('1', 'user', RDF_TYPE, 'User'), fact('2', 'r1', 'attributedTo', 'user')];
+    const change = await affectedFocusNodes(model, { deleted: [], inserted: [fact('3', 'user', 'blocks', 'r1')] }, memoryReader([...shapes, ...data]));
+    expect([...change].sort()).toEqual([EX + 'r1', EX + 'user'].sort());
+  });
+
+  // shacl-engine applies the constraints of a qualified value shape below a value node to the value
+  // node of the enclosing context too; the reads there must reach the focus node.
+  const owner = 'ex:S a sh:NodeShape; sh:targetClass ex:A; sh:property ';
+  it.each([
+    ['a class', owner + '[sh:path ex:r; sh:node [sh:property [sh:path ex:p; sh:qualifiedValueShape [sh:class ex:B]; sh:qualifiedMinCount 1]]].', 'ex:n a ex:A; ex:r ex:v. ex:v a ex:B; ex:p ex:w.', about('v', 'a'), '', false],
+    ['a path', owner + '[sh:path ex:r; sh:node [sh:property [sh:path ex:p; sh:qualifiedValueShape [sh:property [sh:path ex:s; sh:minCount 1]]; sh:qualifiedMinCount 1]]].', 'ex:n a ex:A; ex:r ex:v. ex:v ex:s ex:x; ex:p ex:w.', about('v', 's'), '', false],
+    ['an inverse path to the values', owner + '[sh:path ex:r; sh:node [sh:property [sh:path [sh:inversePath ex:p]; sh:qualifiedValueShape [sh:class ex:B]; sh:qualifiedMinCount 1]]].', 'ex:n a ex:A; ex:r ex:v. ex:v a ex:B. ex:w ex:p ex:v.', about('v', 'a'), '', false],
+    ['a qualified shape in a qualified shape', owner + '[sh:path ex:r; sh:node [sh:property [sh:path ex:p; sh:qualifiedValueShape [sh:path ex:q; sh:qualifiedValueShape [sh:class ex:B]; sh:qualifiedMinCount 1]; sh:qualifiedMinCount 1]]].', 'ex:n a ex:A; ex:r ex:v. ex:v a ex:B; ex:p ex:w. ex:w ex:q ex:z.', about('v', 'a'), '', false],
+    ['two levels down', owner + '[sh:path ex:r; sh:node [sh:property [sh:path ex:t; sh:node [sh:property [sh:path ex:p; sh:qualifiedValueShape [sh:class ex:B]; sh:qualifiedMinCount 1]]]]].', 'ex:n a ex:A; ex:r ex:v. ex:v ex:t ex:u. ex:u a ex:B; ex:p ex:w.', about('u', 'a'), '', false],
+    ['a class past a path', owner + '[sh:path ex:r; sh:node [sh:property [sh:path ex:p; sh:qualifiedValueShape [sh:property [sh:path ex:s; sh:class ex:C]]; sh:qualifiedMinCount 1]]].', 'ex:n a ex:A; ex:r ex:v. ex:v ex:p ex:w; ex:s ex:x. ex:x a ex:C.', about('x', 'a'), '', false],
+    ['an unrelated change', owner + '[sh:path ex:r; sh:node [sh:property [sh:path ex:p; sh:qualifiedValueShape [sh:property [sh:path ex:s; sh:class ex:C]]; sh:qualifiedMinCount 1]]].', 'ex:n a ex:A; ex:r ex:v. ex:v ex:p ex:w; ex:s ex:x. ex:x a ex:C.', () => false, 'ex:n ex:label "x".', true],
+    ['an inserted type', owner + '[sh:path ex:r; sh:node [sh:property [sh:path ex:p; sh:qualifiedValueShape [sh:class ex:B]; sh:qualifiedMaxCount 0]]].', 'ex:n a ex:A; ex:r ex:v. ex:v ex:p ex:w.', () => false, 'ex:v a ex:B.', false],
+  ] as const)('agrees for a qualified value shape below a value node with %s', async (_case, shapes, data, deletes, insert, valid) => {
+    expect((await expectSameErrors(shapes, data, deletes, insert)).valid).toBe(valid);
+  });
+
+  // Collecting a qualified value shape twice per level doubled the work at every level of nesting.
+  it('analyses nested qualified value shapes without doubling the work per level', () => {
+    let chain = '[sh:class ex:B]';
+    for (let level = 0; level < 12; level++) chain = `[sh:path ex:p${level}; sh:qualifiedValueShape ${chain}; sh:qualifiedMinCount 1]`;
+    const model = analyzeShapes(parse(`${owner}[sh:path ex:r; sh:node [sh:property ${chain}]].`, 1));
+    expect(model.incremental).toBe(true);
+    // Twelve levels: about two hundred patterns, against more than twenty thousand when doubled.
+    expect(model.patterns.length).toBeLessThan(1000);
+  });
+
+  // The worker gives an RDF list node in data the term kind of a blank node, so the subgraph must hold
+  // the triples of the node a nested shape checks.
+  it.each([
+    ['sh:IRI', false],
+    ['sh:BlankNode', true],
+  ] as const)('agrees for a nested sh:nodeKind %s on an RDF list node in data', async (kind, valid) => {
+    const shapes = `ex:S a sh:NodeShape; sh:targetClass ex:A; sh:property [sh:path ex:p; sh:node [sh:nodeKind ${kind}]].`;
+    expect((await expectSameErrors(shapes, 'ex:v rdf:first ex:x; rdf:rest rdf:nil. ex:f a ex:A.', () => false, 'ex:f ex:p ex:v.')).valid).toBe(valid);
   });
 });

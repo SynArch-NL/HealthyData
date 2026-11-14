@@ -40,6 +40,12 @@ class Unbounded extends Error {}
  * make. Each property shape reads its path step by step and then whatever its value constraints
  * read at the value nodes: `sh:class` the `rdf:type`, nested shapes their own reads. A focus node
  * always reads its own triples, which covers its targets, `sh:closed` and the pair constraints.
+ * A nested shape reads only what its constraints read at the node it applies to, since targets do
+ * not apply there: all of that node's triples only for `sh:closed` and the pair constraints, so a
+ * change to a node that is checked only with `sh:class` affects its referrers only through `rdf:type`.
+ * Two reads follow from how the worker and shacl-engine run, not from SHACL: whether that node is an
+ * RDF list node, and the value constraints of a qualified value shape below a value node, which run
+ * on the value node of the enclosing context.
  */
 export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
   const bySubject = new Map<string, CoreTriple[]>();
@@ -99,41 +105,55 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
   };
   const listMembers = (shape: string, predicate: string) => objects(shape, predicate).flatMap((head) => list(head));
 
-  /** The reads of a shape applied to the node that `prefix` reaches. Shapes are not recursive. */
-  const collect = (shape: string, prefix: readonly PathStep[], stack: ReadonlySet<string>) => {
+  /**
+   * The reads of a shape applied to the node that `prefix` reaches. `inherited` is where the value
+   * node of the enclosing context lies (undefined at a root): shacl-engine 1.1.2 runs a node shape's
+   * value constraints and nested shapes on that node, which differs from the focus node only below a
+   * qualified value shape (see there). Shapes are not recursive.
+   */
+  const collect = (shape: string, prefix: readonly PathStep[], inherited: readonly PathStep[] | undefined, stack: ReadonlySet<string>) => {
     if (stack.has(shape)) throw new Unbounded('a recursive shape');
     const inner = new Set([...stack, shape]);
-    if (prefix.length > 0) add(prefix, undefined, false);
+    // The worker gives an RDF list node the term kind of a blank node, which it sees from the node's
+    // rdf:first and rdf:rest, so a nested shape reads those at its node. A change to them is a shape
+    // change, which validates in full; this read only puts the node's triples in the subgraph.
+    if (prefix.length > 0) add(prefix, RDF + 'first', false);
     const constraints = bySubject.get(shape) ?? [];
     for (const triple of constraints) {
       const name = triple.predicate.value.startsWith(SH) ? triple.predicate.value.slice(SH.length) : undefined;
       if (name === 'qualifiedValueShapesDisjoint') throw new Unbounded('sh:qualifiedValueShapesDisjoint');
+      // Apart from the paths below and the rdf:type of sh:class, these are the only constraints that
+      // read triples of the node the shape applies to; the others look only at the value node's term.
       if (name === 'closed' || name === 'equals' || name === 'disjoint' || name === 'lessThan' || name === 'lessThanOrEquals') {
         add(prefix, undefined, false);
       }
     }
+    const hasClass = objects(shape, SH + 'class').length > 0;
+    // Like sh:node, sh:property applies to the value nodes: the focus node of a node shape, the path
+    // values of a property shape.
+    const nested = [
+      ...objects(shape, SH + 'node'),
+      ...objects(shape, SH + 'property'),
+      ...objects(shape, SH + 'not'),
+      ...listMembers(shape, SH + 'and'),
+      ...listMembers(shape, SH + 'or'),
+      ...listMembers(shape, SH + 'xone'),
+    ];
     const paths = objects(shape, SH + 'path');
-    // Constraints apply to the focus node of a node shape, and to the value nodes of a property shape.
-    const valuePrefixes: PathStep[][] = paths.length === 0
-      ? [[...prefix]]
-      : paths.flatMap((path) => branches(path, false)).map((branch) => {
-        branch.forEach((step, index) => add([...prefix, ...branch.slice(0, index)], step.predicate, step.inverse));
-        return [...prefix, ...branch];
-      });
-    for (const values of valuePrefixes) {
-      if (objects(shape, SH + 'class').length > 0) add(values, RDF_TYPE, false);
-      // Like sh:node, sh:property applies to the value nodes: the focus node of a node shape, the
-      // path values of a property shape.
-      const nested = [
-        ...objects(shape, SH + 'node'),
-        ...objects(shape, SH + 'property'),
-        ...objects(shape, SH + 'not'),
-        ...objects(shape, SH + 'qualifiedValueShape'),
-        ...listMembers(shape, SH + 'and'),
-        ...listMembers(shape, SH + 'or'),
-        ...listMembers(shape, SH + 'xone'),
-      ];
-      for (const member of nested) collect(member, values, inner);
+    if (paths.length === 0) {
+      const at = inherited ?? prefix;
+      if (hasClass) add(at, RDF_TYPE, false);
+      for (const member of nested) collect(member, at, inherited, inner);
+    }
+    for (const branch of paths.flatMap((path) => branches(path, false))) {
+      branch.forEach((step, index) => add([...prefix, ...branch.slice(0, index)], step.predicate, step.inverse));
+      const values = [...prefix, ...branch];
+      if (hasClass) add(values, RDF_TYPE, false);
+      for (const member of nested) collect(member, values, values, inner);
+      // shacl-engine 1.1.2 validates a qualified value shape with the qualified value as focus node but
+      // keeps the value node of this shape's context, so the qualified shape's value constraints and
+      // nested shapes run there; at every level of nested qualified shapes that is the same node.
+      for (const member of objects(shape, SH + 'qualifiedValueShape')) collect(member, values, inherited, inner);
     }
     // An object target reads the triples that point at the focus node.
     for (const predicate of objects(shape, SH + 'targetObjectsOf')) add(prefix, predicate, true);
@@ -144,7 +164,7 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
       (t.predicate.value === RDF_TYPE && (t.object.value === SH + 'NodeShape' || t.object.value === SH + 'PropertyShape'))
       || ['targetClass', 'targetNode', 'targetSubjectsOf', 'targetObjectsOf', 'property', 'path'].some((name) => t.predicate.value === SH + name)));
     add([], undefined, false);
-    for (const root of roots) collect(root, [], new Set());
+    for (const root of roots) collect(root, [], undefined, new Set());
   } catch (error) {
     if (error instanceof Unbounded) {
       return { incremental: false, reason: error.message, patterns: [], shapeSubjects };

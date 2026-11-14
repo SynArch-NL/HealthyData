@@ -8,6 +8,7 @@ The one entry point for the decisions of this repository. A new decision that to
 | --- | --- | --- |
 | [ADR 0001](adr-0001-authentication-and-authorization.md) | Authentication, authorization and transport security | accepted (2026-10-19) |
 | [ADR 0002](adr-0002-one-table-per-rdf-term-kind.md) | One typed value table per RDF term kind | accepted (2026-10-26) |
+| [ADR 0003](adr-0003-postgresql-message-in-logs.md) | PostgreSQL's message stays in HD's logs | accepted (2026-11-14) |
 
 ## Other decisions and decision sections
 
@@ -26,6 +27,5 @@ The one entry point for the decisions of this repository. A new decision that to
 | Integrity between `valueList` and the `dt*` tables stays a runtime responsibility, with no extra tables to normalize it | [Core API boundaries, "What the core API explicitly does not solve"](core-api-boundaries.md#what-the-core-api-explicitly-does-not-solve) |
 | The project's principles and what is out of scope | [README, "Principles"](../../README.md#principles) and ["Out of scope"](../../README.md#out-of-scope) |
 | The legacy JSON shape routes stay for existing clients, on the SHACL Core engine | [README, "Legacy JSON shape adapters"](../../README.md#legacy-json-shape-adapters) |
-| When a query fails, PostgreSQL's message stays in the log in every environment, escaped and cut to 256 characters; a value it quotes can therefore reach the log, so the logs need the same protection as the data. Logging only the SQLSTATE and the constraint, everywhere or in production, was not chosen (2026-11-14) | [API layer, "Error handling"](../api/api-layer.md#error-handling) |
 | Incremental validation is optional and off by default, and falls back to a full validation | [Incremental SHACL validation, "When to validate in full after all"](incremental-validation.md#when-to-validate-in-full-after-all) |
 | `@swc/core` stays pinned to 1.16.2 | [Commit note](../commits/2026-10-11-dto-validation-in-tests.md) |

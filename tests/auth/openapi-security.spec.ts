@@ -44,6 +44,12 @@ describe('OpenAPI document', () => {
     expect((await app.inject({ method: 'GET', url: '/health' })).statusCode).toBe(200);
   });
 
+  it('serves the assets of the UI, which @fastify/static serves', async () => {
+    const response = await app.inject({ method: 'GET', url: '/docs/swagger-ui.css' });
+    expect(response.statusCode).toBe(200);
+    expect(response.headers['content-type']).toMatch(/^text\/css/);
+  });
+
   it('declares the bearer scheme and requires it on every operation except /health', () => {
     expect(document.components.securitySchemes.bearer).toMatchObject({ type: 'http', scheme: 'bearer', bearerFormat: '<clientId>.<secret>' });
     expect(document.paths['/health']!.get!.security).toBeUndefined();

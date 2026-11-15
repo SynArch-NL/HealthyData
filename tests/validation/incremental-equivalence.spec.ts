@@ -265,7 +265,7 @@ describe('incremental validation is equivalent to full validation', () => {
   });
 
   // A disjoint qualified value shape compares each value with the sibling shapes, which the analysis
-  // does not model, so such shapes validate in full.
+  // does not model, so such shapes validate in full (the worker refuses the construct while it is true).
   it('validates disjoint qualified value shapes in full', () => {
     const model = analyzeShapes(parse(owner + '[sh:path ex:p; sh:qualifiedValueShape [sh:class ex:B]; sh:qualifiedMinCount 1; sh:qualifiedValueShapesDisjoint true].', 1));
     expect(model).toMatchObject({ incremental: false, reason: 'sh:qualifiedValueShapesDisjoint' });

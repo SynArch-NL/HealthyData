@@ -84,17 +84,19 @@ describe('generic SHACL Core adapter', () => {
     expect((await engine.validate(dataset(shapes+'ex:a a ex:Y.'))).errors).toEqual([expect.objectContaining({code:'NotViolation',focusNode:'https://generic.test/a'})]);
     expect((await engine.validate(dataset(shapes+'ex:a a ex:X, ex:Y.'))).errors).toHaveLength(2);
   });
-  it('counts for a disjoint qualified value shape only the values that conform to no sibling shape',async () => {
-    // SHACL 4.7.3: with sh:qualifiedValueShapesDisjoint, a value that conforms to any sibling shape is not counted.
-    const shapes = 'ex:Hand a sh:NodeShape;sh:targetClass ex:Hand;sh:property ex:ThumbShape, ex:FingerShape, ex:ToeShape. '
-      + 'ex:ThumbShape sh:path ex:digit;sh:qualifiedValueShape [sh:class ex:Thumb];sh:qualifiedMinCount 1;sh:qualifiedValueShapesDisjoint true. '
-      + 'ex:FingerShape sh:path ex:digit;sh:qualifiedValueShape [sh:class ex:Finger];sh:qualifiedMaxCount 4;sh:qualifiedValueShapesDisjoint true. '
-      + 'ex:ToeShape sh:path ex:digit;sh:qualifiedValueShape [sh:class ex:Toe];sh:qualifiedMaxCount 5;sh:qualifiedValueShapesDisjoint true. ';
+  it('refuses sh:qualifiedValueShapesDisjoint true, which the engine can miscount',async () => {
+    // shacl-engine's result cache can make a sibling with a nested property shape look conforming, so a
+    // disjoint count leaves out a value it should count (#102): here a violation of ex:P1 that SHACL gives.
+    const siblings = (disjoint: string) => 'ex:Hand a sh:NodeShape;sh:targetClass ex:Hand;sh:property ex:P2, ex:P3, ex:P1. '
+      + `ex:P2 sh:path ex:digit;sh:qualifiedValueShape [sh:property [sh:path ex:s;sh:minCount 1]];sh:qualifiedMaxCount 9;sh:qualifiedValueShapesDisjoint ${disjoint}. `
+      + `ex:P3 sh:path ex:digit;sh:qualifiedValueShape [sh:class ex:Other];sh:qualifiedMaxCount 9;sh:qualifiedValueShapesDisjoint ${disjoint}. `
+      + `ex:P1 sh:path ex:digit;sh:qualifiedValueShape [sh:class ex:Bad];sh:qualifiedMaxCount 0;sh:qualifiedValueShapesDisjoint ${disjoint}. `
+      + 'ex:h a ex:Hand;ex:digit ex:d. ex:d a ex:Bad.';
     const engine = service();
-    expect((await engine.validate(dataset(shapes+'ex:h a ex:Hand;ex:digit ex:d1, ex:d2. ex:d1 a ex:Thumb. ex:d2 a ex:Finger.'))).valid).toBe(true);
-    // ex:d1 also conforms to the finger shape, though not to the toe shape: it does not count as a thumb.
-    expect((await engine.validate(dataset(shapes+'ex:h a ex:Hand;ex:digit ex:d1. ex:d1 a ex:Thumb, ex:Finger.'))).errors)
-      .toEqual([expect.objectContaining({code:'QualifiedMinCountViolation',sourceShape:'https://generic.test/ThumbShape',focusNode:'https://generic.test/h'})]);
+    await expect(engine.validate(dataset(siblings('true')))).rejects.toMatchObject({response:{code:'InvalidShapesGraph'}});
+    // Without disjointness the count is plain, and the violation is reported.
+    expect((await engine.validate(dataset(siblings('false')))).errors)
+      .toEqual([expect.objectContaining({code:'QualifiedMaxCountViolation',sourceShape:'https://generic.test/P1',focusNode:'https://generic.test/h'})]);
   });
   it('reports the version of the installed shacl-engine in its capabilities',() => {
     const installed = JSON.parse(readFileSync(join(process.cwd(), 'node_modules', 'shacl-engine', 'package.json'), 'utf8')).version;

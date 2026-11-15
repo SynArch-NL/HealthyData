@@ -9,6 +9,7 @@ The one entry point for the decisions of this repository. A new decision that to
 | [ADR 0001](adr-0001-authentication-and-authorization.md) | Authentication, authorization and transport security | accepted (2026-10-19) |
 | [ADR 0002](adr-0002-one-table-per-rdf-term-kind.md) | One typed value table per RDF term kind | accepted (2026-10-26) |
 | [ADR 0003](adr-0003-postgresql-message-in-logs.md) | PostgreSQL's message stays in HD's logs | accepted (2026-11-14) |
+| [ADR 0004](adr-0004-refuse-disjoint-qualified-value-shapes.md) | HD refuses `sh:qualifiedValueShapesDisjoint true` until the engine counts it correctly | accepted (2026-11-15) |
 
 ## Other decisions and decision sections
 

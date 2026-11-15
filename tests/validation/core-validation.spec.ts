@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Parser, type Term } from 'n3';
 import { CoreValidationService } from '../../src/validation/shacl/core-validation.service';
@@ -74,6 +76,31 @@ describe('generic SHACL Core adapter', () => {
     expect((await engine.validate(dataset(source+'ex:a ex:p ex:b;ex:ignored "ok".'))).valid).toBe(true);
     expect((await engine.validate(dataset(source+'ex:a ex:p ex:b;ex:unknown "bad".'))).valid).toBe(false);
     expect((await engine.validate(dataset(source+'ex:a ex:p ex:other.'))).valid).toBe(false);
+  });
+  it('applies each value of sh:not on its own',async () => {
+    const shapes = 'ex:S a sh:NodeShape;sh:targetNode ex:a;sh:not ex:IsX, ex:IsY. ex:IsX sh:class ex:X. ex:IsY sh:class ex:Y. ';
+    const engine = service();
+    expect((await engine.validate(dataset(shapes+'ex:a a ex:Z.'))).valid).toBe(true);
+    expect((await engine.validate(dataset(shapes+'ex:a a ex:Y.'))).errors).toEqual([expect.objectContaining({code:'NotViolation',focusNode:'https://generic.test/a'})]);
+    expect((await engine.validate(dataset(shapes+'ex:a a ex:X, ex:Y.'))).errors).toHaveLength(2);
+  });
+  it('refuses sh:qualifiedValueShapesDisjoint true, which the engine can miscount',async () => {
+    // shacl-engine's result cache can make a sibling with a nested property shape look conforming, so a
+    // disjoint count leaves out a value it should count (#102): here a violation of ex:P1 that SHACL gives.
+    const siblings = (disjoint: string) => 'ex:Hand a sh:NodeShape;sh:targetClass ex:Hand;sh:property ex:P2, ex:P3, ex:P1. '
+      + `ex:P2 sh:path ex:digit;sh:qualifiedValueShape [sh:property [sh:path ex:s;sh:minCount 1]];sh:qualifiedMaxCount 9;sh:qualifiedValueShapesDisjoint ${disjoint}. `
+      + `ex:P3 sh:path ex:digit;sh:qualifiedValueShape [sh:class ex:Other];sh:qualifiedMaxCount 9;sh:qualifiedValueShapesDisjoint ${disjoint}. `
+      + `ex:P1 sh:path ex:digit;sh:qualifiedValueShape [sh:class ex:Bad];sh:qualifiedMaxCount 0;sh:qualifiedValueShapesDisjoint ${disjoint}. `
+      + 'ex:h a ex:Hand;ex:digit ex:d. ex:d a ex:Bad.';
+    const engine = service();
+    await expect(engine.validate(dataset(siblings('true')))).rejects.toMatchObject({response:{code:'InvalidShapesGraph'}});
+    // Without disjointness the count is plain, and the violation is reported.
+    expect((await engine.validate(dataset(siblings('false')))).errors)
+      .toEqual([expect.objectContaining({code:'QualifiedMaxCountViolation',sourceShape:'https://generic.test/P1',focusNode:'https://generic.test/h'})]);
+  });
+  it('reports the version of the installed shacl-engine in its capabilities',() => {
+    const installed = JSON.parse(readFileSync(join(process.cwd(), 'node_modules', 'shacl-engine', 'package.json'), 'utf8')).version;
+    expect(service().capabilities()).toMatchObject({engine:'shacl-engine',engineVersion:installed});
   });
   it('resolves targetClass subclasses, targetNode literals and implicit class targets',async () => {
     const source = 'ex:Child rdfs:subClassOf ex:Parent. ex:Parent a sh:NodeShape,rdfs:Class;sh:property [sh:path ex:p;sh:minCount 1]. ex:S sh:targetNode "abc";sh:minLength 2. ex:a a ex:Child;ex:p "ok".';

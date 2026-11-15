@@ -175,7 +175,9 @@ Only Violation blocks; Warning/Info are listed separately in `warnings`.
 
 SPARQL, scripts, AF, imports and recursive shapes are rejected, and so is
 `sh:qualifiedValueShapesDisjoint true` until the engine counts disjoint qualified values correctly
-([#102](https://github.com/SynArch-NL/HealthyData/issues/102)).
+([ADR 0004](docs/architecture/adr-0004-refuse-disjoint-qualified-value-shapes.md),
+[#102](https://github.com/SynArch-NL/HealthyData/issues/102)). A dataset that already holds such a shape answers
+400 to every validated write until a write with `shapes:write` deletes the triple or sets it to `false`.
 `InvalidShapesGraph` (400) distinguishes schema errors from data violations.
 Worker errors, timeouts and the triple limit return recognizable 503 codes and a rollback,
 never a bypass. The error response carries the code in `code` (`ValidationEngineFailure`,

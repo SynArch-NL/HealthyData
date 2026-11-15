@@ -2,7 +2,7 @@
 
 ## Summary
 
-Issue [#91](https://github.com/SynArch-NL/HealthyData/issues/91). `shacl-engine` 1.1.3 corrects three things that HD's worker allows:
+Issue [#91](https://github.com/SynArch-NL/HealthyData/issues/91). `shacl-engine` 1.1.3 corrects three constructs; HD's worker now refuses the second while it is `true` (see there):
 
 - **`sh:not` with more than one value.** 1.1.2 crashed on it ("Cannot read properties of null"), so every write validated against such a shape answered 503 `ValidationEngineFailure`. 1.1.3 applies each value.
 - **`sh:qualifiedValueShapesDisjoint`.** A value that conforms to any sibling shape is no longer counted, as SHACL 4.7.3 says. 1.1.2 left out only a value that conformed to all of them. The engine's result cache can still make a sibling look conforming, which 1.1.3 widens into a count that leaves out a value it should count, so a violation passes ([#102](https://github.com/SynArch-NL/HealthyData/issues/102)). The worker therefore refuses `sh:qualifiedValueShapesDisjoint true` until that is fixed.
@@ -27,6 +27,7 @@ The read analysis of incremental validation followed the old behaviour of the th
   - a change below either of two values of `sh:not` gives the same errors in both modes; each value reads a predicate of its own;
   - disjoint qualified value shapes validate in full.
 - **`docs/architecture/incremental-validation.md`, `README.md`:** the engine version, how a qualified value shape is applied, and the refused construct.
+- **`docs/architecture/adr-0004-refuse-disjoint-qualified-value-shapes.md`** and its row in `docs/architecture/README.md`: the decision to refuse the construct.
 
 ## Verification
 
@@ -43,6 +44,11 @@ The read analysis of incremental validation followed the old behaviour of the th
   - the disjoint count was presented as correct without the cache problem below.
   One finding outside the diff adds a form to #76 and is [#102](https://github.com/SynArch-NL/HealthyData/issues/102).
 - **External review:** a P1 that 1.1.3 widens the cache's fail-open for disjoint counts. It was not refuted (pinning 1.1.2 would not fix it either, as 1.1.2 fails open with two siblings). The owner of the repository chose to refuse the construct until #102 is fixed, which the worker now does.
+- **Own review of the refusal** (the same three lenses and a refuting reviewer): no way around it was found; every spelling the engine reads as true is refused, and a client without `shapes:write` cannot write the flag. Three findings were fixed:
+  - the decision was not recorded, so it is ADR 0004;
+  - the README did not say what a dataset that already holds such a shape does;
+  - the Summary still said the worker allows all three constructs.
+  Four findings were refuted. A further form of the same cache, one named qualified value shape on two sibling property shapes, is added to #102.
 
 ## Remarks
 

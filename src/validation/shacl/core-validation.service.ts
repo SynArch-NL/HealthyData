@@ -20,7 +20,7 @@ export class CoreValidationService implements OnModuleDestroy {
   constructor(@Inject(CoreDatasetRepository) readonly datasets: CoreDatasetRepository, @Inject(DatabaseService) private readonly database: DatabaseService, @Inject(APP_CONFIG) readonly config: AppConfig) {}
 
   capabilities() {
-    return { engine: 'shacl-engine', engineVersion: '1.1.2', profile: 'SHACL Core 1.0', storage: 'OneDB triples', unsupported: ['SHACL-SPARQL', 'SHACL-JS', 'SHACL-AF', 'network imports', 'recursive shapes'], incrementalValidation: this.config.SHACL_INCREMENTAL_VALIDATION, limits: { mutationTimeoutMs: this.config.SHACL_MUTATION_TIMEOUT_MS, auditTimeoutMs: this.config.SHACL_AUDIT_TIMEOUT_MS, maxDataTriples: this.config.SHACL_MAX_DATA_TRIPLES, workerMaxOldGenerationMb: this.config.SHACL_WORKER_MAX_OLD_GENERATION_MB } };
+    return { engine: 'shacl-engine', engineVersion: '1.1.3', profile: 'SHACL Core 1.0', storage: 'OneDB triples', unsupported: ['SHACL-SPARQL', 'SHACL-JS', 'SHACL-AF', 'network imports', 'recursive shapes', 'sh:qualifiedValueShapesDisjoint true'], incrementalValidation: this.config.SHACL_INCREMENTAL_VALIDATION, limits: { mutationTimeoutMs: this.config.SHACL_MUTATION_TIMEOUT_MS, auditTimeoutMs: this.config.SHACL_AUDIT_TIMEOUT_MS, maxDataTriples: this.config.SHACL_MAX_DATA_TRIPLES, workerMaxOldGenerationMb: this.config.SHACL_WORKER_MAX_OLD_GENERATION_MB } };
   }
 
   async audit(): Promise<ShapeValidationResult> {

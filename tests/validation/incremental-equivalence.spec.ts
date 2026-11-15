@@ -59,7 +59,7 @@ const SHAPES = [
   'ex:S26 a sh:NodeShape; sh:targetClass ex:A; sh:property [sh:path [sh:inversePath ex:p]; sh:not [sh:closed true; sh:ignoredProperties (rdf:type ex:p)]].',
   'ex:S27 a sh:NodeShape; sh:targetClass ex:B; sh:property [sh:path ex:p; sh:and ([sh:property [sh:path ex:q; sh:lessThanOrEquals ex:q]] [sh:class ex:C])].',
   'ex:S28 a sh:NodeShape; sh:targetClass ex:D; sh:property [sh:path ex:r; sh:node [sh:property [sh:path ex:q; sh:lessThan ex:s]]].',
-  // A qualified value shape below a value node, which shacl-engine also applies to the enclosing value node.
+  // A qualified value shape below a value node, which shacl-engine applies to the qualified values.
   'ex:S29 a sh:NodeShape; sh:targetClass ex:A; sh:property [sh:path ex:r; sh:node [sh:property [sh:path ex:p; sh:qualifiedValueShape [sh:class ex:B]; sh:qualifiedMinCount 1]]].',
   'ex:S30 a sh:NodeShape; sh:targetClass ex:C; sh:property [sh:path ex:s; sh:node [sh:property [sh:path ex:p; sh:qualifiedValueShape [sh:property [sh:path ex:q; sh:minCount 1]]; sh:qualifiedMaxCount 1]]].',
 ];
@@ -238,20 +238,37 @@ describe('incremental validation is equivalent to full validation', () => {
     expect([...change].sort()).toEqual([EX + 'r1', EX + 'user'].sort());
   });
 
-  // shacl-engine applies the constraints of a qualified value shape below a value node to the value
-  // node of the enclosing context too; the reads there must reach the focus node.
+  // shacl-engine 1.1.3 applies a qualified value shape below a value node to the qualified values
+  // themselves (1.1.2 applied it to the value node of the enclosing context); the reads must reach them.
   const owner = 'ex:S a sh:NodeShape; sh:targetClass ex:A; sh:property ';
   it.each([
-    ['a class', owner + '[sh:path ex:r; sh:node [sh:property [sh:path ex:p; sh:qualifiedValueShape [sh:class ex:B]; sh:qualifiedMinCount 1]]].', 'ex:n a ex:A; ex:r ex:v. ex:v a ex:B; ex:p ex:w.', about('v', 'a'), '', false],
-    ['a path', owner + '[sh:path ex:r; sh:node [sh:property [sh:path ex:p; sh:qualifiedValueShape [sh:property [sh:path ex:s; sh:minCount 1]]; sh:qualifiedMinCount 1]]].', 'ex:n a ex:A; ex:r ex:v. ex:v ex:s ex:x; ex:p ex:w.', about('v', 's'), '', false],
-    ['an inverse path to the values', owner + '[sh:path ex:r; sh:node [sh:property [sh:path [sh:inversePath ex:p]; sh:qualifiedValueShape [sh:class ex:B]; sh:qualifiedMinCount 1]]].', 'ex:n a ex:A; ex:r ex:v. ex:v a ex:B. ex:w ex:p ex:v.', about('v', 'a'), '', false],
-    ['a qualified shape in a qualified shape', owner + '[sh:path ex:r; sh:node [sh:property [sh:path ex:p; sh:qualifiedValueShape [sh:path ex:q; sh:qualifiedValueShape [sh:class ex:B]; sh:qualifiedMinCount 1]; sh:qualifiedMinCount 1]]].', 'ex:n a ex:A; ex:r ex:v. ex:v a ex:B; ex:p ex:w. ex:w ex:q ex:z.', about('v', 'a'), '', false],
-    ['two levels down', owner + '[sh:path ex:r; sh:node [sh:property [sh:path ex:t; sh:node [sh:property [sh:path ex:p; sh:qualifiedValueShape [sh:class ex:B]; sh:qualifiedMinCount 1]]]]].', 'ex:n a ex:A; ex:r ex:v. ex:v ex:t ex:u. ex:u a ex:B; ex:p ex:w.', about('u', 'a'), '', false],
-    ['a class past a path', owner + '[sh:path ex:r; sh:node [sh:property [sh:path ex:p; sh:qualifiedValueShape [sh:property [sh:path ex:s; sh:class ex:C]]; sh:qualifiedMinCount 1]]].', 'ex:n a ex:A; ex:r ex:v. ex:v ex:p ex:w; ex:s ex:x. ex:x a ex:C.', about('x', 'a'), '', false],
-    ['an unrelated change', owner + '[sh:path ex:r; sh:node [sh:property [sh:path ex:p; sh:qualifiedValueShape [sh:property [sh:path ex:s; sh:class ex:C]]; sh:qualifiedMinCount 1]]].', 'ex:n a ex:A; ex:r ex:v. ex:v ex:p ex:w; ex:s ex:x. ex:x a ex:C.', () => false, 'ex:n ex:label "x".', true],
-    ['an inserted type', owner + '[sh:path ex:r; sh:node [sh:property [sh:path ex:p; sh:qualifiedValueShape [sh:class ex:B]; sh:qualifiedMaxCount 0]]].', 'ex:n a ex:A; ex:r ex:v. ex:v ex:p ex:w.', () => false, 'ex:v a ex:B.', false],
+    ['a class', owner + '[sh:path ex:r; sh:node [sh:property [sh:path ex:p; sh:qualifiedValueShape [sh:class ex:B]; sh:qualifiedMinCount 1]]].', 'ex:n a ex:A; ex:r ex:v. ex:v ex:p ex:w. ex:w a ex:B.', about('w', 'a'), '', false],
+    ['a path', owner + '[sh:path ex:r; sh:node [sh:property [sh:path ex:p; sh:qualifiedValueShape [sh:property [sh:path ex:s; sh:minCount 1]]; sh:qualifiedMinCount 1]]].', 'ex:n a ex:A; ex:r ex:v. ex:v ex:p ex:w. ex:w ex:s ex:x.', about('w', 's'), '', false],
+    ['an inverse path to the values', owner + '[sh:path ex:r; sh:node [sh:property [sh:path [sh:inversePath ex:p]; sh:qualifiedValueShape [sh:class ex:B]; sh:qualifiedMinCount 1]]].', 'ex:n a ex:A; ex:r ex:v. ex:w ex:p ex:v; a ex:B.', about('w', 'a'), '', false],
+    ['a qualified shape in a qualified shape', owner + '[sh:path ex:r; sh:node [sh:property [sh:path ex:p; sh:qualifiedValueShape [sh:path ex:q; sh:qualifiedValueShape [sh:class ex:B]; sh:qualifiedMinCount 1]; sh:qualifiedMinCount 1]]].', 'ex:n a ex:A; ex:r ex:v. ex:v ex:p ex:w. ex:w ex:q ex:z. ex:z a ex:B.', about('z', 'a'), '', false],
+    ['two levels down', owner + '[sh:path ex:r; sh:node [sh:property [sh:path ex:t; sh:node [sh:property [sh:path ex:p; sh:qualifiedValueShape [sh:class ex:B]; sh:qualifiedMinCount 1]]]]].', 'ex:n a ex:A; ex:r ex:v. ex:v ex:t ex:u. ex:u ex:p ex:w. ex:w a ex:B.', about('w', 'a'), '', false],
+    ['a class past a path', owner + '[sh:path ex:r; sh:node [sh:property [sh:path ex:p; sh:qualifiedValueShape [sh:property [sh:path ex:s; sh:class ex:C]]; sh:qualifiedMinCount 1]]].', 'ex:n a ex:A; ex:r ex:v. ex:v ex:p ex:w. ex:w ex:s ex:x. ex:x a ex:C.', about('x', 'a'), '', false],
+    ['an unrelated change', owner + '[sh:path ex:r; sh:node [sh:property [sh:path ex:p; sh:qualifiedValueShape [sh:property [sh:path ex:s; sh:class ex:C]]; sh:qualifiedMinCount 1]]].', 'ex:n a ex:A; ex:r ex:v. ex:v ex:p ex:w. ex:w ex:s ex:x. ex:x a ex:C.', () => false, 'ex:n ex:label "x".', true],
+    ['an inserted type', owner + '[sh:path ex:r; sh:node [sh:property [sh:path ex:p; sh:qualifiedValueShape [sh:class ex:B]; sh:qualifiedMaxCount 0]]].', 'ex:n a ex:A; ex:r ex:v. ex:v ex:p ex:w.', () => false, 'ex:w a ex:B.', false],
   ] as const)('agrees for a qualified value shape below a value node with %s', async (_case, shapes, data, deletes, insert, valid) => {
     expect((await expectSameErrors(shapes, data, deletes, insert)).valid).toBe(valid);
+  });
+
+  // shacl-engine 1.1.3 applies every value of sh:not; the analysis reads below each of them. Each value
+  // reads a predicate of its own, so a change that only one of them sees tests that value's read.
+  it.each([
+    ['the first', 'ex:v ex:q ex:x.'],
+    ['the second', 'ex:v ex:s ex:x.'],
+  ] as const)('agrees for a change below %s of two values of sh:not', async (_value, insert) => {
+    const shapes = owner + '[sh:path ex:p; sh:not ex:NQ, ex:NS]. ex:NQ sh:property [sh:path ex:q; sh:minCount 1]. ex:NS sh:property [sh:path ex:s; sh:minCount 1].';
+    expect((await expectSameErrors(shapes, 'ex:n a ex:A; ex:p ex:v.', () => false, insert)).valid).toBe(false);
+  });
+
+  // A disjoint qualified value shape compares each value with the sibling shapes, which the analysis
+  // does not model, so such shapes validate in full (the worker refuses the construct while it is true).
+  it('validates disjoint qualified value shapes in full', () => {
+    const model = analyzeShapes(parse(owner + '[sh:path ex:p; sh:qualifiedValueShape [sh:class ex:B]; sh:qualifiedMinCount 1; sh:qualifiedValueShapesDisjoint true].', 1));
+    expect(model).toMatchObject({ incremental: false, reason: 'sh:qualifiedValueShapesDisjoint' });
   });
 
   // Collecting a qualified value shape twice per level doubled the work at every level of nesting.

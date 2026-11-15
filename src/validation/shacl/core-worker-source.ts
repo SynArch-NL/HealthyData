@@ -57,6 +57,9 @@ function checkShapes(dataset) {
       if (['pattern','flags'].includes(name) && q.object.datatype?.value !== 'http://www.w3.org/2001/XMLSchema#string') fail('SHACL '+name+' requires a string');
       if (['minCount','maxCount','minLength','maxLength','qualifiedMinCount','qualifiedMaxCount'].includes(name) && (!/^\d+$/.test(q.object.value) || q.object.datatype?.value !== 'http://www.w3.org/2001/XMLSchema#integer')) fail('Invalid SHACL count '+name);
       if (['deactivated','closed','uniqueLang','qualifiedValueShapesDisjoint'].includes(name) && (q.object.datatype?.value !== 'http://www.w3.org/2001/XMLSchema#boolean' || !['true','false','1','0'].includes(q.object.value))) fail('Invalid SHACL boolean '+name);
+      // Until shacl-engine's result cache stops replaying a nested failure as conforming, a disjoint
+      // count can leave out a value it should count, so the construct is refused rather than trusted.
+      if (name === 'qualifiedValueShapesDisjoint' && ['true','1'].includes(q.object.value)) fail('Unsupported SHACL construct sh:qualifiedValueShapesDisjoint true: the engine can miscount disjoint qualified values');
       if (name === 'path') path(q.object);
       if (['equals','disjoint','lessThan','lessThanOrEquals','severity'].includes(name) && q.object.termType !== 'NamedNode') fail('SHACL '+name+' requires an IRI');
       if (['and','or','xone','in','languageIn','ignoredProperties'].includes(name)) {

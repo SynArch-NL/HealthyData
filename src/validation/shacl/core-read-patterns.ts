@@ -142,7 +142,7 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
       const values = [...prefix, ...branch];
       if (hasClass) add(values, RDF_TYPE, false);
       // Since shacl-engine 1.1.3 a qualified value shape, like the nested shapes, applies to the values
-      // themselves (1.1.2 applied it to the value node of the enclosing context).
+      // themselves (below a value node, 1.1.2 applied it to the value node of the enclosing context).
       for (const member of [...nested, ...objects(shape, SH + 'qualifiedValueShape')]) collect(member, values, inner);
     }
     // An object target reads the triples that point at the focus node.

@@ -5,12 +5,12 @@
 Issue [#91](https://github.com/SynArch-NL/HealthyData/issues/91). `shacl-engine` 1.1.3 corrects three things that HD's worker allows:
 
 - **`sh:not` with more than one value.** 1.1.2 crashed on it ("Cannot read properties of null"), so every write validated against such a shape answered 503 `ValidationEngineFailure`. 1.1.3 applies each value.
-- **`sh:qualifiedValueShapesDisjoint`.** A value that conforms to any sibling shape is no longer counted, as SHACL 4.7.3 says. 1.1.2 left out only a value that conformed to all of them.
+- **`sh:qualifiedValueShapesDisjoint`.** A value that conforms to any sibling shape is no longer counted, as SHACL 4.7.3 says. 1.1.2 left out only a value that conformed to all of them. The engine's result cache can still make a sibling look conforming ([#102](https://github.com/SynArch-NL/HealthyData/issues/102), see Remarks).
 - **A qualified value shape below a value node.** It now applies to the qualified values themselves. 1.1.2 applied its constraints to the value node of the enclosing context.
 
 The read analysis of incremental validation followed the old behaviour of the third point. With 1.1.3 it would read at the wrong node and could miss a violation. A qualified value shape now reads at its own values, like every other nested shape, which makes the separate "inherited value node" of the analysis superfluous.
 
-`@rdfjs/data-model` 2.1.2 and `@rdfjs/dataset` 2.0.3 add the base direction of language-tagged literals (RDF 1.2), which HD does not use. `rdf-validation` stays at 0.1.1 ([#89](https://github.com/SynArch-NL/HealthyData/issues/89)).
+`@rdfjs/data-model` 2.1.2 keeps the base direction of a language-tagged literal (RDF 1.2) when it copies a term, and `@rdfjs/dataset` 2.0.3 tells such literals apart by it; HD's worker makes no literals with a direction. `rdf-validation` stays at 0.1.1 ([#89](https://github.com/SynArch-NL/HealthyData/issues/89)).
 
 ## Changes included
 
@@ -22,18 +22,24 @@ The read analysis of incremental validation followed the old behaviour of the th
   - three sibling qualified value shapes with `sh:qualifiedValueShapesDisjoint`, where a value that conforms to one sibling but not the other is not counted;
   - the reported engine version equals the installed `shacl-engine`.
 - **`tests/validation/incremental-equivalence.spec.ts`:**
-  - the seven cases of a qualified value shape below a value node now change the qualified values, where 1.1.3 applies the shape;
-  - two values of `sh:not` give the same errors in both modes;
+  - the eight cases of a qualified value shape below a value node now put their data at the qualified values, where 1.1.3 applies the shape, and seven of them change it there;
+  - a change below either of two values of `sh:not` gives the same errors in both modes; each value reads a predicate of its own;
   - disjoint qualified value shapes validate in full.
 - **`docs/architecture/incremental-validation.md`, `README.md`:** the engine version and how a qualified value shape is applied.
 
 ## Verification
 
-- **Install, build and tests:** `npm ci` (npm 10 on Node 22), `npm run typecheck`, `npm run build` and the full suite against a temporary PostgreSQL 16 pass: 55 files, 503 tests. `rdf-validation` stays at 0.1.1 in the lockfile.
+- **Install, build and tests:** `npm ci` (npm 10 on Node 22), `npm run typecheck`, `npm run build` and the full suite against a temporary PostgreSQL 16 pass: 55 files, 504 tests. `rdf-validation` stays at 0.1.1 in the lockfile.
 - **Against `shacl-engine` 1.1.2,** installed temporarily without saving: both tests for two values of `sh:not` fail with "Cannot read properties of null (reading 'validate')", and the disjoint test fails because the value is counted.
-- **With 1.1.3 but the old read for qualified value shapes** (a mutation that reads at the enclosing node): nine equivalence tests fail, the random one among them.
-- **The diff of `shacl-engine` 1.1.2 → 1.1.3** touches only `lib/async.js`, `lib/validations/logical.js` and `lib/validations/shape.js`; its dependencies do not change. `lib/validations/type.js` and `lib/Context.js`, which the fallback of #89 would rely on, are unchanged.
-- **The shapes of OneDB-Scheduler, WebArchi and OneHealth** use neither `sh:not` nor `sh:qualifiedValueShape`, so their validation results do not change.
+- **With 1.1.3 and `main`'s analysis:** the eight cases of a qualified value shape below a value node fail. The random equivalence test does not catch it; a cruder mutation that collects qualified shapes at the enclosing node also fails the random test.
+- **Each value of `sh:not` is tested:** an analysis that follows only the first, or only the second, value fails one of the two cases.
+- **The diff of `shacl-engine` 1.1.2 → 1.1.3:** its runtime code changes only in `lib/async.js`, `lib/validations/logical.js` and `lib/validations/shape.js`, and its dependencies do not change; the rest is its version, development dependencies, CI and test assets. `lib/validations/type.js` and `lib/Context.js`, which the fallback of #89 would rely on, are unchanged.
+- **The shapes of the known consumers** use neither `sh:not` nor `sh:qualifiedValueShape`, so their validation results do not change.
+- **Own review** (correctness and edge cases; security and supply chain; tests and documentation; then a reviewer who tried to refute each finding). An instrumented probe logged every read of the 1.1.3 engine over 26 shape variants: the new analysis covers all of them, the old one missed reads in 12 of 17. Seven findings, none refuted, all fixed here:
+  - the test for two values of `sh:not` did not test each value's read;
+  - the mutation claim, the number of rewritten cases, "below a value node", the wording on the `@rdfjs` patches and on the engine's diff were inaccurate;
+  - the disjoint count was presented as correct without the cache problem below.
+  One finding outside the diff adds a form to #76 and is [#102](https://github.com/SynArch-NL/HealthyData/issues/102).
 
 ## Remarks
 
@@ -41,3 +47,4 @@ The read analysis of incremental validation followed the old behaviour of the th
   - a shape with several values of `sh:not` now validates instead of failing with 503;
   - disjoint qualified counts leave out values that conform to any sibling;
   - a qualified value shape below a value node checks the qualified values.
+- **shacl-engine's result cache** replays only the results stored under a shape's own id, not those of its nested property shapes. A disjoint sibling with a nested property shape that was already validated at the same value can therefore count as conforming, so a value that should count is left out: 1.1.3 widens a fail-open that 1.1.2 had with two siblings. The same cache makes both modes miss a violation when a named shape is reached twice within one root shape. Neither is new in this change, and the known consumers' shapes use neither form; [#102](https://github.com/SynArch-NL/HealthyData/issues/102) and [#76](https://github.com/SynArch-NL/HealthyData/issues/76) cover them.

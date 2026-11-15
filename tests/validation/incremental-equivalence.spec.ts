@@ -254,10 +254,14 @@ describe('incremental validation is equivalent to full validation', () => {
     expect((await expectSameErrors(shapes, data, deletes, insert)).valid).toBe(valid);
   });
 
-  // shacl-engine 1.1.3 applies every value of sh:not; the analysis reads below each of them.
-  it('agrees for two values of sh:not', async () => {
-    const shapes = owner + '[sh:path ex:p; sh:not ex:NB, ex:NC]. ex:NB sh:class ex:B. ex:NC sh:class ex:C.';
-    expect((await expectSameErrors(shapes, 'ex:n a ex:A; ex:p ex:v.', () => false, 'ex:v a ex:C.')).valid).toBe(false);
+  // shacl-engine 1.1.3 applies every value of sh:not; the analysis reads below each of them. Each value
+  // reads a predicate of its own, so a change that only one of them sees tests that value's read.
+  it.each([
+    ['the first', 'ex:v ex:q ex:x.'],
+    ['the second', 'ex:v ex:s ex:x.'],
+  ] as const)('agrees for a change below %s of two values of sh:not', async (_value, insert) => {
+    const shapes = owner + '[sh:path ex:p; sh:not ex:NQ, ex:NS]. ex:NQ sh:property [sh:path ex:q; sh:minCount 1]. ex:NS sh:property [sh:path ex:s; sh:minCount 1].';
+    expect((await expectSameErrors(shapes, 'ex:n a ex:A; ex:p ex:v.', () => false, insert)).valid).toBe(false);
   });
 
   // A disjoint qualified value shape compares each value with the sibling shapes, which the analysis

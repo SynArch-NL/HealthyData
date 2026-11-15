@@ -137,7 +137,7 @@ All triple storage uses only:
 
 ## SHACL Core validation
 
-The production write path runs `shacl-engine@1.1.2` directly on RDF from
+The production write path runs `shacl-engine@1.1.3` directly on RDF from
 OneDB. A single snapshot contains the data and the stored shapes, including RDF lists,
 nested shapes, logical combinations, Core targets, property paths and
 `rdfs:subClassOf` semantics. There is no schema registry, extra table or default

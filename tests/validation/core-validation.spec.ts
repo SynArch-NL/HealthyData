@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Parser, type Term } from 'n3';
 import { CoreValidationService } from '../../src/validation/shacl/core-validation.service';
@@ -74,6 +76,29 @@ describe('generic SHACL Core adapter', () => {
     expect((await engine.validate(dataset(source+'ex:a ex:p ex:b;ex:ignored "ok".'))).valid).toBe(true);
     expect((await engine.validate(dataset(source+'ex:a ex:p ex:b;ex:unknown "bad".'))).valid).toBe(false);
     expect((await engine.validate(dataset(source+'ex:a ex:p ex:other.'))).valid).toBe(false);
+  });
+  it('applies each value of sh:not on its own',async () => {
+    const shapes = 'ex:S a sh:NodeShape;sh:targetNode ex:a;sh:not ex:IsX, ex:IsY. ex:IsX sh:class ex:X. ex:IsY sh:class ex:Y. ';
+    const engine = service();
+    expect((await engine.validate(dataset(shapes+'ex:a a ex:Z.'))).valid).toBe(true);
+    expect((await engine.validate(dataset(shapes+'ex:a a ex:Y.'))).errors).toEqual([expect.objectContaining({code:'NotViolation',focusNode:'https://generic.test/a'})]);
+    expect((await engine.validate(dataset(shapes+'ex:a a ex:X, ex:Y.'))).errors).toHaveLength(2);
+  });
+  it('counts for a disjoint qualified value shape only the values that conform to no sibling shape',async () => {
+    // SHACL 4.7.3: with sh:qualifiedValueShapesDisjoint, a value that conforms to any sibling shape is not counted.
+    const shapes = 'ex:Hand a sh:NodeShape;sh:targetClass ex:Hand;sh:property ex:ThumbShape, ex:FingerShape, ex:ToeShape. '
+      + 'ex:ThumbShape sh:path ex:digit;sh:qualifiedValueShape [sh:class ex:Thumb];sh:qualifiedMinCount 1;sh:qualifiedValueShapesDisjoint true. '
+      + 'ex:FingerShape sh:path ex:digit;sh:qualifiedValueShape [sh:class ex:Finger];sh:qualifiedMaxCount 4;sh:qualifiedValueShapesDisjoint true. '
+      + 'ex:ToeShape sh:path ex:digit;sh:qualifiedValueShape [sh:class ex:Toe];sh:qualifiedMaxCount 5;sh:qualifiedValueShapesDisjoint true. ';
+    const engine = service();
+    expect((await engine.validate(dataset(shapes+'ex:h a ex:Hand;ex:digit ex:d1, ex:d2. ex:d1 a ex:Thumb. ex:d2 a ex:Finger.'))).valid).toBe(true);
+    // ex:d1 also conforms to the finger shape, though not to the toe shape: it does not count as a thumb.
+    expect((await engine.validate(dataset(shapes+'ex:h a ex:Hand;ex:digit ex:d1. ex:d1 a ex:Thumb, ex:Finger.'))).errors)
+      .toEqual([expect.objectContaining({code:'QualifiedMinCountViolation',sourceShape:'https://generic.test/ThumbShape',focusNode:'https://generic.test/h'})]);
+  });
+  it('reports the version of the installed shacl-engine in its capabilities',() => {
+    const installed = JSON.parse(readFileSync(join(process.cwd(), 'node_modules', 'shacl-engine', 'package.json'), 'utf8')).version;
+    expect(service().capabilities()).toMatchObject({engine:'shacl-engine',engineVersion:installed});
   });
   it('resolves targetClass subclasses, targetNode literals and implicit class targets',async () => {
     const source = 'ex:Child rdfs:subClassOf ex:Parent. ex:Parent a sh:NodeShape,rdfs:Class;sh:property [sh:path ex:p;sh:minCount 1]. ex:S sh:targetNode "abc";sh:minLength 2. ex:a a ex:Child;ex:p "ok".';

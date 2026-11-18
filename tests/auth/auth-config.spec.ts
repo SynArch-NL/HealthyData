@@ -69,7 +69,7 @@ describe('AUTH_CLIENTS', () => {
     const config = parseEnv(env({ AUTH_CLIENTS: JSON.stringify([{ ...client, scopes: ['triples:read', 'triples:read'] }]) }));
     expect(config.AUTH_CLIENTS).toEqual([{ ...client, scopes: ['triples:read'] }]);
     expect(() => parseEnv(env({ AUTH_CLIENTS: '{not json' }))).toThrow('Invalid environment configuration: AUTH_CLIENTS: must be a JSON array of clients');
-    expect(() => parseEnv(env({ AUTH_CLIENTS: JSON.stringify(client) }))).toThrow('Invalid environment configuration: AUTH_CLIENTS: Expected array');
+    expect(() => parseEnv(env({ AUTH_CLIENTS: JSON.stringify(client) }))).toThrow('Invalid environment configuration: AUTH_CLIENTS: Invalid input: expected array');
   });
 });
 

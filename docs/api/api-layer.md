@@ -345,7 +345,7 @@ The pipe finds the DTO of a route through decorator metadata. The `tsc` build (`
 
 - the tests: the e2e test `rejects invalid DTOs in the global ValidationPipe before a request mapper runs` and `tests/dto-validation-metadata.spec.ts`, both compiled by SWC as the tests are;
 - the `tsc` build: `npm run check:build`, which CI runs after `npm run build`. It loads the build's `AppModule` and fails when a whole `@Body()` or `@Query()` parameter does not resolve to a class with validation rules;
-- `npm run dev`: no automated check. The TLS smoke test runs the Docker stack, which starts HD this way, but it sends no invalid body.
+- `npm run dev`: no automated check yet ([#113](https://github.com/SynArch-NL/HealthyData/issues/113)). The TLS smoke test runs the Docker stack, which starts HD this way, but it sends no request that only the pipe refuses.
 
 The request mappers still check what matters, such as the page limit, as a second line. They turn `limit: null`, which `@IsOptional()` lets through, into the default page, and stay correct for a caller without the pipe.
 

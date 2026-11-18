@@ -20,7 +20,12 @@ export interface DtoParameter {
   type: unknown;
 }
 
-/** Every whole `@Body()` and `@Query()` parameter of the controllers of a module and its imports. */
+/**
+ * Every whole `@Body()` and `@Query()` parameter of the controllers of a module and its imports. It
+ * follows imports that are module classes and a controller's own methods, as HD's modules and
+ * controllers are written: a dynamic module, a `forwardRef` import or a handler inherited from a
+ * base controller is not seen.
+ */
 export function dtoParameters(moduleClass: Constructor): DtoParameter[] {
   return collectControllers(moduleClass).flatMap(describeDtoParameters);
 }
@@ -62,7 +67,8 @@ function describeDtoParameters(controller: Constructor): DtoParameter[] {
         const source =
           paramtype === RouteParamtypes.BODY ? 'body' : paramtype === RouteParamtypes.QUERY ? 'query' : undefined;
 
-        // A named field such as @Query('limit') is a primitive, which the pipe does not validate as a DTO.
+        // A named field is not checked: in HD's routes each is a string, such as @Param('tripleId'),
+        // which the pipe does not validate as a DTO.
         if (!source || argument.data !== undefined) {
           return [];
         }

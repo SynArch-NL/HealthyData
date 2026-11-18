@@ -16,12 +16,12 @@ const problems = [
   ...(parameters.length === 0 ? ['no whole @Body() or @Query() parameter found'] : []),
   ...(findTriples?.type === TripleQueryDto ? [] : [`TriplesController.findTriples (query) resolves to ${describeType(findTriples?.type)}, not TripleQueryDto`]),
   ...parameters
-    .filter((parameter) => !hasValidationRules(parameter.type))
+    .filter((parameter) => parameter !== findTriples && !hasValidationRules(parameter.type))
     .map((parameter) => `${parameter.route} (${parameter.source}) resolves to ${describeType(parameter.type)}, which has no validation rules`),
 ];
 
 if (problems.length > 0) {
-  process.stderr.write(`DTO validation would be skipped in this build:\n${problems.map((problem) => `- ${problem}\n`).join('')}`);
+  process.stderr.write(`DTO validation would be skipped:\n${problems.map((problem) => `- ${problem}\n`).join('')}`);
   process.exitCode = 1;
 } else {
   process.stdout.write(`Decorator metadata: ${parameters.length} @Body() and @Query() parameters resolve to validated DTOs.\n`);

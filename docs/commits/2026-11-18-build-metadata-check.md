@@ -15,8 +15,8 @@ Issue [#110](https://github.com/SynArch-NL/HealthyData/issues/110). The global `
 - **`package.json`:** the script `check:build`.
 - **`.github/workflows/ci.yml`:** `npm run check:build` after `npm run build` in the test job.
 - **`tests/dto-validation-metadata.spec.ts`:** uses the shared functions; what it checks is unchanged.
-- **`docs/api/api-layer.md`:** what guards the metadata, per runner. The tests are covered by SWC's checks, the `tsc` build by `npm run check:build`, and `npm run dev` by nothing automated: the TLS smoke test starts HD that way but sends no invalid body.
-- **`AGENTS.md`, `README.md`:** the new command, and the CI steps.
+- **`docs/api/api-layer.md`:** what guards the metadata, per runner. The tests are covered by SWC's checks, the `tsc` build by `npm run check:build`, and `npm run dev` by nothing automated yet ([#113](https://github.com/SynArch-NL/HealthyData/issues/113)): the TLS smoke test starts HD that way but sends no request that only the pipe refuses.
+- **`AGENTS.md`, `README.md`:** the new command, and the CI steps. AGENTS.md and `tests/package-dependencies.spec.ts` no longer say that every script runs through tsx.
 
 ## Verification
 
@@ -25,9 +25,13 @@ Issue [#110](https://github.com/SynArch-NL/HealthyData/issues/110). The global `
   - `tsc -p tsconfig.build.json --emitDecoratorMetadata false` builds without error and with no `design:paramtypes`.
   - `npm run check:build` then exits 1 and names every parameter, starting with `TriplesController.findTriples (query) resolves to undefined, not TripleQueryDto`.
 - **From source through tsx,** the script fails the same way.
+- **Own review** (correctness and edge cases; security and CI; tests and documentation; then a reviewer who tried to refute each finding). Six findings, all P3; a seventh, that a local `npm run check:build` can check a stale build, was refuted, as CI builds from a clean checkout and the README pairs the two commands.
+  - Fixed here: the gap for `npm run dev` had no issue ([#113](https://github.com/SynArch-NL/HealthyData/issues/113) now); "a named field is a primitive" read as a general fact; `findTriples` was listed twice on failure; AGENTS.md and `tests/package-dependencies.spec.ts` said that the scripts run through tsx.
+  - Recorded in Remarks, with no code change: the check, like `tests/auth/route-scopes.spec.ts`, does not follow dynamic modules, `forwardRef` imports or inherited handlers. HD has none, and none is planned.
 - **Tests:** `npm run typecheck` passes, and the full suite passes against a temporary PostgreSQL 16 through `npm run test:integration` (54 files, 505 tests), including `tests/dto-validation-metadata.spec.ts` and `tests/package-dependencies.spec.ts`, which checks the new imports in `scripts/`.
 
 ## Remarks
 
-- **The check covers whole `@Body()` and `@Query()` parameters,** as the spec does. A named field such as `@Query('limit')` is a primitive the pipe does not validate as a DTO. Constructor injection does not depend on metadata, since every constructor names its tokens with `@Inject`.
-- **`npm run dev` stays without an automated check.** One invalid request in the TLS smoke test would cover it. That is not part of #110.
+- **The check covers whole `@Body()` and `@Query()` parameters,** as the spec does. The pipe also validates a whole `@Param()` or a named field whose type is a class, but HD's routes have neither: their only named fields are `@Param('…')` strings, such as `@Param('tripleId')`. Constructor injection does not depend on metadata, since every constructor names its tokens with `@Inject`.
+- **The check follows HD's modules as they are written:** imports that are module classes, and a controller's own methods. A dynamic module (`forRoot()`), a `forwardRef` import or a handler inherited from a base controller would not be seen; HD has none, and `tests/auth/route-scopes.spec.ts` follows the modules the same way.
+- **`npm run dev` has no automated check yet:** [#113](https://github.com/SynArch-NL/HealthyData/issues/113) adds a request to the TLS smoke test that only the pipe refuses.

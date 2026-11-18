@@ -32,7 +32,7 @@ Issue [#96](https://github.com/SynArch-NL/HealthyData/issues/96). HD ran on Nest
 - **`tests/auth/pre-parsing-authentication.spec.ts`:** with HD's adapter, a route parameter of 4,096 characters answers `401` without credentials and reaches the handler with them.
 - **`docs/api/api-layer.md`:**
   - what a refused request logs and answers;
-  - the `400` and `415` rows: an empty, invalid or non-object JSON body, and the media types HD parses, compared exactly.
+  - the `400` and `415` rows: an empty or invalid JSON body, an array, string, number or boolean where an object is expected (`{}` and `null` on `POST /triples` still answer `500`, #68), and the media types HD parses, compared exactly.
 
 ## Verification
 
@@ -53,6 +53,7 @@ Issue [#96](https://github.com/SynArch-NL/HealthyData/issues/96). HD ran on Nest
   - two test names.
 
   An unmatched route is logged with its query string; that is not new and is [#104](https://github.com/SynArch-NL/HealthyData/issues/104).
+- **External review:** the `400` row first promised a `400` for every JSON body that is not an object, while `null` (and `{}`) on `POST /triples` still answer `500`; the row now names the bodies that answer `400` and refers to #68 for the others.
 
 ## Remarks
 

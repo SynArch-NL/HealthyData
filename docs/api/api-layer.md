@@ -359,7 +359,7 @@ The status codes clients should handle:
 
 | Status | Meaning |
 | --- | --- |
-| `400` | invalid input (also a JSON body that is empty, not valid JSON or not an object), a SHACL violation (`errors`, `appliedShapeIds`), an invalid shapes graph (`code: InvalidShapesGraph`) or an invalid `x-on-behalf-of` |
+| `400` | invalid input (also a JSON body that is empty or not valid JSON, or an array, string, number or boolean where an object is expected; `{}` and `null` on `POST /triples` still answer `500`, [#68](https://github.com/SynArch-NL/HealthyData/issues/68)), a SHACL violation (`errors`, `appliedShapeIds`), an invalid shapes graph (`code: InvalidShapesGraph`) or an invalid `x-on-behalf-of` |
 | `401` | missing, malformed, unknown or wrong client credentials (always `Authentication required`, with `WWW-Authenticate: Bearer`) |
 | `403` | a valid client without the required scope; the message names it (`<scope> scope required`) |
 | `404` | a triple or `valueList` record that does not exist |

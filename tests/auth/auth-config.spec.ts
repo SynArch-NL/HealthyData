@@ -68,12 +68,22 @@ describe('AUTH_CLIENTS', () => {
   it('is parsed from JSON by parseEnv, with duplicate scopes removed', () => {
     const config = parseEnv(env({ AUTH_CLIENTS: JSON.stringify([{ ...client, scopes: ['triples:read', 'triples:read'] }]) }));
     expect(config.AUTH_CLIENTS).toEqual([{ ...client, scopes: ['triples:read'] }]);
-    expect(() => parseEnv(env({ AUTH_CLIENTS: '{not json' }))).toThrow('Invalid environment configuration: AUTH_CLIENTS: must be a JSON array of clients');
+    // Also in production, where the refinements on the whole environment used to run on the unparsed value.
+    for (const NODE_ENV of ['development', 'test', 'production']) {
+      expect(() => parseEnv(env({ NODE_ENV, AUTH_CLIENTS: '{not json' }))).toThrow('Invalid environment configuration: AUTH_CLIENTS: must be a JSON array of clients');
+    }
     expect(() => parseEnv(env({ AUTH_CLIENTS: JSON.stringify(client) }))).toThrow('Invalid environment configuration: AUTH_CLIENTS: Invalid input: expected array');
   });
 });
 
 describe('startup refusals', () => {
+  it('names a required variable that is not set', () => {
+    for (const name of ['DB_HOST', 'DB_NAME', 'DB_USER']) {
+      const withoutIt = Object.fromEntries(Object.entries(env()).filter(([key]) => key !== name));
+      expect(() => parseEnv(withoutIt)).toThrow(new RegExp(`^Invalid environment configuration: ${name}: `));
+    }
+  });
+
   it('refuses an empty client list unless AUTH_DISABLED=true, in every environment', () => {
     for (const NODE_ENV of ['development', 'test', 'production']) {
       expect(() => parseEnv(env({ NODE_ENV, AUTH_CLIENTS: '' }))).toThrow(

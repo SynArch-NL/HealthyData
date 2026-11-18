@@ -3,7 +3,7 @@ import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 
 import { BEARER_SCHEME_DESCRIPTION, documentAuthentication } from './auth/openapi-security';
-import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
+import { AllExceptionsFilter, logRefusedRequests } from './common/filters/all-exceptions.filter';
 
 interface ConfigureHttpAppOptions {
   enableSwagger?: boolean;
@@ -14,6 +14,7 @@ export function configureHttpApp(
   options: ConfigureHttpAppOptions = {},
 ): void {
   app.useGlobalFilters(new AllExceptionsFilter());
+  logRefusedRequests(app.getHttpAdapter().getInstance());
   app.useGlobalPipes(
     new ValidationPipe({
       transform: true,

@@ -9,6 +9,9 @@ export type HttpAdapterConfig = Pick<AppConfig, 'HTTP_BODY_LIMIT_BYTES'> & Parti
  * The Fastify adapter of the API. With `TLS_MODE=required` it listens on HTTPS with the configured
  * certificate; `TlsContextService.attach` keeps that certificate current afterwards.
  */
+/** Longer than any request line Node accepts with its default header limit. */
+export const MAX_ROUTE_PARAM_LENGTH = 16 * 1024;
+
 export function createHttpAdapter(config: HttpAdapterConfig): FastifyAdapter {
   const https =
     config.TLS_MODE === 'required'
@@ -25,6 +28,10 @@ export function createHttpAdapter(config: HttpAdapterConfig): FastifyAdapter {
   return new FastifyAdapter({
     logger: false,
     bodyLimit: config.HTTP_BODY_LIMIT_BYTES,
+    // Fastify 5 answers a route parameter above maxParamLength (default 100) with its own 414 in the
+    // router, before any hook, so the authentication hook would not run. HD has no regex parameters,
+    // and Node already bounds the request line (16 KiB with its default header limit).
+    routerOptions: { maxParamLength: MAX_ROUTE_PARAM_LENGTH },
     ...(https ? { https } : {}),
   });
 }

@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Logger, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Logger, Param, Post } from '@nestjs/common';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
 import { Test } from '@nestjs/testing';
@@ -24,6 +24,7 @@ import { authClientsJson, bearer, TEST_CLIENT, type TestClient } from './test-cl
 class ProbeController {
   @Public() @Get('health') health() { return { ok: true }; }
   @RequireScopes('triples:read') @Get('read') read() { return { onBehalfOf: currentRequestClient()?.onBehalfOf ?? null }; }
+  @RequireScopes('triples:read') @Get('read/:id') readOne(@Param('id') id: string) { return { length: id.length }; }
   @RequireScopes('triples:write') @Post('write') @HttpCode(200) write(@Body() body: unknown) { return { body }; }
   @RequireScopes('triples:transaction') @Post('transaction') @HttpCode(200) transaction(@Body() body: unknown) { return { body }; }
 }
@@ -37,7 +38,7 @@ describe('authentication before the body is parsed', () => {
     app = undefined;
   });
 
-  async function start(env: Record<string, string> = {}, { preParsing = true } = {}): Promise<NestFastifyApplication> {
+  async function start(env: Record<string, string> = {}, { preParsing = true, adapter = new FastifyAdapter() } = {}): Promise<NestFastifyApplication> {
     const config = parseEnv({ DB_HOST: 'test', DB_NAME: 'test', DB_USER: 'test', DB_SSL_MODE: 'disable', TLS_MODE: 'off', AUTH_CLIENTS: authClientsJson(), ...env });
     const moduleRef = await Test.createTestingModule({
       controllers: [ProbeController],
@@ -49,7 +50,7 @@ describe('authentication before the body is parsed', () => {
         { provide: APP_INTERCEPTOR, useClass: RequestContextInterceptor },
       ],
     }).compile();
-    app = moduleRef.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
+    app = moduleRef.createNestApplication<NestFastifyApplication>(adapter);
     app.useGlobalFilters(new AllExceptionsFilter());
     parsed = 0;
     app.getHttpAdapter().getInstance().addHook('preParsing', async () => { parsed += 1; });
@@ -65,6 +66,18 @@ describe('authentication before the body is parsed', () => {
     expect(typeof timestamp).toBe('string');
     return rest;
   };
+
+  it('answers a route parameter longer than 100 characters without credentials with the 401', async () => {
+    // Fastify 5's router answers a parameter above maxParamLength with its own 414, before any hook;
+    // HD's adapter raises the limit, so the hook still refuses an anonymous request first.
+    await start({}, { adapter: createHttpAdapter({ HTTP_BODY_LIMIT_BYTES: 1024 }) });
+    const id = 'a'.repeat(4096);
+    const anonymous = await send('GET', `/read/${id}`);
+    expect(anonymous.statusCode).toBe(401);
+    expect(withoutTimestamp(anonymous.body)).toMatchObject({ statusCode: 401, message: 'Authentication required' });
+    const authenticated = await send('GET', `/read/${id}`, { authorization: bearer(TEST_CLIENT) });
+    expect([authenticated.statusCode, authenticated.json()]).toEqual([200, { length: 4096 }]);
+  });
 
   it('answers broken JSON without credentials with the 401, without parsing it', async () => {
     await start();

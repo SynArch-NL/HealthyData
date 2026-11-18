@@ -38,7 +38,7 @@ describe('HTTP body limit configuration', () => {
     }
   });
 
-  it('retains Fastify request-size statuses instead of turning them into 500 responses', () => {
+  it('answers a request-size error that is not an HttpException with its own status, not a 500', () => {
     const response = {
       statusCode: 0,
       payload: undefined as unknown,

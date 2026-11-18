@@ -3,6 +3,8 @@ import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fa
 import { Test } from '@nestjs/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { configureHttpApp } from '../../src/app.setup';
+import { createHttpAdapter } from '../../src/http-adapter';
 import { AllExceptionsFilter } from '../../src/common/filters/all-exceptions.filter';
 
 /** Characters a log line must never carry raw: controls (C0 other than line feed and tab, C1), format characters, separators. */
@@ -113,7 +115,7 @@ describe('AllExceptionsFilter', () => {
     expect(matched.send).toHaveBeenCalledWith(expect.objectContaining({ path: '/triples/urn:patient:42' }));
   });
 
-  it('logs a request Fastify refused with its code only, not its message, which can quote a header', () => {
+  it('logs a refused error that is not a FastifyError with its code only, not its message, which can quote a header', () => {
     const warnSpy = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     const errorSpy = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
     const refused = Object.assign(new Error('Unsupported Media Type: text/x\u009b2J\u0085FAKE LOG LINE'), {
@@ -169,7 +171,8 @@ describe('AllExceptionsFilter', () => {
   it('keeps a header the caller chose out of the log of a real refused request', async () => {
     const moduleRef = await Test.createTestingModule({ controllers: [WriteController] }).compile();
     const app = moduleRef.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
-    app.useGlobalFilters(new AllExceptionsFilter());
+    // The filter and the onError hook that logs what Fastify refused, as the application sets them.
+    configureHttpApp(app, { enableSwagger: false });
     await app.init();
     await app.getHttpAdapter().getInstance().ready();
     const warnSpy = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
@@ -188,6 +191,34 @@ describe('AllExceptionsFilter', () => {
       expect(text).not.toMatch(RAW_DISGUISING);
       expect(text).not.toContain('FAKE');
     }
+  });
+
+  it('logs each request Fastify refuses once, with its code, and answers with a fixed text', async () => {
+    const moduleRef = await Test.createTestingModule({ controllers: [WriteController] }).compile();
+    const app = moduleRef.createNestApplication<NestFastifyApplication>(createHttpAdapter({ HTTP_BODY_LIMIT_BYTES: 1024 }));
+    configureHttpApp(app, { enableSwagger: false });
+    await app.init();
+    await app.getHttpAdapter().getInstance().ready();
+    const warnSpy = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const errorSpy = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const json = { 'content-type': 'application/json' };
+    const cases = [
+      [{ headers: { 'content-type': 'text/x-unknown' }, payload: 'x' }, 415, 'Unsupported Media Type', 'FST_ERR_CTP_INVALID_MEDIA_TYPE'],
+      [{ headers: json, payload: '' }, 400, "Body cannot be empty when content-type is set to 'application/json'", 'FST_ERR_CTP_EMPTY_JSON_BODY'],
+      [{ headers: json, payload: '{"a":' }, 400, "Body is not valid JSON but content-type is set to 'application/json'", 'FST_ERR_CTP_INVALID_JSON_BODY'],
+      [{ headers: json, payload: JSON.stringify({ a: 'x'.repeat(2048) }) }, 413, 'Request body is too large.', 'FST_ERR_CTP_BODY_TOO_LARGE'],
+    ] as const;
+    try {
+      for (const [request, status, message, code] of cases) {
+        warnSpy.mockClear();
+        const response = await app.inject({ method: 'POST', url: '/write?FAKE=1', ...request });
+        expect([response.statusCode, response.json().message]).toEqual([status, message]);
+        expect(warnSpy.mock.calls.map(([line]) => String(line))).toEqual([`Refused request ${status} on POST /write: ${code}`]);
+      }
+    } finally {
+      await app.close();
+    }
+    expect(errorSpy).not.toHaveBeenCalled();
   });
 });
 

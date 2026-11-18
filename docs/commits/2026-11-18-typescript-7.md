@@ -12,7 +12,7 @@ TypeScript 7.0 ships no compiler API. `@swc-node/register`, which runs `npm run 
   - `@typescript/native` `npm:typescript@^7.0.2`: TypeScript 7.
   - `typescript` `npm:@typescript/typescript6@^6.0.2`: the TypeScript 6 API, through `typescript` 6.0.3 under the name `@typescript/old`. That package installs a `tsc` command of its own, so `node_modules/.bin/tsc` is TypeScript 7 only by npm's link order: an `npm install` that changes only `@typescript/old` links it to TypeScript 6.
   - `build` and `typecheck` therefore call `node node_modules/@typescript/native/bin/tsc` rather than `tsc`.
-  - TypeScript 7's compiler is a native binary in one optional package per platform (20); npm installs only the one for the machine. The lockfile goes from 688 to 710 entries. No new package has an install script.
+  - TypeScript 7's compiler is a native binary in one optional package per platform (20); npm installs only the one for the machine. The lockfile goes from 686 to 708 entries. No new package has an install script.
 - **`tsconfig.json`:** `module` `node20` and `moduleResolution` `node16`, as TypeScript 7 removed `moduleResolution` `node` (`node10`).
   - Both still emit CommonJS for this package, which has no `"type": "module"`, and resolve packages through their `exports`.
   - `node20` rather than `node16`: under `node16`, TypeScript refuses an import of an ESM-only package from CommonJS (TS1479), which the authentication plan needs for `jose` 6 (#83); Node 22 loads such a package through `require`. The build is the same with either.

@@ -4,9 +4,9 @@ import swc from 'unplugin-swc';
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
-  // Vite's default esbuild transform emits no decorator metadata, so Nest's global ValidationPipe
-  // would see no DTO types and validate nothing. SWC reads experimentalDecorators and
-  // emitDecoratorMetadata from tsconfig.json, like the tsc production build.
+  // Nest's global ValidationPipe finds DTO types through decorator metadata. SWC emits it from
+  // experimentalDecorators and emitDecoratorMetadata in tsconfig.json, like the tsc production
+  // build, and replaces Vite's own transform (Vite 7's esbuild emitted no metadata at all).
   plugins: [swc.vite({ module: { type: 'es6' } })],
   test: {
     environment: 'node',
@@ -19,5 +19,8 @@ export default defineConfig({
     fileParallelism: false,
     maxWorkers: 1,
     pool: 'forks',
+    // No cache of transformed files between runs: its key leaves out tsconfig.json, which SWC reads,
+    // so a warm cache could keep decorator metadata that a changed tsconfig.json no longer emits.
+    fsModuleCache: false,
   },
 });

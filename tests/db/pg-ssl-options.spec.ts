@@ -152,7 +152,7 @@ describe('pgSslOptions', () => {
 
   it('checks the server certificate against DB_HOST, and against DB_SSL_SERVERNAME only for an IP host', () => {
     const certificate = { subject: { CN: 'postgres' }, subjectaltname: 'DNS:postgres.hd-dev.test, DNS:postgres, IP Address:10.0.0.5' } as unknown as PeerCertificate;
-    // HD's check ignores the name Node passes, which before node-postgres 8.23.1 was "localhost" for an IP host.
+    // HD's check ignores the name Node passes, which before node-postgres 8.23.1 was "localhost" for an IP host without DB_SSL_SERVERNAME.
     const check = (overrides: Partial<PgSslSettings>) => (pgSslOptions(settings(overrides)) as ConnectionOptions).checkServerIdentity!('localhost', certificate);
 
     expect(check({})).toBeUndefined();

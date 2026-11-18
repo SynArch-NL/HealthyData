@@ -54,9 +54,9 @@ export const authClientSchema = z
     id: z
       .string()
       .regex(CLIENT_ID_PATTERN, 'must match ^[a-z0-9][a-z0-9-]{0,63}$')
-      .refine((id) => !RESERVED_CLIENT_IDS.includes(id), { message: `is reserved (${RESERVED_CLIENT_IDS.join(', ')})` }),
+      .refine((id) => !RESERVED_CLIENT_IDS.includes(id), { error: `is reserved (${RESERVED_CLIENT_IDS.join(', ')})` }),
     scopes: z
-      .array(z.enum(ALL_SCOPES, { errorMap: () => ({ message: `must be one of ${ALL_SCOPES.join(', ')}` }) }))
+      .array(z.enum(ALL_SCOPES, { error: `must be one of ${ALL_SCOPES.join(', ')}` }))
       .min(1, 'must name at least one scope')
       .transform((scopes) => [...new Set(scopes)]),
     secretHashes: z
@@ -68,7 +68,7 @@ export const authClientSchema = z
   })
   .strict()
   .refine((client) => client.secretHashes !== undefined || client.certificateSubject !== undefined, {
-    message: 'needs secretHashes or certificateSubject',
+    error: 'needs secretHashes or certificateSubject',
   });
 
 export type AuthClient = z.output<typeof authClientSchema>;
@@ -79,14 +79,14 @@ export const authClientsSchema = z.array(authClientSchema).superRefine((clients,
 
   clients.forEach((client, index) => {
     if (ids.has(client.id)) {
-      context.addIssue({ code: z.ZodIssueCode.custom, path: [index, 'id'], message: `duplicate client id ${client.id}` });
+      context.addIssue({ code: 'custom', path: [index, 'id'], message: `duplicate client id ${client.id}` });
     }
     ids.add(client.id);
 
     if (client.certificateSubject !== undefined) {
       if (subjects.has(client.certificateSubject)) {
         context.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           path: [index, 'certificateSubject'],
           message: `duplicate certificateSubject ${client.certificateSubject}`,
         });
@@ -106,7 +106,7 @@ export const authClientsEnvSchema = z
     try {
       return JSON.parse(text) as unknown;
     } catch {
-      context.addIssue({ code: z.ZodIssueCode.custom, message: 'must be a JSON array of clients' });
+      context.addIssue({ code: 'custom', message: 'must be a JSON array of clients' });
       return z.NEVER;
     }
   })

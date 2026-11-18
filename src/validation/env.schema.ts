@@ -74,7 +74,7 @@ const envSchema = z
   })
   .superRefine((env, context) => {
     const refuse = (path: string, message: string) =>
-      context.addIssue({ code: z.ZodIssueCode.custom, path: [path], message });
+      context.addIssue({ code: 'custom', path: [path], message });
     const production = env.NODE_ENV === 'production';
 
     // A stack without clients fails in its log instead of answering 401 behind a green health check.

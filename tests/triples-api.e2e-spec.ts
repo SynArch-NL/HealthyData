@@ -9,7 +9,7 @@ import { DatabaseService } from '../src/infrastructure/db/database.service';
 import { authenticateAsTestClient } from './auth/test-client.helper';
 import {
   configureOneDbTestEnv,
-  ensureOneDbTestDatabaseReadiness,
+  ensureOneDbTestDatabase,
   ensureOneDbTestSchema,
   resetOneDbTestData,
 } from './onedb-test-db';
@@ -21,14 +21,10 @@ describe('Triples API', () => {
   const createdValueListIds: string[] = [];
   let oneDbSuiteReady = false;
 
-  beforeAll(async (context) => {
+  beforeAll(async () => {
     configureOneDbTestEnv();
-    const readiness = await ensureOneDbTestDatabaseReadiness();
-
-    if (!readiness.available) {
-      ((context as unknown) as { skip: (note?: string) => void }).skip(readiness.reason);
-      return;
-    }
+    // Fails, like every suite that needs PostgreSQL, when it is unreachable.
+    await ensureOneDbTestDatabase();
 
     const testingModule = await Test.createTestingModule({
       imports: [AppModule],

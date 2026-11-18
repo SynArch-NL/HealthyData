@@ -9,7 +9,7 @@ import { DatabaseModule } from '../src/infrastructure/db/database.module';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
 import {
   configureOneDbTestEnv,
-  ensureOneDbTestDatabaseReadiness,
+  ensureOneDbTestDatabase,
   ensureOneDbTestSchema,
   resetOneDbTestData,
 } from './onedb-test-db';
@@ -46,14 +46,10 @@ describe('applying the OneDB schema again', () => {
   let databaseService: DatabaseService | undefined;
   let suiteReady = false;
 
-  beforeAll(async (context) => {
+  beforeAll(async () => {
     configureOneDbTestEnv();
-    const readiness = await ensureOneDbTestDatabaseReadiness();
-
-    if (!readiness.available) {
-      ((context as unknown) as { skip: (note?: string) => void }).skip(readiness.reason);
-      return;
-    }
+    // Fails, like every suite that needs PostgreSQL, when it is unreachable.
+    await ensureOneDbTestDatabase();
 
     moduleRef = await Test.createTestingModule({
       imports: [DatabaseModule],

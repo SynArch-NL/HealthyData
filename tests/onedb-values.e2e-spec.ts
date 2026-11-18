@@ -17,7 +17,7 @@ import { ValueReadService } from '../src/infrastructure/onedb-values/value-read.
 import { ValueStorageService } from '../src/infrastructure/onedb-values/value-storage.service';
 import {
   configureOneDbTestEnv,
-  ensureOneDbTestDatabaseReadiness,
+  ensureOneDbTestDatabase,
   ensureOneDbTestSchema,
   resetOneDbTestData,
 } from './onedb-test-db';
@@ -30,14 +30,10 @@ describe('OneDB typed values integration', () => {
   const createdValueListIds: string[] = [];
   let oneDbSuiteReady = false;
 
-  beforeAll(async (context) => {
+  beforeAll(async () => {
     configureOneDbTestEnv();
-    const readiness = await ensureOneDbTestDatabaseReadiness();
-
-    if (!readiness.available) {
-      ((context as unknown) as { skip: (note?: string) => void }).skip(readiness.reason);
-      return;
-    }
+    // Fails, like every suite that needs PostgreSQL, when it is unreachable.
+    await ensureOneDbTestDatabase();
 
     moduleRef = await Test.createTestingModule({
       imports: [DatabaseModule, OneDbTypedValuesModule],

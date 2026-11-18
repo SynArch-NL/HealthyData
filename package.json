@@ -7,7 +7,7 @@
     "enabled": false
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "node node_modules/@typescript/native/bin/tsc -p tsconfig.build.json",
     "dev": "node --watch -r @swc-node/register src/main.ts",
     "seed": "tsx scripts/seed.ts",
     "start": "node dist/src/main.js",
@@ -19,7 +19,7 @@
     "test:e2e": "vitest run tests",
     "smoke:triple-batch-performance": "tsx scripts/triple-batch-performance.ts",
     "smoke:tls": "tsx scripts/smoke-tls.ts",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "node node_modules/@typescript/native/bin/tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
     "@fastify/static": "^10.1.11",

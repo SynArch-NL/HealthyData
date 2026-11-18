@@ -127,9 +127,12 @@ export function loadPgSslMaterial(settings: PgSslSettings): PgSslMaterial {
  * - `verify-full`: the server's certificate must chain to `DB_SSL_CA` and name `DB_HOST`.
  *
  * With `require` and `verify-full`, HD presents its client certificate when `DB_SSL_CERT` and
- * `DB_SSL_KEY` are set. `verify-full` checks the certificate against `pgVerifiedName` itself: for an
- * IP address in `DB_HOST`, node-postgres hands Node a socket without a host name, and Node would
- * check the certificate against `localhost`.
+ * `DB_SSL_KEY` are set. `verify-full` checks the certificate against `pgVerifiedName` itself and
+ * ignores the name Node passes. Node checks against `servername`, else `host`, else `localhost`.
+ * Before node-postgres 8.23.1 it got no `host`, so for an IP address in `DB_HOST` it checked against
+ * `localhost`; since then it gets `host`, and for a DNS name `servername` too. HD keeps its own check
+ * so that the verified name does not depend on the node-postgres version, which `package.json`
+ * allows from 8.13.1, and is decided in one place.
  */
 export function pgSslOptions(settings: PgSslSettings, material: PgSslMaterial = loadPgSslMaterial(settings)): false | ConnectionOptions {
   const client = material.cert && material.key ? { cert: material.cert, key: material.key } : {};

@@ -3,7 +3,7 @@ import { join } from 'node:path';
 
 import type { TestingModule } from '@nestjs/testing';
 import { Test } from '@nestjs/testing';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { DatabaseModule } from '../src/infrastructure/db/database.module';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
@@ -36,12 +36,23 @@ describe('generic seed fixtures', () => {
   let databaseService: DatabaseService | undefined;
   let suiteReady = false;
 
-  beforeAll(async (context) => {
+  // Vitest 4 offers no skip in beforeAll, so each test skips itself when PostgreSQL is unreachable.
+
+  let unavailable: string | undefined;
+
+  beforeEach(({ skip }) => {
+
+    if (unavailable) skip(unavailable);
+
+  });
+
+
+  beforeAll(async () => {
     configureOneDbTestEnv();
     const readiness = await ensureOneDbTestDatabaseReadiness();
 
     if (!readiness.available) {
-      ((context as unknown) as { skip: (note?: string) => void }).skip(readiness.reason);
+      unavailable = readiness.reason;
       return;
     }
 

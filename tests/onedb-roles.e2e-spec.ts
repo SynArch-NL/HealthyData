@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { Client } from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { pgSslOptions } from '../src/infrastructure/db/pg-ssl-options';
 import { parseEnv } from '../src/validation/env.schema';
@@ -33,11 +33,22 @@ async function attempt(client: Client, role: string, statement: string): Promise
 describe('database roles onedb_owner and onedb_api', () => {
   let client: Client | undefined;
 
-  beforeAll(async (context) => {
+  // Vitest 4 offers no skip in beforeAll, so each test skips itself when PostgreSQL is unreachable.
+
+  let unavailable: string | undefined;
+
+  beforeEach(({ skip }) => {
+
+    if (unavailable) skip(unavailable);
+
+  });
+
+
+  beforeAll(async () => {
     configureOneDbTestEnv();
     const readiness = await ensureOneDbTestDatabaseReadiness();
     if (!readiness.available) {
-      ((context as unknown) as { skip: (note?: string) => void }).skip(readiness.reason);
+      unavailable = readiness.reason;
       return;
     }
 

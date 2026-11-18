@@ -3,7 +3,7 @@ import { join } from 'node:path';
 
 import type { TestingModule } from '@nestjs/testing';
 import { Test } from '@nestjs/testing';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 import { DatabaseModule } from '../src/infrastructure/db/database.module';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
@@ -17,7 +17,7 @@ import { ValueReadService } from '../src/infrastructure/onedb-values/value-read.
 import { ValueStorageService } from '../src/infrastructure/onedb-values/value-storage.service';
 import {
   configureOneDbTestEnv,
-  ensureOneDbTestDatabaseReadiness,
+  ensureOneDbTestDatabase,
   ensureOneDbTestSchema,
   resetOneDbTestData,
 } from './onedb-test-db';
@@ -30,25 +30,10 @@ describe('OneDB typed values integration', () => {
   const createdValueListIds: string[] = [];
   let oneDbSuiteReady = false;
 
-  // Vitest 4 offers no skip in beforeAll, so each test skips itself when PostgreSQL is unreachable.
-
-  let unavailable: string | undefined;
-
-  beforeEach(({ skip }) => {
-
-    if (unavailable) skip(unavailable);
-
-  });
-
-
   beforeAll(async () => {
     configureOneDbTestEnv();
-    const readiness = await ensureOneDbTestDatabaseReadiness();
-
-    if (!readiness.available) {
-      unavailable = readiness.reason;
-      return;
-    }
+    // Fails, like every suite that needs PostgreSQL, when it is unreachable.
+    await ensureOneDbTestDatabase();
 
     moduleRef = await Test.createTestingModule({
       imports: [DatabaseModule, OneDbTypedValuesModule],

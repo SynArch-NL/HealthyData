@@ -1,6 +1,6 @@
 import { Test } from '@nestjs/testing';
 import { NestFastifyApplication } from '@nestjs/platform-fastify';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 import { AppModule } from '../src/app.module';
 import { configureHttpApp } from '../src/app.setup';
@@ -9,7 +9,7 @@ import { DatabaseService } from '../src/infrastructure/db/database.service';
 import { authenticateAsTestClient } from './auth/test-client.helper';
 import {
   configureOneDbTestEnv,
-  ensureOneDbTestDatabaseReadiness,
+  ensureOneDbTestDatabase,
   ensureOneDbTestSchema,
   resetOneDbTestData,
 } from './onedb-test-db';
@@ -21,25 +21,10 @@ describe('Triples API', () => {
   const createdValueListIds: string[] = [];
   let oneDbSuiteReady = false;
 
-  // Vitest 4 offers no skip in beforeAll, so each test skips itself when PostgreSQL is unreachable.
-
-  let unavailable: string | undefined;
-
-  beforeEach(({ skip }) => {
-
-    if (unavailable) skip(unavailable);
-
-  });
-
-
   beforeAll(async () => {
     configureOneDbTestEnv();
-    const readiness = await ensureOneDbTestDatabaseReadiness();
-
-    if (!readiness.available) {
-      unavailable = readiness.reason;
-      return;
-    }
+    // Fails, like every suite that needs PostgreSQL, when it is unreachable.
+    await ensureOneDbTestDatabase();
 
     const testingModule = await Test.createTestingModule({
       imports: [AppModule],

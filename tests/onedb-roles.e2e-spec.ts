@@ -2,11 +2,11 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { Client } from 'pg';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { pgSslOptions } from '../src/infrastructure/db/pg-ssl-options';
 import { parseEnv } from '../src/validation/env.schema';
-import { configureOneDbTestEnv, ensureOneDbTestDatabaseReadiness } from './onedb-test-db';
+import { configureOneDbTestEnv, ensureOneDbTestDatabase } from './onedb-test-db';
 
 // Phase 2 of docs/architecture/authentication-implementation-plan.md: HD connects as onedb_api,
 // which reads and writes rows and nothing else; onedb_owner owns the database and applies the
@@ -33,24 +33,10 @@ async function attempt(client: Client, role: string, statement: string): Promise
 describe('database roles onedb_owner and onedb_api', () => {
   let client: Client | undefined;
 
-  // Vitest 4 offers no skip in beforeAll, so each test skips itself when PostgreSQL is unreachable.
-
-  let unavailable: string | undefined;
-
-  beforeEach(({ skip }) => {
-
-    if (unavailable) skip(unavailable);
-
-  });
-
-
   beforeAll(async () => {
     configureOneDbTestEnv();
-    const readiness = await ensureOneDbTestDatabaseReadiness();
-    if (!readiness.available) {
-      unavailable = readiness.reason;
-      return;
-    }
+    // Fails, like every suite that needs PostgreSQL, when it is unreachable.
+    await ensureOneDbTestDatabase();
 
     client = new Client({
       host: process.env.DB_HOST,

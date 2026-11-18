@@ -3,7 +3,7 @@ import 'dotenv/config';
 import { spawn } from 'node:child_process';
 import { dirname, join } from 'node:path';
 
-// Vitest 4 exports no file paths but package.json; vitest.mjs is its command.
+// Vitest exports no file paths but package.json (since Vitest 4); vitest.mjs is its command.
 const vitestCli = join(dirname(require.resolve('vitest/package.json')), 'vitest.mjs');
 const env = {
   ...process.env,

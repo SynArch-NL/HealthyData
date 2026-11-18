@@ -1,3 +1,5 @@
+// An .mts file, so Vite loads this config as the ES module it is: as a .ts file in this CommonJS
+// package it draws a warning from Vite 8, whose native config loader would read it as CommonJS.
 import swc from 'unplugin-swc';
 import { defineConfig } from 'vitest/config';
 

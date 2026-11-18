@@ -28,7 +28,7 @@ To run one file or one test: `npx vitest run tests/validation/core-validation.sp
 - The DB-backed suites create the database if it is missing, apply `sql/OneDB Postgres.sql`, and **TRUNCATE all OneDB tables** before and after tests. The DB name defaults to `onedb_schema_test_codex`, but `tests/setup.ts` loads `.env` first and its `DB_*` values win. Don't point `.env` at a database whose data you need while running tests.
 - The suites connect without TLS (`DB_SSL_MODE=disable`, set by `configureTestAuthEnv` unless `DB_SSL_MODE` is set), because HD's default is `verify-full`, which needs a CA. A unit test that calls `parseEnv` with an explicit object adds `DB_SSL_MODE: 'disable'` next to `TLS_MODE: 'off'`.
 - Every e2e suite that needs PostgreSQL fails when it is unreachable (`ensureOneDbTestDatabase` in `beforeAll`); only `tests/health.e2e-spec.ts` runs without it.
-- Vitest runs one file at a time (`fileParallelism: false`, `maxWorkers: 1` in `vitest.config.ts`) because all suites share one database; each file gets a fork of its own, so a module mock stays within its file.
+- Vitest runs one file at a time (`fileParallelism: false`, `maxWorkers: 1` in `vitest.config.mts`) because all suites share one database; each file gets a fork of its own, so a module mock stays within its file.
 - The suites run with `TLS_MODE=off` and an all-scope test client (`tests/auth/test-client.helper.ts`), set by `configureOneDbTestEnv()` whatever `.env` says; a suite that builds `AppModule` sends the client's bearer through `authenticateAsTestClient(app)`. A unit test that calls `parseEnv` with an explicit object passes `TLS_MODE: 'off'` and `AUTH_DISABLED: 'true'`. A test that calls `TripleService` directly to write shapes runs it in `runAsSystem(...)`: without a request client the `shapes:write` check fails closed.
 
 ## Architecture
@@ -73,7 +73,7 @@ Persistence is limited to `dataTypes`, `valueList`, `Triples`, the `dt*` typed v
 
 ## Conventions
 
-- The global `ValidationPipe` finds a DTO through decorator metadata (`design:paramtypes`). Every runner of the app emits it: `tsc` for the build, SWC in Vitest (`unplugin-swc` in `vitest.config.ts`) and `@swc-node/register` for `npm run dev`. So the class-validator rules apply in dev and in tests too. Don't run the app or the tests through tsx or another esbuild-based tool, which emit no metadata and silently skip DTO validation.
+- The global `ValidationPipe` finds a DTO through decorator metadata (`design:paramtypes`). Every runner of the app emits it: `tsc` for the build, SWC in Vitest (`unplugin-swc` in `vitest.config.mts`) and `@swc-node/register` for `npm run dev`. So the class-validator rules apply in dev and in tests too. Don't run the app or the tests through tsx or another esbuild-based tool, which emit no metadata and silently skip DTO validation.
 - Type every whole `@Body()` and `@Query()` parameter as a DTO class, never an interface or union; the pipe skips a parameter it sees as `Object`. `tests/dto-validation-metadata.spec.ts` fails on such a parameter, and on a test transform that drops the metadata.
 - Request mappers keep their own checks (for example `resolveLimit`) as a second line: they handle `null`, which `@IsOptional()` lets through, and stay correct for a caller without the pipe. Their messages show only when the pipe is bypassed.
 - **Constructor injection always uses an explicit `@Inject(Token)`**, so dependency injection does not depend on decorator metadata. tsx still runs the scripts, and tokens such as `APP_CONFIG` have no class to infer.

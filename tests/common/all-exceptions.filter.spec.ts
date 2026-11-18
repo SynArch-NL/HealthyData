@@ -115,7 +115,7 @@ describe('AllExceptionsFilter', () => {
     expect(matched.send).toHaveBeenCalledWith(expect.objectContaining({ path: '/triples/urn:patient:42' }));
   });
 
-  it('logs a request Fastify refused with its code only, not its message, which can quote a header', () => {
+  it('logs a refused error that is not a FastifyError with its code only, not its message, which can quote a header', () => {
     const warnSpy = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     const errorSpy = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
     const refused = Object.assign(new Error('Unsupported Media Type: text/x\u009b2J\u0085FAKE LOG LINE'), {

@@ -359,13 +359,13 @@ The status codes clients should handle:
 
 | Status | Meaning |
 | --- | --- |
-| `400` | invalid input, a SHACL violation (`errors`, `appliedShapeIds`), an invalid shapes graph (`code: InvalidShapesGraph`) or an invalid `x-on-behalf-of` |
+| `400` | invalid input (also a JSON body that is empty, not valid JSON or not an object), a SHACL violation (`errors`, `appliedShapeIds`), an invalid shapes graph (`code: InvalidShapesGraph`) or an invalid `x-on-behalf-of` |
 | `401` | missing, malformed, unknown or wrong client credentials (always `Authentication required`, with `WWW-Authenticate: Bearer`) |
 | `403` | a valid client without the required scope; the message names it (`<scope> scope required`) |
 | `404` | a triple or `valueList` record that does not exist |
 | `409` | `POST /triples/transaction` with missing or duplicated delete IDs, or a stale `expectedStateHash` |
 | `413` | a request body above `HTTP_BODY_LIMIT_BYTES` |
-| `415` | a request body of a media type HD does not parse (`Content-Type` other than JSON or text) |
+| `415` | a request body of a media type HD does not parse: a `Content-Type` other than `application/json`, `text/plain` or `application/x-www-form-urlencoded` (parameters such as `charset` aside). The media type is compared exactly, so `application/json-patch+json` is refused. |
 | `503` | validation could not complete (`code`: `ValidationEngineFailure`, `ValidationTimeout` or `ValidationResourceLimit`); nothing is written |
 
 Validation errors can also return extra fields such as `errors` and `appliedShapeIds`. An error with a machine-readable reason returns it in `code`, possibly with `retryable`; this lets clients distinguish, for example, an exceeded triple limit (`ValidationResourceLimit`) from a validation timeout (`ValidationTimeout`) without relying on the message text. For client software this is the recommended error shape to integrate against.

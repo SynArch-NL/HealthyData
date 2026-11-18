@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "description": "MVP backend API for a OneDB-based EPD concept on PostgreSQL using NestJS and Fastify.",
+  "scarfSettings": {
+    "enabled": false
+  },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "dev": "node --watch -r @swc-node/register src/main.ts",

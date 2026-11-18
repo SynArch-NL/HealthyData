@@ -341,7 +341,11 @@ Consequences for clients:
 - unknown fields are rejected
 - invalid input is returned early as `400 Bad Request`
 
-The pipe finds the DTO of a route through decorator metadata. The `tsc` build (`npm run build`, `npm start`), `npm run dev` (`@swc-node/register`) and the tests (SWC through `unplugin-swc`) all emit it, so the same rules apply everywhere. An invalid DTO is rejected before a request mapper runs; the e2e test `rejects invalid DTOs in the global ValidationPipe before a request mapper runs` and `tests/dto-validation-metadata.spec.ts` guard this.
+The pipe finds the DTO of a route through decorator metadata. The `tsc` build (`npm run build`, `npm start`), `npm run dev` (`@swc-node/register`) and the tests (SWC through `unplugin-swc`) all emit it, so the same rules apply everywhere. An invalid DTO is rejected before a request mapper runs. What guards this, per runner:
+
+- the tests: the e2e test `rejects invalid DTOs in the global ValidationPipe before a request mapper runs` and `tests/dto-validation-metadata.spec.ts`, both compiled by SWC as the tests are;
+- the `tsc` build: `npm run check:build`, which CI runs after `npm run build`. It loads the build's `AppModule` and fails when a whole `@Body()` or `@Query()` parameter does not resolve to a class with validation rules;
+- `npm run dev`: no automated check. The TLS smoke test runs the Docker stack, which starts HD this way, but it sends no invalid body.
 
 The request mappers still check what matters, such as the page limit, as a second line. They turn `limit: null`, which `@IsOptional()` lets through, into the default page, and stay correct for a caller without the pipe.
 

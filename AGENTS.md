@@ -11,6 +11,7 @@ A generic NestJS + Fastify API over a fixed PostgreSQL "OneDB" schema that store
 ```bash
 npm run dev                 # node --watch -r @swc-node/register src/main.ts (needs DB_* env, see .env.example)
 npm run build               # tsc -p tsconfig.build.json -> dist/src/main.js (excludes tests)
+npm run check:build         # after a build: its DTO parameters carry the decorator metadata the ValidationPipe needs
 npm run typecheck           # tsc --noEmit over src, scripts and tests
 npm test                    # vitest run (all tests in tests/**)
 npm run test:integration    # same suite, with DB env defaults for a local Postgres
@@ -74,7 +75,7 @@ Persistence is limited to `dataTypes`, `valueList`, `Triples`, the `dt*` typed v
 ## Conventions
 
 - The global `ValidationPipe` finds a DTO through decorator metadata (`design:paramtypes`). Every runner of the app emits it: `tsc` for the build, SWC in Vitest (`unplugin-swc` in `vitest.config.mts`) and `@swc-node/register` for `npm run dev`. So the class-validator rules apply in dev and in tests too. Don't run the app or the tests through tsx or another esbuild-based tool, which emit no metadata and silently skip DTO validation.
-- Type every whole `@Body()` and `@Query()` parameter as a DTO class, never an interface or union; the pipe skips a parameter it sees as `Object`. `tests/dto-validation-metadata.spec.ts` fails on such a parameter, and on a test transform that drops the metadata.
+- Type every whole `@Body()` and `@Query()` parameter as a DTO class, never an interface or union; the pipe skips a parameter it sees as `Object`. `tests/dto-validation-metadata.spec.ts` fails on such a parameter, and on a test transform that drops the metadata; `npm run check:build` (in CI after the build) fails on a `tsc` build that drops it.
 - Request mappers keep their own checks (for example `resolveLimit`) as a second line: they handle `null`, which `@IsOptional()` lets through, and stay correct for a caller without the pipe. Their messages show only when the pipe is bypassed.
 - **Constructor injection always uses an explicit `@Inject(Token)`**, so dependency injection does not depend on decorator metadata. tsx still runs the scripts, and tokens such as `APP_CONFIG` have no class to infer.
 - `@swc/core` is pinned to 1.16.2. Since 1.16.12 its native addon refuses to load on a Windows development machine with this ACL (`ERR_SWC_NATIVE_CACHE`: the ACL of `%LOCALAPPDATA%` grants full control to an AppContainer SID). Check that before bumping it.

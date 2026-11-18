@@ -6,7 +6,7 @@ import {
   HttpStatus,
   Logger,
 } from '@nestjs/common';
-import type { FastifyReply, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 
 import { resolveHttpExceptionMessage } from '../errors/http-error.util';
 import { boundedText, escapeLogText, routeForLog, stackForLog } from '../log-text';
@@ -43,10 +43,9 @@ export class AllExceptionsFilter implements ExceptionFilter {
         );
       }
     } else if (statusCode < HttpStatus.INTERNAL_SERVER_ERROR) {
-      // A request Fastify refused before HD's handler (an empty JSON body, a wrong Content-Length,
-      // one above the limit, an unsupported media type): the caller's error, not HD's. Its message
-      // can quote a header the caller chose, so the line names only its code. Invalid JSON is not
-      // among them: Nest turns it into a BadRequestException, a 400 that is not logged.
+      // A refused request whose error is not a FastifyError (those arrive as an HttpException since
+      // NestJS 11 and are logged by logRefusedRequests): the caller's error, not HD's. Its message
+      // can quote a header the caller chose, so the line names only its code.
       this.logger.warn(
         `Refused request ${statusCode} on ${request.method} ${route}: ${errorCode(exception)}`,
       );
@@ -71,15 +70,34 @@ export class AllExceptionsFilter implements ExceptionFilter {
 }
 
 function resolveErrorMessage(exception: unknown, statusCode: number): string {
-  if (exception instanceof HttpException) {
-    return resolveHttpExceptionMessage(exception);
-  }
-
+  // Fastify's own text has no full stop; HD has always answered with this one.
   if (statusCode === HttpStatus.PAYLOAD_TOO_LARGE) {
     return 'Request body is too large.';
   }
 
+  if (exception instanceof HttpException) {
+    return resolveHttpExceptionMessage(exception);
+  }
+
   return 'Internal server error';
+}
+
+/**
+ * Logs a request that Fastify refused before HD's handler: an unsupported media type, an empty or
+ * invalid JSON body, a wrong `Content-Length`, a body above the limit. Since NestJS 11 such an error
+ * reaches the filter as an `HttpException` with Fastify's message and without its code, so the
+ * line is written here, where Fastify still hands over its own error. Like Nest, only a
+ * `FastifyError` counts, so no request is logged twice. The line names the code, not the message.
+ */
+export function logRefusedRequests(fastify: FastifyInstance): void {
+  const logger = new Logger(AllExceptionsFilter.name);
+  fastify.addHook('onError', async (request, _reply, error) => {
+    const statusCode = (error as { statusCode?: unknown }).statusCode;
+    if (error instanceof Error && error.name === 'FastifyError' && typeof statusCode === 'number'
+      && statusCode >= HttpStatus.BAD_REQUEST && statusCode < HttpStatus.INTERNAL_SERVER_ERROR) {
+      logger.warn(`Refused request ${statusCode} on ${request.method} ${routeForLog(request)}: ${errorCode(error)}`);
+    }
+  });
 }
 
 /** The error code of a refused request, such as `FST_ERR_CTP_INVALID_MEDIA_TYPE`, when it has a plain one. */

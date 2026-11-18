@@ -16,7 +16,7 @@ The fix goes upstream first (decision on [#97](https://github.com/SynArch-NL/Hea
   - the dry run and the commit of a transaction that inserts one;
   - both reading the value back unchanged;
   - a large `xsd:string` where an `xsd:hexBinary` is required, refused with `DatatypeMismatch` and not with an engine failure.
-- `AGENTS.md`: the new suite fails, rather than skipping itself, when PostgreSQL is unreachable.
+- `AGENTS.md` needs no change: it says that every e2e suite that needs PostgreSQL fails when it is unreachable, which includes the new suite.
 
 ## Verification
 

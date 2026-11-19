@@ -40,8 +40,10 @@
 // method cert); and a renewed database client certificate moves HD to a new pool while requests
 // keep running, none of them failing. With client certificates: the certificate alone
 // authenticates; under optional a bearer credential does too and a certificate of another CA is
-// ignored, under required a bearer credential alone and a certificate of another CA get the 401;
-// and the CA refuses a name outside its policy.
+// ignored, under required a bearer credential alone and a certificate of another CA get the 401.
+// When asked, the CA refuses a name outside its policy. In every mode, the global ValidationPipe
+// refuses a query field that TripleQueryDto does not declare, which shows that the stack's runner
+// (npm run dev) emits the decorator metadata the pipe needs (docs/api/api-layer.md).
 import { exec, execFileSync, execSync } from 'node:child_process';
 import { X509Certificate } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -259,6 +261,28 @@ function foreignCertificate(commonName: string): ClientCertificate {
   }
 }
 
+/**
+ * The global ValidationPipe refuses a query field that TripleQueryDto does not declare
+ * (forbidNonWhitelisted). It finds that DTO through decorator metadata: a runner that emits none
+ * lets the request through, and the request mapper, which reads only the fields it knows, answers 200.
+ */
+async function checkDtoValidation(): Promise<void> {
+  const path = '/triples?limit=1&unknown=1';
+  const response = expectedClientCertMode === 'required' && clientCertificate
+    ? await call(path, {}, false, clientCertificate)
+    : await call(path, { authorization: `Bearer ${credential}` });
+  let message: unknown;
+  try {
+    message = (JSON.parse(response.body) as { message?: unknown }).message;
+  } catch {
+    message = response.body.slice(0, 200);
+  }
+  check(
+    response.status === 400 && message === 'property unknown should not exist',
+    `GET /triples with an unknown query field answers 400 from the ValidationPipe (${response.status}: ${String(message)})`,
+  );
+}
+
 /** Client certificates (phase 1b.2), against the mode /health reports. */
 async function checkClientCertificates(anonymousBody: string): Promise<void> {
   if (!clientCertificate) {
@@ -330,6 +354,7 @@ async function main(): Promise<void> {
   if (expectedClientCertMode !== 'off') {
     await checkClientCertificates(withoutTimestamp(anonymous.body));
   }
+  await checkDtoValidation();
   for (const command of policyRefusalCommands) {
     await checkPolicyRefusal(command);
   }

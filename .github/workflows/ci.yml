@@ -116,6 +116,10 @@ jobs:
 
       - run: npm run build
 
+      # The tests compile through SWC; this loads the tsc build and fails when its DTO parameters lack
+      # the decorator metadata the global ValidationPipe needs (docs/api/api-layer.md).
+      - run: npm run check:build
+
       - name: Test (unit and e2e)
         env:
           DB_PORT: ${{ job.services.postgres.ports['5432'] }}

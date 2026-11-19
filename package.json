@@ -8,6 +8,7 @@
   },
   "scripts": {
     "build": "node node_modules/@typescript/native/bin/tsc -p tsconfig.build.json",
+    "check:build": "node dist/scripts/check-build-metadata.js",
     "dev": "node --watch -r @swc-node/register src/main.ts",
     "seed": "tsx scripts/seed.ts",
     "start": "node dist/src/main.js",

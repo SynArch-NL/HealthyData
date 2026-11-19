@@ -10,7 +10,8 @@ Issue [#113](https://github.com/SynArch-NL/HealthyData/issues/113). The global `
 
 - **`scripts/smoke-tls.ts`:** `checkDtoValidation`, run after the authentication checks in every client-certificate mode. Under `required` it authenticates with the client certificate, otherwise with the bearer credential. The header lists the new check.
 - **`docs/api/api-layer.md`:** `npm run dev` is now guarded by the TLS smoke test, no longer "no automated check".
-- **`README.md`:** the `tls-smoke` job's description names the new check.
+- **`README.md`:** the description of `npm run smoke:tls` names the new check.
+- **`AGENTS.md`:** the convention on DTO parameters names `npm run smoke:tls` next to the other two checks.
 
 ## Verification
 
@@ -18,6 +19,7 @@ Issue [#113](https://github.com/SynArch-NL/HealthyData/issues/113). The global `
   - with client certificates `optional` and `required`, every check passes, the new one with `400: property unknown should not exist`;
   - with a preload in the `api` container that drops only `design:paramtypes`, HD starts healthy and every other check passes, but the new one fails: `GET /triples with an unknown query field answers 400 from the ValidationPipe (200: undefined)`;
   - with `emitDecoratorMetadata` off in `tsconfig.json`, HD does not start at all, and the smoke test fails at its first request.
+- **Own review** (correctness and edge cases; security; tests and documentation, which ran the stack in the same four variants; then a reviewer who tried to refute each finding). Five findings, all P3 or smaller, fixed here: the script's header listed the check among the client-certificate checks, and the README listed it only for the `optional` run in CI and not among the checks of `npm run smoke:tls`; AGENTS.md named only the other two checks; a body that is not JSON is now cut at 200 characters, as elsewhere in the script. Three findings were refuted.
 - **`npm run typecheck`** passes, and the full suite passes against a temporary PostgreSQL 16 through `npm run test:integration` (54 files, 505 tests).
 
 ## Remarks

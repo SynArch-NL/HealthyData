@@ -40,10 +40,10 @@
 // method cert); and a renewed database client certificate moves HD to a new pool while requests
 // keep running, none of them failing. With client certificates: the certificate alone
 // authenticates; under optional a bearer credential does too and a certificate of another CA is
-// ignored, under required a bearer credential alone and a certificate of another CA get the 401;
-// the CA refuses a name outside its policy; and the global ValidationPipe refuses a query field that
-// TripleQueryDto does not declare, which shows that the stack's runner (npm run dev) emits the
-// decorator metadata the pipe needs (docs/api/api-layer.md).
+// ignored, under required a bearer credential alone and a certificate of another CA get the 401.
+// When asked, the CA refuses a name outside its policy. In every mode, the global ValidationPipe
+// refuses a query field that TripleQueryDto does not declare, which shows that the stack's runner
+// (npm run dev) emits the decorator metadata the pipe needs (docs/api/api-layer.md).
 import { exec, execFileSync, execSync } from 'node:child_process';
 import { X509Certificate } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -275,7 +275,7 @@ async function checkDtoValidation(): Promise<void> {
   try {
     message = (JSON.parse(response.body) as { message?: unknown }).message;
   } catch {
-    message = response.body;
+    message = response.body.slice(0, 200);
   }
   check(
     response.status === 400 && message === 'property unknown should not exist',

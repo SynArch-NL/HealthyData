@@ -1162,3 +1162,38 @@ describe('TripleService', () => {
     });
   });
 });
+
+describe('TripleService.findExpandedSubjectGraphs', () => {
+  const iri = (value: string) => ({ type: 'uri' as const, value, rdfTermType: 'iri' as const });
+
+  it('looks every distinct term up once and searches equal patterns once', async () => {
+    const ids: Record<string, string> = { 'https://e.test/p': '1', 'https://e.test/a': '2', 'https://e.test/b': '3' };
+    const valueLookupService = {
+      findMatchingValueListIdsOfEach: vi.fn(async (inputs: Array<{ value: string }>) => inputs.map((input) => (ids[input.value] ? [ids[input.value]!] : []))),
+    } as unknown as ValueLookupService;
+    const tripleRepository = {
+      findSubjectIdsMatchingPatterns: vi.fn().mockResolvedValue([]),
+      findBySubjects: vi.fn().mockResolvedValue([]),
+    } as unknown as TripleRepository;
+    const service = new TripleService({} as DatabaseService, tripleRepository, {} as ValueStorageService, valueLookupService, {} as ValueReadService, {} as SubjectShapeValidationService);
+    const pattern = (object: string) => ({ predicate: iri('https://e.test/p'), objects: [iri(`https://e.test/${object}`)] });
+
+    await service.findExpandedSubjectGraphs({ patterns: [pattern('a'), pattern('a'), pattern('b')], limit: 10, includeMetadata: false });
+
+    expect(vi.mocked(valueLookupService.findMatchingValueListIdsOfEach)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(valueLookupService.findMatchingValueListIdsOfEach).mock.calls[0]![0]).toHaveLength(3);
+    expect(vi.mocked(tripleRepository.findSubjectIdsMatchingPatterns).mock.calls[0]![0]).toEqual([
+      { predicateValueListIds: ['1'], objectValueListIds: ['2'] },
+      { predicateValueListIds: ['1'], objectValueListIds: ['3'] },
+    ]);
+  });
+
+  it('searches nothing when a term is not stored', async () => {
+    const valueLookupService = { findMatchingValueListIdsOfEach: vi.fn().mockResolvedValue([['1'], []]) } as unknown as ValueLookupService;
+    const tripleRepository = { findSubjectIdsMatchingPatterns: vi.fn() } as unknown as TripleRepository;
+    const service = new TripleService({} as DatabaseService, tripleRepository, {} as ValueStorageService, valueLookupService, {} as ValueReadService, {} as SubjectShapeValidationService);
+
+    await expect(service.findExpandedSubjectGraphs({ patterns: [{ predicate: iri('https://e.test/p'), objects: [iri('https://e.test/unknown')] }], limit: 10, includeMetadata: false })).resolves.toEqual({ items: [] });
+    expect(vi.mocked(tripleRepository.findSubjectIdsMatchingPatterns)).not.toHaveBeenCalled();
+  });
+});

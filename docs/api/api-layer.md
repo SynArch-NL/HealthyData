@@ -123,6 +123,12 @@ More RDF-oriented example:
 
 The API layer normalizes both forms into an internal `TripleCreateInput`, so the underlying services do not need to know which HTTP form the client used.
 
+### Dates and times
+
+- `xsd:dateTime` takes the lexical form `YYYY-MM-DDThh:mm:ss`, with an optional fraction of at most six digits and a time zone, `Z` or `+hh:mm`/`-hh:mm` up to 14 hours. The year runs from `0001` to `9999`, also after the conversion to UTC, and the date must exist in the calendar; `24:00:00` is the start of the next day. Anything else answers `400`, also a form that JavaScript's `Date` would accept, such as `April 15, 2026 13:45:00 Z`.
+- HD stores the instant in UTC, to the microsecond, and returns it as `YYYY-MM-DDThh:mm:ss.fffZ` with three to six fraction digits: `"2026-04-15T15:45:00+02:00"` is returned as `"2026-04-15T13:45:00.000Z"`, `"…13:45:00.123456Z"` unchanged.
+- `xsd:date` takes `YYYY-MM-DD` from `0001-01-01` to `9999-12-31`, and is stored and returned unchanged. The time zone of HD's process does not affect either datatype.
+
 ### Language-tagged literals
 
 An object can be a language-tagged literal (`rdf:langString`), as a term such as `{ "term": "\"Bloeddruk\"@nl" }` or in the structured form:

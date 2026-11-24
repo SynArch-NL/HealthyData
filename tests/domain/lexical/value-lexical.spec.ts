@@ -2,6 +2,8 @@ import { BadRequestException } from '@nestjs/common';
 import { describe, expect, it } from 'vitest';
 
 import {
+  dateTimeFromStoredTimestamp,
+  isCalendarDate,
   looksLikeDateTimeLexicalForm,
   normalizeAndValidateDateTimeLiteral,
   normalizeDateTimeForOneDbStorage,
@@ -21,6 +23,57 @@ describe('shared lexical helpers', () => {
     expect(() => normalizeAndValidateDateTimeLiteral('2026-04-15T15:45:00', 'object.value')).toThrow(
       BadRequestException,
     );
+  });
+
+  it.each([
+    ['0001-01-01T00:00:00Z', '0001-01-01T00:00:00.000Z'],
+    ['0099-12-31T23:59:59Z', '0099-12-31T23:59:59.000Z'],
+    ['2024-02-29T12:00:00Z', '2024-02-29T12:00:00.000Z'],
+    ['2026-04-15T13:45:00.123456Z', '2026-04-15T13:45:00.123456Z'],
+    ['2026-04-15T13:45:00.12Z', '2026-04-15T13:45:00.120Z'],
+    ['2026-04-15T13:45:00.120300Z', '2026-04-15T13:45:00.1203Z'],
+    ['2026-03-29T04:30:00+02:00', '2026-03-29T02:30:00.000Z'],
+    ['2026-12-31T24:00:00Z', '2027-01-01T00:00:00.000Z'],
+    ['2026-04-15T13:45:00-14:00', '2026-04-16T03:45:00.000Z'],
+  ])('normalizes the xsd:dateTime %s to %s', (value, canonical) => {
+    expect(normalizeAndValidateDateTimeLiteral(value, 'object.value')).toBe(canonical);
+  });
+
+  it.each([
+    ['2026-02-30T00:00:00Z', 'a calendar date'],
+    ['2023-02-29T00:00:00Z', 'a calendar date'],
+    ['April 15, 2026 13:45:00 Z', 'ISO 8601'],
+    ['2026-04-15 13:45:00+02:00', 'ISO 8601'],
+    ['2026-04-15T13:45:00z', 'ISO 8601'],
+    ['-0001-01-01T00:00:00Z', 'ISO 8601'],
+    ['10000-01-01T00:00:00Z', 'ISO 8601'],
+    ['0000-01-01T00:00:00Z', 'a calendar date'],
+    ['2026-04-15T24:00:01Z', 'a time of day'],
+    ['2026-04-15T13:60:00Z', 'a time of day'],
+    ['2026-04-15T13:45:00.1234567Z', 'at most 6 fraction digits'],
+    ['2026-04-15T13:45:00+14:01', 'offset'],
+    ['0001-01-01T00:00:00+01:00', 'between the years 0001 and 9999'],
+  ])('refuses the xsd:dateTime %s', (value, reason) => {
+    expect(() => normalizeAndValidateDateTimeLiteral(value, 'object.value')).toThrow(reason);
+  });
+
+  it('reads a stored timestamp, which is in UTC, back as the canonical xsd:dateTime', () => {
+    expect(dateTimeFromStoredTimestamp('0001-01-01 00:00:00')).toBe('0001-01-01T00:00:00.000Z');
+    expect(dateTimeFromStoredTimestamp('2026-03-29 02:30:00')).toBe('2026-03-29T02:30:00.000Z');
+    expect(dateTimeFromStoredTimestamp('2026-04-15 13:45:00.123456')).toBe('2026-04-15T13:45:00.123456Z');
+    expect(dateTimeFromStoredTimestamp('2026-04-15 13:45:00 BC')).toBeUndefined();
+    expect(normalizeDateTimeForOneDbStorage('2026-04-15T13:45:00.123456Z', 'xsd:dateTime values')).toBe('2026-04-15 13:45:00.123456');
+  });
+
+  it('knows the calendar from the year 1 to 9999, leap years included', () => {
+    expect(isCalendarDate(1, 1, 1)).toBe(true);
+    expect(isCalendarDate(99, 12, 31)).toBe(true);
+    expect(isCalendarDate(2000, 2, 29)).toBe(true);
+    expect(isCalendarDate(1900, 2, 29)).toBe(false);
+    expect(isCalendarDate(2026, 2, 29)).toBe(false);
+    expect(isCalendarDate(2026, 4, 31)).toBe(false);
+    expect(isCalendarDate(0, 1, 1)).toBe(false);
+    expect(isCalendarDate(10000, 1, 1)).toBe(false);
   });
 
   it('applies one absolute-URI validation rule across callers', () => {

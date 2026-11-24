@@ -2,6 +2,7 @@ import { BadRequestException } from '@nestjs/common';
 import { describe, expect, it } from 'vitest';
 
 import {
+  dateFromStoredDate,
   dateTimeFromStoredTimestamp,
   isCalendarDate,
   looksLikeDateTimeLexicalForm,
@@ -29,9 +30,11 @@ describe('shared lexical helpers', () => {
     ['0001-01-01T00:00:00Z', '0001-01-01T00:00:00.000Z'],
     ['0099-12-31T23:59:59Z', '0099-12-31T23:59:59.000Z'],
     ['2024-02-29T12:00:00Z', '2024-02-29T12:00:00.000Z'],
-    ['2026-04-15T13:45:00.123456Z', '2026-04-15T13:45:00.123456Z'],
+    // To the millisecond, the precision SHACL's comparisons of xsd:dateTime see; further digits are dropped.
+    ['2026-04-15T13:45:00.123456Z', '2026-04-15T13:45:00.123Z'],
+    ['2026-04-15T13:45:00.1239Z', '2026-04-15T13:45:00.123Z'],
+    ['2026-04-15T13:45:00.123456789Z', '2026-04-15T13:45:00.123Z'],
     ['2026-04-15T13:45:00.12Z', '2026-04-15T13:45:00.120Z'],
-    ['2026-04-15T13:45:00.120300Z', '2026-04-15T13:45:00.1203Z'],
     ['2026-03-29T04:30:00+02:00', '2026-03-29T02:30:00.000Z'],
     ['2026-12-31T24:00:00Z', '2027-01-01T00:00:00.000Z'],
     ['2026-04-15T13:45:00-14:00', '2026-04-16T03:45:00.000Z'],
@@ -50,9 +53,16 @@ describe('shared lexical helpers', () => {
     ['0000-01-01T00:00:00Z', 'a calendar date'],
     ['2026-04-15T24:00:01Z', 'a time of day'],
     ['2026-04-15T13:60:00Z', 'a time of day'],
-    ['2026-04-15T13:45:00.1234567Z', 'at most 6 fraction digits'],
     ['2026-04-15T13:45:00+14:01', 'offset'],
+    ['2026-04-15T13:45:00+01:60', 'offset'],
+    ['2026-04-15T24:00:00.5Z', 'a time of day'],
+    ['2026-04-15T24:30:00Z', 'a time of day'],
+    ['2026-04-15T13:45:60Z', 'a time of day'],
+    ['2026-04-15T13:45Z', 'ISO 8601'],
+    ['2026-04-15Z', 'ISO 8601'],
     ['0001-01-01T00:00:00+01:00', 'between the years 0001 and 9999'],
+    ['9999-12-31T23:59:59-05:00', 'between the years 0001 and 9999'],
+    ['9999-12-31T24:00:00Z', 'between the years 0001 and 9999'],
   ])('refuses the xsd:dateTime %s', (value, reason) => {
     expect(() => normalizeAndValidateDateTimeLiteral(value, 'object.value')).toThrow(reason);
   });
@@ -61,8 +71,19 @@ describe('shared lexical helpers', () => {
     expect(dateTimeFromStoredTimestamp('0001-01-01 00:00:00')).toBe('0001-01-01T00:00:00.000Z');
     expect(dateTimeFromStoredTimestamp('2026-03-29 02:30:00')).toBe('2026-03-29T02:30:00.000Z');
     expect(dateTimeFromStoredTimestamp('2026-04-15 13:45:00.123456')).toBe('2026-04-15T13:45:00.123456Z');
-    expect(dateTimeFromStoredTimestamp('2026-04-15 13:45:00 BC')).toBeUndefined();
-    expect(normalizeDateTimeForOneDbStorage('2026-04-15T13:45:00.123456Z', 'xsd:dateTime values')).toBe('2026-04-15 13:45:00.123456');
+    expect(normalizeDateTimeForOneDbStorage('2026-04-15T13:45:00.123456Z', 'xsd:dateTime values')).toBe('2026-04-15 13:45:00.123');
+  });
+
+  // Stored before HD refused them, or by SQL outside the API: read, so that they can be deleted.
+  it('reads stored years after 9999 and before 1 as xsd:dateTime and xsd:date', () => {
+    expect(dateTimeFromStoredTimestamp('10000-01-01 04:59:59')).toBe('10000-01-01T04:59:59.000Z');
+    expect(dateTimeFromStoredTimestamp('0044-03-15 12:00:00 BC')).toBe('-0043-03-15T12:00:00.000Z');
+    expect(dateTimeFromStoredTimestamp('0001-01-01 00:00:00 BC')).toBe('0000-01-01T00:00:00.000Z');
+    expect(dateFromStoredDate('2026-04-15')).toBe('2026-04-15');
+    expect(dateFromStoredDate('10000-01-01')).toBe('10000-01-01');
+    expect(dateFromStoredDate('0044-03-15 BC')).toBe('-0043-03-15');
+    expect(dateTimeFromStoredTimestamp('infinity')).toBeUndefined();
+    expect(dateFromStoredDate('15/03/0044')).toBeUndefined();
   });
 
   it('knows the calendar from the year 1 to 9999, leap years included', () => {

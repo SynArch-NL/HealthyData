@@ -5,7 +5,7 @@ import { normalizeOneDbId } from './one-db-value.db.util';
 import { getOneDbValueMappingByDataTypeId } from './one-db-value.mapping';
 import { OneDbValueRepository, type StoredValueRow } from './one-db-value.repository';
 import type { OneDbValueMapping, StoredPrimitiveValue, SupportedPrimitiveValue, ValueReadResult } from './one-db-value.types';
-import { dateTimeFromStoredTimestamp } from '../../domain/lexical/date-time';
+import { dateFromStoredDate, dateTimeFromStoredTimestamp } from '../../domain/lexical/date-time';
 
 @Injectable()
 export class ValueReadService {
@@ -145,12 +145,10 @@ function normalizeReadValue(
 }
 
 function normalizeDateReadValue(rawValue: StoredPrimitiveValue): string {
-  if (typeof rawValue === 'string') {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(rawValue)) {
-      throw new InternalServerErrorException('dtDate values must round-trip as YYYY-MM-DD strings');
-    }
+  const date = typeof rawValue === 'string' ? dateFromStoredDate(rawValue) : undefined;
 
-    return rawValue;
+  if (date !== undefined) {
+    return date;
   }
 
   throw new InternalServerErrorException('dtDate values must round-trip as YYYY-MM-DD strings');

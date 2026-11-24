@@ -1,4 +1,4 @@
 # The Dockerfile copies nothing: the stack mounts the repository into the api container. So the
-# build context, which Compose sends to the daemon on every build, can be empty, and the
-# developer's .env never leaves the working copy that way.
+# build context can be empty, and nothing of the working copy reaches the builder: not .env, and
+# not .pki/ with the development client's key or .env.local either.
 *

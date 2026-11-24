@@ -91,12 +91,14 @@ describe('authentication before the body is parsed', () => {
     await start({}, { adapter: createHttpAdapter({ HTTP_BODY_LIMIT_BYTES: 1024 }) });
     const warnings = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     const lines = (context: string) => warnings.mock.calls.filter((_, index) => (warnings.mock.contexts[index] as { context?: string }).context === context).map(([line]) => String(line));
+    // The refusal is an audit line, on the audit channel.
+    const audit = vi.spyOn(auditLog, 'warn').mockImplementation(() => undefined);
 
     const anonymous = await send('GET', '/read/%zz');
     expect(anonymous.statusCode).toBe(401);
     expect(anonymous.headers['www-authenticate']).toBe('Bearer');
     expect(withoutTimestamp(anonymous.body)).toEqual({ statusCode: 401, message: 'Authentication required', method: 'GET', path: '/read/%zz' });
-    expect(lines('Audit').map((line) => JSON.parse(line))).toEqual([expect.objectContaining({ event: 'refused', status: 401, reason: 'missing' })]);
+    expect(audit.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual([expect.objectContaining({ event: 'refused', status: 401, reason: 'missing', peer: '127.0.0.1' })]);
 
     const authenticated = await send('GET', '/read/%zz', { authorization: bearer(TEST_CLIENT) });
     expect(authenticated.statusCode).toBe(400);

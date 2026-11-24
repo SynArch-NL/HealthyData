@@ -149,7 +149,8 @@ write validates only the focus nodes whose verdict the write can change, togethe
 everything their validation reads; a write that touches the shapes still validates in full
 (see `docs/architecture/incremental-validation.md`). It is off by default. All-or-nothing commits everything or nothing;
 best-effort judges each individual write as its own transaction.
-A PostgreSQL transaction lock serializes these writes. Direct SQL writes
+A PostgreSQL transaction lock serializes these writes, with a limit on the wait
+(see [Limits on waiting](#limits-on-waiting)). Direct SQL writes
 outside the API must respect the same lock; they are not covered by API validation.
 
 Routes:
@@ -237,9 +238,53 @@ Three older routes remain for existing clients. They run on the same SHACL Core 
 
 - `POST /validation/subjects/:subjectValueListId` validates an existing subject against a JSON shape in the request. The shape is converted to RDF with the subject as `sh:targetNode`; a subject without the shape's `targetClass` as `rdf:type` returns a `TargetClassMismatch` error in the report.
 - `POST /validation/subjects/:subjectValueListId/resolved` validates the whole dataset against the stored shapes and returns the results for this subject.
-- `GET /validation/subjects/:subjectValueListId/shapes` returns summaries of the stored shapes whose `sh:targetClass` matches an `rdf:type` of the subject, in the JSON shape format. Constructs the format cannot express are left out, so the summaries are not the validation source. With `includeGraph=true` the response also contains the subject graph and the complete stored shape graph (`shapeTriples`).
+- `GET /validation/subjects/:subjectValueListId/shapes` returns summaries of the stored shapes whose `sh:targetClass` matches an `rdf:type` of the subject, in the JSON shape format. Constructs the format cannot express are left out, so the summaries are not the validation source. With `includeGraph=true` the response also contains the subject graph and the complete stored shape graph (`shapeTriples`), read without a validation run; the client then needs `triples:read` as well, since the subject graph is data.
 
 The summaries come from `ShapeRepository`, behind the `ShapeCatalog` port, and the subject graphs from `OneDbSubjectGraphRepository`, behind the `SubjectGraphRepository` port.
+
+## Limits on waiting
+
+A request waits for a pooled connection, for the validation lock, for PostgreSQL and for the
+client's own data, and each of these waits has a limit while PostgreSQL answers. The four `DB_*` and
+`HTTP_*` limits below are environment variables in milliseconds, from 1 to 86,400,000 (a day):
+
+| Variable | Default | Bounds | When exceeded |
+| --- | --- | --- | --- |
+| `DB_POOL_ACQUIRE_TIMEOUT_MS` | `10000` | the wait for a pooled connection, connecting included | `503` `DatabaseUnavailable`, `retryable: true`; also when PostgreSQL cannot be reached or refuses the connection |
+| `DB_LOCK_TIMEOUT_MS` | `60000` | the wait of a write, a dry run or an audit for the validation lock, in the process and in PostgreSQL together; a connection that the pool gives only after that limit adds up to `DB_POOL_ACQUIRE_TIMEOUT_MS` | `503` `LockTimeout`, `retryable: true`; nothing is written |
+| `DB_STATEMENT_TIMEOUT_MS` | `60000` | one SQL statement (PostgreSQL's `statement_timeout`; not the work of `COMMIT`, which PostgreSQL does not cancel) | PostgreSQL cancels the statement, also when its caller has gone; `503` `StatementTimeout`, `retryable: false` |
+| `HTTP_REQUEST_TIMEOUT_MS` | `60000` | the time a client takes to send a whole request, headers and body (also Node's `headersTimeout`, which is no longer) | Node answers `408` and closes the connection; it checks every 30 seconds, so the answer can come up to 30 seconds later |
+| `SHACL_MUTATION_TIMEOUT_MS`, `SHACL_AUDIT_TIMEOUT_MS` | `30000`, `300000` | the validation of a write and of an audit | `503` `ValidationTimeout` (see [SHACL Core validation](#shacl-core-validation)) |
+
+The validation lock serializes the writes, dry runs and audits of every HD instance on one
+database. Within one process they wait for it in a queue, first come first served, without a
+database connection; only the first of them waits in PostgreSQL. So writers that wait cannot take
+the pool from reads. `GET /health` checks the database over a connection of its own, so it answers
+while the pool is busy. PostgreSQL sees up to `DB_POOL_MAX` + 1 connections per instance, plus those
+of the previous pool while a renewed client certificate replaces it. The limit on the validation lock
+applies to that lock only: the rest of the write's transaction has the database's own
+`lock_timeout`, and another lock that is not free in time answers `503` `LockTimeout` "Timed out
+waiting for a database lock".
+
+An audit (`POST /validation/dataset`) holds the validation lock for its whole validation, up to
+`SHACL_AUDIT_TIMEOUT_MS`: writes that arrive meanwhile wait, and answer `503` `LockTimeout` after
+`DB_LOCK_TIMEOUT_MS`. An audit therefore validates a state that no write changes while it runs.
+Reading a snapshot instead would not let writes through sooner: the validator runs one validation at
+a time, so they would wait behind the audit there, without a limit.
+
+HD's connections to PostgreSQL use TCP keepalive, first probing after 10 seconds without traffic, so
+an idle connection that goes silent without being closed is given up after the operating system's
+keepalive probes fail, not after its default idle time of hours.
+
+Not bounded yet:
+
+- the wait of a validation for the ones before it in the validator. Writes never wait there behind
+  one another, but they can wait behind the legacy subject routes, which validate without the lock
+  ([#165](https://github.com/SynArch-NL/HealthyData/issues/165));
+- a statement whose reply never comes: a server or proxy that keeps the connection open without
+  answering, or a host that disappears while HD's data is still unacknowledged. Keepalive does not
+  probe such a connection, so the write waits until TCP gives up, and the writes behind it in the
+  process answer `LockTimeout` meanwhile ([#169](https://github.com/SynArch-NL/HealthyData/issues/169)).
 
 ## Reliability and consistency
 
@@ -247,7 +292,7 @@ The summaries come from `ShapeRepository`, behind the `ShapeCatalog` port, and t
 - RDF metadata resolution for triple reads and subject graph reads lives in one place, so semantic interpretation stays consistent
 - batch error mapping uses one shared helper, so request mapping and runtime processing follow the same status and message rules
 - explicit shape input guards that `minCount` may not exceed `maxCount`
-- a transaction whose PostgreSQL connection ends (PostgreSQL restarts or fails over, its backend is terminated, the network connection is reset) answers `503` `Database connection lost`, and the process keeps serving with new connections; a connection that goes silent without being closed is noticed only when TCP gives up, since nothing else bounds the wait yet ([#120](https://github.com/SynArch-NL/HealthyData/issues/120))
+- a transaction whose PostgreSQL connection ends (PostgreSQL restarts or fails over, its backend is terminated, the network connection is reset) answers `503` `Database connection lost`, and the process keeps serving with new connections; an idle connection that goes silent without being closed is noticed by TCP keepalive, one with a statement in flight only when TCP gives up (see [Limits on waiting](#limits-on-waiting))
 - any other uncaught exception ends the process, as Node does by default: run HD under a supervisor that restarts it, such as systemd or a container restart policy (`npm run dev` starts it again only after a file changes)
 
 Remaining risk inherent to the existing OneDB schema:
@@ -357,7 +402,7 @@ Expanded output:
 HD authenticates services, not people ([ADR 0001](docs/architecture/adr-0001-authentication-and-authorization.md)); the application on top of it authenticates and authorizes its end users. [docs/api/api-layer.md](docs/api/api-layer.md#authentication-scopes-and-tls) describes the contract, including the exact `401`, `403` and `400` answers.
 
 - **Credential:** `Authorization: Bearer <clientId>.<secret>`, or a TLS client certificate of the environment's CA whose CN is the client's `certificateSubject` (`TLS_CLIENT_CERT`, below). `GET /health`, `GET /docs` and `GET /docs/openapi.json` are public.
-- **Scopes:** `triples:read` (all `GET /triples*` routes and `POST /triples/subjects/search`), `triples:write` (`POST /triples`, `POST /triples/batch`), `triples:transaction` (`POST /triples/transaction`), `shapes:write` (in addition, for any write that inserts or deletes SHACL shape triples), `validation:read` (`GET /validation/capabilities`, `GET /validation/subjects/:id/shapes`), `validation:audit` (the `POST /validation/*` routes). Give each caller its own client with the fewest scopes it needs.
+- **Scopes:** `triples:read` (all `GET /triples*` routes and `POST /triples/subjects/search`), `triples:write` (`POST /triples`, `POST /triples/batch`), `triples:transaction` (`POST /triples/transaction`), `shapes:write` (in addition, for any write that inserts or deletes SHACL shape triples), `validation:read` (`GET /validation/capabilities`, `GET /validation/subjects/:id/shapes`, which with `includeGraph=true` needs `triples:read` too), `validation:audit` (the `POST /validation/*` routes). Give each caller its own client with the fewest scopes it needs.
 - **End user:** an optional `x-on-behalf-of` header (at most 256 printable characters) is written to the audit line and set as `hd.on_behalf_of` in the transaction; HD does not interpret it.
 - **Audit:** one JSON log line with logger context `Audit` per write (and per read with `AUDIT_LOG_READS=true`), and one per refused request. A request authenticated by a client certificate names its fingerprint (lowercase hex, as `step certificate fingerprint` prints it) and expiry. Texts a caller chooses are cut to 256 characters, and characters that could disguise a line in a log viewer are written as `\uXXXX` escapes. Under `TLS_CLIENT_CERT=optional` also a warning `certificate-ignored`, once per connection, when a client certificate did not authenticate a request and the bearer credential did. Each transaction of a request sets `hd.client`, `hd.on_behalf_of` and `application_name = hd:<clientId>` in PostgreSQL.
 

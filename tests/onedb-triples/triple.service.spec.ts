@@ -27,7 +27,7 @@ describe('TripleService', () => {
   it('creates a triple from raw values and returns expanded OneDB values', async () => {
     const executor = { query: vi.fn() } as unknown as QueryExecutor;
     const databaseService = {
-      transaction: vi.fn(async (callback: (queryExecutor: QueryExecutor) => Promise<string>) =>
+      exclusiveTransaction: vi.fn(async (_lock: string, callback: (queryExecutor: QueryExecutor) => Promise<string>) =>
         callback(executor),
       ),
     } as unknown as DatabaseService;
@@ -281,7 +281,7 @@ describe('TripleService', () => {
     const executor = { query: vi.fn() } as unknown as QueryExecutor;
     const service = new TripleService(
       {
-        transaction: vi.fn(async (callback: (queryExecutor: QueryExecutor) => Promise<string>) =>
+        exclusiveTransaction: vi.fn(async (_lock: string, callback: (queryExecutor: QueryExecutor) => Promise<string>) =>
           callback(executor),
         ),
       } as unknown as DatabaseService,
@@ -689,7 +689,7 @@ describe('TripleService', () => {
   it('creates duplicate items atomically in all-or-nothing batches while reusing the same triple', async () => {
     const executor = { query: vi.fn() } as unknown as QueryExecutor;
     const databaseService = {
-      transaction: vi.fn(async (callback: (queryExecutor: QueryExecutor) => Promise<string[]>) =>
+      exclusiveTransaction: vi.fn(async (_lock: string, callback: (queryExecutor: QueryExecutor) => Promise<string[]>) =>
         callback(executor),
       ),
     } as unknown as DatabaseService;
@@ -789,7 +789,7 @@ describe('TripleService', () => {
       ],
     });
 
-    expect(databaseService.transaction).toHaveBeenCalledOnce();
+    expect(databaseService.exclusiveTransaction).toHaveBeenCalledOnce();
     expect(tripleRepository.findByIds).toHaveBeenCalledWith(['1001']);
     expect(tripleRepository.insertTriples).toHaveBeenCalledWith([
       { subjectValueListId: '601', predicateValueListId: '602', objectValueListId: '603' },
@@ -802,7 +802,7 @@ describe('TripleService', () => {
   it('returns all-or-nothing counts without expanded triples when includeItems is false', async () => {
     const executor = { query: vi.fn() } as unknown as QueryExecutor;
     const databaseService = {
-      transaction: vi.fn(async (callback: (queryExecutor: QueryExecutor) => Promise<string[]>) =>
+      exclusiveTransaction: vi.fn(async (_lock: string, callback: (queryExecutor: QueryExecutor) => Promise<string[]>) =>
         callback(executor),
       ),
     } as unknown as DatabaseService;
@@ -861,7 +861,7 @@ describe('TripleService', () => {
   it('returns per-item failures in best-effort batches without dropping successful triples', async () => {
     const executor = { query: vi.fn() } as unknown as QueryExecutor;
     const databaseService = {
-      transaction: vi.fn(async (callback: (queryExecutor: QueryExecutor) => Promise<string>) =>
+      exclusiveTransaction: vi.fn(async (_lock: string, callback: (queryExecutor: QueryExecutor) => Promise<string>) =>
         callback(executor),
       ),
     } as unknown as DatabaseService;
@@ -953,7 +953,7 @@ describe('TripleService', () => {
       ],
     });
 
-    expect(databaseService.transaction).toHaveBeenCalledTimes(2);
+    expect(databaseService.exclusiveTransaction).toHaveBeenCalledTimes(2);
   });
 
   it('preserves the original mapper status code for all-or-nothing batch failures', async () => {
@@ -1011,7 +1011,7 @@ describe('TripleService', () => {
     function setup(validation: unknown = valid) {
       const executor = { query: vi.fn().mockResolvedValue({ rows: [] }) } as unknown as QueryExecutor;
       const databaseService = {
-        transaction: vi.fn(async (callback: (queryExecutor: QueryExecutor) => Promise<unknown>) =>
+        exclusiveTransaction: vi.fn(async (_lock: string, callback: (queryExecutor: QueryExecutor) => Promise<unknown>) =>
           callback(executor),
         ),
       } as unknown as DatabaseService;

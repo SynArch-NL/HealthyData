@@ -24,10 +24,8 @@ export class CoreValidationService implements OnModuleDestroy {
   }
 
   async audit(): Promise<ShapeValidationResult> {
-    return this.database.transaction(async executor => {
-      await executor.query(validationLock);
-      return this.validateStored(executor, true);
-    });
+    // Holds the validation lock for the whole audit, so writes wait for it (README, "Limits on waiting").
+    return this.database.exclusiveTransaction(validationLock, executor => this.validateStored(executor, true));
   }
 
   async assertDatabase(executor?: QueryExecutor): Promise<void> {
@@ -106,10 +104,6 @@ export class CoreValidationService implements OnModuleDestroy {
       if (!changed.some(triple => isShapeChange(triple, model))) this.shapes = { fingerprint, triples: shapeTriples, model };
     }
     return rest;
-  }
-
-  async inspectShapes() {
-    return this.validate(await this.datasets.read(this.database, this.config.SHACL_MAX_DATA_TRIPLES), true, undefined, undefined, true);
   }
 
   async resolved(subject: string, executor?: QueryExecutor): Promise<ShapeValidationResult> {

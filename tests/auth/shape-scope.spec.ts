@@ -70,7 +70,11 @@ describe('the shapes:write scope in TripleService', () => {
         throw new Error('write reached');
       }),
     };
-    const transaction = vi.fn(async (callback: (executor: QueryExecutor) => Promise<unknown>) => callback(executor));
+    // Runs the lock statement the service names, as DatabaseService.exclusiveTransaction does.
+    const exclusiveTransaction = vi.fn(async (lock: string, callback: (executor: QueryExecutor) => Promise<unknown>) => {
+      await executor.query(lock);
+      return callback(executor);
+    });
     const touchesStoredShapes = vi.fn().mockResolvedValue(storedShapes);
     const datasets = { read: vi.fn().mockResolvedValue(stored), readByIds: vi.fn().mockResolvedValue(stored), reader: vi.fn(), touchesStoredShapes };
     const core = {
@@ -79,7 +83,7 @@ describe('the shapes:write scope in TripleService', () => {
       validatePlanned: vi.fn().mockRejectedValue(new Error('validation reached')),
     } as unknown as CoreValidationService;
     const writes = { storeValueInTransaction: vi.fn().mockRejectedValue(new Error('write reached')) };
-    const service = new TripleService({ transaction, query: vi.fn() } as unknown as DatabaseService, {} as never, writes as never, {} as never, {} as never, {} as never, core);
+    const service = new TripleService({ exclusiveTransaction, query: vi.fn() } as unknown as DatabaseService, {} as never, writes as never, {} as never, {} as never, {} as never, core);
     return { service, statements, touchesStoredShapes, writes };
   }
 

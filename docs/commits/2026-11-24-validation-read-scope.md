@@ -56,7 +56,8 @@ Both reads run in one read-only snapshot. No job reaches the worker.
 
   Codex's review found two more, both fixed:
   - the two reads of `readShapeTriples` could combine two states when a shape write committed in between;
-  - the refusal line left out the end user of `x-on-behalf-of`, which the guard's line names.
+  - the refusal line left out the end user of `x-on-behalf-of`, which the guard's line names;
+  - the roots left out the worker's unsupported extension predicates (`sh:sparql`, `sh:js`, `sh:rule`, `sh:target`, `sh:expression`, `sh:values`), so such a shape, written outside the API, was left out; the list is now shared with the worker too.
 
   Refuted or out of scope:
   - that `x-required-scopes` must name the extra scope (the description says it, as for `shapes:write`);

@@ -63,10 +63,12 @@ describe('shapeNodes', () => {
       ex:typedLiterally rdf:type "http://www.w3.org/ns/shacl#NodeShape".
       ex:data rdf:first ex:x; rdf:rest rdf:nil.
       ex:S a sh:PropertyShape; sh:path ex:p.
+      ex:Sparql sh:sparql ex:constraint.
     `);
     // Turtle has no literal subjects; the API stores one.
     structure.push({ id: 'literal', subject: { type: 'literal', value: `${EX}literal` }, predicate: { type: 'iri', value: 'http://www.w3.org/ns/shacl#targetClass' }, object: { type: 'iri', value: `${EX}A` } });
-    expect(names(shapeNodes(structure))).toEqual(['S']);
+    // An unsupported extension is a shape too: the worker refuses it, and it is not left out here.
+    expect(names(shapeNodes(structure))).toEqual(['S', 'Sparql']);
   });
 
   it('walks a deep path without exhausting the stack', () => {

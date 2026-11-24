@@ -8,7 +8,7 @@ import { rdfDatatypeToIri } from '../../domain/rdf/rdf-datatype-registry';
 import type { TripleCreateInput } from '../../infrastructure/onedb-triples/triple.types';
 import type { GraphReader } from './core-incremental';
 import { RDF_FIRST, RDF_REST, SHACL_NAMESPACE } from './core-read-patterns';
-import { SHACL_CORE_PARAMETERS } from './shacl-core-parameters';
+import { SHACL_CORE_PARAMETERS, SHACL_EXTENSION_ROOTS } from './shacl-core-parameters';
 
 /** An RDF term; `language` is the lower-case tag of an `rdf:langString` literal. */
 export type CoreTerm = { type: 'iri' | 'literal'; value: string; datatype?: string; language?: string };
@@ -37,7 +37,7 @@ const LIST_PARAMETERS = ['and', 'or', 'xone', 'in', 'languageIn', 'ignoredProper
 const LOGICAL_PARAMETERS = new Set(['and', 'or', 'xone'].map((name) => SH + name));
 const PATH_OPERATORS = ['inversePath', 'alternativePath', 'zeroOrMorePath', 'oneOrMorePath', 'zeroOrOnePath'].map((name) => SH + name);
 /** The predicates that make their subject a shape for the validation worker, and its two shape classes. */
-const SHAPE_PARAMETERS = new Set(SHACL_CORE_PARAMETERS.map((name) => SH + name));
+const SHAPE_PARAMETERS = new Set([...SHACL_CORE_PARAMETERS, ...SHACL_EXTENSION_ROOTS].map((name) => SH + name));
 const SHAPE_CLASSES = [SH + 'NodeShape', SH + 'PropertyShape'];
 
 /** What a node is to the shapes; a node can be several of these at once, and is walked as each. */
@@ -46,8 +46,8 @@ type Role = 'shape' | 'path' | 'list' | 'shape list' | 'path list';
 /**
  * The subjects whose triples make up the shapes, from the triples with SHACL, list and subclass
  * predicates: the closure the validation worker's shape check walks (core-worker-source.ts). The
- * roots are the worker's: a subject with a SHACL Core parameter, or typed `sh:NodeShape` or
- * `sh:PropertyShape`. Each node is walked once per role, whatever the order of the triples, and
+ * roots are the worker's: a subject with a SHACL Core parameter or a predicate of an unsupported
+ * extension, or typed `sh:NodeShape` or `sh:PropertyShape`. Each node is walked once per role, whatever the order of the triples, and
  * with a work list rather than recursion, so deep paths and long lists do not exhaust the stack.
  * IRIs only: the worker also counts a literal subject, or an `rdf:type` literal that spells a
  * shape class, which name no node of the store.

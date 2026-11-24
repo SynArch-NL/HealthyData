@@ -191,7 +191,7 @@ This form matters for higher-level projects, because:
 Functionally, the write flow is:
 
 1. The API input is validated and mapped.
-2. The service opens a transaction and takes the validation lock, which serializes all validated writes.
+2. The service opens a transaction and takes the validation lock, which serializes all validated writes. A write waits for it at most `DB_LOCK_TIMEOUT_MS`, in a queue in the process without a database connection, and otherwise answers `503` `LockTimeout` (README, "Limits on waiting").
 3. It stores subject, predicate and object through the correct `dt*` table and `valueList`, reusing existing values.
 4. Then the actual `Triples` record is written. The table that holds each value records its RDF term kind and datatype (ADR 0002), so nothing else is written.
 5. The result is validated with SHACL Core against the stored shapes: the complete dataset, or with `SHACL_INCREMENTAL_VALIDATION=true` only what the write can affect. A violation returns `400` and rolls back the transaction.
@@ -233,7 +233,7 @@ Writes are validated with SHACL Core (`shacl-engine`) against shapes that are st
 OneDB has no blank nodes, so the validator treats the nodes of the shapes' RDF lists and paths (the lists of `sh:in`, `sh:and`, `sh:or`, `sh:xone`, `sh:languageIn`, `sh:ignoredProperties`, and the path nodes `sh:path` reaches) as blank nodes, and every other IRI as an IRI, also an RDF list in data. Reports name every node by its IRI. A write whose data uses such a node of the shapes as a predicate answers `400` `InvalidShapesGraph` ([ADR 0005](../architecture/adr-0005-blank-nodes-of-the-shapes-only.md)).
 
 - `GET /validation/capabilities`: the engine, the profile, the unsupported features, whether incremental validation is on, and the limits (`mutationTimeoutMs`, `auditTimeoutMs`, `maxDataTriples`, `workerMaxOldGenerationMb`).
-- `POST /validation/dataset`: validates the complete stored dataset without changing anything. Use it after SQL writes outside the API, or to check a dataset that predates a shape change.
+- `POST /validation/dataset`: validates the complete stored dataset without changing anything. Use it after SQL writes outside the API, or to check a dataset that predates a shape change. It holds the validation lock for its whole validation, up to `SHACL_AUDIT_TIMEOUT_MS`, so writes wait for it and answer `503` `LockTimeout` after `DB_LOCK_TIMEOUT_MS`.
 
 Validation reports contain `valid`, `errors` and `warnings` (`shapeId`, `subject`, `path`, `message`, `focusNode`, `sourceShape`, `constraintComponent`, `severity` and nested `details`) and `appliedShapeIds`. Only results with severity Violation block a write.
 
@@ -378,10 +378,11 @@ The status codes clients should handle:
 | `401` | missing, malformed, unknown or wrong client credentials (always `Authentication required`, with `WWW-Authenticate: Bearer`) |
 | `403` | a valid client without the required scope; the message names it (`<scope> scope required`) |
 | `404` | a triple or `valueList` record that does not exist |
+| `408` | a request whose headers and body did not arrive within `HTTP_REQUEST_TIMEOUT_MS`; Node answers it and closes the connection |
 | `409` | `POST /triples/transaction` with missing or duplicated delete IDs, or a stale `expectedStateHash` |
 | `413` | a request body above `HTTP_BODY_LIMIT_BYTES` |
 | `415` | a request body of a media type HD does not parse: a `Content-Type` other than `application/json`, `text/plain` or `application/x-www-form-urlencoded` (parameters such as `charset` aside). The media type is compared exactly, so `application/json-patch+json` is refused. |
-| `503` | validation could not complete (`code`: `ValidationEngineFailure`, `ValidationTimeout` or `ValidationResourceLimit`); nothing is written. Also `Database connection lost`, when the PostgreSQL connection of the request's transaction ends (PostgreSQL restarts or fails over, its backend is terminated, the network connection is reset): the transaction is not committed, unless the connection ended during `COMMIT` itself, which the client cannot tell; a retry opens a new connection. A connection that goes silent without being closed is noticed only when TCP gives up ([#120](https://github.com/SynArch-NL/HealthyData/issues/120)) |
+| `503` | validation could not complete (`code`: `ValidationEngineFailure`, `ValidationTimeout` or `ValidationResourceLimit`); nothing is written. A limit on waiting was exceeded (README, "Limits on waiting"): no pooled connection within `DB_POOL_ACQUIRE_TIMEOUT_MS` or PostgreSQL unreachable (`DatabaseUnavailable`, `retryable: true`), the validation lock not free within `DB_LOCK_TIMEOUT_MS` (`LockTimeout`, `retryable: true`; another lock that is not free in time answers the same code with `Timed out waiting for a database lock`), a statement cancelled after `DB_STATEMENT_TIMEOUT_MS` (`StatementTimeout`, `retryable: false`); a write that answers one of these is not committed. Also `Database connection lost`, when the PostgreSQL connection of the request's transaction ends (PostgreSQL restarts or fails over, its backend is terminated, the network connection is reset): the transaction is not committed, unless the connection ended during `COMMIT` itself, which the client cannot tell; a retry opens a new connection. `GET /health` answers `503` `Database is unavailable` when its own connection cannot reach PostgreSQL |
 
 Validation errors can also return extra fields such as `errors` and `appliedShapeIds`. An error with a machine-readable reason returns it in `code`, possibly with `retryable`; this lets clients distinguish, for example, an exceeded triple limit (`ValidationResourceLimit`) from a validation timeout (`ValidationTimeout`) without relying on the message text. For client software this is the recommended error shape to integrate against.
 

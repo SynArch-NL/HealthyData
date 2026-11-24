@@ -9,7 +9,7 @@ import {
 } from '@nestjs/common';
 
 import { scopeRequiredMessage } from '../../auth/auth.config';
-import { currentRequestClient } from '../../auth/request-context';
+import { currentRequestClient, markCommitted } from '../../auth/request-context';
 import { buildRdfTerm } from '../../domain/rdf/rdf-term-renderer';
 import {
   defaultRdfSemanticsForDatatype,
@@ -79,7 +79,7 @@ export class TripleService {
     if (!this.core) throw new InternalServerErrorException('Core validator unavailable');
     const core = this.core;
     assertNotReserved(request.insert);
-    return this.databaseService.exclusiveTransaction(validationLock, async executor => {
+    const result = await this.databaseService.exclusiveTransaction(validationLock, async executor => {
       // With incremental validation, only the triples that the change touches are read: the deleted
       // ones and the graphs of the touched subjects. Otherwise the whole dataset, once.
       const before = core.config.SHACL_INCREMENTAL_VALIDATION ? undefined : await core.datasets.read(executor,core.config.SHACL_MAX_DATA_TRIPLES);
@@ -108,6 +108,9 @@ export class TripleService {
       const validation = await core.assertWritten(executor,async () => ({deleted:deletedTriples,inserted:await core.datasets.readByIds(executor,insertedIds)}));
       return {...counts,validation};
     });
+    // A dry run commits nothing; a commit is recorded for the request's audit line.
+    if (!request.dryRun) markCommitted();
+    return result;
   }
 
   async createTriple(input: TripleCreateInput): Promise<ExpandedTriple> {
@@ -345,9 +348,11 @@ export class TripleService {
   }
 
   private async createValidatedTriple(input: TripleCreateInput): Promise<string> {
-    return this.databaseService.exclusiveTransaction(validationLock, (executor) =>
+    const tripleId = await this.databaseService.exclusiveTransaction(validationLock, (executor) =>
       this.createValidatedTripleInTransaction(input, executor),
     );
+    markCommitted();
+    return tripleId;
   }
 
   private async createAllOrNothingBatch(
@@ -447,6 +452,7 @@ export class TripleService {
 
       return createdTripleIds;
     });
+    markCommitted();
     const resultItems: TripleBatchResultSuccessItem[] = includeItems
       ? (await this.readExpandedTriplesByIdsInOrder(tripleIds)).map((triple, index) => ({
           index,

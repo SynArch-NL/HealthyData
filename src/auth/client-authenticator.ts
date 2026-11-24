@@ -1,10 +1,10 @@
-import { BadRequestException, Inject, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
 import type { IncomingHttpHeaders } from 'node:http';
 
 import { APP_CONFIG } from '../infrastructure/db/database.constants';
 import type { AppConfig } from '../validation/env.schema';
-import { auditJson, auditRoute, boundedText } from './audit-line';
+import { auditJson, auditLog, auditPeer, auditRoute, boundedText } from './audit-line';
 import { ALL_SCOPES, ANONYMOUS_CLIENT_ID, type AuthClient } from './auth.config';
 import { isCurrent, type PresentedCertificate, presentedCertificate } from './client-certificate';
 import { matchSecret, parseBearer } from './client-credentials';
@@ -126,7 +126,6 @@ function certificateDetails(certificate: PresentedCertificate): CertificateDetai
  */
 @Injectable()
 export class ClientAuthenticator {
-  private readonly logger = new Logger('Audit');
   private readonly clients: ReadonlyMap<string, AuthClient>;
   private readonly clientsBySubject: ReadonlyMap<string, AuthClient>;
   private readonly anonymous: RequestClient = {
@@ -243,13 +242,14 @@ export class ClientAuthenticator {
     }
     ignoredCertificateLogged.add(connection);
     const { reason, ...details } = certificate;
-    this.logger.warn(
+    auditLog.warn(
       auditJson({
         event: 'certificate-ignored',
         reason,
         client: client.id,
         credential: client.credential,
         certificate: details,
+        ...peerField(request),
         method: request.method,
         route: auditRoute(request),
       }),
@@ -262,21 +262,26 @@ export class ClientAuthenticator {
   }
 }
 
-const refusalLogger = new Logger('Audit');
-
 /**
- * One warning line with logger context `Audit` for a refused request, also for a refusal that a
- * handler makes after the guard; the request counts as audited, so no other line follows.
+ * One warning line with logger context `Audit` for a refused request, on the audit channel, also for
+ * a refusal that a handler makes after the guard; the request counts as audited, so no other line
+ * follows.
  */
 export function writeRefusalLine(request: FastifyRequest, status: number, details: Record<string, unknown>): void {
   markAudited(request);
-  refusalLogger.warn(
+  auditLog.warn(
     auditJson({
       event: 'refused',
       status,
       ...details,
+      ...peerField(request),
       method: request.method,
       route: auditRoute(request),
     }),
   );
+}
+
+function peerField(request: FastifyRequest): { peer?: string } {
+  const peer = auditPeer(request);
+  return peer !== undefined ? { peer } : {};
 }

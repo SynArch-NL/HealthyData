@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
+import { Inject, Injectable, type OnModuleInit } from '@nestjs/common';
 import { HttpAdapterHost } from '@nestjs/core';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 
@@ -6,6 +6,7 @@ import { logRefusedRequest } from '../common/filters/all-exceptions.filter';
 import { routerErrorPayload, setRouterErrorHandler } from '../http-adapter';
 import { APP_CONFIG } from '../infrastructure/db/database.constants';
 import type { AppConfig } from '../validation/env.schema';
+import { rememberPeer } from './audit-line';
 import { isMutating, writeAuditLine } from './audit.interceptor';
 import { AUTHENTICATION_REQUIRED_MESSAGE, type Authentication, ClientAuthenticator, ON_BEHALF_OF_HEADER, parseOnBehalfOf, refusalDetails } from './client-authenticator';
 import { getAuthenticatedBeforeParsing, setAuthenticatedBeforeParsing, wasAudited } from './request-context';
@@ -34,8 +35,6 @@ export function isPublicRoute(routeUrl: string | undefined): boolean {
  */
 @Injectable()
 export class PreParsingAuthentication implements OnModuleInit {
-  private readonly auditLogger = new Logger('Audit');
-
   constructor(
     @Inject(HttpAdapterHost) private readonly adapterHost: HttpAdapterHost,
     @Inject(ClientAuthenticator) private readonly authenticator: ClientAuthenticator,
@@ -49,6 +48,7 @@ export class PreParsingAuthentication implements OnModuleInit {
     }
 
     fastify.addHook('onRequest', async (request: FastifyRequest, reply: FastifyReply) => {
+      rememberPeer(request);
       if (isPublicRoute(request.routeOptions?.url)) {
         return;
       }
@@ -92,7 +92,7 @@ export class PreParsingAuthentication implements OnModuleInit {
       if (!isMutating(scopes) && !(scopes && this.config.AUDIT_LOG_READS)) {
         return;
       }
-      writeAuditLine(this.auditLogger, client, request, reply.statusCode, Math.round(reply.elapsedTime));
+      writeAuditLine(client, request, reply.statusCode, Math.round(reply.elapsedTime), {}, isMutating(scopes));
     });
   }
 

@@ -4,6 +4,7 @@ import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fa
 import { Logger } from '@nestjs/common';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { auditLog } from '../src/auth/audit-line';
 import { AppModule } from '../src/app.module';
 import { configureHttpApp } from '../src/app.setup';
 import { DatabaseService, type QueryExecutor } from '../src/infrastructure/db/database.service';
@@ -11,6 +12,7 @@ import { ALL_SCOPES } from '../src/auth/auth.config';
 import { runWithRequestClient } from '../src/auth/request-context';
 import { parseEnv } from '../src/validation/env.schema';
 import { CoreValidationService } from '../src/validation/shacl/core-validation.service';
+import { TripleService } from '../src/infrastructure/onedb-triples/triple.service';
 import { CoreDatasetRepository } from '../src/validation/shacl/core-dataset';
 import { generateSecret } from '../src/auth/client-credentials';
 import { bearer, configureTestAuthEnv, TEST_CLIENT, type TestClient } from './auth/test-client.helper';
@@ -31,6 +33,7 @@ describe('Client authentication and scopes against PostgreSQL', () => {
   let app: NestFastifyApplication;
   let db: DatabaseService;
   let core: CoreValidationService;
+  let triples: TripleService;
   let datasets: CoreDatasetRepository;
   const as = (client: TestClient | undefined, method: 'GET' | 'POST', url: string, payload?: object, headers: Record<string, string> = {}) =>
     app.inject({ method, url, headers: { ...(client ? { authorization: bearer(client) } : {}), ...headers }, ...(payload ? { payload } : {}) });
@@ -47,6 +50,7 @@ describe('Client authentication and scopes against PostgreSQL', () => {
     await app.getHttpAdapter().getInstance().ready();
     db = module.get(DatabaseService);
     core = module.get(CoreValidationService);
+    triples = module.get(TripleService);
     datasets = module.get(CoreDatasetRepository);
     await ensureOneDbTestSchema(db);
   });
@@ -180,7 +184,7 @@ describe('Client authentication and scopes against PostgreSQL', () => {
   });
 
   it('writes one audit line for a write that Fastify refuses before the guard', async () => {
-    const lines = vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    const lines = vi.spyOn(auditLog, 'log').mockImplementation(() => undefined);
     const response = await app.inject({ method: 'POST', url: '/triples/batch', headers: { authorization: bearer(writer), 'content-type': 'application/json' }, payload: '{broken' });
     expect(response.statusCode).toBe(400);
     const audit = lines.mock.calls
@@ -324,7 +328,7 @@ describe('Client authentication and scopes against PostgreSQL', () => {
   });
 
   it('writes the audit line with the client and x-on-behalf-of, and names both inside the transaction', async () => {
-    const lines = vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    const lines = vi.spyOn(auditLog, 'log').mockImplementation(() => undefined);
     const seen: Record<string, string | null>[] = [];
     // Runs inside the write's transaction, after the triples are written and before the commit.
     const assertWritten = core.assertWritten.bind(core);
@@ -344,13 +348,48 @@ describe('Client authentication and scopes against PostgreSQL', () => {
       .filter((_, index) => (lines.mock.contexts[index] as { context?: string }).context === 'Audit')
       .map(([line]) => JSON.parse(String(line)));
     expect(audit).toEqual([{
-      event: 'request', client: 'e2e-writer', credential: 'bearer', onBehalfOf: 'urn:user:jane', method: 'POST', route: '/triples/batch',
-      status: 201, durationMs: expect.any(Number), batchSize: 2, inserted: 2, failed: 0,
+      event: 'request', client: 'e2e-writer', credential: 'bearer', onBehalfOf: 'urn:user:jane', peer: '127.0.0.1', method: 'POST', route: '/triples/batch',
+      status: 201, durationMs: expect.any(Number), committed: true, batchSize: 2, inserted: 2, failed: 0,
     }]);
 
     // The settings are local to the transaction: the pooled connection carries nothing over.
     const after = await db.query<{ client: string | null }>("SELECT current_setting('hd.client', true) AS client");
     expect(after.rows[0]!.client ?? '').toBe('');
+  });
+
+  it('says in the audit line that a write committed, also when its response fails afterwards', async () => {
+    const lines = vi.spyOn(auditLog, 'log').mockImplementation(() => undefined);
+    // The read-back after the commit fails.
+    vi.spyOn(triples as unknown as { readExpandedTripleById: () => Promise<never> }, 'readExpandedTripleById').mockRejectedValue(new Error('read-back failed'));
+    expect((await as(writer, 'POST', '/triples', t(base + 'committed', base + 'name', 'C', true))).statusCode).toBe(500);
+    expect(await count()).toBe(1);
+    expect(lines.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual([expect.objectContaining({ route: '/triples', status: 500, committed: true })]);
+  });
+
+  it('says committed: false for a write refused inside its transaction or a dry run, and true after every commit', async () => {
+    const lines = vi.spyOn(auditLog, 'log').mockImplementation(() => undefined);
+    const shape = t(base + 'S', RDF + 'type', SH + 'NodeShape');
+    // Refused inside the transaction (shapes:write, under the lock): nothing committed.
+    expect((await as(writer, 'POST', '/triples', shape)).statusCode).toBe(403);
+    expect((await as(writer, 'POST', '/triples/batch', { mode: 'all-or-nothing', items: [shape] })).statusCode).toBe(403);
+    expect((await as(writer, 'POST', '/triples/transaction', { deleteTripleIds: [], insert: [shape], dryRun: false, expectedStateHash: '0'.repeat(64) })).statusCode).toBe(403);
+    // A dry run commits nothing; its commit does.
+    const append = { deleteTripleIds: [], insert: [t(base + 'tx', base + 'name', 'T', true)] };
+    const preview = await as(writer, 'POST', '/triples/transaction', { ...append, dryRun: true });
+    expect(preview.statusCode).toBe(200);
+    expect((await as(writer, 'POST', '/triples/transaction', { ...append, dryRun: false, expectedStateHash: preview.json().expectedStateHash })).statusCode).toBe(200);
+    // An all-or-nothing batch whose read-back fails after the commit.
+    vi.spyOn(triples as unknown as { readExpandedTriplesByIdsInOrder: () => Promise<never> }, 'readExpandedTriplesByIdsInOrder').mockRejectedValue(new Error('read-back failed'));
+    expect((await as(writer, 'POST', '/triples/batch', { mode: 'all-or-nothing', items: [t(base + 'rb', base + 'name', 'R', true)] })).statusCode).toBe(500);
+    expect(await count()).toBe(2);
+    expect(lines.mock.calls.map(([line]) => JSON.parse(String(line))).map(({ route, status, committed }) => ({ route, status, committed }))).toEqual([
+      { route: '/triples', status: 403, committed: false },
+      { route: '/triples/batch', status: 403, committed: false },
+      { route: '/triples/transaction', status: 403, committed: false },
+      { route: '/triples/transaction', status: 200, committed: false },
+      { route: '/triples/transaction', status: 200, committed: true },
+      { route: '/triples/batch', status: 500, committed: true },
+    ]);
   });
 
   // #125: the subject graph is data, and learning the shape triples starts no validation.
@@ -361,7 +400,7 @@ describe('Client authentication and scopes against PostgreSQL', () => {
     )).rows[0]!.id;
     const validations = vi.spyOn(core, 'validate');
 
-    const warnings = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const warnings = vi.spyOn(auditLog, 'warn').mockImplementation(() => undefined);
     const refused = await as(validationReader, 'GET', `/validation/subjects/${subjectId}/shapes?includeGraph=true`, undefined, { 'x-on-behalf-of': 'urn:user:7' });
     expect(refused.statusCode).toBe(403);
     expect(refused.json().message).toBe('triples:read scope required');

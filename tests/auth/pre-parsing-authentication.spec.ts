@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Logger, Param, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Logger, Param, Post, Req } from '@nestjs/common';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
 import { Test } from '@nestjs/testing';
@@ -28,6 +28,11 @@ class ProbeController {
   @RequireScopes('triples:read') @Get('read/:id') readOne(@Param('id') id: string) { return { length: id.length }; }
   @RequireScopes('triples:write') @Post('write') @HttpCode(200) write(@Body() body: unknown) { return { body }; }
   @RequireScopes('triples:transaction') @Post('transaction') @HttpCode(200) transaction(@Body() body: unknown) { return { body }; }
+  // Answers only after its caller has hung up, as a slow write whose caller gave up.
+  @RequireScopes('triples:write') @Post('after-hang-up') @HttpCode(200) async afterHangUp(@Req() request: { raw: { socket: { destroyed: boolean; once: (event: string, listener: () => void) => void } } }) {
+    if (!request.raw.socket.destroyed) await new Promise<void>((resolve) => request.raw.socket.once('close', resolve));
+    return { done: true };
+  }
 }
 
 describe('authentication before the body is parsed', () => {
@@ -225,6 +230,20 @@ describe('the audit line of a write that fails before the guard', () => {
     expect((await post('/write', {}, '{broken')).statusCode).toBe(401);
     expect(requests()).toHaveLength(1);
     expect(refusals().map((line) => line.status)).toEqual([403, 401]);
+  });
+
+  it('names the peer of a caller that hung up before its line was written', async () => {
+    const { requests } = await start();
+    await app!.listen(0, '127.0.0.1');
+    const port = (app!.getHttpServer().address() as AddressInfo).port;
+    await new Promise<void>((resolve) => {
+      const request = httpRequest({ agent: false, host: '127.0.0.1', port, method: 'POST', path: '/after-hang-up', headers: { authorization: bearer(TEST_CLIENT), 'content-type': 'application/json' } });
+      request.on('error', () => resolve());
+      request.end('{}');
+      setTimeout(() => request.destroy(), 100);
+    });
+    for (let attempt = 0; attempt < 100 && requests().length === 0; attempt++) await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(requests()).toEqual([expect.objectContaining({ route: '/after-hang-up', peer: '127.0.0.1' })]);
   });
 
   it('writes no request line for a route that does not exist', async () => {

@@ -360,6 +360,32 @@ describe('Client authentication and scopes against PostgreSQL', () => {
     expect(lines.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual([expect.objectContaining({ route: '/triples', status: 500, committed: true })]);
   });
 
+  it('says committed: false for a write refused inside its transaction or a dry run, and true after every commit', async () => {
+    const lines = vi.spyOn(auditLog, 'log').mockImplementation(() => undefined);
+    const shape = t(base + 'S', RDF + 'type', SH + 'NodeShape');
+    // Refused inside the transaction (shapes:write, under the lock): nothing committed.
+    expect((await as(writer, 'POST', '/triples', shape)).statusCode).toBe(403);
+    expect((await as(writer, 'POST', '/triples/batch', { mode: 'all-or-nothing', items: [shape] })).statusCode).toBe(403);
+    expect((await as(writer, 'POST', '/triples/transaction', { deleteTripleIds: [], insert: [shape], dryRun: false, expectedStateHash: '0'.repeat(64) })).statusCode).toBe(403);
+    // A dry run commits nothing; its commit does.
+    const append = { deleteTripleIds: [], insert: [t(base + 'tx', base + 'name', 'T', true)] };
+    const preview = await as(writer, 'POST', '/triples/transaction', { ...append, dryRun: true });
+    expect(preview.statusCode).toBe(200);
+    expect((await as(writer, 'POST', '/triples/transaction', { ...append, dryRun: false, expectedStateHash: preview.json().expectedStateHash })).statusCode).toBe(200);
+    // An all-or-nothing batch whose read-back fails after the commit.
+    vi.spyOn(triples as unknown as { readExpandedTriplesByIdsInOrder: () => Promise<never> }, 'readExpandedTriplesByIdsInOrder').mockRejectedValue(new Error('read-back failed'));
+    expect((await as(writer, 'POST', '/triples/batch', { mode: 'all-or-nothing', items: [t(base + 'rb', base + 'name', 'R', true)] })).statusCode).toBe(500);
+    expect(await count()).toBe(2);
+    expect(lines.mock.calls.map(([line]) => JSON.parse(String(line))).map(({ route, status, committed }) => ({ route, status, committed }))).toEqual([
+      { route: '/triples', status: 403, committed: false },
+      { route: '/triples/batch', status: 403, committed: false },
+      { route: '/triples/transaction', status: 403, committed: false },
+      { route: '/triples/transaction', status: 200, committed: false },
+      { route: '/triples/transaction', status: 200, committed: true },
+      { route: '/triples/batch', status: 500, committed: true },
+    ]);
+  });
+
   it('lets a client with triples:write write data', async () => {
     expect((await as(writer, 'POST', '/triples', t(base + 'a', base + 'name', 'A', true))).statusCode).toBe(201);
     expect(await count()).toBe(1);

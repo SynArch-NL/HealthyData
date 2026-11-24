@@ -10,9 +10,24 @@ import { boundedText, escapeLogText, LOG_TEXT_MAX_LENGTH, routeForLog } from '..
  */
 export const auditLog = new ConsoleLogger('Audit', { logLevels: ['log', 'warn', 'error', 'fatal'] });
 
-/** The address of the peer that sent a request: HD has no proxy in front of it, so the caller's host. */
+const peers = new WeakMap<object, string>();
+
+/**
+ * Keeps the address of the peer that sent a request, as it arrives: Node forgets it once the
+ * connection closes, and a caller that hangs up before its line is written must not leave the line
+ * without it. The `onRequest` hook calls it for every request.
+ */
+export function rememberPeer(request: FastifyRequest): void {
+  const peer = request.socket?.remoteAddress;
+  if (peer !== undefined) peers.set(request, peer);
+}
+
+/**
+ * The TCP peer of a request's connection as HD's socket sees it: the calling host when nothing
+ * forwards in between (a container runtime's published port, NAT or a load balancer is that hop).
+ */
 export function auditPeer(request: FastifyRequest): string | undefined {
-  return request.socket?.remoteAddress;
+  return peers.get(request) ?? request.socket?.remoteAddress;
 }
 
 /** The most characters a caller-chosen text keeps in an audit line. */

@@ -4,6 +4,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 
 import { APP_CONFIG } from '../infrastructure/db/database.constants';
 import type { AppConfig } from '../validation/env.schema';
+import { rememberPeer } from './audit-line';
 import { isMutating, writeAuditLine } from './audit.interceptor';
 import { AUTHENTICATION_REQUIRED_MESSAGE, ClientAuthenticator, ON_BEHALF_OF_HEADER, parseOnBehalfOf, refusalDetails } from './client-authenticator';
 import { getAuthenticatedBeforeParsing, setAuthenticatedBeforeParsing, wasAudited } from './request-context';
@@ -45,6 +46,7 @@ export class PreParsingAuthentication implements OnModuleInit {
     }
 
     fastify.addHook('onRequest', async (request: FastifyRequest, reply: FastifyReply) => {
+      rememberPeer(request);
       if (isPublicRoute(request.routeOptions?.url)) {
         return;
       }

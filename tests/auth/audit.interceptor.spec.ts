@@ -101,8 +101,11 @@ describe('AuditInterceptor', () => {
     vi.spyOn(process.stdout, 'write').mockImplementation((chunk: string | Uint8Array) => (written.push(String(chunk)), true));
     new Logger('Probe').log('an application line that this level hides');
     expect((await send('POST', '/probe')).statusCode).toBe(201);
+    // A refusal is an audit line too, written as a warning.
+    expect((await app!.inject({ method: 'POST', url: '/probe' })).statusCode).toBe(401);
     vi.restoreAllMocks();
     expect(written.some((line) => line.includes('[Audit]') && line.includes('"event":"request"'))).toBe(true);
+    expect(written.some((line) => line.includes('[Audit]') && line.includes('"event":"refused"') && line.includes('"peer":"127.0.0.1"'))).toBe(true);
     expect(written.some((line) => line.includes('an application line that this level hides'))).toBe(false);
   });
 
@@ -116,6 +119,8 @@ describe('AuditInterceptor', () => {
     await verbose.send('GET', '/probe/42?subjectValue=secret');
     expect(verbose.audit()).toEqual([expect.objectContaining({ method: 'GET', route: '/probe/:id', status: 200 })]);
     expect(verbose.audit()[0]).not.toHaveProperty('inserted');
+    // Only a write's line says whether it committed.
+    expect(verbose.audit()[0]).not.toHaveProperty('committed');
   });
 });
 

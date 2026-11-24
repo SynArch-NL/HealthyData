@@ -23,6 +23,8 @@ function setup() {
       throw refusedValue();
     },
     release: () => undefined,
+    on: () => undefined,
+    off: () => undefined,
   });
   const errors = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
   return { service, errors };

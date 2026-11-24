@@ -30,3 +30,4 @@ The one entry point for the decisions of this repository. A new decision that to
 | The legacy JSON shape routes stay for existing clients, on the SHACL Core engine | [README, "Legacy JSON shape adapters"](../../README.md#legacy-json-shape-adapters) |
 | Incremental validation is optional and off by default, and falls back to a full validation | [Incremental SHACL validation, "When to validate in full after all"](incremental-validation.md#when-to-validate-in-full-after-all) |
 | `@swc/core` stays pinned to 1.16.2 | [Commit note](../commits/2026-10-11-dto-validation-in-tests.md) |
+| An uncaught exception ends HD's process (Node's default) and a supervisor restarts it; a lost database connection of a transaction is not one, it answers `503` (2026-11-24) | [README, "Reliability and consistency"](../../README.md#reliability-and-consistency) |

@@ -246,6 +246,8 @@ The summaries come from `ShapeRepository`, behind the `ShapeCatalog` port, and t
 - RDF metadata resolution for triple reads and subject graph reads lives in one place, so semantic interpretation stays consistent
 - batch error mapping uses one shared helper, so request mapping and runtime processing follow the same status and message rules
 - explicit shape input guards that `minCount` may not exceed `maxCount`
+- a transaction whose PostgreSQL connection ends (PostgreSQL restarts or fails over, its backend is terminated, the network drops) answers `503` `Database connection lost`, and the process keeps serving with new connections
+- any other uncaught exception ends the process, as Node does by default: run HD under a supervisor that restarts it, such as systemd or a container restart policy (`npm run dev` starts it again only after a file changes)
 
 Remaining risk inherent to the existing OneDB schema:
 

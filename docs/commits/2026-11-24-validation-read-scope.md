@@ -4,20 +4,60 @@
 
 Issue [#125](https://github.com/SynArch-NL/HealthyData/issues/125). `GET /validation/subjects/:subjectValueListId/shapes` needs `validation:read`. With `includeGraph=true` it returned the stored value and all triples of any `valueList` id, literal values included, so a client given `validation:read` and not `triples:read` could read the store id by id. To return the shape triples it ran a full validation of the whole dataset in the single validation worker, under the audit timeout, so parallel calls queued full validations ahead of every write.
 
-With `includeGraph=true` the route now needs `triples:read` as well (403 `triples:read scope required` otherwise). The shape triples are read: `CoreDatasetRepository.readShapeTriples` reads the triples with SHACL, list and subclass predicates, walks the shapes, their lists and their path nodes as the worker's shape check does, and reads all triples of the nodes it finds. No job reaches the worker.
+With `includeGraph=true` the route now needs `triples:read` as well: otherwise it answers 403 `triples:read scope required` and writes a `refused` line in the audit log, as the guard does for a missing scope.
+
+The shape triples are now read instead of validated. `CoreDatasetRepository.readShapeTriples` works in three steps:
+- It reads the triples with SHACL predicates, `rdf:first`, `rdf:rest`, `rdfs:subClassOf` and `owl:imports`, and the `rdf:type` triples of `sh:NodeShape` and `sh:PropertyShape`.
+- It walks the shapes, their lists and their path nodes as the worker's shape check does. The roots are the worker's: a subject with a SHACL Core parameter, or one of the two shape classes. The walk visits each node once per role, whatever the order of the triples.
+- It reads all triples of the nodes it finds.
+
+No job reaches the worker.
 
 ## Changes included
 
-- `src/api/validation/validation.controller.ts`: the extra scope for `includeGraph=true`; the shape triples from `readShapeTriples`.
-- `src/validation/shacl/core-dataset.ts`: `readShapeTriples` and `shapeNodes`.
+- `src/api/validation/validation.controller.ts`: the extra scope for `includeGraph=true` and its refusal line; the shape triples from `readShapeTriples`.
+- `src/validation/shacl/core-dataset.ts`: `readShapeTriples` and `shapeNodes`, a work list with one memo per role.
+- `src/validation/shacl/shacl-core-parameters.ts` (new): the SHACL Core parameters the validator accepts. `shapeNodes` takes its roots from this list, and the worker's source is built with the same list, so the two cannot drift.
+- `src/auth/client-authenticator.ts`: `writeRefusalLine`, which the guard's refusals and the handler share.
+- `src/auth/audit.interceptor.ts`: no second line for a request that a handler refused and logged itself.
 - `src/validation/shacl/core-validation.service.ts`: `inspectShapes`, which only this route used, is gone.
-- `tests/auth.e2e-spec.ts`: a client with only `validation:read` gets 403 with `includeGraph=true` and the summaries without it, a client with `triples:read` gets the subject graph, and no validation runs; `readShapeTriples` returns the same triples as the worker collects for shapes with nested shapes, logical lists, `sh:in`, a sequence path with an inverse path node and a subclass, and none of a data node or an RDF list in data.
-- ADR 0001 (decision 2, `validation:read`), `docs/api/api-layer.md` (the route and scope tables) and the README.
+- `tests/auth.e2e-spec.ts`:
+  - The scope check: a client with only `validation:read` gets 403 and its refusal line with `includeGraph=true`, and the summaries without it. A client with `triples:read` gets the subject graph. No validation runs.
+  - The comparison with the worker: `readShapeTriples` returns the same triples as the worker collects. The shapes are stored in the orders a client uses:
+    - a class hierarchy before the shape on the same IRI;
+    - path nodes and lists before the shapes that name them;
+    - shapes reached only by reference (`sh:node`, `sh:not`, `sh:qualifiedValueShape`, a member of `sh:or`, `sh:and` over a list shared with `sh:in`);
+    - a list node that is also a shape.
+
+    The result contains none of a data node, an RDF list in data, a stored validation report or a prefix declaration.
+- `tests/validation/shape-nodes.spec.ts` (new): `shapeNodes` finds the same nodes in every order tried (reversed, every rotation, twenty shuffles). It takes the worker's roots only, and walks a path nested 10,000 levels deep.
+- `tests/auth/audit.interceptor.spec.ts`: one line for a request that a handler refused itself, also with `AUDIT_LOG_READS=true`.
+- Documentation:
+  - ADR 0001 (decision 2, `validation:read`);
+  - `docs/api/api-layer.md` (the route and scope tables, and the 403 cases);
+  - the route table of the authentication plan, and a comment in `tests/auth/route-scopes.spec.ts`;
+  - the `includeGraph` description;
+  - the README.
 
 ## Verification
 
-- `npm run typecheck` passes; the full suite passes against a disposable PostgreSQL 16.
+- `npm run typecheck` passes, and the full suite passes against a disposable PostgreSQL 16.
+- On the first version of `shapeNodes`, the new unit test fails in all three cases and the extended comparison test fails too. Restoring the second audit line also fails its test.
+- Own review: three reviewers (correctness, security, tests and documentation), then a reviewer who tried to refute every finding. These findings stood and are fixed:
+  - **The walk depended on the order of the triples.** One visited set served every role. So a path node stored before its `sh:path`, a class hierarchy stored before its shape, a list shared by `sh:in` and `sh:and`, or a list node that is also a shape lost triples.
+  - **The walk took more roots than the worker.** Any `sh:` predicate or `sh:` type counted, so a stored validation report or prefix declaration came back as shape triples.
+  - **The recursion had no bound.** It ran out of stack at about 4,000 nested path levels.
+  - **The comparison test did not prove the walk.** Every shape in it was a root of its own.
+  - **The new 403 wrote no audit line.**
+  - **The route table of the plan, the `includeGraph` description and the 403 cases of `docs/api/api-layer.md` did not name the extra scope.**
+  - **This note claimed coverage that the test did not give.**
+
+  Refuted or out of scope:
+  - that `x-required-scopes` must name the extra scope (the description says it, as for `shapes:write`);
+  - that a client with `validation:read` still learns whether an id exists and which shape-targeted classes it has (what the route is for; #125 accepts the summaries);
+  - that `readShapeTriples` needs a cap of its own (it reads part of a store that validated writes keep below `SHACL_MAX_DATA_TRIPLES`).
 
 ## Remarks
 
 - No known consumer calls the route with `includeGraph=true`.
+- One deliberate difference with the worker remains. The worker also counts a literal subject with a SHACL parameter, and an `rdf:type` literal that spells a shape class, as a shape; `readShapeTriples` takes IRIs only, as `touchesStoredShapes` does.

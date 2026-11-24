@@ -293,7 +293,7 @@ WWW-Authenticate: Bearer
 {"statusCode":401,"message":"Authentication required","method":"GET","path":"/triples","timestamp":"2026-10-20T12:00:00.000Z"}
 ```
 
-A valid credential without the scope of the route, or a write that touches the shapes without `shapes:write`:
+A valid credential without the scope of the route, a write that touches the shapes without `shapes:write`, or `GET /validation/subjects/:id/shapes` with `includeGraph=true` without `triples:read`:
 
 ```http
 HTTP/1.1 403 Forbidden

@@ -1,3 +1,5 @@
+import { SHACL_CORE_PARAMETERS } from './shacl-core-parameters';
+
 /** Plain JS keeps native ESM imports intact in the CommonJS build. No user code is executed. */
 export const coreWorkerSource = String.raw`
 const { parentPort } = require('node:worker_threads');
@@ -8,7 +10,7 @@ let cachedHash, cachedValidator, factory;
 let nameOf = term => term.value;
 const SH = 'http://www.w3.org/ns/shacl#';
 const RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
-const allowed = new Set(('targetClass targetNode targetSubjectsOf targetObjectsOf path property class datatype nodeKind minCount maxCount minExclusive minInclusive maxExclusive maxInclusive minLength maxLength pattern flags languageIn uniqueLang equals disjoint lessThan lessThanOrEquals not and or xone node qualifiedValueShape qualifiedMinCount qualifiedMaxCount qualifiedValueShapesDisjoint closed ignoredProperties hasValue in deactivated severity message name description order group defaultValue inversePath alternativePath zeroOrMorePath oneOrMorePath zeroOrOnePath').split(' '));
+const allowed = new Set(${JSON.stringify(SHACL_CORE_PARAMETERS)});
 function fail(message) { const error = new Error(message); error.code = 'InvalidShapesGraph'; throw error; }
 function checkShapes(dataset) {
   const all = [...dataset];

@@ -1,4 +1,5 @@
-import { Body, Controller, ForbiddenException, Get, HttpCode, Inject, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, HttpCode, Inject, Param, Post, Query, Req } from '@nestjs/common';
+import type { FastifyRequest } from 'fastify';
 import {
   ApiBadRequestResponse,
   ApiOkResponse,
@@ -7,7 +8,9 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 
+import { clientFields } from '../../auth/audit.interceptor';
 import { scopeRequiredMessage } from '../../auth/auth.config';
+import { writeRefusalLine } from '../../auth/client-authenticator';
 import { currentRequestClient } from '../../auth/request-context';
 import { RequireScopes } from '../../auth/require-scopes.decorator';
 import { CoreDatasetRepository } from '../../validation/shacl/core-dataset';
@@ -114,9 +117,13 @@ export class ValidationController {
   async getResolvedShapesForSubject(
     @Param('subjectValueListId') subjectValueListId: string,
     @Query() query: ResolvedShapeQueryDto,
+    @Req() request: FastifyRequest,
   ): Promise<ResolvedShapeCollectionResponseDto> {
-    // The subject graph is data: validation:read alone does not read it.
-    if (query.includeGraph && !currentRequestClient()?.scopes.has('triples:read')) {
+    // The subject graph is data: validation:read alone does not read it. Refused as the guard
+    // refuses a missing scope, with a refusal line in the audit log.
+    const client = currentRequestClient();
+    if (query.includeGraph && !client?.scopes.has('triples:read')) {
+      writeRefusalLine(request, 403, { reason: 'missing triples:read', ...(client ? clientFields(client) : {}) });
       throw new ForbiddenException(scopeRequiredMessage('triples:read'));
     }
     const graph = await this.subjectShapeValidationService.getSubjectValidationGraph(subjectValueListId);

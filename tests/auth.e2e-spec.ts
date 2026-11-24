@@ -361,9 +361,13 @@ describe('Client authentication and scopes against PostgreSQL', () => {
     )).rows[0]!.id;
     const validations = vi.spyOn(core, 'validate');
 
+    const warnings = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     const refused = await as(validationReader, 'GET', `/validation/subjects/${subjectId}/shapes?includeGraph=true`);
     expect(refused.statusCode).toBe(403);
     expect(refused.json().message).toBe('triples:read scope required');
+    // Logged as the guard logs a missing scope.
+    const refusals = warnings.mock.calls.filter((_, index) => (warnings.mock.contexts[index] as { context?: string }).context === 'Audit').map(([line]) => JSON.parse(String(line)));
+    expect(refusals).toEqual([expect.objectContaining({ event: 'refused', status: 403, reason: 'missing triples:read', client: 'e2e-validation-reader', route: '/validation/subjects/:subjectValueListId/shapes' })]);
     expect((await as(validationReader, 'GET', `/validation/subjects/${subjectId}/shapes`)).json()).toEqual({ shapes: [] });
     const allowed = await as(reader, 'GET', `/validation/subjects/${subjectId}/shapes?includeGraph=true`);
     expect(allowed.statusCode).toBe(200);
@@ -371,26 +375,38 @@ describe('Client authentication and scopes against PostgreSQL', () => {
     expect(validations).not.toHaveBeenCalled();
   });
 
-  it('reads the same shape triples as the validation worker collects', async () => {
-    const shapes = `
-      @prefix sh: <http://www.w3.org/ns/shacl#>. @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>. @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>. @prefix ex: <${base}shapes/>.
-      ex:S a sh:NodeShape; sh:targetClass ex:A; rdfs:label "S"; sh:property ex:P; sh:or ex:or1; sh:not ex:N.
-      ex:P sh:path ex:seq; sh:minCount 0; sh:in ex:in1. ex:seq rdf:first ex:inv; rdf:rest ex:seq2. ex:seq2 rdf:first ex:q; rdf:rest rdf:nil. ex:inv sh:inversePath ex:p.
-      ex:in1 rdf:first "a"; rdf:rest rdf:nil.
-      ex:or1 rdf:first ex:O1; rdf:rest ex:or2. ex:or2 rdf:first ex:O2; rdf:rest rdf:nil. ex:O1 sh:class ex:B. ex:O2 sh:class ex:C. ex:N sh:class ex:D.
-      ex:B rdfs:subClassOf ex:A; rdfs:label "B".
-      ex:data1 a ex:B. ex:list1 rdf:first ex:x; rdf:rest rdf:nil. ex:q rdfs:label "a predicate".`;
-    const quads = new Parser().parse(shapes);
-    const items = quads.map((quad) => ({
-      subject: iri(quad.subject.value), predicate: iri(quad.predicate.value),
-      object: quad.object.termType === 'Literal' ? { term: /^\d+$/.test(quad.object.value) && quad.object.datatype.value.endsWith('integer') ? quad.object.value : JSON.stringify(quad.object.value) } : iri(quad.object.value),
-    }));
-    expect((await as(admin, 'POST', '/triples/batch', { mode: 'all-or-nothing', items })).statusCode).toBe(201);
+  it('reads the same shape triples as the validation worker collects, in the orders a client stores them', async () => {
+    const prefixes = `@prefix sh: <http://www.w3.org/ns/shacl#>. @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>. @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>. @prefix xsd: <http://www.w3.org/2001/XMLSchema#>. @prefix ex: <${base}shapes/>.`;
+    const store = async (turtle: string) => {
+      const items = new Parser().parse(prefixes + turtle).map((quad) => ({
+        subject: iri(quad.subject.value), predicate: iri(quad.predicate.value),
+        object: quad.object.termType !== 'Literal' ? iri(quad.object.value)
+          : quad.object.datatype.value.endsWith('#string') ? { term: JSON.stringify(quad.object.value) } : { term: `${JSON.stringify(quad.object.value)}^^<${quad.object.datatype.value}>` },
+      }));
+      expect((await as(admin, 'POST', '/triples/batch', { mode: 'all-or-nothing', items })).statusCode).toBe(201);
+    };
+    // Each batch is stored in its order: a class hierarchy before the shape on the same IRI, and
+    // path nodes and lists before the shapes that name them, as N3.js emits nested paths.
+    await store('ex:Patient rdfs:subClassOf ex:Person. ex:data1 a ex:Person. ex:list1 rdf:first ex:x; rdf:rest rdf:nil.');
+    await store(`
+      ex:alt sh:alternativePath ex:al1. ex:al1 rdf:first ex:a; rdf:rest ex:al2. ex:al2 rdf:first ex:seq; rdf:rest rdf:nil.
+      ex:seq rdf:first ex:b; rdf:rest ex:seq2. ex:seq2 rdf:first ex:zom; rdf:rest rdf:nil. ex:zom sh:zeroOrMorePath ex:inv. ex:inv sh:inversePath ex:c.
+      ex:or1 rdf:first ex:O1; rdf:rest rdf:nil. ex:ig1 rdf:first rdf:type; rdf:rest rdf:nil.
+      ex:shared rdf:first ex:M; rdf:rest rdf:nil. ex:in1 rdf:first "x"; rdf:rest rdf:nil.
+      ex:Patient a sh:NodeShape; sh:targetClass ex:Patient; sh:property ex:P; sh:or ex:or1; sh:node ex:N; sh:not ex:Not; sh:closed false; sh:ignoredProperties ex:ig1.
+      ex:P sh:path ex:alt; sh:qualifiedValueShape ex:Q; sh:qualifiedMinCount 0.
+      ex:T sh:targetClass ex:Other; sh:in ex:shared. ex:U sh:targetClass ex:Other; sh:and ex:shared. ex:V sh:targetClass ex:Other; sh:in ex:in1.
+      ex:in1 sh:node ex:N2.
+      ex:O1 rdfs:label "O1". ex:M rdfs:label "M". ex:N rdfs:label "N". ex:N2 rdfs:label "N2". ex:Not rdfs:label "Not". ex:Q rdfs:label "Q".
+      ex:report a sh:ValidationReport; sh:conforms true. ex:onto sh:declare ex:decl. ex:decl sh:prefix "ex".`);
+
     const fromWorker = (await core.validate(await datasets.read(db), false, undefined, undefined, true)).shapeTriples ?? [];
     const read = await datasets.readShapeTriples(db);
     expect(read.map((triple) => triple.id)).toEqual(fromWorker.map((triple) => triple.id).sort((a, b) => Number(a) - Number(b)));
-    expect(read.some((triple) => triple.subject.value === base + 'shapes/data1')).toBe(false);
-    expect(read.some((triple) => triple.subject.value === base + 'shapes/list1')).toBe(false);
+    const subjects = new Set(read.map((triple) => triple.subject.value.slice((base + 'shapes/').length)));
+    // Reached only by reference, through a path node stored first, or through a shared list.
+    for (const node of ['O1', 'M', 'N', 'N2', 'Not', 'Q', 'al1', 'al2', 'seq2', 'zom', 'inv', 'ig1', 'or1', 'Patient']) expect(subjects).toContain(node);
+    for (const node of ['data1', 'list1', 'report', 'onto', 'decl']) expect(subjects).not.toContain(node);
   });
 
   it('lets a client with triples:write write data', async () => {

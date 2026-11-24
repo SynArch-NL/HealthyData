@@ -258,15 +258,25 @@ export class ClientAuthenticator {
 
   /** One warning line with logger context `Audit` for a refused request. */
   logRefusal(request: FastifyRequest, status: number, details: Record<string, unknown>): void {
-    markAudited(request);
-    this.logger.warn(
-      auditJson({
-        event: 'refused',
-        status,
-        ...details,
-        method: request.method,
-        route: auditRoute(request),
-      }),
-    );
+    writeRefusalLine(request, status, details);
   }
+}
+
+const refusalLogger = new Logger('Audit');
+
+/**
+ * One warning line with logger context `Audit` for a refused request, also for a refusal that a
+ * handler makes after the guard; the request counts as audited, so no other line follows.
+ */
+export function writeRefusalLine(request: FastifyRequest, status: number, details: Record<string, unknown>): void {
+  markAudited(request);
+  refusalLogger.warn(
+    auditJson({
+      event: 'refused',
+      status,
+      ...details,
+      method: request.method,
+      route: auditRoute(request),
+    }),
+  );
 }

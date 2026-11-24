@@ -4,6 +4,7 @@ import {
   IsArray,
   IsBoolean,
   IsInt,
+  IsDefined,
   IsOptional,
   IsString,
   Max,
@@ -148,6 +149,7 @@ export class ShapeDefinitionDto {
   targetClass!: string;
 
   @ApiProperty({ type: ShapePropertyDefinitionDto, isArray: true })
+  @IsDefined()
   @IsArray()
   @ValidateNested({ each: true })
   @Type(() => ShapePropertyDefinitionDto)
@@ -168,6 +170,7 @@ export class ShapeDefinitionDto {
 
 export class ValidateSubjectAgainstShapeDto {
   @ApiProperty({ type: ShapeDefinitionDto })
+  @IsDefined()
   @ValidateNested()
   @Type(() => ShapeDefinitionDto)
   shape!: ShapeDefinitionDto;

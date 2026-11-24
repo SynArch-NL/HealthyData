@@ -29,11 +29,20 @@ export function parseTripleBodyComponent(
   component: TripleBodyComponentInput,
   fieldName: 'subject' | 'predicate' | 'object',
 ): TripleValueInput {
-  // The DTO refuses null already; a caller without the pipe gets the same answer.
+  // The DTO refuses these already; a caller without the pipe gets the same answer.
+  if (typeof component !== 'object' || component === null || Array.isArray(component)) {
+    throw new BadRequestException(`${fieldName} must be an object`);
+  }
   for (const field of ['type', 'value', 'term', 'termType', 'datatype', 'language'] as const) {
     if (component[field] === null) {
       throw new BadRequestException(`${fieldName}.${field} must not be null`);
     }
+  }
+  if (component.value !== undefined && !['string', 'number', 'boolean'].includes(typeof component.value)) {
+    throw new BadRequestException(`${fieldName}.value must be a string, a number or a boolean`);
+  }
+  for (const field of ['type', 'value', 'term', 'termType', 'datatype', 'language'] as const) {
+    assertNoNullCharacter(component[field], `${fieldName}.${field}`);
   }
 
   if (component.term !== undefined) {
@@ -392,4 +401,14 @@ function findClosingQuoteIndex(value: string): number {
   }
 
   return -1;
+}
+
+/**
+ * PostgreSQL's text types cannot hold U+0000 (SQLSTATE 22021); a value with it is the caller's
+ * mistake, refused here with a 400.
+ */
+export function assertNoNullCharacter(value: unknown, fieldName: string): void {
+  if (typeof value === 'string' && value.includes('\u0000')) {
+    throw new BadRequestException(`${fieldName} must not contain U+0000`);
+  }
 }

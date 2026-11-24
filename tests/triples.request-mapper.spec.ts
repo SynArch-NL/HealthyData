@@ -424,4 +424,23 @@ describe('triples request mapper', () => {
     expect(limitErrors(SubjectGraphSearchDto, { patterns, limit: 1000 })).toEqual([]);
     expect(limitErrors(SubjectGraphSearchDto, { patterns, limit: 1001 })).toEqual(['max']);
   });
+
+  describe('without the ValidationPipe', () => {
+    const base = { subject: { term: '<https://example.org/s>' }, predicate: { term: '<https://example.org/p>' } };
+
+    it.each([
+      ['a missing component', { ...base }, 'object must be an object'],
+      ['a component that is not an object', { ...base, object: 'text' }, 'object must be an object'],
+      ['a value that is not a scalar', { ...base, object: { termType: 'literal', value: { a: 1 } } }, 'object.value must be a string, a number or a boolean'],
+      ['U+0000 in a term', { ...base, object: { term: '"a\u0000b"' } }, 'object.term must not contain U+0000'],
+    ])('answers %s with 400 naming the field', (_case, dto, message) => {
+      expect(() => toCreateTripleInput(dto as never)).toThrow(BadRequestException);
+      expect(() => toCreateTripleInput(dto as never)).toThrow(message);
+    });
+
+    it('answers a query id that is not a bigint with 400', () => {
+      expect(() => toTripleFilterInput({ subjectId: '9223372036854775808' } as never)).toThrow('subjectId must be a positive database id');
+      expect(() => toTripleFilterInput({ cursor: 'abc' } as never)).toThrow('cursor must be a positive database id');
+    });
+  });
 });

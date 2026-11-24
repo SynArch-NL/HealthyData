@@ -350,7 +350,13 @@ Consequences for clients:
 
 - known query and body fields are converted to their types
 - unknown fields are rejected
-- invalid input is returned early as `400 Bad Request`
+- invalid input is returned early as `400 Bad Request`, with a message that names the field:
+  - a required component of a triple (`subject`, `predicate`, `object`, and the nested parts of a batch, a transaction or a subject search) that is missing;
+  - a `value` that is not a string, a number or a boolean;
+  - an id in the query (`tripleId`, `subjectId`, `predicateId`, `objectId`), a `cursor` or a `deleteTripleIds` entry that is not a positive integer within PostgreSQL's `bigint` (at most 9223372036854775807);
+  - a string with U+0000, which PostgreSQL's text types cannot hold.
+
+  A best-effort batch reports a malformed item the same way, and an unexpected error of an item as `Unexpected batch processing error`, never with its internal text.
 
 The pipe finds the DTO of a route through decorator metadata. The `tsc` build (`npm run build`, `npm start`), `npm run dev` (`@swc-node/register`) and the tests (SWC through `unplugin-swc`) all emit it, so the same rules apply everywhere. An invalid DTO is rejected before a request mapper runs. What guards this, per runner:
 

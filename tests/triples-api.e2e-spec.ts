@@ -1080,7 +1080,7 @@ describe('Triples API', () => {
     expect(response.statusCode).toBe(400);
     expect(response.json()).toMatchObject({
       statusCode: 400,
-      message: 'cursor must be a positive numeric database id',
+      message: 'cursor must be a positive database id, at most 9223372036854775807',
     });
   });
 
@@ -1100,7 +1100,7 @@ describe('Triples API', () => {
     expect(response.statusCode).toBe(400);
     expect(response.json()).toMatchObject({
       statusCode: 400,
-      message: 'cursor must be a positive numeric database id',
+      message: 'cursor must be a positive database id, at most 9223372036854775807',
     });
   });
 

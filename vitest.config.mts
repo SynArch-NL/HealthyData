@@ -13,7 +13,7 @@ export default defineConfig({
     globals: true,
     setupFiles: ['./tests/setup.ts'],
     include: ['tests/**/*.ts'],
-    exclude: ['tests/setup.ts', 'tests/onedb-test-db.ts', 'tests/**/*.helper.ts'],
+    exclude: ['tests/setup.ts', 'tests/onedb-test-db.ts', 'tests/**/*.helper.ts', 'tests/**/*.d.ts'],
     // The suites share one database, so files run one at a time. Each file still gets a fork of its
     // own (isolate, the default), so module mocks such as vi.mock('pg') stay within their file.
     fileParallelism: false,

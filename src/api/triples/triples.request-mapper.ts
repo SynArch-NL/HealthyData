@@ -72,7 +72,20 @@ export function toCreateTripleBatchInput(dto: CreateTripleBatchDto): TripleBatch
   };
 }
 
-export function toSubjectGraphSearchInput(dto: SubjectGraphSearchDto): TripleSubjectGraphSearchInput {
+/** The maxima of a subject graph search (`TRIPLE_SEARCH_MAX_PATTERNS`, `TRIPLE_SEARCH_MAX_OBJECTS`). */
+export interface SubjectGraphSearchLimits {
+  maxPatterns: number;
+  maxObjects: number;
+}
+
+export function toSubjectGraphSearchInput(dto: SubjectGraphSearchDto, limits: SubjectGraphSearchLimits): TripleSubjectGraphSearchInput {
+  // Counted before any term is parsed, so an oversized search costs nothing beyond its body.
+  if (dto.patterns.length > limits.maxPatterns) {
+    throw new BadRequestException(`patterns must contain at most ${limits.maxPatterns} patterns`);
+  }
+  if (dto.patterns.some((pattern) => pattern.objects.length > limits.maxObjects)) {
+    throw new BadRequestException(`objects of a pattern must contain at most ${limits.maxObjects} objects`);
+  }
   const cursor = resolveCursor(dto.cursor);
 
   return {

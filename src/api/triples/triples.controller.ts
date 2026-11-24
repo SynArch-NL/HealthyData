@@ -10,6 +10,7 @@ import {
 } from '@nestjs/swagger';
 
 import { RequireScopes } from '../../auth/require-scopes.decorator';
+import { APP_CONFIG } from '../../infrastructure/db/database.constants';
 import { TripleService } from '../../infrastructure/onedb-triples/triple.service';
 import {
   CreateTripleBatchDto,
@@ -30,6 +31,7 @@ import {
   toSubjectGraphSearchInput,
   toTripleFilterInput,
 } from './triples.request-mapper';
+import type { AppConfig } from '../../validation/env.schema';
 
 @ApiTags('triples')
 @Controller('triples')
@@ -37,6 +39,8 @@ export class TriplesController {
   constructor(
     @Inject(TripleService)
     private readonly tripleService: TripleService,
+    @Inject(APP_CONFIG)
+    private readonly config: AppConfig,
   ) {}
 
   @Post()
@@ -80,13 +84,16 @@ export class TriplesController {
   @ApiOperation({
     summary: 'Find generic subject graphs by RDF patterns',
     description:
-      'Finds subjects that match all given predicate/object patterns and returns the complete expanded graph per subject. This remains generic RDF retrieval without domain-specific resource or process logic.',
+      'Finds subjects that match all given predicate/object patterns and returns the complete expanded graph per subject. A search takes at most TRIPLE_SEARCH_MAX_PATTERNS patterns (default 20) and TRIPLE_SEARCH_MAX_OBJECTS objects per pattern (default 10,000). This remains generic RDF retrieval without domain-specific resource or process logic.',
   })
   @HttpCode(HttpStatus.OK)
   @ApiOkResponse({ type: SubjectGraphCollectionResponseDto })
-  @ApiBadRequestResponse({ description: 'Invalid pattern, empty object set or invalid limit.' })
+  @ApiBadRequestResponse({ description: 'Invalid pattern, empty object set, too many patterns or objects, or invalid limit.' })
   async findSubjectGraphs(@Body() body: SubjectGraphSearchDto): Promise<SubjectGraphCollectionResponseDto> {
-    const input = toSubjectGraphSearchInput(body);
+    const input = toSubjectGraphSearchInput(body, {
+      maxPatterns: this.config.TRIPLE_SEARCH_MAX_PATTERNS,
+      maxObjects: this.config.TRIPLE_SEARCH_MAX_OBJECTS,
+    });
     const result = await this.tripleService.findExpandedSubjectGraphs(input);
 
     return {

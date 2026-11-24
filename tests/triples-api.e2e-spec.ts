@@ -1099,6 +1099,58 @@ describe('Triples API', () => {
     });
   });
 
+  // One statement of fixed shape: its planning time does not grow with the number of patterns, and
+  // the values of all patterns are resolved together (#118).
+  it('answers the maximum number of patterns, each with the maximum of objects, quickly, and refuses more', async () => {
+    const predicate = 'https://example.org/search/p';
+    const created = await app.inject({
+      method: 'POST',
+      url: '/triples',
+      payload: { subject: { type: 'uri', value: 'https://example.org/search/s' }, predicate: { type: 'uri', value: predicate }, object: { type: 'uri', value: 'https://example.org/search/o0' } },
+    });
+    expect(created.statusCode).toBe(201);
+    createdTripleIds.push(created.json().tripleId);
+    const pattern = (objects: number) => ({
+      predicate: { type: 'uri', value: predicate },
+      objects: Array.from({ length: objects }, (_, index) => ({ type: 'uri', value: `https://example.org/search/o${index}` })),
+    });
+    const search = (patterns: unknown[]) => app.inject({ method: 'POST', url: '/triples/subjects/search', payload: { patterns } });
+
+    const started = Date.now();
+    const maximum = await search(Array.from({ length: 20 }, (_, index) => pattern(index === 0 ? 10_000 : 1)));
+    expect(Date.now() - started).toBeLessThan(5000);
+    expect(maximum.statusCode).toBe(200);
+    expect(maximum.json().items.map((item: { subject: { rawValue: string } }) => item.subject.rawValue)).toEqual(['https://example.org/search/s']);
+
+    const tooManyPatterns = await search(Array.from({ length: 21 }, () => pattern(1)));
+    expect(tooManyPatterns.statusCode).toBe(400);
+    expect(tooManyPatterns.json().message).toBe('patterns must contain at most 20 patterns');
+    const tooManyObjects = await search([pattern(10_001)]);
+    expect(tooManyObjects.statusCode).toBe(400);
+    expect(tooManyObjects.json().message).toBe('objects of a pattern must contain at most 10000 objects');
+  });
+
+  it('finds a subject only when every pattern matches, also with equal patterns repeated', async () => {
+    const subject = 'https://example.org/search/both';
+    for (const [p, o] of [['p1', 'a'], ['p2', 'b']]) {
+      const created = await app.inject({
+        method: 'POST',
+        url: '/triples',
+        payload: { subject: { type: 'uri', value: subject }, predicate: { type: 'uri', value: `https://example.org/search/${p}` }, object: { type: 'uri', value: `https://example.org/search/${o}` } },
+      });
+      expect(created.statusCode).toBe(201);
+      createdTripleIds.push(created.json().tripleId);
+    }
+    const one = (p: string, o: string) => ({ predicate: { type: 'uri', value: `https://example.org/search/${p}` }, objects: [{ type: 'uri', value: `https://example.org/search/${o}` }] });
+    const search = async (patterns: unknown[]) =>
+      ((await app.inject({ method: 'POST', url: '/triples/subjects/search', payload: { patterns } })).json().items as Array<{ subject: { rawValue: string } }>).map((item) => item.subject.rawValue);
+
+    expect(await search([one('p1', 'a'), one('p2', 'b')])).toEqual([subject]);
+    expect(await search([one('p1', 'a'), one('p1', 'a'), one('p2', 'b')])).toEqual([subject]);
+    expect(await search([one('p1', 'a'), one('p2', 'a')])).toEqual([]);
+    expect(await search([one('p1', 'a'), one('p2', 'unknown')])).toEqual([]);
+  });
+
   it('can return lighter collection results when includeMetadata=false is requested', async () => {
     const createResponse = await app.inject({
       method: 'POST',

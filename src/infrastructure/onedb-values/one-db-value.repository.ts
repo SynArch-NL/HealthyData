@@ -302,6 +302,46 @@ export class OneDbValueRepository {
     return result.rows.map((row) => normalizeOneDbId(row.id, 'valueList.id'));
   }
 
+  /**
+   * The valueList IDs of many values of one table, per input position (an empty list for a value that
+   * is not stored), in one statement with one array parameter per column: its shape does not depend on
+   * the number of values.
+   */
+  async findValueListIdsByExactValues(
+    mapping: OneDbValueMapping,
+    values: readonly TypedValueWrite[],
+    executor: QueryExecutor = this.databaseService,
+  ): Promise<string[][]> {
+    if (values.length === 0) return [];
+    const columnType = valueColumnType(mapping.tableName);
+    const rawValues = values.map((value) => value.rawValue);
+    const qualifier = mapping.qualifier;
+    const result = qualifier
+      ? await executor.query<{ position: string; id: string | number | bigint }>(
+        `SELECT "input"."position"::text AS "position", "valueList"."id"
+         FROM unnest($2::${columnType}[], $3::text[]) WITH ORDINALITY AS "input"("value", "qualifier", "position")
+         INNER JOIN "${qualifier.lookupTable}" AS "lookup" ON "lookup"."value" = "input"."qualifier"
+         INNER JOIN "${mapping.tableName}" AS "stored"
+           ON "stored"."${qualifier.column}" = "lookup"."id" AND ${valueMatch('stored', '"input"."value"', mapping)}
+         INNER JOIN "valueList" ON "valueList"."valueId" = "stored"."id" AND "valueList"."dataTypeId" = $1
+         ORDER BY "input"."position", "valueList"."id"`,
+        [mapping.dataTypeId, rawValues, values.map((value) => value.qualifier ?? null)],
+      )
+      : await executor.query<{ position: string; id: string | number | bigint }>(
+        `SELECT "input"."position"::text AS "position", "valueList"."id"
+         FROM unnest($2::${columnType}[]) WITH ORDINALITY AS "input"("value", "position")
+         INNER JOIN "${mapping.tableName}" AS "stored" ON ${valueMatch('stored', '"input"."value"', mapping)}
+         INNER JOIN "valueList" ON "valueList"."valueId" = "stored"."id" AND "valueList"."dataTypeId" = $1
+         ORDER BY "input"."position", "valueList"."id"`,
+        [mapping.dataTypeId, rawValues],
+      );
+    const ids = values.map((): string[] => []);
+    for (const row of result.rows) {
+      ids[Number(row.position) - 1]?.push(normalizeOneDbId(row.id, 'valueList.id'));
+    }
+    return ids;
+  }
+
   async findStoredValueIdsByExactValue(
     mapping: OneDbValueMapping,
     rawValue: OneDbWriteValue,

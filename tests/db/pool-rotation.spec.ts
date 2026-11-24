@@ -57,6 +57,8 @@ const fake = vi.hoisted(() => {
         release: () => {
           this.checkedOut -= 1;
         },
+        on: () => undefined,
+        off: () => undefined,
       };
     }
 

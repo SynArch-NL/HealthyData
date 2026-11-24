@@ -1,4 +1,4 @@
-import { SHACL_CORE_PARAMETERS, SHACL_EXTENSION_ROOTS } from './shacl-core-parameters';
+import { SHACL_CORE_PARAMETERS, SHACL_EXTENSION_ROOTS, SHACL_REFUSED_CLASSES } from './shacl-core-parameters';
 
 /** Plain JS keeps native ESM imports intact in the CommonJS build. No user code is executed. */
 export const coreWorkerSource = String.raw`
@@ -103,7 +103,7 @@ function checkShapes(dataset) {
   }
   roots.forEach(root => visit(root));
   // Reject extension declarations even if they have no conventional target.
-  for (const q of all) if ((shapeNodes.has(q.subject.value) && q.predicate.value.startsWith(SH) && !allowed.has(q.predicate.value.slice(SH.length))) || q.predicate.value === 'http://www.w3.org/2002/07/owl#imports' || (q.predicate.value === RDF+'type' && [SH+'ConstraintComponent', SH+'JSConstraint', SH+'SPARQLConstraint', SH+'SPARQLTarget'].includes(q.object.value))) fail('Unsupported SHACL/import construct '+q.predicate.value);
+  for (const q of all) if ((shapeNodes.has(q.subject.value) && q.predicate.value.startsWith(SH) && !allowed.has(q.predicate.value.slice(SH.length))) || q.predicate.value === 'http://www.w3.org/2002/07/owl#imports' || (q.predicate.value === RDF+'type' && ${JSON.stringify(SHACL_REFUSED_CLASSES)}.map(name => SH+name).includes(q.object.value))) fail('Unsupported SHACL/import construct '+q.predicate.value);
   // sh:class includes rdfs:subClassOf semantics; preserve ontology triples for compilation.
   all.filter(q => q.predicate.value === 'http://www.w3.org/2000/01/rdf-schema#subClassOf').forEach(q => shapeQuads.add(q));
   return { quads: [...shapeQuads], roots: [...roots] };

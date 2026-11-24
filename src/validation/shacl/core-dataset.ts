@@ -8,7 +8,7 @@ import { rdfDatatypeToIri } from '../../domain/rdf/rdf-datatype-registry';
 import type { TripleCreateInput } from '../../infrastructure/onedb-triples/triple.types';
 import type { GraphReader } from './core-incremental';
 import { RDF_FIRST, RDF_REST, SHACL_NAMESPACE } from './core-read-patterns';
-import { SHACL_CORE_PARAMETERS, SHACL_EXTENSION_ROOTS } from './shacl-core-parameters';
+import { SHACL_CORE_PARAMETERS, SHACL_EXTENSION_ROOTS, SHACL_REFUSED_CLASSES } from './shacl-core-parameters';
 
 /** An RDF term; `language` is the lower-case tag of an `rdf:langString` literal. */
 export type CoreTerm = { type: 'iri' | 'literal'; value: string; datatype?: string; language?: string };
@@ -39,6 +39,9 @@ const PATH_OPERATORS = ['inversePath', 'alternativePath', 'zeroOrMorePath', 'one
 /** The predicates that make their subject a shape for the validation worker, and its two shape classes. */
 const SHAPE_PARAMETERS = new Set([...SHACL_CORE_PARAMETERS, ...SHACL_EXTENSION_ROOTS].map((name) => SH + name));
 const SHAPE_CLASSES = [SH + 'NodeShape', SH + 'PropertyShape'];
+/** Declarations the worker refuses wherever they are stored; their triples are returned as they are. */
+const REFUSED_CLASSES = SHACL_REFUSED_CLASSES.map((name) => SH + name);
+const OWL_IMPORTS = 'http://www.w3.org/2002/07/owl#imports';
 
 /** What a node is to the shapes; a node can be several of these at once, and is walked as each. */
 type Role = 'shape' | 'path' | 'list' | 'shape list' | 'path list';
@@ -49,6 +52,8 @@ type Role = 'shape' | 'path' | 'list' | 'shape list' | 'path list';
  * roots are the worker's: a subject with a SHACL Core parameter or a predicate of an unsupported
  * extension, or typed `sh:NodeShape` or `sh:PropertyShape`. Each node is walked once per role, whatever the order of the triples, and
  * with a work list rather than recursion, so deep paths and long lists do not exhaust the stack.
+ * The subjects of `owl:imports` and of the SHACL classes the worker refuses (`SHACL_REFUSED_CLASSES`)
+ * are returned with their triples, not walked: the worker refuses a store that holds them.
  * IRIs only: the worker also counts a literal subject, or an `rdf:type` literal that spells a
  * shape class, which name no node of the store.
  */
@@ -84,7 +89,8 @@ export function shapeNodes(structure: readonly CoreTriple[]): Set<string> {
   for (const triple of structure) {
     if (triple.subject.type !== 'iri') continue;
     const predicate = triple.predicate.value;
-    if (predicate === RDFS_SUBCLASS_OF) result.add(triple.subject.value);
+    if (predicate === RDFS_SUBCLASS_OF || predicate === OWL_IMPORTS) result.add(triple.subject.value);
+    else if (predicate === RDF_TYPE && triple.object.type === 'iri' && REFUSED_CLASSES.includes(triple.object.value)) result.add(triple.subject.value);
     else if (predicate.startsWith(SH) && SHAPE_PARAMETERS.has(predicate)) add('shape', triple.subject.value);
     else if (predicate === RDF_TYPE && triple.object.type === 'iri' && SHAPE_CLASSES.includes(triple.object.value)) add('shape', triple.subject.value);
   }
@@ -268,7 +274,7 @@ export class CoreDatasetRepository {
           OR ("t"."predicateId" IN (SELECT "id" FROM "structure" WHERE "value" = $4)
               AND "t"."objectId" IN (SELECT "id" FROM "structure" WHERE "value" = ANY($5::text[])))
        ORDER BY "t"."id"`,
-      [this.iriDataTypeId, SH + '%', [...SHAPE_PREDICATES, RDF_TYPE], RDF_TYPE, SHAPE_CLASSES],
+      [this.iriDataTypeId, SH + '%', [...SHAPE_PREDICATES, RDF_TYPE], RDF_TYPE, [...SHAPE_CLASSES, ...REFUSED_CLASSES]],
     );
     const structure = await this.toCoreTriples(rows.map((row) => ({ ...row })), executor);
     const nodes = shapeNodes(structure);

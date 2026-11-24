@@ -55,7 +55,7 @@ describe('shapeNodes', () => {
     for (const order of orders(structure)) expect(names(shapeNodes(order))).toEqual(expected);
   });
 
-  it('takes as shapes only what the validation worker takes as shapes', () => {
+  it('takes what the validation worker takes as shapes or refuses, and nothing else', () => {
     const structure = triples(`
       ex:report a sh:ValidationReport; sh:conforms true; sh:result ex:r1. ex:r1 sh:focusNode ex:x; sh:resultSeverity sh:Violation.
       ex:onto sh:declare ex:d. ex:d sh:prefix "ex".
@@ -64,11 +64,12 @@ describe('shapeNodes', () => {
       ex:data rdf:first ex:x; rdf:rest rdf:nil.
       ex:S a sh:PropertyShape; sh:path ex:p.
       ex:Sparql sh:sparql ex:constraint.
+      ex:imports <http://www.w3.org/2002/07/owl#imports> ex:other. ex:component a sh:ConstraintComponent.
     `);
     // Turtle has no literal subjects; the API stores one.
     structure.push({ id: 'literal', subject: { type: 'literal', value: `${EX}literal` }, predicate: { type: 'iri', value: 'http://www.w3.org/ns/shacl#targetClass' }, object: { type: 'iri', value: `${EX}A` } });
-    // An unsupported extension is a shape too: the worker refuses it, and it is not left out here.
-    expect(names(shapeNodes(structure))).toEqual(['S', 'Sparql']);
+    // An unsupported extension, an import and a refused class: the worker refuses them, and they are not left out here.
+    expect(names(shapeNodes(structure))).toEqual(['S', 'Sparql', 'component', 'imports']);
   });
 
   it('walks a deep path without exhausting the stack', () => {

@@ -15,8 +15,8 @@ function refusedValue(): Error {
 
 function setup() {
   const service = new DatabaseService(parseEnv({ DB_HOST: 'test', DB_NAME: 'test', DB_USER: 'test', DB_SSL_MODE: 'disable', TLS_MODE: 'off', AUTH_DISABLED: 'true' }));
-  const pool = (service as unknown as { active: { pool: { query: unknown; connect: unknown } } }).active.pool;
-  pool.query = async () => { throw refusedValue(); };
+  // query() and transaction() both check a client out of the pool.
+  const pool = (service as unknown as { active: { pool: { connect: unknown } } }).active.pool;
   pool.connect = async () => ({
     query: async (sql: string) => {
       if (sql === 'BEGIN' || sql === 'ROLLBACK') return { rows: [], rowCount: 0 };

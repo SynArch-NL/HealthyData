@@ -26,7 +26,7 @@ src/
   api/                    HTTP controllers, DTOs and request mappers
   auth/                   client authentication, scopes, request context and audit line
   application/services/   health use case
-  domain/                 RDF and XSD lexical helpers, without Nest or database code
+  domain/                 RDF and XSD lexical helpers, without database code (not yet without Nest: #143)
   infrastructure/db/      PostgreSQL connection and transactions
   infrastructure/tls/     the HTTPS listener's certificate and its reload
   infrastructure/onedb-values/   typed-value mapping, storage and reads

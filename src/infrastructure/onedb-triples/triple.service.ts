@@ -79,8 +79,7 @@ export class TripleService {
     if (!this.core) throw new InternalServerErrorException('Core validator unavailable');
     const core = this.core;
     assertNotReserved(request.insert);
-    return this.databaseService.transaction(async executor => {
-      await executor.query(validationLock);
+    return this.databaseService.exclusiveTransaction(validationLock, async executor => {
       // With incremental validation, only the triples that the change touches are read: the deleted
       // ones and the graphs of the touched subjects. Otherwise the whole dataset, once.
       const before = core.config.SHACL_INCREMENTAL_VALIDATION ? undefined : await core.datasets.read(executor,core.config.SHACL_MAX_DATA_TRIPLES);
@@ -338,7 +337,7 @@ export class TripleService {
   }
 
   private async createValidatedTriple(input: TripleCreateInput): Promise<string> {
-    return this.databaseService.transaction((executor) =>
+    return this.databaseService.exclusiveTransaction(validationLock, (executor) =>
       this.createValidatedTripleInTransaction(input, executor),
     );
   }
@@ -354,8 +353,7 @@ export class TripleService {
     }
 
     const preparedInputs = items.map((item) => (item as TripleBatchPreparedSuccessItem).input);
-    const tripleIds = await this.databaseService.transaction(async (executor) => {
-      await executor.query(validationLock);
+    const tripleIds = await this.databaseService.exclusiveTransaction(validationLock, async (executor) => {
       await this.assertShapeScope(executor, preparedInputs.map((input, index) => inputTriple(input, `pending-${index}`)));
       const createdTripleIds: string[] = [];
       const affectedSubjectValueListIds = new Set<string>();
@@ -514,7 +512,7 @@ export class TripleService {
     input: TripleCreateInput,
     executor: QueryExecutor,
   ): Promise<string> {
-    await executor.query(validationLock);
+    // The caller holds the validation lock (createValidatedTriple).
     await this.assertShapeScope(executor, [inputTriple(input, 'pending-0')]);
     const createdTriple = await this.createTripleInTransaction(input, executor);
 

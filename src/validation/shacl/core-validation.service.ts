@@ -24,10 +24,8 @@ export class CoreValidationService implements OnModuleDestroy {
   }
 
   async audit(): Promise<ShapeValidationResult> {
-    return this.database.transaction(async executor => {
-      await executor.query(validationLock);
-      return this.validateStored(executor, true);
-    });
+    // Holds the validation lock for the whole audit, so writes wait for it (README, "Limits on waiting").
+    return this.database.exclusiveTransaction(validationLock, executor => this.validateStored(executor, true));
   }
 
   async assertDatabase(executor?: QueryExecutor): Promise<void> {

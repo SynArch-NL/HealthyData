@@ -10,6 +10,9 @@ const booleanFlag = z
   .default('false')
   .transform((value) => value === 'true');
 
+/** A time limit in milliseconds: at least 1 and at most a day, within what a Node timer can hold. */
+const timeLimit = z.coerce.number().int().min(1).max(24 * 60 * 60 * 1000);
+
 /** An empty value, as in a copied `.env.example`, counts as unset. */
 const unsetWhenEmpty = (value: unknown) => (value === '' ? undefined : value);
 
@@ -41,7 +44,18 @@ const envSchema = z
     DB_SSL_SERVERNAME: z.string().trim().default(''),
     DB_POOL_MAX: z.coerce.number().int().min(1).max(50).default(10),
     DB_IDLE_TIMEOUT_MS: z.coerce.number().int().min(1000).default(10000),
+    // How long a request waits for a pooled connection, connecting included, before it answers 503
+    // DatabaseUnavailable.
+    DB_POOL_ACQUIRE_TIMEOUT_MS: timeLimit.default(10000),
+    // How long a write or an audit waits for the validation lock, in the process and in PostgreSQL
+    // together, before it answers 503 LockTimeout.
+    DB_LOCK_TIMEOUT_MS: timeLimit.default(60000),
+    // PostgreSQL's statement_timeout on HD's connections: a statement that runs longer is cancelled
+    // and answers 503 StatementTimeout.
+    DB_STATEMENT_TIMEOUT_MS: timeLimit.default(60000),
     HTTP_BODY_LIMIT_BYTES: z.coerce.number().int().min(1024).max(64 * 1024 * 1024).default(8 * 1024 * 1024),
+    // How long a client may take to send a whole request, headers and body; Fastify's requestTimeout.
+    HTTP_REQUEST_TIMEOUT_MS: timeLimit.default(60000),
     // HTTPS listener (ADR 0001, decision 6). `off` is for `npm run dev` outside Docker and for the
     // test suites only, and is refused in production.
     TLS_MODE: z.enum(['required', 'off']).default('required'),

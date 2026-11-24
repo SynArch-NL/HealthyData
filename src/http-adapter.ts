@@ -3,7 +3,9 @@ import { FastifyAdapter } from '@nestjs/platform-fastify';
 import { httpsServerOptions, type TlsSettings } from './infrastructure/tls/tls-context.service';
 import type { AppConfig } from './validation/env.schema';
 
-export type HttpAdapterConfig = Pick<AppConfig, 'HTTP_BODY_LIMIT_BYTES'> & Partial<TlsSettings>;
+export type HttpAdapterConfig = Pick<AppConfig, 'HTTP_BODY_LIMIT_BYTES'> &
+  Partial<Pick<AppConfig, 'HTTP_REQUEST_TIMEOUT_MS'>> &
+  Partial<TlsSettings>;
 
 /**
  * The Fastify adapter of the API. With `TLS_MODE=required` it listens on HTTPS with the configured
@@ -32,6 +34,9 @@ export function createHttpAdapter(config: HttpAdapterConfig): FastifyAdapter {
     // router, before any hook, so the authentication hook would not run. HD has no regex parameters,
     // and Node already bounds the request line (16 KiB with its default header limit).
     routerOptions: { maxParamLength: MAX_ROUTE_PARAM_LENGTH },
+    // Fastify turns Node's limit on receiving a request off (0) unless it is given one, and HD has
+    // no proxy in front of it that would bound a client that sends slowly.
+    ...(config.HTTP_REQUEST_TIMEOUT_MS ? { requestTimeout: config.HTTP_REQUEST_TIMEOUT_MS } : {}),
     ...(https ? { https } : {}),
   });
 }

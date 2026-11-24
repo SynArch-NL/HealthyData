@@ -15,7 +15,7 @@ const fake = vi.hoisted(() => {
 
   class FakePool {
     static failNextQuery: Error | undefined;
-    readonly options: { ssl: { cert?: Buffer; key?: Buffer; ca?: Buffer } | false };
+    readonly options: { max: number; ssl: { cert?: Buffer; key?: Buffer; ca?: Buffer } | false };
     readonly queries: string[] = [];
     readonly listeners = new Map<string, Listener[]>();
     checkedOut = 0;
@@ -23,7 +23,8 @@ const fake = vi.hoisted(() => {
 
     constructor(options: FakePool['options']) {
       this.options = options;
-      pools.push(this);
+      // Each pool generation has the pool for the work and one of one connection for /health.
+      (options.max === 1 ? healthPools : pools).push(this);
     }
 
     on(event: string, listener: Listener): this {
@@ -74,7 +75,8 @@ const fake = vi.hoisted(() => {
   }
 
   const pools: FakePool[] = [];
-  return { FakePool, pools };
+  const healthPools: FakePool[] = [];
+  return { FakePool, pools, healthPools };
 });
 
 vi.mock('pg', () => ({ Pool: fake.FakePool }));
@@ -132,6 +134,7 @@ describe('database pool rotation on a renewed client certificate', () => {
     writeFileSync(caFile, readFileSync(root.cert));
     install(first);
     fake.pools.length = 0;
+    fake.healthPools.length = 0;
     fake.FakePool.failNextQuery = undefined;
     vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
     errors = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
@@ -148,6 +151,8 @@ describe('database pool rotation on a renewed client certificate', () => {
   it('connects with the CA, the client certificate and its key, and reports them', async () => {
     expect(fake.pools).toHaveLength(1);
     expect(fake.pools[0]!.options.ssl).toMatchObject({ rejectUnauthorized: true, ca: readFileSync(root.cert), cert: readFileSync(first.cert), key: readFileSync(first.key) });
+    expect(fake.healthPools).toHaveLength(1);
+    expect(fake.healthPools[0]!.options.ssl).toMatchObject({ rejectUnauthorized: true, ca: readFileSync(root.cert), cert: readFileSync(first.cert), key: readFileSync(first.key) });
     expect(await service.ping()).toMatchObject({
       status: 'ok',
       ssl: { mode: 'verify-full', serverCertificateNotAfter: null, clientCertificateNotAfter: notAfter(first) },
@@ -197,6 +202,11 @@ describe('database pool rotation on a renewed client certificate', () => {
     expect(old!.queries).toEqual(['BEGIN', 'SELECT 1', 'SELECT 3', 'COMMIT']);
     await waitFor(() => old!.ended);
     expect(next!.ended).toBe(false);
+    // The health pool of a generation goes with it, and the new one checks with the renewed files.
+    expect(fake.healthPools.map((pool) => pool.ended)).toEqual([true, false]);
+    expect(fake.healthPools[1]!.options.ssl).toMatchObject({ cert: readFileSync(renewed.cert) });
+    await service.ping();
+    expect(fake.healthPools[1]!.queries).toEqual(['select 1 as healthy']);
   });
 
   it('ends the old pool at once when nothing runs on it', async () => {
@@ -268,12 +278,14 @@ describe('database pool rotation on a renewed client certificate', () => {
 
     await service.onModuleDestroy();
     expect(fake.pools.map((pool) => pool.ended)).toEqual([true, true]);
+    expect(fake.healthPools.map((pool) => pool.ended)).toEqual([true, true]);
   });
 });
 
 describe('database pool without TLS', () => {
   it('connects without TLS, watches nothing and reports no certificates', async () => {
     fake.pools.length = 0;
+    fake.healthPools.length = 0;
     const service = new DatabaseService(parseEnv({ DB_HOST: 'test', DB_NAME: 'test', DB_USER: 'test', DB_SSL_MODE: 'disable', TLS_MODE: 'off', AUTH_DISABLED: 'true' }));
     expect(fake.pools[0]!.options.ssl).toBe(false);
     expect(await service.reload()).toBe(false);

@@ -26,7 +26,7 @@ HD behaves like a database towards its callers: it authenticates **services**, e
    - `triples:write`: `POST /triples` and `POST /triples/batch`
    - `triples:transaction`: `POST /triples/transaction`
    - `shapes:write`: additionally required for any write that creates or deletes a SHACL shape triple
-   - `validation:read`: `GET /validation/capabilities` and `GET /validation/subjects/:id/shapes`
+   - `validation:read`: `GET /validation/capabilities` and `GET /validation/subjects/:id/shapes`; with `includeGraph=true` that route returns the subject's triples too, so it needs `triples:read` as well (2026-11-24, #125)
    - `validation:audit`: the `POST /validation/*` routes
    
    `shapes:write` is the one scope that only the storage layer can enforce meaningfully: whether a service may change the data model that every write is validated against. The check looks at SHACL terms and the stored shapes (a term in the `sh:` namespace, or a subject that is part of the stored shapes; the plan's section [`shapes:write`](authentication-implementation-plan.md#shapeswrite) has the rule as built) and needs no domain knowledge.

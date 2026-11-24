@@ -70,7 +70,7 @@ Route groups and the scope each one requires (see [Authentication, scopes and TL
 | `POST /validation/dataset` | full, non-mutating SHACL audit of the stored dataset | `validation:audit` |
 | `POST /validation/subjects/:subjectValueListId` | legacy: validating a subject against a JSON shape in the request | `validation:audit` |
 | `POST /validation/subjects/:subjectValueListId/resolved` | legacy: the results of a full validation for one subject | `validation:audit` |
-| `GET /validation/subjects/:subjectValueListId/shapes` | legacy: summaries of the stored shapes that target a subject | `validation:read` |
+| `GET /validation/subjects/:subjectValueListId/shapes` | legacy: summaries of the stored shapes that target a subject; with `includeGraph=true` also the subject's triples and the stored shape triples | `validation:read`, and `triples:read` with `includeGraph=true` |
 
 ## Request Flow
 
@@ -279,7 +279,7 @@ The refusal reasons in the log are `unknown-certificate`, `conflicting-credentia
 | `triples:write` | `POST /triples`, `POST /triples/batch` |
 | `triples:transaction` | `POST /triples/transaction` |
 | `shapes:write` | in addition, for any write (insert or delete, on the three write routes, a dry run included) that touches SHACL shape triples |
-| `validation:read` | `GET /validation/capabilities`, `GET /validation/subjects/:id/shapes` |
+| `validation:read` | `GET /validation/capabilities`, `GET /validation/subjects/:id/shapes` (with `includeGraph=true` also `triples:read`, since the answer holds the subject's triples) |
 | `validation:audit` | `POST /validation/dataset`, `POST /validation/subjects/*` |
 
 A triple touches the shapes when its subject, predicate or IRI object is a term of the SHACL namespace (`http://www.w3.org/ns/shacl#`), or when its subject is part of the stored shapes: a subject with a stored SHACL predicate or SHACL IRI object (a shape, a path node), or a node of an RDF list that hangs, directly or through enclosing lists, from a triple with a SHACL predicate, such as the list of `sh:in`, a sequence `sh:path`, the list under `sh:inversePath` or a sequence nested in a sequence. Classes and properties that a shape names, and RDF lists in data, do not count; a stored object counts by its RDF term kind, so a string literal that spells a SHACL IRI does not make its subject a shape. Nor does `rdfs:subClassOf`: a class hierarchy widens what `sh:class` accepts and `sh:targetClass` targets, but it is application data, and a client that may write `rdf:type` can change what a shape targets anyway; keep it with the installation client if it must be protected. For deletions the stored triple decides. The check runs in the write's transaction under the validation lock, before anything is written, so a refused write writes nothing; a best-effort batch is refused as a whole.
@@ -293,7 +293,7 @@ WWW-Authenticate: Bearer
 {"statusCode":401,"message":"Authentication required","method":"GET","path":"/triples","timestamp":"2026-10-20T12:00:00.000Z"}
 ```
 
-A valid credential without the scope of the route, or a write that touches the shapes without `shapes:write`:
+A valid credential without the scope of the route, a write that touches the shapes without `shapes:write`, or `GET /validation/subjects/:id/shapes` with `includeGraph=true` without `triples:read`:
 
 ```http
 HTTP/1.1 403 Forbidden

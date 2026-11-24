@@ -1,3 +1,5 @@
+import { SHACL_CORE_PARAMETERS, SHACL_EXTENSION_ROOTS, SHACL_REFUSED_CLASSES } from './shacl-core-parameters';
+
 /** Plain JS keeps native ESM imports intact in the CommonJS build. No user code is executed. */
 export const coreWorkerSource = String.raw`
 const { parentPort } = require('node:worker_threads');
@@ -8,13 +10,13 @@ let cachedHash, cachedValidator, factory;
 let nameOf = term => term.value;
 const SH = 'http://www.w3.org/ns/shacl#';
 const RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
-const allowed = new Set(('targetClass targetNode targetSubjectsOf targetObjectsOf path property class datatype nodeKind minCount maxCount minExclusive minInclusive maxExclusive maxInclusive minLength maxLength pattern flags languageIn uniqueLang equals disjoint lessThan lessThanOrEquals not and or xone node qualifiedValueShape qualifiedMinCount qualifiedMaxCount qualifiedValueShapesDisjoint closed ignoredProperties hasValue in deactivated severity message name description order group defaultValue inversePath alternativePath zeroOrMorePath oneOrMorePath zeroOrOnePath').split(' '));
+const allowed = new Set(${JSON.stringify(SHACL_CORE_PARAMETERS)});
 function fail(message) { const error = new Error(message); error.code = 'InvalidShapesGraph'; throw error; }
 function checkShapes(dataset) {
   const all = [...dataset];
   const bySubject = new Map();
   for (const q of all) { const a = bySubject.get(q.subject.value) || []; a.push(q); bySubject.set(q.subject.value, a); }
-  const roots = new Set(all.filter(q => (q.predicate.value.startsWith(SH) && (allowed.has(q.predicate.value.slice(SH.length)) || ['sparql','js','rule','target','expression','values'].some(name => q.predicate.value === SH+name))) || (q.predicate.value === RDF+'type' && [SH+'NodeShape', SH+'PropertyShape'].includes(q.object.value))).map(q => q.subject.value));
+  const roots = new Set(all.filter(q => (q.predicate.value.startsWith(SH) && (allowed.has(q.predicate.value.slice(SH.length)) || ${JSON.stringify(SHACL_EXTENSION_ROOTS)}.some(name => q.predicate.value === SH+name))) || (q.predicate.value === RDF+'type' && q.object.termType === 'NamedNode' && [SH+'NodeShape', SH+'PropertyShape'].includes(q.object.value))).map(q => q.subject.value));
   const shapeNodes = new Set(), shapeQuads = new Set(), dependencies = new Map();
   function list(term) {
     const result = [], seen = new Set();
@@ -101,7 +103,7 @@ function checkShapes(dataset) {
   }
   roots.forEach(root => visit(root));
   // Reject extension declarations even if they have no conventional target.
-  for (const q of all) if ((shapeNodes.has(q.subject.value) && q.predicate.value.startsWith(SH) && !allowed.has(q.predicate.value.slice(SH.length))) || q.predicate.value === 'http://www.w3.org/2002/07/owl#imports' || (q.predicate.value === RDF+'type' && [SH+'ConstraintComponent', SH+'JSConstraint', SH+'SPARQLConstraint', SH+'SPARQLTarget'].includes(q.object.value))) fail('Unsupported SHACL/import construct '+q.predicate.value);
+  for (const q of all) if ((shapeNodes.has(q.subject.value) && q.predicate.value.startsWith(SH) && !allowed.has(q.predicate.value.slice(SH.length))) || q.predicate.value === 'http://www.w3.org/2002/07/owl#imports' || (q.predicate.value === RDF+'type' && ${JSON.stringify(SHACL_REFUSED_CLASSES)}.map(name => SH+name).includes(q.object.value))) fail('Unsupported SHACL/import construct '+q.predicate.value);
   // sh:class includes rdfs:subClassOf semantics; preserve ontology triples for compilation.
   all.filter(q => q.predicate.value === 'http://www.w3.org/2000/01/rdf-schema#subClassOf').forEach(q => shapeQuads.add(q));
   return { quads: [...shapeQuads], roots: [...roots] };

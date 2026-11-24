@@ -36,6 +36,11 @@ describe('generic SHACL Core adapter', () => {
     const source = 'ex:Child rdfs:subClassOf ex:Person. ex:Nested sh:class ex:Person. ex:S a sh:NodeShape;sh:targetObjectsOf ex:link;sh:node ex:Nested;sh:property [sh:path [sh:inversePath ex:link];sh:minCount 1].ex:p a ex:Child. ex:a ex:link ex:p.';
     expect(await service().validate(dataset(source))).toMatchObject({valid:true,errors:[]});
   });
+  it('takes a subject typed with an IRI as a shape, not one typed with a literal that spells a shape class',async () => {
+    const result = await service().validate(dataset('ex:S a sh:NodeShape; sh:targetNode ex:a. ex:x a "http://www.w3.org/ns/shacl#NodeShape"; ex:note "data".'), false, undefined, undefined, true);
+    expect(result.valid).toBe(true);
+    expect(new Set(result.shapeTriples?.map((triple) => triple.subject.value))).toEqual(new Set(['https://generic.test/S']));
+  });
   it('reports warnings without blocking writes',async () => {
     const result = await service().validate(dataset('ex:S a sh:NodeShape;sh:targetNode ex:a;sh:severity sh:Warning;sh:class ex:Person.'));
     expect(result.valid).toBe(true); expect(result.warnings).toHaveLength(1); expect(result.conforms).toBe(false);

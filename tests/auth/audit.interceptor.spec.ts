@@ -1,4 +1,4 @@
-import { BadRequestException, Controller, Get, HttpCode, Logger, Post } from '@nestjs/common';
+import { BadRequestException, Controller, ForbiddenException, Get, HttpCode, Logger, Post, Req } from '@nestjs/common';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
 import { Test } from '@nestjs/testing';
@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { AuditInterceptor, auditCounts } from '../../src/auth/audit.interceptor';
 import { ClientAuthGuard } from '../../src/auth/client-auth.guard';
-import { ClientAuthenticator } from '../../src/auth/client-authenticator';
+import { ClientAuthenticator, writeRefusalLine } from '../../src/auth/client-authenticator';
 import { RequestContextInterceptor } from '../../src/auth/request-context';
 import { RequireScopes } from '../../src/auth/require-scopes.decorator';
 import { AllExceptionsFilter } from '../../src/common/filters/all-exceptions.filter';
@@ -21,6 +21,11 @@ class ProbeController {
   @RequireScopes('triples:write') @Post('batch') batch() { return { mode: 'best-effort', total: 3, succeeded: 2, failed: 1, items: [] }; }
   @RequireScopes('triples:transaction') @Post('transaction') @HttpCode(200) transaction() { return { dryRun: true, deletedCount: 1, insertedCount: 2, expectedStateHash: 'x' }; }
   @RequireScopes('triples:write') @Post('fail') fail() { throw new BadRequestException('invalid'); }
+  // Refuses after the guard, as a route with a scope that depends on the request does.
+  @RequireScopes('triples:read') @Get('refused/:id') refused(@Req() request: never) {
+    writeRefusalLine(request, 403, { reason: 'missing validation:audit' });
+    throw new ForbiddenException('validation:audit scope required');
+  }
 }
 
 describe('AuditInterceptor', () => {
@@ -89,6 +94,15 @@ describe('AuditInterceptor', () => {
     await verbose.send('GET', '/probe/42?subjectValue=secret');
     expect(verbose.audit()).toEqual([expect.objectContaining({ method: 'GET', route: '/probe/:id', status: 200 })]);
     expect(verbose.audit()[0]).not.toHaveProperty('inserted');
+  });
+
+  it('writes no second line for a request that a handler refused and logged itself', async () => {
+    const { audit, send } = await start({ AUDIT_LOG_READS: 'true' });
+    const warnings = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    expect((await send('GET', '/probe/refused/1')).statusCode).toBe(403);
+    expect(audit()).toEqual([]);
+    const refusals = warnings.mock.calls.filter((_, index) => (warnings.mock.contexts[index] as { context?: string }).context === 'Audit').map(([line]) => JSON.parse(String(line)));
+    expect(refusals).toEqual([expect.objectContaining({ event: 'refused', status: 403, reason: 'missing validation:audit', method: 'GET', route: '/probe/refused/:id' })]);
   });
 });
 

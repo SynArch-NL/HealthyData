@@ -62,9 +62,10 @@ const envSchema = z
     AUTH_DISABLED: booleanFlag,
     // Writes the audit line for read routes too, not only for writes.
     AUDIT_LOG_READS: booleanFlag,
-    // Maxima of POST /triples/subjects/search: the number of patterns, and of objects per pattern.
-    TRIPLE_SEARCH_MAX_PATTERNS: z.coerce.number().int().min(1).max(1000).default(20),
-    TRIPLE_SEARCH_MAX_OBJECTS: z.coerce.number().int().min(1).max(100000).default(10000),
+    // Maxima of POST /triples/subjects/search: the number of patterns (the statement has one EXISTS per
+    // pattern, whose planning time grows faster than their number), and of objects over all patterns.
+    TRIPLE_SEARCH_MAX_PATTERNS: z.coerce.number().int().min(1).max(50).default(20),
+    TRIPLE_SEARCH_MAX_OBJECTS: z.coerce.number().int().min(1).max(50000).default(10000),
     SHACL_MUTATION_TIMEOUT_MS: z.coerce.number().int().min(1).default(30000),
     SHACL_AUDIT_TIMEOUT_MS: z.coerce.number().int().min(1).default(300000),
     SHACL_MAX_DATA_TRIPLES: z.coerce.number().int().min(1).default(250000),

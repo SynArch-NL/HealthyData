@@ -84,7 +84,7 @@ export class TriplesController {
   @ApiOperation({
     summary: 'Find generic subject graphs by RDF patterns',
     description:
-      'Finds subjects that match all given predicate/object patterns and returns the complete expanded graph per subject. A search takes at most TRIPLE_SEARCH_MAX_PATTERNS patterns (default 20) and TRIPLE_SEARCH_MAX_OBJECTS objects per pattern (default 10,000). This remains generic RDF retrieval without domain-specific resource or process logic.',
+      'Finds subjects that match all given predicate/object patterns and returns the complete expanded graph per subject. A search takes at most TRIPLE_SEARCH_MAX_PATTERNS patterns (default 20) and TRIPLE_SEARCH_MAX_OBJECTS objects over all patterns (default 10,000); repeated ones count too. This remains generic RDF retrieval without domain-specific resource or process logic.',
   })
   @HttpCode(HttpStatus.OK)
   @ApiOkResponse({ type: SubjectGraphCollectionResponseDto })

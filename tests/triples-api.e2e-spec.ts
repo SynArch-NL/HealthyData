@@ -1,6 +1,6 @@
 import { Test } from '@nestjs/testing';
 import { NestFastifyApplication } from '@nestjs/platform-fastify';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { AppModule } from '../src/app.module';
 import { configureHttpApp } from '../src/app.setup';
@@ -23,6 +23,9 @@ describe('Triples API', () => {
 
   beforeAll(async () => {
     configureOneDbTestEnv();
+    // The maxima of the subject search that the tests below expect, whatever .env says.
+    process.env.TRIPLE_SEARCH_MAX_PATTERNS = '20';
+    process.env.TRIPLE_SEARCH_MAX_OBJECTS = '10000';
     // Fails, like every suite that needs PostgreSQL, when it is unreachable.
     await ensureOneDbTestDatabase();
 
@@ -62,6 +65,8 @@ describe('Triples API', () => {
     if (app) {
       await app.close();
     }
+    delete process.env.TRIPLE_SEARCH_MAX_PATTERNS;
+    delete process.env.TRIPLE_SEARCH_MAX_OBJECTS;
   });
 
   it('creates and reads triples through generic /triples endpoints', async () => {
@@ -1099,35 +1104,46 @@ describe('Triples API', () => {
     });
   });
 
-  // One statement of fixed shape: its planning time does not grow with the number of patterns, and
-  // the values of all patterns are resolved together (#118).
-  it('answers the maximum number of patterns, each with the maximum of objects, quickly, and refuses more', async () => {
+  // Twenty distinct patterns reach the statement; the values of all of them are looked up together, so
+  // the number of statements does not grow with the number of objects (#118).
+  it('answers the maximum of patterns and of objects with as many statements as one pattern, and refuses more', async () => {
     const predicate = 'https://example.org/search/p';
-    const created = await app.inject({
-      method: 'POST',
-      url: '/triples',
-      payload: { subject: { type: 'uri', value: 'https://example.org/search/s' }, predicate: { type: 'uri', value: predicate }, object: { type: 'uri', value: 'https://example.org/search/o0' } },
-    });
-    expect(created.statusCode).toBe(201);
-    createdTripleIds.push(created.json().tripleId);
-    const pattern = (objects: number) => ({
+    for (let index = 0; index < 20; index++) {
+      const created = await app.inject({
+        method: 'POST',
+        url: '/triples',
+        payload: { subject: { type: 'uri', value: 'https://example.org/search/s' }, predicate: { type: 'uri', value: predicate }, object: { type: 'uri', value: `https://example.org/search/o${index}` } },
+      });
+      expect(created.statusCode).toBe(201);
+      createdTripleIds.push(created.json().tripleId);
+    }
+    const object = (name: string) => ({ type: 'uri', value: `https://example.org/search/${name}` });
+    const patterns = Array.from({ length: 20 }, (_, index) => ({
       predicate: { type: 'uri', value: predicate },
-      objects: Array.from({ length: objects }, (_, index) => ({ type: 'uri', value: `https://example.org/search/o${index}` })),
-    });
-    const search = (patterns: unknown[]) => app.inject({ method: 'POST', url: '/triples/subjects/search', payload: { patterns } });
+      // 20 stored objects and 9,980 unknown ones: the maximum of 10,000 objects together.
+      objects: [object(`o${index}`), ...(index === 0 ? Array.from({ length: 9_980 }, (_unused, extra) => object(`unknown${extra}`)) : [])],
+    }));
+    const search = (body: unknown[]) => app.inject({ method: 'POST', url: '/triples/subjects/search', payload: { patterns: body } });
+    const statements = vi.spyOn(databaseService, 'query');
 
-    const started = Date.now();
-    const maximum = await search(Array.from({ length: 20 }, (_, index) => pattern(index === 0 ? 10_000 : 1)));
-    expect(Date.now() - started).toBeLessThan(5000);
+    const maximum = await search(patterns);
+    const atMaximum = statements.mock.calls.length;
+    statements.mockClear();
+    const single = await search([{ predicate: { type: 'uri', value: predicate }, objects: [object('o0')] }]);
+    const atOne = statements.mock.calls.length;
+    statements.mockRestore();
+
     expect(maximum.statusCode).toBe(200);
     expect(maximum.json().items.map((item: { subject: { rawValue: string } }) => item.subject.rawValue)).toEqual(['https://example.org/search/s']);
+    expect(single.statusCode).toBe(200);
+    expect(atMaximum).toBe(atOne);
 
-    const tooManyPatterns = await search(Array.from({ length: 21 }, () => pattern(1)));
+    const tooManyPatterns = await search([...patterns.slice(1), patterns[1]!, patterns[2]!]);
     expect(tooManyPatterns.statusCode).toBe(400);
     expect(tooManyPatterns.json().message).toBe('patterns must contain at most 20 patterns');
-    const tooManyObjects = await search([pattern(10_001)]);
+    const tooManyObjects = await search([{ ...patterns[0]!, objects: [...patterns[0]!.objects, object('one-more')] }, ...patterns.slice(1)]);
     expect(tooManyObjects.statusCode).toBe(400);
-    expect(tooManyObjects.json().message).toBe('objects of a pattern must contain at most 10000 objects');
+    expect(tooManyObjects.json().message).toBe('the patterns must contain at most 10000 objects together');
   });
 
   it('finds a subject only when every pattern matches, also with equal patterns repeated', async () => {
@@ -1149,6 +1165,8 @@ describe('Triples API', () => {
     expect(await search([one('p1', 'a'), one('p1', 'a'), one('p2', 'b')])).toEqual([subject]);
     expect(await search([one('p1', 'a'), one('p2', 'a')])).toEqual([]);
     expect(await search([one('p1', 'a'), one('p2', 'unknown')])).toEqual([]);
+    // Patterns with the same predicate and different objects are two patterns, not one.
+    expect(await search([one('p1', 'b'), one('p1', 'a')])).toEqual([]);
   });
 
   it('can return lighter collection results when includeMetadata=false is requested', async () => {

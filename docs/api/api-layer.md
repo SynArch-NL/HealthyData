@@ -155,7 +155,7 @@ Key rules:
 - the same applies to `predicateType + predicateValue` and `objectType + objectValue`
 - `cursor` and `offset` are mutually exclusive
 - `limit` is between `1` and `1000`; without `limit` a page contains `50` triples
-- `POST /triples/subjects/search` paginates the same way with `cursor` and `limit` (between `1` and `1000`, default `50`); there `limit` counts subjects, each with all of its triples. A search takes at most `TRIPLE_SEARCH_MAX_PATTERNS` patterns (default `20`) and at most `TRIPLE_SEARCH_MAX_OBJECTS` objects per pattern (default `10000`); more answers `400` before any value is looked up. Equal patterns count once, and the search runs as one statement whatever the number of patterns
+- `POST /triples/subjects/search` paginates the same way with `cursor` and `limit` (between `1` and `1000`, default `50`); there `limit` counts subjects, each with all of its triples. A search takes at most `TRIPLE_SEARCH_MAX_PATTERNS` patterns (default `20`, configurable up to `50`) and at most `TRIPLE_SEARCH_MAX_OBJECTS` objects over all its patterns (default `10000`); every pattern and object counts as sent, repeated ones too, and more answers `400` before any value is looked up. HD looks the values of all patterns up together and searches patterns that resolve to the same values once
 - `includeMetadata=false` leaves the RDF term fields out of collection reads
 - the semantic filters name a table through the legacy `type`: `objectType=string&objectValue=x` finds the `xsd:string` literal `"x"` in `dtString`, not `"x"@nl` in `dtLangString`; `POST /triples/subjects/search` takes language-tagged terms
 

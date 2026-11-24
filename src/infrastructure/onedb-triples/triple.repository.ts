@@ -203,33 +203,32 @@ export class TripleRepository {
       return [];
     }
 
-    // One row per pattern, predicate and object, in three array parameters: the statement has the
-    // same shape for any number of patterns. A subject matches when its triples hit every pattern.
-    const wanted = patterns.flatMap((pattern, index) =>
-      pattern.predicateValueListIds.flatMap((predicate) =>
-        pattern.objectValueListIds.map((object) => ({
-          pattern: index,
-          predicate: normalizeOneDbId(predicate, 'Triples.predicateId'),
-          object: normalizeOneDbId(object, 'Triples.objectId'),
-        }))));
-    const params: unknown[] = [
-      wanted.map((row) => row.pattern),
-      wanted.map((row) => row.predicate),
-      wanted.map((row) => row.object),
-      patterns.length,
-      limit,
-      ...(cursor ? [normalizeOneDbId(cursor, 'Triples.subjectId')] : []),
-    ];
+    // One EXISTS per pattern: the plan walks the subjects in order and stops at the limit, which a
+    // single join over all patterns cannot (it groups every matching triple first, minutes on a
+    // frequent predicate). Its planning time grows faster than the number of patterns, which is why
+    // the search takes at most TRIPLE_SEARCH_MAX_PATTERNS. The objects of a pattern are one array
+    // parameter, so they do not add to the statement.
+    const params: unknown[] = [];
+    const basePattern = patterns[0]!;
+    const baseClause = appendSubjectGraphPatternClause('base', basePattern, params);
+    const existsClauses = patterns.slice(1).map((pattern, index) =>
+      `EXISTS (SELECT 1 FROM "Triples" AS "pattern${index}" WHERE "pattern${index}"."subjectId" = "base"."subjectId" AND ${appendSubjectGraphPatternClause(`pattern${index}`, pattern, params)})`,
+    );
+    const cursorClause = cursor
+      ? (() => {
+        params.push(normalizeOneDbId(cursor, 'Triples.subjectId'));
+        return ` AND "base"."subjectId" > $${params.length}`;
+      })()
+      : '';
+    params.push(limit);
 
     const result = await this.databaseService.query<{ subjectId: string | number | bigint }>(
-      `SELECT "triple"."subjectId"
-       FROM unnest($1::int[], $2::bigint[], $3::bigint[]) AS "wanted"("pattern", "predicateId", "objectId")
-       INNER JOIN "Triples" AS "triple"
-         ON "triple"."predicateId" = "wanted"."predicateId" AND "triple"."objectId" = "wanted"."objectId"${cursor ? '\n       WHERE "triple"."subjectId" > $6' : ''}
-       GROUP BY "triple"."subjectId"
-       HAVING count(DISTINCT "wanted"."pattern") = $4
-       ORDER BY "triple"."subjectId" ASC
-       LIMIT $5`,
+      `SELECT "base"."subjectId"
+       FROM "Triples" AS "base"
+       WHERE ${baseClause}${existsClauses.length > 0 ? ` AND ${existsClauses.join(' AND ')}` : ''}${cursorClause}
+       GROUP BY "base"."subjectId"
+       ORDER BY "base"."subjectId" ASC
+       LIMIT $${params.length}`,
       params,
     );
 
@@ -241,6 +240,19 @@ export class TripleRepository {
 
     return result.rows.map((row) => mapRequiredTripleRow(row));
   }
+}
+
+function appendSubjectGraphPatternClause(
+  alias: string,
+  pattern: TripleRepositorySubjectGraphPattern,
+  params: unknown[],
+): string {
+  params.push(pattern.predicateValueListIds.map((id) => normalizeOneDbId(id, 'Triples.predicateId')));
+  const predicates = `$${params.length}`;
+  params.push(pattern.objectValueListIds.map((id) => normalizeOneDbId(id, 'Triples.objectId')));
+  const objects = `$${params.length}`;
+
+  return `"${alias}"."predicateId" = ANY(${predicates}::bigint[]) AND "${alias}"."objectId" = ANY(${objects}::bigint[])`;
 }
 
 function appendIdListFilter(

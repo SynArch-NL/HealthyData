@@ -211,7 +211,7 @@ describe('TripleRepository', () => {
     );
   });
 
-  it('finds the subjects that satisfy every pattern with one statement whose shape does not depend on the patterns', async () => {
+  it('finds subjects that satisfy every generic predicate and object pattern', async () => {
     const databaseService = {
       query: vi.fn().mockResolvedValue({ rows: [{ subjectId: 11 }, { subjectId: 21 }] }),
     } as unknown as DatabaseService;
@@ -221,22 +221,31 @@ describe('TripleRepository', () => {
       { predicateValueListIds: ['12'], objectValueListIds: ['13', '14'] },
       { predicateValueListIds: ['22'], objectValueListIds: ['23'] },
     ], 50, '10')).resolves.toEqual(['11', '21']);
-    await repository.findSubjectIdsMatchingPatterns(
-      Array.from({ length: 40 }, (_, index) => ({ predicateValueListIds: ['12'], objectValueListIds: [String(100 + index)] })),
-      50,
-      '10',
-    );
 
-    const calls = vi.mocked(databaseService.query).mock.calls as unknown as Array<[string, unknown[]]>;
-    const [sql, params] = calls[0]!;
-    const [sqlOfForty, paramsOfForty] = calls[1]!;
-    expect(sql).toContain('FROM unnest($1::int[], $2::bigint[], $3::bigint[]) AS "wanted"("pattern", "predicateId", "objectId")');
-    expect(sql).toContain('HAVING count(DISTINCT "wanted"."pattern") = $4');
-    expect(sql).toContain('WHERE "triple"."subjectId" > $6');
-    expect(params).toEqual([[0, 0, 1], ['12', '12', '22'], ['13', '14', '23'], 2, 50, '10']);
-    // Forty patterns: the same statement, and still six parameters.
-    expect(sqlOfForty).toBe(sql);
-    expect(paramsOfForty).toHaveLength(6);
-    expect(paramsOfForty[3]).toBe(40);
+    expect(databaseService.query).toHaveBeenCalledWith(
+      `SELECT "base"."subjectId"
+       FROM "Triples" AS "base"
+       WHERE "base"."predicateId" = ANY($1::bigint[]) AND "base"."objectId" = ANY($2::bigint[]) AND EXISTS (SELECT 1 FROM "Triples" AS "pattern0" WHERE "pattern0"."subjectId" = "base"."subjectId" AND "pattern0"."predicateId" = ANY($3::bigint[]) AND "pattern0"."objectId" = ANY($4::bigint[])) AND "base"."subjectId" > $5
+       GROUP BY "base"."subjectId"
+       ORDER BY "base"."subjectId" ASC
+       LIMIT $6`,
+      [['12'], ['13', '14'], ['22'], ['23'], '10', 50],
+    );
+  });
+
+  it('passes the objects of a pattern as one array parameter, however many there are', async () => {
+    const databaseService = { query: vi.fn().mockResolvedValue({ rows: [] }) } as unknown as DatabaseService;
+    const repository = new TripleRepository(databaseService);
+    const objects = Array.from({ length: 10_000 }, (_, index) => String(100 + index));
+
+    await repository.findSubjectIdsMatchingPatterns([
+      { predicateValueListIds: ['12'], objectValueListIds: objects },
+      { predicateValueListIds: ['22'], objectValueListIds: ['23'] },
+    ], 50);
+
+    const [sql, params] = vi.mocked(databaseService.query).mock.calls[0] as unknown as [string, unknown[]];
+    expect(params).toHaveLength(5);
+    expect(params[1]).toHaveLength(10_000);
+    expect(sql.match(/\$\d+/g)).toHaveLength(5);
   });
 });

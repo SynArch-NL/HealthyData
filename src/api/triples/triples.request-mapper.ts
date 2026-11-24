@@ -72,19 +72,20 @@ export function toCreateTripleBatchInput(dto: CreateTripleBatchDto): TripleBatch
   };
 }
 
-/** The maxima of a subject graph search (`TRIPLE_SEARCH_MAX_PATTERNS`, `TRIPLE_SEARCH_MAX_OBJECTS`). */
+/** The maxima of a subject graph search: patterns (`TRIPLE_SEARCH_MAX_PATTERNS`), and objects over all patterns (`TRIPLE_SEARCH_MAX_OBJECTS`). */
 export interface SubjectGraphSearchLimits {
   maxPatterns: number;
   maxObjects: number;
 }
 
 export function toSubjectGraphSearchInput(dto: SubjectGraphSearchDto, limits: SubjectGraphSearchLimits): TripleSubjectGraphSearchInput {
-  // Counted before any term is parsed, so an oversized search costs nothing beyond its body.
+  // Counted before any term is parsed or looked up, every pattern and object as sent. The global
+  // ValidationPipe has validated the whole body before; only HTTP_BODY_LIMIT_BYTES bounds that.
   if (dto.patterns.length > limits.maxPatterns) {
     throw new BadRequestException(`patterns must contain at most ${limits.maxPatterns} patterns`);
   }
-  if (dto.patterns.some((pattern) => pattern.objects.length > limits.maxObjects)) {
-    throw new BadRequestException(`objects of a pattern must contain at most ${limits.maxObjects} objects`);
+  if (dto.patterns.reduce((total, pattern) => total + pattern.objects.length, 0) > limits.maxObjects) {
+    throw new BadRequestException(`the patterns must contain at most ${limits.maxObjects} objects together`);
   }
   const cursor = resolveCursor(dto.cursor);
 

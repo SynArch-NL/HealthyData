@@ -352,3 +352,100 @@ describe('Client authentication and scopes against PostgreSQL', () => {
     expect(await count()).toBe(1);
   });
 });
+
+// A client without shapes:write cannot change what the shapes mean with a triple outside them: the
+// validator turns only the RDF lists and paths of the shapes into blank nodes (#115), and an RDF list
+// in data stays an IRI, also in a report (#75).
+describe.each([['full', 'false'], ['incremental', 'true']])('The structure of the shapes against PostgreSQL (%s validation)', (_mode, incremental) => {
+  let app: NestFastifyApplication;
+  let db: DatabaseService;
+  const ex = 'https://structure.e2e/';
+  const as = (client: TestClient, method: 'GET' | 'POST', url: string, payload?: object) =>
+    app.inject({ method, url, headers: { authorization: bearer(client) }, ...(payload ? { payload } : {}) });
+  const batch = (client: TestClient, items: object[]) => as(client, 'POST', '/triples/batch', { mode: 'all-or-nothing', items });
+  const count = (n: string) => ({ subject: iri(ex + n.split(' ')[0]!), predicate: iri(SH + n.split(' ')[1]!), object: { term: n.split(' ')[2]! } });
+
+  beforeAll(async () => {
+    configureOneDbTestEnv();
+    configureTestAuthEnv([reader, writer, admin]);
+    process.env.SHACL_INCREMENTAL_VALIDATION = incremental;
+    await ensureOneDbTestDatabase();
+    const module = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    app = module.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
+    configureHttpApp(app, { enableSwagger: false });
+    await app.init();
+    await app.getHttpAdapter().getInstance().ready();
+    db = module.get(DatabaseService);
+    await ensureOneDbTestSchema(db);
+  });
+  beforeEach(async () => { await resetOneDbTestData(db); });
+  afterAll(async () => {
+    await app?.close();
+    delete process.env.SHACL_INCREMENTAL_VALIDATION;
+    configureTestAuthEnv();
+  });
+
+  // The shape of the README, "Storing shapes": an observation has one status, final or amended.
+  const shape = [
+    t(ex + 'ObservationShape', RDF + 'type', SH + 'NodeShape'),
+    t(ex + 'ObservationShape', SH + 'targetClass', ex + 'Observation'),
+    t(ex + 'ObservationShape', SH + 'property', ex + 'ObservationShape-status'),
+    t(ex + 'ObservationShape-status', SH + 'path', ex + 'status'),
+    count('ObservationShape-status minCount 1'),
+    count('ObservationShape-status maxCount 1'),
+    t(ex + 'ObservationShape-status', SH + 'in', ex + 'ObservationShape-status-in-1'),
+    t(ex + 'ObservationShape-status-in-1', RDF + 'first', 'final', true),
+    t(ex + 'ObservationShape-status-in-1', RDF + 'rest', ex + 'ObservationShape-status-in-2'),
+    t(ex + 'ObservationShape-status-in-2', RDF + 'first', 'amended', true),
+    t(ex + 'ObservationShape-status-in-2', RDF + 'rest', RDF + 'nil'),
+  ];
+  const bogus = [t(ex + 'obs1', RDF + 'type', ex + 'Observation'), t(ex + 'obs1', ex + 'status', 'bogus', true)];
+
+  // The planted triple must matter for the data: the observations are typed through a subclass in the
+  // rdfs:subClassOf case. In incremental mode a write with an RDF list in data validates in full.
+  it.each([
+    ['rdf:type', RDF + 'type', ex + 'Observation'],
+    ['rdfs:subClassOf', 'http://www.w3.org/2000/01/rdf-schema#subClassOf', ex + 'LabObservation'],
+  ])('keeps refusing invalid data after a client without shapes:write writes a list triple on %s', async (_name, node, type) => {
+    const subclass = t(ex + 'LabObservation', 'http://www.w3.org/2000/01/rdf-schema#subClassOf', ex + 'Observation');
+    expect((await batch(admin, [...shape, subclass])).statusCode).toBe(201);
+    expect((await batch(writer, [t(ex + 'obs0', RDF + 'type', type), t(ex + 'obs0', ex + 'status', 'final', true)])).statusCode).toBe(201);
+    const bogusOf = (subject: string) => [t(ex + subject, RDF + 'type', type), t(ex + subject, ex + 'status', 'bogus', true)];
+    expect((await batch(writer, bogusOf('obs1'))).statusCode).toBe(400);
+
+    expect((await as(writer, 'POST', '/triples', t(node, RDF + 'first', 'x', true))).statusCode).toBe(201);
+    for (const items of [
+      bogusOf('obs1'),
+      // An RDF list in data makes the write a shape change, which validates in full in either mode.
+      [...bogusOf('obs2'), t(ex + 'list', RDF + 'first', ex + 'x'), t(ex + 'list', RDF + 'rest', RDF + 'nil')],
+    ]) {
+      const refused = await batch(writer, items);
+      expect(refused.statusCode).toBe(400);
+      expect(refused.json().errors.map((error: { code: string }) => error.code)).toEqual(['InViolation']);
+    }
+    const audit = await as(admin, 'POST', '/validation/dataset');
+    expect(audit.json()).toMatchObject({ valid: true, errors: [], appliedShapeIds: [ex + 'ObservationShape'] });
+  });
+
+  it('refuses data that uses a node of a list of the shapes as a predicate', async () => {
+    expect((await batch(admin, shape)).statusCode).toBe(201);
+    const refused = await as(writer, 'POST', '/triples', t(ex + 'a', ex + 'ObservationShape-status-in-1', 'x', true));
+    expect(refused.statusCode).toBe(400);
+    expect(refused.json().message).toMatch(/used as a predicate/);
+  });
+
+  it('reports a result on an RDF list node of the data under its IRI, also for the subject route', async () => {
+    const warn = [
+      t(ex + 'S', RDF + 'type', SH + 'NodeShape'), t(ex + 'S', SH + 'targetClass', ex + 'A'), t(ex + 'S', SH + 'property', ex + 'S-name'),
+      t(ex + 'S-name', SH + 'path', ex + 'name'), t(ex + 'S-name', SH + 'severity', SH + 'Warning'), count('S-name minCount 1'),
+    ];
+    expect((await batch(admin, warn)).statusCode).toBe(201);
+    const item = [t(ex + 'item', RDF + 'first', ex + 'x'), t(ex + 'item', RDF + 'rest', RDF + 'nil'), t(ex + 'item', RDF + 'type', ex + 'A')];
+    const written = await as(admin, 'POST', '/triples/batch', { mode: 'all-or-nothing', items: item });
+    expect(written.statusCode).toBe(201);
+    const subjectId = (written.json().items as Array<{ triple: { subjectValueListId: string } }>)[0]!.triple.subjectValueListId;
+    const resolved = await as(admin, 'POST', `/validation/subjects/${subjectId}/resolved`);
+    expect(resolved.statusCode).toBe(200);
+    expect(resolved.json().warnings.map((warning: { focusNode: string }) => warning.focusNode)).toEqual([ex + 'item']);
+  });
+});

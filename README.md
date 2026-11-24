@@ -454,7 +454,7 @@ Install:
 npm install
 ```
 
-Development server (`.env` from `.env.example`: plain HTTP with `TLS_MODE=off`, a database connection without TLS with `DB_SSL_MODE=disable`, and the development client `hd-dev`, see [Local Docker workflow](#local-docker-workflow); the warnings about `TLS_MODE=off` and `DB_SSL_MODE=disable` in the log are expected):
+Development server (`.env` from `.env.example`: plain HTTP on `127.0.0.1` only with `TLS_MODE=off`, a database connection without TLS with `DB_SSL_MODE=disable`, and the development client `hd-dev`, see [Local Docker workflow](#local-docker-workflow); the warnings about `TLS_MODE=off` and `DB_SSL_MODE=disable` in the log are expected):
 
 ```bash
 npm run start:dev
@@ -504,7 +504,7 @@ Continuous integration:
 - It runs on the repository's configured runner: the Actions variable `CI_RUNS_ON` (one runner label), by default the self-hosted runner with the labels `self-hosted`, `Linux` and `X64`. A pull request from a fork goes to a GitHub-hosted runner, unless it changes the workflow, so this is no security boundary. On the self-hosted runner a job cannot install a system package, as it has no `sudo`.
 - On Node 22 it runs `npm ci`, `npm run typecheck`, `npm run build`, `npm run check:build` and the full Vitest suite (`npx vitest run tests`).
 - The e2e suites run against a disposable `postgres:16-alpine` service container; `DB_*` is set in the workflow, as there is no `.env` in CI, with `DB_SSL_MODE=disable` because the container has no CA. The container gets a free host port of Docker's choice on `127.0.0.1` only (`DB_PORT` on the test step), because the runner shares the host with other Docker stacks and the container's password is a fixed test value.
-- A second job, `tls-smoke`, starts a disposable copy of the Docker stack (its own Compose project `hd-ci-<run>`, a free published port, `net-db` on `10.231.9.0/24` through `HD_NET_DB_SUBNET`), exports the CA's root and the development client's certificate, and runs `npm run smoke:tls` with client certificates `optional` (forced renewals of HD's certificate and of its database client certificate, the database checks inside HD's host group, the CA's refusal of a name outside its policy), then recreates HD with `required` and runs it again; the stack is removed with its volumes afterwards, also when the job fails.
+- A second job, `tls-smoke`, writes a `.env` with development settings that the stack's HD must not load, starts a disposable copy of the Docker stack (its own Compose project `hd-ci-<run>`, a free published port, `net-db` on `10.231.9.0/24` through `HD_NET_DB_SUBNET`), exports the CA's root and the development client's certificate, and runs `npm run smoke:tls` with client certificates `optional` (forced renewals of HD's certificate and of its database client certificate, the database checks inside HD's host group, the CA's refusal of a name outside its policy), then recreates HD with `required` and runs it again; the stack is removed with its volumes afterwards, also when the job fails.
 
 TLS smoke test against a running stack (`docker compose up` first, and the root and the client certificate copied out as in [Local Docker workflow](#local-docker-workflow); the default credential is the development client's):
 
@@ -528,7 +528,7 @@ Swagger:
 
 For a reproducible development start from a clean environment:
 
-1. Set `CA_PROVISIONER_PASSWORD` and `POSTGRES_PASSWORD` in `.env` (see `.env.example`); Compose reads them from there and refuses to start without them. Generate a value for each with:
+1. Set `CA_PROVISIONER_PASSWORD` and `POSTGRES_PASSWORD` in `.env` (see `.env.example`); Compose reads them from there and refuses to start without them. The stack's HD is configured by `docker-compose.yml` alone: its container sees the repository, `.env` included, but HD and the seed script do not load it (`DOTENV_PATH=/dev/null`), so the settings for `npm run dev`, such as `AUTH_DISABLED`, and the passwords stay out of HD's process. Generate a value for each with:
 
 ```bash
 openssl rand -hex 32

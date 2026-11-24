@@ -309,7 +309,7 @@ describe('Limits on waiting for PostgreSQL', () => {
       await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve));
       try {
         const database = make({ DB_HOST: '127.0.0.1', DB_PORT: String((proxy.address() as { port: number }).port) });
-        const running = database.query('SELECT pg_sleep(2)').then(() => 'resolved', () => 'rejected');
+        const running = database.query("SELECT pg_sleep(2), 'bounded-waits-reset'").then(() => 'resolved', () => 'rejected');
         await waitFor(async () => sockets.length >= 2);
         await new Promise((resolve) => setTimeout(resolve, 100));
         for (const socket of sockets) socket.resetAndDestroy();
@@ -319,6 +319,11 @@ describe('Limits on waiting for PostgreSQL', () => {
         // The pool keeps its new connection open; close() waits for open connections.
         for (const socket of sockets) socket.destroy();
         await new Promise((resolve) => proxy.close(resolve));
+        // PostgreSQL notices the reset only when it answers: end the backend, so that no session of
+        // this test holds a snapshot while the next file runs (#136).
+        const lingering = "SELECT pid FROM pg_stat_activity WHERE query LIKE '%bounded-waits-reset%' AND pid <> pg_backend_pid()";
+        await admin.query(`SELECT pg_terminate_backend(pid) FROM (${lingering}) AS backends`);
+        await waitFor(async () => (await admin.query(lingering)).rowCount === 0);
       }
     });
   });

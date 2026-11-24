@@ -55,6 +55,8 @@ Writes, dry runs and audits now go through `DatabaseService.exclusiveTransaction
   A statement whose reply never comes is not bounded on HD's side: [#169](https://github.com/SynArch-NL/HealthyData/issues/169).
 - Codex's review asked to map a `COMMIT` past `statement_timeout` to `StatementTimeout`, with a commit of unknown outcome. Refuted: PostgreSQL turns `statement_timeout` off for the work of `COMMIT` (deferred triggers, the wait for synchronous replication). `tests/db/bounded-waits.e2e-spec.ts` shows a deferred trigger of two seconds that commits past a limit of 300 ms, and the README says so.
 
+- In CI the reset test left a backend running `pg_sleep` after its connection was reset, which made the btree test of `tests/onedb-values.e2e-spec.ts` fail (the snapshot issue of #136). The test now ends that backend before the next file runs.
+
 ## Remarks
 
 - The default values are proposals; the owner confirms them in the pull request.

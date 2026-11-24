@@ -362,12 +362,12 @@ describe('Client authentication and scopes against PostgreSQL', () => {
     const validations = vi.spyOn(core, 'validate');
 
     const warnings = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
-    const refused = await as(validationReader, 'GET', `/validation/subjects/${subjectId}/shapes?includeGraph=true`);
+    const refused = await as(validationReader, 'GET', `/validation/subjects/${subjectId}/shapes?includeGraph=true`, undefined, { 'x-on-behalf-of': 'urn:user:7' });
     expect(refused.statusCode).toBe(403);
     expect(refused.json().message).toBe('triples:read scope required');
     // Logged as the guard logs a missing scope.
     const refusals = warnings.mock.calls.filter((_, index) => (warnings.mock.contexts[index] as { context?: string }).context === 'Audit').map(([line]) => JSON.parse(String(line)));
-    expect(refusals).toEqual([expect.objectContaining({ event: 'refused', status: 403, reason: 'missing triples:read', client: 'e2e-validation-reader', route: '/validation/subjects/:subjectValueListId/shapes' })]);
+    expect(refusals).toEqual([expect.objectContaining({ event: 'refused', status: 403, reason: 'missing triples:read', client: 'e2e-validation-reader', onBehalfOf: 'urn:user:7', route: '/validation/subjects/:subjectValueListId/shapes' })]);
     expect((await as(validationReader, 'GET', `/validation/subjects/${subjectId}/shapes`)).json()).toEqual({ shapes: [] });
     const allowed = await as(reader, 'GET', `/validation/subjects/${subjectId}/shapes?includeGraph=true`);
     expect(allowed.statusCode).toBe(200);
@@ -403,6 +403,10 @@ describe('Client authentication and scopes against PostgreSQL', () => {
     const fromWorker = (await core.validate(await datasets.read(db), false, undefined, undefined, true)).shapeTriples ?? [];
     const read = await datasets.readShapeTriples(db);
     expect(read.map((triple) => triple.id)).toEqual(fromWorker.map((triple) => triple.id).sort((a, b) => Number(a) - Number(b)));
+    // As the route reads them: both phases in one read-only snapshot.
+    const transactions = vi.spyOn(db, 'transaction');
+    expect((await datasets.readShapeTriples()).map((triple) => triple.id)).toEqual(read.map((triple) => triple.id));
+    expect(transactions).toHaveBeenCalledWith(expect.any(Function), { readOnlySnapshot: true });
     const subjects = new Set(read.map((triple) => triple.subject.value.slice((base + 'shapes/').length)));
     // Reached only by reference, through a path node stored first, or through a shared list.
     for (const node of ['O1', 'M', 'N', 'N2', 'Not', 'Q', 'al1', 'al2', 'seq2', 'zom', 'inv', 'ig1', 'or1', 'Patient']) expect(subjects).toContain(node);

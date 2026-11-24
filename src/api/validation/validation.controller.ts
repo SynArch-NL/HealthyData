@@ -123,7 +123,11 @@ export class ValidationController {
     // refuses a missing scope, with a refusal line in the audit log.
     const client = currentRequestClient();
     if (query.includeGraph && !client?.scopes.has('triples:read')) {
-      writeRefusalLine(request, 403, { reason: 'missing triples:read', ...(client ? clientFields(client) : {}) });
+      writeRefusalLine(request, 403, {
+        reason: 'missing triples:read',
+        ...(client ? clientFields(client) : {}),
+        ...(client?.onBehalfOf !== undefined ? { onBehalfOf: client.onBehalfOf } : {}),
+      });
       throw new ForbiddenException(scopeRequiredMessage('triples:read'));
     }
     const graph = await this.subjectShapeValidationService.getSubjectValidationGraph(subjectValueListId);

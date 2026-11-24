@@ -253,9 +253,12 @@ export class CoreDatasetRepository {
    * `sh:qualifiedValueShape`, the members of `sh:and`, `sh:or`, `sh:xone`), of the nodes of their
    * RDF lists and of their path nodes, and every `rdfs:subClassOf` triple with all triples of its
    * subject (see `shapeNodes`, which also names the one difference with the worker). Reads the
-   * triples with those predicates first, then the triples of the nodes found.
+   * triples with those predicates first, then the triples of the nodes found; without an executor,
+   * both in one read-only snapshot.
    */
-  async readShapeTriples(executor: QueryExecutor = this.database): Promise<CoreTriple[]> {
+  async readShapeTriples(executor?: QueryExecutor): Promise<CoreTriple[]> {
+    // Two phases, so one snapshot: a shape write that commits in between must not mix two states.
+    if (!executor) return this.database.transaction((snapshot) => this.readShapeTriples(snapshot), { readOnlySnapshot: true });
     const { rows } = await executor.query<TripleRow>(
       `WITH "structure" AS (
          SELECT "v"."id", "s"."value" FROM "valueList" AS "v" INNER JOIN "dtIri" AS "s" ON "s"."id" = "v"."valueId"

@@ -11,7 +11,7 @@ The shape triples are now read instead of validated. `CoreDatasetRepository.read
 - It walks the shapes, their lists and their path nodes as the worker's shape check does. The roots are the worker's: a subject with a SHACL Core parameter, or one of the two shape classes. The walk visits each node once per role, whatever the order of the triples.
 - It reads all triples of the nodes it finds.
 
-No job reaches the worker.
+Both reads run in one read-only snapshot. No job reaches the worker.
 
 ## Changes included
 
@@ -19,6 +19,7 @@ No job reaches the worker.
 - `src/validation/shacl/core-dataset.ts`: `readShapeTriples` and `shapeNodes`, a work list with one memo per role.
 - `src/validation/shacl/shacl-core-parameters.ts` (new): the SHACL Core parameters the validator accepts. `shapeNodes` takes its roots from this list, and the worker's source is built with the same list, so the two cannot drift.
 - `src/auth/client-authenticator.ts`: `writeRefusalLine`, which the guard's refusals and the handler share.
+- `src/infrastructure/db/database.service.ts`: `transaction(…, { readOnlySnapshot: true })`, which begins `REPEATABLE READ READ ONLY`.
 - `src/auth/audit.interceptor.ts`: no second line for a request that a handler refused and logged itself.
 - `src/validation/shacl/core-validation.service.ts`: `inspectShapes`, which only this route used, is gone.
 - `tests/auth.e2e-spec.ts`:
@@ -32,6 +33,7 @@ No job reaches the worker.
     The result contains none of a data node, an RDF list in data, a stored validation report or a prefix declaration.
 - `tests/validation/shape-nodes.spec.ts` (new): `shapeNodes` finds the same nodes in every order tried (reversed, every rotation, twenty shuffles). It takes the worker's roots only, and walks a path nested 10,000 levels deep.
 - `tests/auth/audit.interceptor.spec.ts`: one line for a request that a handler refused itself, also with `AUDIT_LOG_READS=true`.
+- `tests/db/read-only-snapshot.e2e-spec.ts` (new): such a transaction keeps one snapshot while another commits, and refuses a write.
 - Documentation:
   - ADR 0001 (decision 2, `validation:read`);
   - `docs/api/api-layer.md` (the route and scope tables, and the 403 cases);
@@ -51,6 +53,10 @@ No job reaches the worker.
   - **The new 403 wrote no audit line.**
   - **The route table of the plan, the `includeGraph` description and the 403 cases of `docs/api/api-layer.md` did not name the extra scope.**
   - **This note claimed coverage that the test did not give.**
+
+  Codex's review found two more, both fixed:
+  - the two reads of `readShapeTriples` could combine two states when a shape write committed in between;
+  - the refusal line left out the end user of `x-on-behalf-of`, which the guard's line names.
 
   Refuted or out of scope:
   - that `x-required-scopes` must name the extra scope (the description says it, as for `shapes:write`);

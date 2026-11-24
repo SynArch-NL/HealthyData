@@ -16,6 +16,8 @@ import {
   TRIPLE_MAX_LIMIT,
 } from '../../infrastructure/onedb-triples/triple.types';
 import { defaultRdfSemanticsForDatatype, parsePrimitiveValue, parseTripleBodyComponent } from './triple-rdf-term';
+import { assertNoNullCharacter } from './triple-rdf-term-parser';
+import { DATABASE_ID_MAX, isDatabaseId } from '../../validation/database-id.validator';
 import {
   CreateTripleBatchDto,
   CreateTripleDto,
@@ -42,6 +44,11 @@ export function toTripleFilterInput(dto: TripleQueryDto): TripleFilterInput {
   const predicate = toOptionalQueryValueInput(dto.predicateType, dto.predicateValue, 'predicate');
   const object = toOptionalQueryValueInput(dto.objectType, dto.objectValue, 'object');
   const cursor = resolveCursor(dto.cursor);
+  for (const name of ['tripleId', 'subjectId', 'predicateId', 'objectId'] as const) {
+    if (dto[name] !== undefined && !isDatabaseId(dto[name])) {
+      throw new BadRequestException(`${name} must be a positive database id, at most ${DATABASE_ID_MAX}`);
+    }
+  }
 
   return {
     ...(dto.tripleId ? { tripleId: dto.tripleId } : {}),
@@ -108,8 +115,8 @@ function resolveCursor(value: string | undefined): string | undefined {
     return undefined;
   }
 
-  if (!/^[1-9]\d*$/.test(value)) {
-    throw new BadRequestException('cursor must be a positive numeric database id');
+  if (!isDatabaseId(value)) {
+    throw new BadRequestException(`cursor must be a positive database id, at most ${DATABASE_ID_MAX}`);
   }
 
   return value;
@@ -152,6 +159,7 @@ function toOptionalQueryValueInput(
     );
   }
 
+  assertNoNullCharacter(value, `${fieldName}Value`);
   return {
     type,
     value: parsePrimitiveValue(type, value, `${fieldName}Value`, 'query'),

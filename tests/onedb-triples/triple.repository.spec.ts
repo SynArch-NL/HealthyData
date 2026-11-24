@@ -232,4 +232,20 @@ describe('TripleRepository', () => {
       [['12'], ['13', '14'], ['22'], ['23'], '10', 50],
     );
   });
+
+  it('passes the objects of a pattern as one array parameter, however many there are', async () => {
+    const databaseService = { query: vi.fn().mockResolvedValue({ rows: [] }) } as unknown as DatabaseService;
+    const repository = new TripleRepository(databaseService);
+    const objects = Array.from({ length: 10_000 }, (_, index) => String(100 + index));
+
+    await repository.findSubjectIdsMatchingPatterns([
+      { predicateValueListIds: ['12'], objectValueListIds: objects },
+      { predicateValueListIds: ['22'], objectValueListIds: ['23'] },
+    ], 50);
+
+    const [sql, params] = vi.mocked(databaseService.query).mock.calls[0] as unknown as [string, unknown[]];
+    expect(params).toHaveLength(5);
+    expect(params[1]).toHaveLength(10_000);
+    expect(sql.match(/\$\d+/g)).toHaveLength(5);
+  });
 });

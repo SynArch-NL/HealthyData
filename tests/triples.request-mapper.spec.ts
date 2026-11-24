@@ -12,9 +12,12 @@ import {
 } from '../src/api/triples/triples.request-mapper';
 import { TRIPLE_DEFAULT_LIMIT, TRIPLE_MAX_LIMIT } from '../src/infrastructure/onedb-triples/triple.types';
 
+/** The mapper with the default maxima of `TRIPLE_SEARCH_MAX_PATTERNS` and `TRIPLE_SEARCH_MAX_OBJECTS`. */
+const searchInput = (dto: Parameters<typeof toSubjectGraphSearchInput>[0]) => toSubjectGraphSearchInput(dto, { maxPatterns: 20, maxObjects: 10000 });
+
 describe('triples request mapper', () => {
   it('maps generic subject graph patterns with an any-of object set', () => {
-    expect(toSubjectGraphSearchInput({
+    expect(searchInput({
       patterns: [
         {
           predicate: { term: '<https://example.org/type>' },
@@ -202,7 +205,7 @@ describe('triples request mapper', () => {
   });
 
   it('maps language-tagged objects in subject graph patterns', () => {
-    const input = toSubjectGraphSearchInput(plainToInstance(SubjectGraphSearchDto, {
+    const input = searchInput(plainToInstance(SubjectGraphSearchDto, {
       patterns: [{ predicate: { term: '<http://www.w3.org/2000/01/rdf-schema#label>' }, objects: [{ term: '"Alert"@EN' }, { term: '"Alert"' }] }],
     }));
 
@@ -378,12 +381,12 @@ describe('triples request mapper', () => {
         objects: [{ term: '<https://example.org/Type/A>' }],
       },
     ];
-    expect(toSubjectGraphSearchInput({ patterns })).toMatchObject({ limit: TRIPLE_DEFAULT_LIMIT });
-    expect(toSubjectGraphSearchInput({ patterns, limit: 1000 })).toMatchObject({ limit: 1000 });
-    expect(() => toSubjectGraphSearchInput({ patterns, limit: 1001 })).toThrow(
+    expect(searchInput({ patterns })).toMatchObject({ limit: TRIPLE_DEFAULT_LIMIT });
+    expect(searchInput({ patterns, limit: 1000 })).toMatchObject({ limit: 1000 });
+    expect(() => searchInput({ patterns, limit: 1001 })).toThrow(
       'limit must be an integer between 1 and 1000',
     );
-    expect(() => toSubjectGraphSearchInput({ patterns, limit: 0 })).toThrow(BadRequestException);
+    expect(() => searchInput({ patterns, limit: 0 })).toThrow(BadRequestException);
   });
 
   it('gives the default page for a null limit in a body and refuses a limit that is not an integer', () => {
@@ -393,12 +396,12 @@ describe('triples request mapper', () => {
         objects: [{ term: '<https://example.org/Type/A>' }],
       },
     ];
-    expect(toSubjectGraphSearchInput({ patterns, limit: null as never })).toMatchObject({
+    expect(searchInput({ patterns, limit: null as never })).toMatchObject({
       limit: TRIPLE_DEFAULT_LIMIT,
     });
-    expect(toSubjectGraphSearchInput({ patterns, limit: '1000' as never })).toMatchObject({ limit: 1000 });
+    expect(searchInput({ patterns, limit: '1000' as never })).toMatchObject({ limit: 1000 });
     for (const limit of [true, {}, [], 1.5, '1.5', 'many']) {
-      expect(() => toSubjectGraphSearchInput({ patterns, limit: limit as never })).toThrow(BadRequestException);
+      expect(() => searchInput({ patterns, limit: limit as never })).toThrow(BadRequestException);
     }
   });
 

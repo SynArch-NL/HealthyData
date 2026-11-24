@@ -26,6 +26,61 @@ const SHAPE_PREDICATES = [
   'http://www.w3.org/2002/07/owl#imports',
 ];
 const SELECT_ROWS = 'SELECT "id"::text, "subjectId"::text, "predicateId"::text, "objectId"::text FROM "Triples"';
+const RDF_TYPE = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type';
+const RDF_NIL = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#nil';
+const RDFS_SUBCLASS_OF = 'http://www.w3.org/2000/01/rdf-schema#subClassOf';
+/** SHACL parameters whose object is a shape. */
+const SHAPE_REFERENCES = ['property', 'node', 'not', 'qualifiedValueShape'].map((name) => SH + name);
+/** SHACL parameters whose object is an RDF list; for the logical ones its members are shapes. */
+const LIST_PARAMETERS = ['and', 'or', 'xone', 'in', 'languageIn', 'ignoredProperties'].map((name) => SH + name);
+const LOGICAL_PARAMETERS = new Set(['and', 'or', 'xone'].map((name) => SH + name));
+const PATH_OPERATORS = ['inversePath', 'alternativePath', 'zeroOrMorePath', 'oneOrMorePath', 'zeroOrOnePath'].map((name) => SH + name);
+
+/**
+ * The subjects whose triples make up the shapes, from the triples with SHACL, list and subclass
+ * predicates: the closure the validation worker's shape check walks (core-worker-source.ts).
+ */
+export function shapeNodes(structure: readonly CoreTriple[]): Set<string> {
+  const bySubject = new Map<string, CoreTriple[]>();
+  for (const triple of structure) {
+    const list = bySubject.get(triple.subject.value);
+    if (list) list.push(triple); else bySubject.set(triple.subject.value, [triple]);
+  }
+  const objects = (node: string, predicate: string) =>
+    (bySubject.get(node) ?? []).filter((t) => t.predicate.value === predicate && t.object.type === 'iri').map((t) => t.object.value);
+  const nodes = new Set<string>();
+  const list = (head: string, member?: (node: string) => void) => {
+    for (let node: string | undefined = head; node !== undefined && node !== RDF_NIL && !nodes.has(node); node = objects(node, RDF_REST)[0]) {
+      nodes.add(node);
+      for (const first of objects(node, RDF_FIRST)) member?.(first);
+    }
+  };
+  const path = (node: string) => {
+    if (nodes.has(node) || !bySubject.has(node)) return;
+    if (objects(node, RDF_FIRST).length > 0) return list(node, path);
+    const operator = (bySubject.get(node) ?? []).find((t) => PATH_OPERATORS.includes(t.predicate.value) && t.object.type === 'iri');
+    if (!operator) return;
+    nodes.add(node);
+    if (operator.predicate.value === SH + 'alternativePath') list(operator.object.value, path); else path(operator.object.value);
+  };
+  const shape = (node: string) => {
+    if (nodes.has(node)) return;
+    nodes.add(node);
+    for (const triple of bySubject.get(node) ?? []) {
+      if (triple.object.type !== 'iri') continue;
+      const predicate = triple.predicate.value;
+      if (SHAPE_REFERENCES.includes(predicate)) shape(triple.object.value);
+      else if (LIST_PARAMETERS.includes(predicate)) list(triple.object.value, LOGICAL_PARAMETERS.has(predicate) ? shape : undefined);
+      else if (predicate === SH + 'path') path(triple.object.value);
+    }
+  };
+  for (const triple of structure) {
+    const predicate = triple.predicate.value;
+    if (predicate === RDFS_SUBCLASS_OF) nodes.add(triple.subject.value);
+    else if (predicate.startsWith(SH) || predicate === RDF_TYPE) shape(triple.subject.value);
+  }
+  return nodes;
+}
 
 @Injectable()
 export class CoreDatasetRepository {
@@ -153,6 +208,33 @@ export class CoreDatasetRepository {
       ],
     );
     return rows[0]?.touches === true;
+  }
+
+  /**
+   * The triples of the stored shapes, as the validation worker collects them, without validating: all
+   * triples of every shape (a subject with a SHACL predicate, or typed `sh:NodeShape` or
+   * `sh:PropertyShape`), of the shapes they name (`sh:property`, `sh:node`, `sh:not`,
+   * `sh:qualifiedValueShape`, the members of `sh:and`, `sh:or`, `sh:xone`), of the nodes of their
+   * RDF lists and of their path nodes, and every `rdfs:subClassOf` triple with all triples of its
+   * subject. Reads the triples with those predicates first, then the triples of the nodes found.
+   */
+  async readShapeTriples(executor: QueryExecutor = this.database): Promise<CoreTriple[]> {
+    const { rows } = await executor.query<TripleRow>(
+      `WITH "structure" AS (
+         SELECT "v"."id", "s"."value" FROM "valueList" AS "v" INNER JOIN "dtIri" AS "s" ON "s"."id" = "v"."valueId"
+         WHERE "v"."dataTypeId" = $1 AND ("s"."value" LIKE $2 OR "s"."value" = ANY($3::text[])))
+       ${SELECT_ROWS} AS "t"
+       WHERE "t"."predicateId" IN (SELECT "id" FROM "structure" WHERE "value" <> $4)
+          OR ("t"."predicateId" IN (SELECT "id" FROM "structure" WHERE "value" = $4)
+              AND "t"."objectId" IN (SELECT "id" FROM "structure" WHERE "value" LIKE $2))
+       ORDER BY "t"."id"`,
+      [this.iriDataTypeId, SH + '%', [...SHAPE_PREDICATES, RDF_TYPE], RDF_TYPE],
+    );
+    const structure = await this.toCoreTriples(rows.map((row) => ({ ...row })), executor);
+    const nodes = shapeNodes(structure);
+    const triples = new Map<string, CoreTriple>();
+    for (const triple of await this.reader(executor).triplesOfSubjects([...nodes])) triples.set(triple.id, triple);
+    return [...triples.values()].sort((a, b) => (BigInt(a.id) < BigInt(b.id) ? -1 : 1));
   }
 
   /** The valueList IDs of IRIs; IRIs that are not stored have none. */

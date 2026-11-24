@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Inject, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, HttpCode, Inject, Param, Post, Query } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
   ApiOkResponse,
@@ -7,7 +7,10 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 
+import { scopeRequiredMessage } from '../../auth/auth.config';
+import { currentRequestClient } from '../../auth/request-context';
 import { RequireScopes } from '../../auth/require-scopes.decorator';
+import { CoreDatasetRepository } from '../../validation/shacl/core-dataset';
 import { ShapeResolutionService } from '../../validation/shacl/shape-resolution.service';
 import { SubjectShapeValidationService } from '../../validation/shacl/subject-shape-validation.service';
 import {
@@ -29,6 +32,7 @@ export class ValidationController {
     @Inject(ShapeResolutionService)
     private readonly shapeResolutionService: ShapeResolutionService,
     @Inject(CoreValidationService) private readonly core: CoreValidationService,
+    @Inject(CoreDatasetRepository) private readonly datasets: CoreDatasetRepository,
   ) {}
 
   @Get('capabilities')
@@ -103,7 +107,7 @@ export class ValidationController {
   @ApiOperation({
     summary: 'Resolve relevant shapes for a subject graph',
     description:
-      'Legacy adapter. Returns summaries, in the JSON shape format, of the stored shapes whose sh:targetClass matches an rdf:type of the subject. The summaries are not the validation source; with includeGraph=true the response also contains the subject graph and the complete stored shape graph (shapeTriples).',
+      'Legacy adapter. Returns summaries, in the JSON shape format, of the stored shapes whose sh:targetClass matches an rdf:type of the subject. The summaries are not the validation source; with includeGraph=true the response also contains the subject graph and the complete stored shape graph (shapeTriples), and the client needs triples:read as well, since the subject graph holds data.',
   })
   @ApiParam({ name: 'subjectValueListId', description: 'Exact valueList.id of the subject.' })
   @ApiOkResponse({ type: ResolvedShapeCollectionResponseDto })
@@ -111,9 +115,15 @@ export class ValidationController {
     @Param('subjectValueListId') subjectValueListId: string,
     @Query() query: ResolvedShapeQueryDto,
   ): Promise<ResolvedShapeCollectionResponseDto> {
+    // The subject graph is data: validation:read alone does not read it.
+    if (query.includeGraph && !currentRequestClient()?.scopes.has('triples:read')) {
+      throw new ForbiddenException(scopeRequiredMessage('triples:read'));
+    }
     const graph = await this.subjectShapeValidationService.getSubjectValidationGraph(subjectValueListId);
     const shapes = await this.shapeResolutionService.findDefinitionsForSubjectGraph(graph);
-    const complete = query.includeGraph ? await this.core.inspectShapes() : undefined;
+    // Read, not validated: a full validation only to learn the shape triples would queue in the
+    // worker ahead of every write.
+    const shapeTriples = query.includeGraph ? await this.datasets.readShapeTriples() : undefined;
 
     return {
       shapes: shapes.map((shape) => ({
@@ -135,7 +145,7 @@ export class ValidationController {
               predicate: { ...triple.predicate },
               object: { ...triple.object },
             })),
-            shapeTriples: complete?.shapeTriples ?? [],
+            shapeTriples: shapeTriples ?? [],
           }
         : {}),
     };

@@ -66,6 +66,19 @@ describe('Limits on waiting for PostgreSQL', () => {
       expect(running.rows[0]!.count).toBe('0');
       expect((await database.query<{ one: number }>('SELECT 1 AS one')).rows).toEqual([{ one: 1 }]);
     });
+
+    it('does not cancel the work of COMMIT: PostgreSQL turns statement_timeout off for it', async () => {
+      // One connection, so the session's temporary table and trigger are the transaction's.
+      const database = make({ DB_POOL_MAX: '1', DB_STATEMENT_TIMEOUT_MS: '300' });
+      await database.query('CREATE TEMP TABLE "slow_commit" ("id" int)');
+      await database.query("CREATE FUNCTION pg_temp.slow_commit() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN PERFORM pg_sleep(2); RETURN NULL; END'");
+      // A deferred trigger runs at COMMIT.
+      await database.query('CREATE CONSTRAINT TRIGGER "slow_commit" AFTER INSERT ON "slow_commit" DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION pg_temp.slow_commit()');
+
+      // The trigger sleeps two seconds at COMMIT, past the limit of 300 ms, and the write commits.
+      await database.transaction((executor) => executor.query('INSERT INTO "slow_commit" VALUES (1)'));
+      expect((await database.query<{ count: string }>('SELECT count(*)::text AS count FROM "slow_commit"')).rows[0]!.count).toBe('1');
+    });
   });
 
   describe('a pool without a free connection', () => {

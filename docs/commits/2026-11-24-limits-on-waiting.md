@@ -53,6 +53,7 @@ Writes, dry runs and audits now go through `DatabaseService.exclusiveTransaction
   - the per-item wait and the lost `code` of a best-effort batch (#151, #129).
 
   A statement whose reply never comes is not bounded on HD's side: [#169](https://github.com/SynArch-NL/HealthyData/issues/169).
+- Codex's review asked to map a `COMMIT` past `statement_timeout` to `StatementTimeout`, with a commit of unknown outcome. Refuted: PostgreSQL turns `statement_timeout` off for the work of `COMMIT` (deferred triggers, the wait for synchronous replication). `tests/db/bounded-waits.e2e-spec.ts` shows a deferred trigger of two seconds that commits past a limit of 300 ms, and the README says so.
 
 ## Remarks
 

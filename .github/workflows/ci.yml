@@ -167,6 +167,12 @@ jobs:
             docker compose -p "$project" down -v --remove-orphans
           done
 
+      # The stack's HD must be configured by docker-compose.yml alone. A developer's .env holds
+      # settings for npm run dev: HD would accept requests without credentials with the first and
+      # refuse to start with the second, so the smoke test below fails if HD loads this file.
+      - name: Put development settings in .env
+        run: printf 'AUTH_DISABLED=true\nTRIPLE_MUTATION_TOKEN=left-over-from-an-old-env\n' > .env
+
       - name: Start the stack
         run: docker compose up -d --build --wait --wait-timeout 420
 

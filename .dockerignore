@@ -1,7 +1,4 @@
-node_modules
-dist
-.git
-.gitignore
-.env
-.tmp-health-stdout.log
-.tmp-health-stderr.log
+# The Dockerfile copies nothing: the stack mounts the repository into the api container. So the
+# build context, which Compose sends to the daemon on every build, can be empty, and the
+# developer's .env never leaves the working copy that way.
+*

@@ -409,7 +409,7 @@ Install:
 npm install
 ```
 
-Development server (`.env` from `.env.example`: plain HTTP with `TLS_MODE=off`, a database connection without TLS with `DB_SSL_MODE=disable`, and the development client `hd-dev`, see [Local Docker workflow](#local-docker-workflow); the warnings about `TLS_MODE=off` and `DB_SSL_MODE=disable` in the log are expected):
+Development server (`.env` from `.env.example`: plain HTTP on `127.0.0.1` only with `TLS_MODE=off`, a database connection without TLS with `DB_SSL_MODE=disable`, and the development client `hd-dev`, see [Local Docker workflow](#local-docker-workflow); the warnings about `TLS_MODE=off` and `DB_SSL_MODE=disable` in the log are expected):
 
 ```bash
 npm run start:dev
@@ -483,7 +483,7 @@ Swagger:
 
 For a reproducible development start from a clean environment:
 
-1. Set `CA_PROVISIONER_PASSWORD` and `POSTGRES_PASSWORD` in `.env` (see `.env.example`); Compose reads them from there and refuses to start without them. Generate a value for each with:
+1. Set `CA_PROVISIONER_PASSWORD` and `POSTGRES_PASSWORD` in `.env` (see `.env.example`); Compose reads them from there and refuses to start without them. The stack's HD is configured by `docker-compose.yml` alone: its container sees the repository, `.env` included, but HD and the seed script do not load it (`DOTENV_PATH=/dev/null`), so the settings for `npm run dev`, such as `AUTH_DISABLED`, and the passwords stay out of HD's process. Generate a value for each with:
 
 ```bash
 openssl rand -hex 32

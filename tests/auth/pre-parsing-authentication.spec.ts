@@ -73,9 +73,10 @@ describe('authentication before the body is parsed', () => {
     return rest;
   };
 
-  it('answers a route parameter longer than 100 characters without credentials with the 401', async () => {
-    // Fastify 5's router answers a parameter above maxParamLength with its own 414, before any hook;
-    // HD's adapter raises the limit, so the hook still refuses an anonymous request first.
+  it('lets an authenticated request with a route parameter longer than 100 characters reach its route', async () => {
+    // Fastify 5's router refuses a parameter above maxParamLength (default 100) with a 414, which
+    // frameworkErrors answers with HD's 401 or payload; HD's adapter raises the limit, so an
+    // authenticated request reaches its route.
     await start({}, { adapter: createHttpAdapter({ HTTP_BODY_LIMIT_BYTES: 1024 }) });
     const id = 'a'.repeat(4096);
     const anonymous = await send('GET', `/read/${id}`);
@@ -83,6 +84,26 @@ describe('authentication before the body is parsed', () => {
     expect(withoutTimestamp(anonymous.body)).toMatchObject({ statusCode: 401, message: 'Authentication required' });
     const authenticated = await send('GET', `/read/${id}`, { authorization: bearer(TEST_CLIENT) });
     expect([authenticated.statusCode, authenticated.json()]).toEqual([200, { length: 4096 }]);
+  });
+
+  it('answers a path the router cannot decode as any other request: the 401, or HD\'s payload and a log line', async () => {
+    // Fastify's router refuses an invalid percent-encoding before any hook; frameworkErrors hands it to HD.
+    await start({}, { adapter: createHttpAdapter({ HTTP_BODY_LIMIT_BYTES: 1024 }) });
+    const warnings = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const lines = (context: string) => warnings.mock.calls.filter((_, index) => (warnings.mock.contexts[index] as { context?: string }).context === context).map(([line]) => String(line));
+
+    const anonymous = await send('GET', '/read/%zz');
+    expect(anonymous.statusCode).toBe(401);
+    expect(anonymous.headers['www-authenticate']).toBe('Bearer');
+    expect(withoutTimestamp(anonymous.body)).toEqual({ statusCode: 401, message: 'Authentication required', method: 'GET', path: '/read/%zz' });
+    expect(lines('Audit').map((line) => JSON.parse(line))).toEqual([expect.objectContaining({ event: 'refused', status: 401, reason: 'missing' })]);
+
+    const authenticated = await send('GET', '/read/%zz', { authorization: bearer(TEST_CLIENT) });
+    expect(authenticated.statusCode).toBe(400);
+    // The status text, not Fastify's message, which quotes the caller's path.
+    expect(withoutTimestamp(authenticated.body)).toEqual({ statusCode: 400, message: 'Bad Request', method: 'GET', path: '/read/%zz' });
+    expect(lines('AllExceptionsFilter')).toEqual(['Refused request 400 on GET /read/%zz: FST_ERR_BAD_URL']);
+    vi.restoreAllMocks();
   });
 
   it('answers broken JSON without credentials with the 401, without parsing it', async () => {

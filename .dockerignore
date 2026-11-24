@@ -1,7 +1,4 @@
-node_modules
-dist
-.git
-.gitignore
-.env
-.tmp-health-stdout.log
-.tmp-health-stderr.log
+# The Dockerfile copies nothing: the stack mounts the repository into the api container. So the
+# build context can be empty, and nothing of the working copy reaches the builder: not .env, and
+# not .pki/ with the development client's key or .env.local either.
+*

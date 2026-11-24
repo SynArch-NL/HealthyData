@@ -42,8 +42,11 @@ export function configureHttpApp(
         .build(),
     ));
 
+    // The UI and the JSON document only: the module would also serve the document as YAML at
+    // /docs-yaml, outside the public /docs prefix and documented nowhere.
     SwaggerModule.setup('docs', app, document, {
       jsonDocumentUrl: 'docs/openapi.json',
+      raw: ['json'],
     });
   }
 }

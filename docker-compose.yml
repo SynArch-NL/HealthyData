@@ -179,6 +179,11 @@ services:
         condition: service_healthy
     working_dir: /app
     environment:
+      # HD is configured by this block alone. The repository, the developer's .env included, is
+      # mounted at /app, where HD and the seed script would load .env (dotenv) for every variable
+      # not set here: development switches such as AUTH_DISABLED, and the passwords of the CA and
+      # PostgreSQL. /dev/null gives dotenv nothing to load.
+      DOTENV_PATH: /dev/null
       NODE_ENV: development
       HOST: 0.0.0.0
       PORT: 3000

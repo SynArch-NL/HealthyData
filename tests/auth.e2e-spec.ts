@@ -401,12 +401,14 @@ describe('Client authentication and scopes against PostgreSQL', () => {
       ex:report a sh:ValidationReport; sh:conforms true. ex:onto sh:declare ex:decl. ex:decl sh:prefix "ex".`);
 
     const fromWorker = (await core.validate(await datasets.read(db), false, undefined, undefined, true)).shapeTriples ?? [];
-    const read = await datasets.readShapeTriples(db);
+    const read = await datasets.readShapeTriples(1000, db);
     expect(read.map((triple) => triple.id)).toEqual(fromWorker.map((triple) => triple.id).sort((a, b) => Number(a) - Number(b)));
     // As the route reads them: both phases in one read-only snapshot.
     const transactions = vi.spyOn(db, 'transaction');
-    expect((await datasets.readShapeTriples()).map((triple) => triple.id)).toEqual(read.map((triple) => triple.id));
+    expect((await datasets.readShapeTriples(1000)).map((triple) => triple.id)).toEqual(read.map((triple) => triple.id));
     expect(transactions).toHaveBeenCalledWith(expect.any(Function), { readOnlySnapshot: true });
+    // Lists and class hierarchies of data count towards the limit, as in a full read.
+    await expect(datasets.readShapeTriples(5, db)).rejects.toMatchObject({ response: { code: 'ValidationResourceLimit' } });
     const subjects = new Set(read.map((triple) => triple.subject.value.slice((base + 'shapes/').length)));
     // Reached only by reference, through a path node stored first, or through a shared list.
     for (const node of ['O1', 'M', 'N', 'N2', 'Not', 'Q', 'al1', 'al2', 'seq2', 'zom', 'inv', 'ig1', 'or1', 'Patient']) expect(subjects).toContain(node);

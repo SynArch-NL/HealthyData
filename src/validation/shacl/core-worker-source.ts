@@ -16,7 +16,7 @@ function checkShapes(dataset) {
   const all = [...dataset];
   const bySubject = new Map();
   for (const q of all) { const a = bySubject.get(q.subject.value) || []; a.push(q); bySubject.set(q.subject.value, a); }
-  const roots = new Set(all.filter(q => (q.predicate.value.startsWith(SH) && (allowed.has(q.predicate.value.slice(SH.length)) || ${JSON.stringify(SHACL_EXTENSION_ROOTS)}.some(name => q.predicate.value === SH+name))) || (q.predicate.value === RDF+'type' && [SH+'NodeShape', SH+'PropertyShape'].includes(q.object.value))).map(q => q.subject.value));
+  const roots = new Set(all.filter(q => (q.predicate.value.startsWith(SH) && (allowed.has(q.predicate.value.slice(SH.length)) || ${JSON.stringify(SHACL_EXTENSION_ROOTS)}.some(name => q.predicate.value === SH+name))) || (q.predicate.value === RDF+'type' && q.object.termType === 'NamedNode' && [SH+'NodeShape', SH+'PropertyShape'].includes(q.object.value))).map(q => q.subject.value));
   const shapeNodes = new Set(), shapeQuads = new Set(), dependencies = new Map();
   function list(term) {
     const result = [], seen = new Set();

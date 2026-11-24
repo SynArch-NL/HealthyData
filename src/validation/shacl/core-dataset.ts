@@ -54,8 +54,8 @@ type Role = 'shape' | 'path' | 'list' | 'shape list' | 'path list';
  * with a work list rather than recursion, so deep paths and long lists do not exhaust the stack.
  * The subjects of `owl:imports` and of the SHACL classes the worker refuses (`SHACL_REFUSED_CLASSES`)
  * are returned with their triples, not walked: the worker refuses a store that holds them.
- * IRIs only: the worker also counts a literal subject, or an `rdf:type` literal that spells a
- * shape class, which name no node of the store.
+ * IRIs only: the worker also counts a literal subject with a SHACL parameter as a shape, which names
+ * no node of the store.
  */
 export function shapeNodes(structure: readonly CoreTriple[]): Set<string> {
   const bySubject = new Map<string, CoreTriple[]>();
@@ -259,12 +259,13 @@ export class CoreDatasetRepository {
    * `sh:qualifiedValueShape`, the members of `sh:and`, `sh:or`, `sh:xone`), of the nodes of their
    * RDF lists and of their path nodes, and every `rdfs:subClassOf` triple with all triples of its
    * subject (see `shapeNodes`, which also names the one difference with the worker). Reads the
-   * triples with those predicates first, then the triples of the nodes found; without an executor,
+   * triples with those predicates first, at most `limit` (SHACL_MAX_DATA_TRIPLES, as a full read;
+   * 503 ValidationResourceLimit above it), then the triples of the nodes found; without an executor,
    * both in one read-only snapshot.
    */
-  async readShapeTriples(executor?: QueryExecutor): Promise<CoreTriple[]> {
+  async readShapeTriples(limit: number, executor?: QueryExecutor): Promise<CoreTriple[]> {
     // Two phases, so one snapshot: a shape write that commits in between must not mix two states.
-    if (!executor) return this.database.transaction((snapshot) => this.readShapeTriples(snapshot), { readOnlySnapshot: true });
+    if (!executor) return this.database.transaction((snapshot) => this.readShapeTriples(limit, snapshot), { readOnlySnapshot: true });
     const { rows } = await executor.query<TripleRow>(
       `WITH "structure" AS (
          SELECT "v"."id", "s"."value" FROM "valueList" AS "v" INNER JOIN "dtIri" AS "s" ON "s"."id" = "v"."valueId"
@@ -273,9 +274,11 @@ export class CoreDatasetRepository {
        WHERE "t"."predicateId" IN (SELECT "id" FROM "structure" WHERE "value" <> $4)
           OR ("t"."predicateId" IN (SELECT "id" FROM "structure" WHERE "value" = $4)
               AND "t"."objectId" IN (SELECT "id" FROM "structure" WHERE "value" = ANY($5::text[])))
-       ORDER BY "t"."id"`,
-      [this.iriDataTypeId, SH + '%', [...SHAPE_PREDICATES, RDF_TYPE], RDF_TYPE, [...SHAPE_CLASSES, ...REFUSED_CLASSES]],
+       ORDER BY "t"."id" LIMIT $6`,
+      [this.iriDataTypeId, SH + '%', [...SHAPE_PREDICATES, RDF_TYPE], RDF_TYPE, [...SHAPE_CLASSES, ...REFUSED_CLASSES], limit + 1],
     );
+    // Lists and class hierarchies of data are read too, so the read is bounded as a full read is.
+    if (rows.length > limit) throw new ServiceUnavailableException({ code: 'ValidationResourceLimit', message: 'SHACL dataset triple limit exceeded', retryable: false });
     const structure = await this.toCoreTriples(rows.map((row) => ({ ...row })), executor);
     const nodes = shapeNodes(structure);
     const triples = new Map<string, CoreTriple>();

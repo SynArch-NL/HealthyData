@@ -134,7 +134,7 @@ export class ValidationController {
     const shapes = await this.shapeResolutionService.findDefinitionsForSubjectGraph(graph);
     // Read, not validated: a full validation only to learn the shape triples would queue in the
     // worker ahead of every write.
-    const shapeTriples = query.includeGraph ? await this.datasets.readShapeTriples() : undefined;
+    const shapeTriples = query.includeGraph ? await this.datasets.readShapeTriples(this.core.config.SHACL_MAX_DATA_TRIPLES) : undefined;
 
     return {
       shapes: shapes.map((shape) => ({

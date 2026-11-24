@@ -60,6 +60,10 @@ Both reads run in one read-only snapshot. No job reaches the worker.
   - the roots left out the worker's unsupported extension predicates (`sh:sparql`, `sh:js`, `sh:rule`, `sh:target`, `sh:expression`, `sh:values`), so such a shape, written outside the API, was left out; the list is now shared with the worker too;
   - likewise the subjects of `owl:imports` and of the SHACL classes the worker refuses (`sh:ConstraintComponent`, `sh:JSConstraint`, `sh:SPARQLConstraint`, `sh:SPARQLTarget`): their triples are now returned, so a store the validator refuses shows why, and that class list is shared with the worker as well.
 
+  Codex's last review found two more, both fixed:
+  - the structure read selects the lists and class hierarchies of data as well, without the bound the old full read had; it now reads at most `SHACL_MAX_DATA_TRIPLES` triples and answers 503 `ValidationResourceLimit` above it, as a full read does;
+  - the worker took a subject typed with a literal that spells `sh:NodeShape` or `sh:PropertyShape` as a shape, where `readShapeTriples`, `touchesStoredShapes` and the engine take an IRI only; the worker now requires an IRI too (`tests/validation/core-validation.spec.ts`).
+
   Refuted or out of scope:
   - that `x-required-scopes` must name the extra scope (the description says it, as for `shapes:write`);
   - that a client with `validation:read` still learns whether an id exists and which shape-targeted classes it has (what the route is for; #125 accepts the summaries);
@@ -68,4 +72,4 @@ Both reads run in one read-only snapshot. No job reaches the worker.
 ## Remarks
 
 - No known consumer calls the route with `includeGraph=true`.
-- One deliberate difference with the worker remains. The worker also counts a literal subject with a SHACL parameter, and an `rdf:type` literal that spells a shape class, as a shape; `readShapeTriples` takes IRIs only, as `touchesStoredShapes` does.
+- One deliberate difference with the worker remains: the worker also counts a literal subject with a SHACL parameter as a shape, which names no node of the store; `readShapeTriples` takes IRIs only, as `touchesStoredShapes` does.

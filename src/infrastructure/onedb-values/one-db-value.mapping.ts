@@ -1,6 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 
-import { normalizeDateTimeForOneDbStorage } from '../../domain/lexical/date-time';
+import { isCalendarDate, normalizeDateTimeForOneDbStorage } from '../../domain/lexical/date-time';
 import { normalizeAndValidateAbsoluteUri } from '../../domain/lexical/uri';
 import { normalizeLanguageTag } from '../../domain/rdf/rdf-language-tag';
 import {
@@ -346,14 +346,7 @@ function normalizeDateStorageValue(value: string): string {
   const year = Number.parseInt(yearToken ?? '', 10);
   const month = Number.parseInt(monthToken ?? '', 10);
   const day = Number.parseInt(dayToken ?? '', 10);
-  const parsedDate = new Date(Date.UTC(year, month - 1, day));
-
-  if (
-    Number.isNaN(parsedDate.getTime()) ||
-    parsedDate.getUTCFullYear() !== year ||
-    parsedDate.getUTCMonth() + 1 !== month ||
-    parsedDate.getUTCDate() !== day
-  ) {
+  if (!isCalendarDate(year, month, day)) {
     throw new BadRequestException('xsd:date values must be valid calendar dates');
   }
 

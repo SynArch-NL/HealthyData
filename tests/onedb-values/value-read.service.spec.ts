@@ -38,6 +38,31 @@ describe('ValueReadService', () => {
     });
   });
 
+  // DatabaseService has node-postgres read timestamp and date as text (readTimestampsAsText).
+  it.each([
+    ['0001-01-01 00:00:00', '0001-01-01T00:00:00.000Z'],
+    ['2026-03-29 02:30:00', '2026-03-29T02:30:00.000Z'],
+    ['2026-04-15 13:45:00.123456', '2026-04-15T13:45:00.123Z'],
+  ])('reads the timestamp text %s back as %s', async (stored, expected) => {
+    const valueRepository = {
+      findValueListById: vi.fn().mockResolvedValue({ dataTypeId: 10, valueId: '210' }),
+      findStoredValueById: vi.fn().mockResolvedValue({ value: stored }),
+    } as unknown as OneDbValueRepository;
+
+    await expect(new ValueReadService(valueRepository).readValue('510')).resolves.toMatchObject({ rawValue: expected });
+  });
+
+  it('refuses a dtDateTime or dtDate value that is not text, rather than read it through local time', async () => {
+    for (const [dataTypeId, value] of [[10, new Date(Date.UTC(2026, 2, 29, 2, 30))], [8, new Date(Date.UTC(2026, 2, 29))]] as const) {
+      const valueRepository = {
+        findValueListById: vi.fn().mockResolvedValue({ dataTypeId, valueId: '210' }),
+        findStoredValueById: vi.fn().mockResolvedValue({ value }),
+      } as unknown as OneDbValueRepository;
+
+      await expect(new ValueReadService(valueRepository).readValue('510')).rejects.toThrow(/round-trip as/);
+    }
+  });
+
   it('normalizes dtDate values back to YYYY-MM-DD strings', async () => {
     const valueRepository = {
       findValueListById: vi.fn().mockResolvedValue({ dataTypeId: 8, valueId: '208' }),

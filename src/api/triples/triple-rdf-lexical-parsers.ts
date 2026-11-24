@@ -1,6 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 
-import { normalizeAndValidateDateTimeLiteral, looksLikeDateTimeLexicalForm } from '../../domain/lexical/date-time';
+import { isCalendarDate, normalizeAndValidateDateTimeLiteral, looksLikeDateTimeLexicalForm } from '../../domain/lexical/date-time';
 import { normalizeAndValidateAbsoluteUri, looksLikeAbsoluteUri } from '../../domain/lexical/uri';
 import type { TripleRawDatatype } from '../../infrastructure/onedb-triples/triple.types';
 
@@ -293,14 +293,7 @@ function parseDateValue(rawValue: boolean | number | string, fieldName: string):
   const year = Number.parseInt(yearToken ?? '', 10);
   const month = Number.parseInt(monthToken ?? '', 10);
   const day = Number.parseInt(dayToken ?? '', 10);
-  const parsedDate = new Date(Date.UTC(year, month - 1, day));
-
-  if (
-    Number.isNaN(parsedDate.getTime()) ||
-    parsedDate.getUTCFullYear() !== year ||
-    parsedDate.getUTCMonth() + 1 !== month ||
-    parsedDate.getUTCDate() !== day
-  ) {
+  if (!isCalendarDate(year, month, day)) {
     throw new BadRequestException(`${fieldName} must be a valid xsd:date lexical form`);
   }
 

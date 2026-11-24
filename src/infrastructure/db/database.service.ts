@@ -9,7 +9,7 @@ import {
 } from '@nestjs/common';
 import type { TLSSocket } from 'node:tls';
 import type { PoolClient, QueryResult, QueryResultRow } from 'pg';
-import { Pool } from 'pg';
+import { Pool, types } from 'pg';
 
 import { currentRequestClient, type RequestClient } from '../../auth/request-context';
 import { stackForLog } from '../../common/log-text';
@@ -319,6 +319,7 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
       max: this.config.DB_POOL_MAX,
       idleTimeoutMillis: this.config.DB_IDLE_TIMEOUT_MS,
       ssl: pgSslOptions(this.config, material),
+      types: { getTypeParser: readTimestampsAsText },
     });
 
     pool.on('error', (error: Error) => {
@@ -431,6 +432,18 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
     }
   }
 }
+
+/** PostgreSQL's type OIDs of `date` and `timestamp without time zone`. */
+const DATE_OID = 1082;
+const TIMESTAMP_OID = 1114;
+
+/**
+ * Reads `date` and `timestamp` as PostgreSQL's text. node-postgres would build a `Date` in the
+ * process's local time, which moves an instant in a daylight-saving gap, maps the years 0 to 99 to
+ * 1900 to 1999, and loses the microseconds. Every other type keeps node-postgres's parser.
+ */
+const readTimestampsAsText = ((oid: number, format?: 'text' | 'binary') =>
+  oid === DATE_OID || oid === TIMESTAMP_OID ? (value: string) => value : types.getTypeParser(oid, format as 'text')) as typeof types.getTypeParser;
 
 function describeClientCertificate(material: PgSslMaterial): string {
   const certificate = material.clientCertificate;

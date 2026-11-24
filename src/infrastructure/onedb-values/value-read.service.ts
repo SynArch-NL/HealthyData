@@ -5,6 +5,7 @@ import { normalizeOneDbId } from './one-db-value.db.util';
 import { getOneDbValueMappingByDataTypeId } from './one-db-value.mapping';
 import { OneDbValueRepository, type StoredValueRow } from './one-db-value.repository';
 import type { OneDbValueMapping, StoredPrimitiveValue, SupportedPrimitiveValue, ValueReadResult } from './one-db-value.types';
+import { dateFromStoredDate, dateTimeFromStoredTimestamp } from '../../domain/lexical/date-time';
 
 @Injectable()
 export class ValueReadService {
@@ -144,23 +145,13 @@ function normalizeReadValue(
 }
 
 function normalizeDateReadValue(rawValue: StoredPrimitiveValue): string {
-  if (typeof rawValue === 'string') {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(rawValue)) {
-      throw new InternalServerErrorException('dtDate values must round-trip as YYYY-MM-DD strings');
-    }
+  const date = typeof rawValue === 'string' ? dateFromStoredDate(rawValue) : undefined;
 
-    return rawValue;
+  if (date !== undefined) {
+    return date;
   }
 
-  if (!(rawValue instanceof Date)) {
-    throw new InternalServerErrorException('dtDate values must round-trip as string or Date');
-  }
-
-  const year = String(rawValue.getFullYear()).padStart(4, '0');
-  const month = String(rawValue.getMonth() + 1).padStart(2, '0');
-  const day = String(rawValue.getDate()).padStart(2, '0');
-
-  return `${year}-${month}-${day}`;
+  throw new InternalServerErrorException('dtDate values must round-trip as YYYY-MM-DD strings');
 }
 
 function normalizeTimeReadValue(rawValue: StoredPrimitiveValue): string {
@@ -177,33 +168,19 @@ function normalizeTimeReadValue(rawValue: StoredPrimitiveValue): string {
   return normalizedValue;
 }
 
+/**
+ * The stored `timestamp`, in UTC, as an `xsd:dateTime`. `DatabaseService` reads it as PostgreSQL's
+ * text: a `Date` that node-postgres would build from it goes through the process's local time, which
+ * moves the instants in a daylight-saving gap and loses the microseconds.
+ */
 function normalizeDateTimeReadValue(rawValue: StoredPrimitiveValue): string {
-  if (rawValue instanceof Date) {
-    return new Date(
-      Date.UTC(
-        rawValue.getFullYear(),
-        rawValue.getMonth(),
-        rawValue.getDate(),
-        rawValue.getHours(),
-        rawValue.getMinutes(),
-        rawValue.getSeconds(),
-        rawValue.getMilliseconds(),
-      ),
-    ).toISOString();
+  const dateTime = typeof rawValue === 'string' ? dateTimeFromStoredTimestamp(rawValue) : undefined;
+
+  if (dateTime === undefined) {
+    throw new InternalServerErrorException('dtDateTime values must round-trip as timestamp text in UTC');
   }
 
-  if (typeof rawValue !== 'string') {
-    throw new InternalServerErrorException('dtDateTime values must round-trip as string or Date');
-  }
-
-  const normalizedSource = rawValue.includes('T') ? rawValue : rawValue.replace(' ', 'T');
-  const parsed = new Date(`${normalizedSource}Z`);
-
-  if (Number.isNaN(parsed.getTime())) {
-    throw new InternalServerErrorException('dtDateTime values must be parseable as UTC date-time values');
-  }
-
-  return parsed.toISOString();
+  return dateTime;
 }
 
 function normalizeBinaryReadValue(rawValue: StoredPrimitiveValue): string {

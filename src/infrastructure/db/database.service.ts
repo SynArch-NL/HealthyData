@@ -136,11 +136,12 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
 
   private async transactionOn<T>(pool: Pool, callback: (executor: QueryExecutor) => Promise<T>): Promise<T> {
     const client = await pool.connect();
-    // pg emits 'error' on a checked-out client when its connection ends between two queries, for
-    // example while the SHACL worker validates, and pg-pool listens only while the client is idle. An
-    // 'error' event without a listener would end the process; this one keeps the error, after which the
-    // transaction's next query fails and the transaction answers 503.
+    // pg emits 'error' on a checked-out client when its connection ends: between two queries, for
+    // example while the SHACL worker validates, or during one, after that query has failed. pg-pool
+    // listens only while the client is idle, and an 'error' event without a listener would end the
+    // process; this one keeps the error, and the transaction answers 503.
     let connectionError: Error | undefined;
+    let committing = false;
     const onConnectionError = (error: Error): void => {
       if (connectionError) return;
       connectionError = error;
@@ -164,16 +165,25 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
 
       const result = await callback(executor);
 
+      committing = true;
       await client.query('COMMIT');
 
       return result;
     } catch (error: unknown) {
       if (!connectionError) {
-        await this.rollbackQuietly(client);
+        // A ROLLBACK on a connection that is ending fails too; that failure is not worth a line.
+        await this.rollbackQuietly(client, () => connectionError !== undefined);
       }
 
       // A caller's error (4xx) stays what it is; anything else on a lost connection is the database's.
       if (connectionError && !(error instanceof HttpException && error.getStatus() < 500)) {
+        // executeQuery has logged an HttpException already; BEGIN, the attribution and COMMIT have not.
+        if (!(error instanceof HttpException)) {
+          this.logger.error(
+            `PostgreSQL transaction failed on a lost connection${describeSqlState(error)}${committing ? '; whether its COMMIT took effect is unknown' : ''}`,
+            stackForLog(error),
+          );
+        }
         throw new ServiceUnavailableException('Database connection lost');
       }
 
@@ -404,10 +414,14 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
     }
   }
 
-  private async rollbackQuietly(client: PoolClient): Promise<void> {
+  private async rollbackQuietly(client: PoolClient, connectionLost: () => boolean = () => false): Promise<void> {
     try {
       await client.query('ROLLBACK');
     } catch (rollbackError: unknown) {
+      if (connectionLost()) {
+        return;
+      }
+
       const sqlState = extractSqlState(rollbackError);
 
       this.logger.error(

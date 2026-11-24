@@ -281,13 +281,34 @@ describe('incremental validation is equivalent to full validation', () => {
     expect(model.patterns.length).toBeLessThan(1000);
   });
 
-  // The worker gives an RDF list node in data the term kind of a blank node, so the subgraph must hold
-  // the triples of the node a nested shape checks.
+  // An RDF list node in data stays an IRI in both modes: only the lists and paths of the shapes are
+  // blank nodes to the worker, so a node's term kind does not depend on which of its triples the
+  // subgraph holds (#75).
   it.each([
-    ['sh:IRI', false],
-    ['sh:BlankNode', true],
-  ] as const)('agrees for a nested sh:nodeKind %s on an RDF list node in data', async (kind, valid) => {
-    const shapes = `ex:S a sh:NodeShape; sh:targetClass ex:A; sh:property [sh:path ex:p; sh:node [sh:nodeKind ${kind}]].`;
+    ['sh:node [sh:nodeKind sh:IRI]', true],
+    ['sh:node [sh:nodeKind sh:BlankNode]', false],
+    ['sh:nodeKind sh:IRI', true],
+    ['sh:nodeKind sh:BlankNode', false],
+    ['sh:pattern "^https://incremental"', true],
+    ['sh:in (ex:v)', true],
+  ] as const)('agrees for %s on an RDF list node in data as a value', async (constraint, valid) => {
+    const shapes = `ex:S a sh:NodeShape; sh:targetClass ex:A; sh:property [sh:path ex:p; ${constraint}].`;
     expect((await expectSameErrors(shapes, 'ex:v rdf:first ex:x; rdf:rest rdf:nil. ex:f a ex:A.', () => false, 'ex:f ex:p ex:v.')).valid).toBe(valid);
+  });
+
+  it.each([
+    ['sh:IRI', true],
+    ['sh:BlankNode', false],
+  ] as const)('agrees for sh:nodeKind %s on an RDF list node in data as a value of a nested property shape', async (kind, valid) => {
+    const shapes = `ex:S a sh:NodeShape; sh:targetClass ex:A; sh:property [sh:path ex:r; sh:node [sh:property [sh:path ex:p; sh:nodeKind ${kind}]]].`;
+    const data = 'ex:n a ex:A; ex:r ex:v. ex:L rdf:first ex:x; rdf:rest rdf:nil.';
+    expect((await expectSameErrors(shapes, data, () => false, 'ex:v ex:p ex:L.')).valid).toBe(valid);
+  });
+
+  it('agrees for an RDF list node in data as a focus node, and names it by its IRI', async () => {
+    const shapes = 'ex:S a sh:NodeShape; sh:targetClass ex:A; sh:property [sh:path ex:name; sh:minCount 1].';
+    const data = 'ex:item rdf:first ex:x; rdf:rest rdf:nil; a ex:A; ex:name "n".';
+    const full = await expectSameErrors(shapes, data, (t) => t.predicate.value === EX + 'name');
+    expect(full.errors.map((error) => [error.code, error.focusNode])).toEqual([['MinCountViolation', EX + 'item']]);
   });
 });

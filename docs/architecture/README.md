@@ -10,6 +10,7 @@ The one entry point for the decisions of this repository. A new decision that to
 | [ADR 0002](adr-0002-one-table-per-rdf-term-kind.md) | One typed value table per RDF term kind | accepted (2026-10-26) |
 | [ADR 0003](adr-0003-postgresql-message-in-logs.md) | PostgreSQL's message stays in HD's logs | accepted (2026-11-14) |
 | [ADR 0004](adr-0004-refuse-disjoint-qualified-value-shapes.md) | HD refuses `sh:qualifiedValueShapesDisjoint true` until the engine counts it correctly | accepted (2026-11-15) |
+| [ADR 0005](adr-0005-blank-nodes-of-the-shapes-only.md) | The validator turns only the RDF lists and paths of the shapes into blank nodes | accepted (2026-11-24) |
 
 ## Other decisions and decision sections
 

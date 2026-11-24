@@ -151,3 +151,33 @@ describe('generic SHACL Core adapter', () => {
     expect((await engine.validate(dataset(required('"ja"@en')))).valid).toBe(false);
   });
 });
+
+// OneDB has no blank nodes: the worker turns the RDF lists and paths of the shapes back into blank nodes,
+// and nothing else. A triple outside the shapes cannot change what they mean (#115).
+describe('the blank nodes of the shapes', () => {
+  const rdf = '@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>. ';
+  const shape = 'ex:ObservationShape a sh:NodeShape; sh:targetClass ex:Observation; sh:property ex:status. ex:status sh:path ex:hasStatus; sh:minCount 1; sh:maxCount 1; sh:in ex:in1. ex:in1 rdf:first "final"; rdf:rest ex:in2. ex:in2 rdf:first "amended"; rdf:rest rdf:nil. ';
+  const bogus = 'ex:obs1 a ex:Observation; ex:hasStatus "bogus". ';
+
+  it.each(['rdf:type', 'rdfs:subClassOf'])('keeps the shapes in force after a list triple on %s that no shape names', async (node) => {
+    const result = await service().validate(dataset(rdf + shape + bogus + node + ' rdf:first "x".'));
+    expect(result.appliedShapeIds).toEqual(['https://generic.test/ObservationShape']);
+    expect(result.errors.map((error) => error.code)).toEqual(['InViolation']);
+  });
+
+  it('names an RDF list node of the data by its IRI', async () => {
+    const result = await service().validate(dataset(rdf + 'ex:S a sh:NodeShape; sh:targetClass ex:A; sh:property [sh:path ex:name; sh:minCount 1]. ex:item rdf:first ex:x; rdf:rest rdf:nil; a ex:A.'));
+    expect(result.errors.map((error) => [error.code, error.focusNode])).toEqual([['MinCountViolation', 'https://generic.test/item']]);
+  });
+
+  it('refuses a node of a list of the shapes as a predicate', async () => {
+    await expect(service().validate(dataset(rdf + shape + 'ex:a ex:in1 "x".'))).rejects.toMatchObject({response:{code:'InvalidShapesGraph'}});
+  });
+
+  // A list written on a predicate before a shape names it as its path turns the path into a sequence;
+  // that cannot pass unseen, since the predicate then occurs as a predicate as soon as data uses it.
+  it('refuses a predicate with list triples as the path of a shape once data uses the predicate', async () => {
+    const planted = 'ex:hasStatus rdf:first ex:a; rdf:rest ex:l2. ex:l2 rdf:first ex:b; rdf:rest rdf:nil. ';
+    await expect(service().validate(dataset(rdf + shape + planted + bogus))).rejects.toMatchObject({response:{code:'InvalidShapesGraph'}});
+  });
+});

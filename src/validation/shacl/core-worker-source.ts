@@ -26,9 +26,11 @@ function checkShapes(dataset) {
     return result;
   }
   function path(term, seen = new Set()) {
+    // An IRI is a predicate path; only a path node of the shapes (see structuralNodes) is a blank node.
+    if (term.termType === 'NamedNode') return;
     const qs = bySubject.get(term.value) || [];
     const definitions = qs.filter(q => [SH+'inversePath', SH+'alternativePath', SH+'zeroOrMorePath', SH+'oneOrMorePath', SH+'zeroOrOnePath', RDF+'first'].includes(q.predicate.value));
-    if (!definitions.length) { if (term.termType !== 'NamedNode') fail('Invalid SHACL path'); return; }
+    if (!definitions.length) fail('Invalid SHACL path');
     if (seen.has(term.value)) fail('Cyclic SHACL path');
     const next = new Set([...seen, term.value]);
     if (definitions.length !== 1) fail('Ambiguous SHACL path');
@@ -111,6 +113,43 @@ function serialize(result) {
   if (name === 'NodeKind') { extras.expectedNodeKind = parameter('nodeKind')?.replace(SH,'sh:'); extras.actualNodeKind = result.value?.term.termType === 'NamedNode' ? 'iri' : result.value?.term.termType === 'BlankNode' ? 'blank' : 'literal'; }
   return { code: codes[name] || name+'Violation', shapeId: result.shape.ptr.term.value, sourceShape: result.shape.ptr.term.value, subject: result.focusNode.term.value, focusNode: result.focusNode.term.value, constraintComponent: component, severity: result.severity.value, ...(path ? {path} : {}), ...extras, message: result.message.map(m => m.value).join('; ') || 'SHACL '+name+' constraint failed', details: result.results.map(serialize) };
 }
+// OneDB has no blank nodes, so the RDF lists and paths of the shapes are stored under IRIs. These are the
+// nodes the worker turns back into blank nodes: the nodes of the lists that sh:in, sh:and, sh:or, sh:xone,
+// sh:languageIn and sh:ignoredProperties name, and the path nodes that sh:path reaches (sequence and
+// alternative lists, inverse and repeated paths). An RDF list in the data stays an IRI, and so does an
+// IRI with list triples that no shape names: a triple outside the shapes cannot change what they mean.
+// Such a node may not occur as a predicate, where a blank node cannot stand.
+const LIST_PARAMETERS = ['in','and','or','xone','languageIn','ignoredProperties'].map(name => SH+name);
+const PATH_OPERATORS = ['inversePath','alternativePath','zeroOrMorePath','oneOrMorePath','zeroOrOnePath'].map(name => SH+name);
+function shapeStructure(triples) {
+  const bySubject = new Map();
+  for (const t of triples) { const a = bySubject.get(t.subject.value) || []; a.push(t); bySubject.set(t.subject.value, a); }
+  const structural = new Set();
+  const one = (node, predicate) => (bySubject.get(node) || []).find(t => t.predicate.value === predicate)?.object;
+  function list(head, member) {
+    for (let node = head; node.type === 'iri' && node.value !== RDF+'nil' && !structural.has(node.value); node = one(node.value, RDF+'rest') || { type: 'literal' }) {
+      structural.add(node.value);
+      const first = one(node.value, RDF+'first');
+      if (first && member) member(first);
+    }
+  }
+  function path(node) {
+    if (node.type !== 'iri' || structural.has(node.value)) return;
+    const qs = bySubject.get(node.value) || [];
+    if (qs.some(t => t.predicate.value === RDF+'first')) return list(node, path);
+    const operator = qs.find(t => PATH_OPERATORS.includes(t.predicate.value));
+    if (!operator) return;
+    structural.add(node.value);
+    if (operator.predicate.value === SH+'alternativePath') list(operator.object, path); else path(operator.object);
+  }
+  for (const t of triples) {
+    if (LIST_PARAMETERS.includes(t.predicate.value)) list(t.object);
+    else if (t.predicate.value === SH+'path') path(t.object);
+  }
+  const predicate = triples.find(t => structural.has(t.predicate.value));
+  if (predicate) fail('A node of an RDF list or path of the shapes is used as a predicate: '+predicate.predicate.value);
+  return structural;
+}
 parentPort.on('message', async ({ triples, explicitShapes, subject, inspect, focus }) => {
   try {
     if (!factory) {
@@ -118,7 +157,7 @@ parentPort.on('message', async ({ triples, explicitShapes, subject, inspect, foc
       factory = Object.create(model.default);
       factory.dataset = datasets.default.dataset.bind(datasets.default);
     }
-    const structuralNodes = new Set([...triples,...(explicitShapes || [])].filter(t => [RDF+'first',RDF+'rest',SH+'inversePath',SH+'alternativePath',SH+'zeroOrMorePath',SH+'oneOrMorePath',SH+'zeroOrOnePath'].includes(t.predicate.value)).map(t => t.subject.value));
+    const structuralNodes = shapeStructure([...triples,...(explicitShapes || [])]);
     function term(t) { return t.type === 'iri' ? (structuralNodes.has(t.value) ? factory.blankNode(createHash('sha256').update(t.value).digest('hex')) : factory.namedNode(t.value)) : t.language ? factory.literal(t.value, t.language) : factory.literal(t.value, factory.namedNode(t.datatype || 'http://www.w3.org/2001/XMLSchema#string')); }
     const data = factory.dataset(triples.map(t => factory.quad(term(t.subject), term(t.predicate), term(t.object))));
     const source = explicitShapes ? factory.dataset(explicitShapes.map(t => factory.quad(term(t.subject), term(t.predicate), term(t.object)))) : data;

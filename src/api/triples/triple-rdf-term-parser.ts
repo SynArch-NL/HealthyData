@@ -376,11 +376,14 @@ function parseExplicitDatatypeLiteral(
 }
 
 function parseQuotedLexicalForm(token: string, fieldName: string): string {
+  let lexicalForm: string;
   try {
-    return JSON.parse(token) as string;
+    lexicalForm = JSON.parse(token) as string;
   } catch {
     throw new BadRequestException(`${fieldName}.term contains an invalid quoted lexical form`);
   }
+  assertNoNullCharacter(lexicalForm, `${fieldName}.term`);
+  return lexicalForm;
 }
 
 function findClosingQuoteIndex(value: string): number {

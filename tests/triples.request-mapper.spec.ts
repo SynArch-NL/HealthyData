@@ -3,7 +3,7 @@ import { plainToInstance } from 'class-transformer';
 import { validateSync } from 'class-validator';
 import { describe, expect, it } from 'vitest';
 
-import { SubjectGraphSearchDto, TripleQueryDto } from '../src/api/triples/triples.contracts';
+import { SubjectGraphSearchDto, TripleComponentDto, TripleQueryDto } from '../src/api/triples/triples.contracts';
 import {
   toCreateTripleBatchInput,
   toCreateTripleInput,
@@ -441,6 +441,29 @@ describe('triples request mapper', () => {
     it('answers a query id that is not a bigint with 400', () => {
       expect(() => toTripleFilterInput({ subjectId: '9223372036854775808' } as never)).toThrow('subjectId must be a positive database id');
       expect(() => toTripleFilterInput({ cursor: 'abc' } as never)).toThrow('cursor must be a positive database id');
+    });
+  });
+
+  describe('the DTO rules, before the mapper', () => {
+    const errorsOf = <T extends object>(type: new () => T, plain: object) =>
+      validateSync(plainToInstance(type, plain)).flatMap((error) => Object.keys(error.constraints ?? {}));
+
+    it.each([
+      ['a value that is an object', { value: { a: 1 } }, 'isScalar'],
+      ['a value that is null', { value: null }, 'isScalar'],
+    ])('refuses %s in a component', (_case, component, constraint) => {
+      expect(errorsOf(TripleComponentDto, component)).toContain(constraint);
+    });
+
+    it.each(['tripleId', 'subjectId', 'predicateId', 'objectId', 'cursor'])('refuses a %s outside bigint or with a leading zero in the query', (name) => {
+      for (const value of ['9223372036854775808', '01', 'abc']) expect(errorsOf(TripleQueryDto, { [name]: value })).toContain('isDatabaseId');
+      expect(errorsOf(TripleQueryDto, { [name]: '9223372036854775807' })).not.toContain('isDatabaseId');
+    });
+
+    it('refuses a subject search cursor outside bigint, in the DTO and in the mapper', () => {
+      const search = { patterns: [{ predicate: { term: '<https://example.org/p>' }, objects: [{ term: '"o"' }] }] };
+      expect(errorsOf(SubjectGraphSearchDto, { ...search, cursor: '9223372036854775808' })).toContain('isDatabaseId');
+      expect(() => searchInput({ ...search, cursor: '9223372036854775808' } as never)).toThrow('cursor must be a positive database id');
     });
   });
 });

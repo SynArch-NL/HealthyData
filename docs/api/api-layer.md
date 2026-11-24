@@ -351,12 +351,13 @@ Consequences for clients:
 - known query and body fields are converted to their types
 - unknown fields are rejected
 - invalid input is returned early as `400 Bad Request`, with a message that names the field:
-  - a required component of a triple (`subject`, `predicate`, `object`, and the nested parts of a batch, a transaction or a subject search) that is missing;
+  - a required component of a triple (`subject`, `predicate`, `object`, and the nested parts of a batch, a transaction, a subject search or a legacy shape) that is missing, or is not an object (an array included);
   - a `value` that is not a string, a number or a boolean;
-  - an id in the query (`tripleId`, `subjectId`, `predicateId`, `objectId`), a `cursor` or a `deleteTripleIds` entry that is not a positive integer within PostgreSQL's `bigint` (at most 9223372036854775807);
-  - a string with U+0000, which PostgreSQL's text types cannot hold.
+  - an id in the query (`tripleId`, `subjectId`, `predicateId`, `objectId`), a `cursor` or a `deleteTripleIds` entry that is not a positive integer written in digits without a leading zero, within PostgreSQL's `bigint` (at most 9223372036854775807).
 
-  A best-effort batch reports a malformed item the same way, and an unexpected error of an item as `Unexpected batch processing error`, never with its internal text.
+  These refuse the whole request, a best-effort batch too.
+
+The request mappers then refuse a string with U+0000, which PostgreSQL's text types cannot hold, also when a quoted term writes it as an escape (`\u0000`). In a best-effort batch that fails only its item. An unexpected error of a batch item is answered as `Unexpected batch mapping error` or `Unexpected batch processing error`, never with its internal text, which goes to the log.
 
 The pipe finds the DTO of a route through decorator metadata. The `tsc` build (`npm run build`, `npm start`), `npm run dev` (`@swc-node/register`) and the tests (SWC through `unplugin-swc`) all emit it, so the same rules apply everywhere. An invalid DTO is rejected before a request mapper runs. What guards this, per runner:
 
@@ -380,7 +381,7 @@ The status codes clients should handle:
 
 | Status | Meaning |
 | --- | --- |
-| `400` | invalid input (also a JSON body that is empty or not valid JSON, or an array, string, number or boolean where an object is expected; `{}` and `null` on `POST /triples` still answer `500`, [#68](https://github.com/SynArch-NL/HealthyData/issues/68)), a SHACL violation (`errors`, `appliedShapeIds`), an invalid shapes graph (`code: InvalidShapesGraph`) or an invalid `x-on-behalf-of` |
+| `400` | invalid input (also a JSON body that is empty or not valid JSON, `{}` or `null`, or an array, string, number or boolean where an object is expected), a SHACL violation (`errors`, `appliedShapeIds`), an invalid shapes graph (`code: InvalidShapesGraph`) or an invalid `x-on-behalf-of` |
 | `401` | missing, malformed, unknown or wrong client credentials (always `Authentication required`, with `WWW-Authenticate: Bearer`) |
 | `403` | a valid client without the required scope; the message names it (`<scope> scope required`) |
 | `404` | a triple or `valueList` record that does not exist |

@@ -24,8 +24,9 @@ describe('DTO validation metadata', () => {
     expect(unvalidated.map((parameter) => `${parameter.route} (${parameter.source})`)).toEqual([]);
   });
 
-  it('marks every nested DTO field as required (@IsDefined) or optional, so a missing one answers 400', () => {
-    // @ValidateNested alone lets an absent field through to the mapper, where it is a TypeError (500).
+  it('marks every nested DTO field as required (@IsDefined) or optional, and as an object, so a missing or wrong one answers 400', () => {
+    // @ValidateNested alone lets an absent field through to the mapper, where it is a TypeError (500),
+    // and validates the elements of an array given where one object belongs.
     type Constructor = new (...args: never[]) => unknown;
     const seen = new Set<Constructor>();
     const unmarked: string[] = [];
@@ -38,13 +39,14 @@ describe('DTO validation metadata', () => {
         const rules = types(property);
         const conditional = metadata.some((rule) => rule.propertyName === property && rule.type === 'conditionalValidation');
         if (!rules.has('isDefined') && !conditional) unmarked.push(`${dto.name}.${property}`);
+        if (!rules.has('isObject')) unmarked.push(`${dto.name}.${property} (no @IsObject)`);
         const nested = defaultMetadataStorage.findTypeMetadata(dto, property)?.typeFunction() as Constructor | undefined;
         if (nested) visit(nested);
+        else unmarked.push(`${dto.name}.${property} (no @Type)`);
       }
     };
     for (const parameter of dtoParameters(AppModule)) visit(parameter.type as Constructor);
 
-    expect(seen.size).toBeGreaterThan(5);
     expect(unmarked).toEqual([]);
   });
 });

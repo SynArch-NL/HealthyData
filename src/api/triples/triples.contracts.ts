@@ -6,6 +6,7 @@ import {
   IsBoolean,
   IsDefined,
   IsIn,
+  IsObject,
   IsInt,
   Matches,
   IsNotEmpty,
@@ -97,18 +98,21 @@ export class TripleComponentDto {
 export class CreateTripleDto {
   @ApiProperty({ type: TripleComponentDto })
   @IsDefined()
+  @IsObject()
   @ValidateNested()
   @Type(() => TripleComponentDto)
   subject!: TripleComponentDto;
 
   @ApiProperty({ type: TripleComponentDto })
   @IsDefined()
+  @IsObject()
   @ValidateNested()
   @Type(() => TripleComponentDto)
   predicate!: TripleComponentDto;
 
   @ApiProperty({ type: TripleComponentDto })
   @IsDefined()
+  @IsObject()
   @ValidateNested()
   @Type(() => TripleComponentDto)
   object!: TripleComponentDto;
@@ -138,6 +142,7 @@ export class CreateTripleBatchDto {
   @IsArray()
   @ArrayMinSize(1)
   @IsDefined()
+  @IsObject({ each: true })
   @ValidateNested({ each: true })
   @Type(() => CreateTripleDto)
   items!: CreateTripleDto[];
@@ -146,6 +151,7 @@ export class CreateTripleBatchDto {
 export class SubjectGraphPatternDto {
   @ApiProperty({ type: TripleComponentDto, description: 'Predicate that must occur on the same subject.' })
   @IsDefined()
+  @IsObject()
   @ValidateNested()
   @Type(() => TripleComponentDto)
   predicate!: TripleComponentDto;
@@ -154,6 +160,7 @@ export class SubjectGraphPatternDto {
   @IsArray()
   @ArrayMinSize(1)
   @IsDefined()
+  @IsObject({ each: true })
   @ValidateNested({ each: true })
   @Type(() => TripleComponentDto)
   objects!: TripleComponentDto[];
@@ -164,6 +171,7 @@ export class SubjectGraphSearchDto {
   @IsArray()
   @ArrayMinSize(1)
   @IsDefined()
+  @IsObject({ each: true })
   @ValidateNested({ each: true })
   @Type(() => SubjectGraphPatternDto)
   patterns!: SubjectGraphPatternDto[];

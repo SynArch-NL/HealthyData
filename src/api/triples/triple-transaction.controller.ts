@@ -1,6 +1,6 @@
 import { Body, Controller, HttpCode, Inject, Post } from '@nestjs/common';
 import { Type } from 'class-transformer';
-import { IsArray, IsBoolean, IsDefined, IsOptional, Matches, ValidateNested } from 'class-validator';
+import { IsArray, IsBoolean, IsDefined, IsObject, IsOptional, Matches, ValidateNested } from 'class-validator';
 import { ApiOkResponse, ApiOperation, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { RequireScopes } from '../../auth/require-scopes.decorator';
 import { TripleService } from '../../infrastructure/onedb-triples/triple.service';
@@ -12,7 +12,7 @@ export class TripleTransactionDto {
   @ApiProperty({type:[String],description:'Exact existing triple IDs to delete; no pattern deletes.'})
   @IsArray() @IsDatabaseId({each:true}) deleteTripleIds!: string[];
   @ApiProperty({type:()=>CreateTripleDto,isArray:true})
-  @IsDefined() @IsArray() @ValidateNested({each:true}) @Type(() => CreateTripleDto) insert!: CreateTripleDto[];
+  @IsDefined() @IsArray() @IsObject({each:true}) @ValidateNested({each:true}) @Type(() => CreateTripleDto) insert!: CreateTripleDto[];
   @ApiPropertyOptional({description:'Touched subject-graph SHA-256 from dry-run; required for commit.'})
   @IsOptional() @Matches(/^[a-f0-9]{64}$/) expectedStateHash?: string;
   @ApiPropertyOptional({default:false})

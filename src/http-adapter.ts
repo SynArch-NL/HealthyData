@@ -1,4 +1,7 @@
+import { STATUS_CODES } from 'node:http';
+
 import { FastifyAdapter } from '@nestjs/platform-fastify';
+import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 
 import { httpsServerOptions, type TlsSettings } from './infrastructure/tls/tls-context.service';
 import type { AppConfig } from './validation/env.schema';
@@ -11,6 +14,37 @@ export type HttpAdapterConfig = Pick<AppConfig, 'HTTP_BODY_LIMIT_BYTES'> & Parti
  */
 /** Longer than any request line Node accepts with its default header limit. */
 export const MAX_ROUTE_PARAM_LENGTH = 16 * 1024;
+
+/** Answers a request that Fastify's router refuses before any hook runs. */
+export type RouterErrorHandler = (error: FastifyError, request: FastifyRequest, reply: FastifyReply) => void;
+
+const routerErrorHandlers = new WeakMap<object, RouterErrorHandler>();
+
+/**
+ * Sets how the app answers a request that Fastify's router refuses before any hook or guard runs:
+ * a path with an invalid percent-encoding (400) or a parameter above maxParamLength (414). The
+ * authentication module sets it (PreParsingAuthentication), so such a request gets HD's 401, or
+ * HD's error payload and log line, like any other request.
+ */
+export function setRouterErrorHandler(fastify: FastifyInstance, handler: RouterErrorHandler): void {
+  routerErrorHandlers.set(fastify, handler);
+}
+
+/** HD's error payload for a request the router refused, with the status text, never the caller's text. */
+export function routerErrorPayload(error: FastifyError, request: FastifyRequest) {
+  const statusCode = error.statusCode ?? 400;
+  return { statusCode, message: STATUS_CODES[statusCode] ?? 'Bad Request', method: request.method, path: request.url, timestamp: new Date().toISOString() };
+}
+
+function answerRouterError(error: FastifyError, request: FastifyRequest, reply: FastifyReply): void {
+  const handler = routerErrorHandlers.get(request.server);
+  if (handler) {
+    handler(error, request, reply);
+    return;
+  }
+  // An app without the authentication module, as in some tests: HD's payload all the same.
+  void reply.code(error.statusCode ?? 400).send(routerErrorPayload(error, request));
+}
 
 export function createHttpAdapter(config: HttpAdapterConfig): FastifyAdapter {
   const https =
@@ -32,6 +66,7 @@ export function createHttpAdapter(config: HttpAdapterConfig): FastifyAdapter {
     // router, before any hook, so the authentication hook would not run. HD has no regex parameters,
     // and Node already bounds the request line (16 KiB with its default header limit).
     routerOptions: { maxParamLength: MAX_ROUTE_PARAM_LENGTH },
+    frameworkErrors: answerRouterError,
     ...(https ? { https } : {}),
   });
 }

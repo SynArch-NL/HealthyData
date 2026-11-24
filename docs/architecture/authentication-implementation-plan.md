@@ -134,7 +134,7 @@ Route decoration:
 | `GET /triples`, `GET /triples/:id`, `GET /triples/subjects/*`, `POST /triples/subjects/search` | `triples:read` |
 | `POST /triples`, `POST /triples/batch` | `triples:write` (+ `shapes:write` when the body contains shape triples) |
 | `POST /triples/transaction` | `triples:transaction` (+ `shapes:write` when inserts or deletions contain shape triples) |
-| `GET /validation/capabilities`, `GET /validation/subjects/:id/shapes` | `validation:read` |
+| `GET /validation/capabilities`, `GET /validation/subjects/:id/shapes` | `validation:read` (+ `triples:read` for `GET /validation/subjects/:id/shapes` with `includeGraph=true`) |
 | `POST /validation/dataset`, `POST /validation/subjects/*` | `validation:audit` |
 
 ### `shapes:write`

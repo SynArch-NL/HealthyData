@@ -16,7 +16,7 @@ Now:
 ## Changes included
 
 - `src/auth/audit-line.ts`: `auditLog`, `rememberPeer` (called first in the `onRequest` hook, because Node forgets the address once the connection closes) and `auditPeer`.
-- `src/auth/audit.interceptor.ts`, `src/auth/client-authenticator.ts`, `src/auth/pre-parsing-authentication.ts`: the `request`, `refused` and `certificate-ignored` lines on `auditLog`, with `peer`; `committed` in a write's line.
+- `src/auth/audit.interceptor.ts`, `src/auth/client-authenticator.ts`, `src/auth/pre-parsing-authentication.ts`: the `request`, `refused` and `certificate-ignored` lines on `auditLog`, with `peer`; `committed` in a write's line. `writeRefusalLine`, which a handler uses for a refusal of its own (#125), writes on `auditLog` too.
 - `src/auth/request-context.ts`: `markCommitted()` and `wasCommitted()`.
 - `src/infrastructure/onedb-triples/triple.service.ts`: a commit is recorded after the single write, the all-or-nothing batch, each best-effort item and a transaction that is no dry run.
 - Tests:

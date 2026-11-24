@@ -14,7 +14,7 @@ import { APP_CONFIG } from '../infrastructure/db/database.constants';
 import type { AppConfig } from '../validation/env.schema';
 import { auditJson, auditLog, auditPeer, auditRoute } from './audit-line';
 import type { Scope } from './auth.config';
-import { getRequestClient, markAudited, type RequestClient, wasCommitted } from './request-context';
+import { getRequestClient, markAudited, type RequestClient, wasAudited, wasCommitted } from './request-context';
 import { REQUIRED_SCOPES } from './require-scopes.decorator';
 
 /** Routes with one of these scopes change data; the others are reads. */
@@ -87,7 +87,10 @@ export class AuditInterceptor implements NestInterceptor {
     return next.handle().pipe(
       tap({
         next: (body) => writeAuditLine(client, request, reply.statusCode, elapsed(started), mutating ? auditCounts(body) : {}, mutating),
-        error: (error: unknown) => writeAuditLine(client, request, resolveStatusCode(error), elapsed(started), {}, mutating),
+        // A handler that refused the request itself has written its refusal line already.
+        error: (error: unknown) => {
+          if (!wasAudited(request)) writeAuditLine(client, request, resolveStatusCode(error), elapsed(started), {}, mutating);
+        },
       }),
     );
   }

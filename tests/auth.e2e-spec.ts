@@ -1,4 +1,5 @@
 import { Test } from '@nestjs/testing';
+import { Parser } from 'n3';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
 import { Logger } from '@nestjs/common';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -12,6 +13,7 @@ import { runWithRequestClient } from '../src/auth/request-context';
 import { parseEnv } from '../src/validation/env.schema';
 import { CoreValidationService } from '../src/validation/shacl/core-validation.service';
 import { TripleService } from '../src/infrastructure/onedb-triples/triple.service';
+import { CoreDatasetRepository } from '../src/validation/shacl/core-dataset';
 import { generateSecret } from '../src/auth/client-credentials';
 import { bearer, configureTestAuthEnv, TEST_CLIENT, type TestClient } from './auth/test-client.helper';
 import { configureOneDbTestEnv, ensureOneDbTestDatabase, ensureOneDbTestSchema, resetOneDbTestData } from './onedb-test-db';
@@ -24,19 +26,22 @@ const base = 'https://auth.e2e/', SH = 'http://www.w3.org/ns/shacl#', RDF = 'htt
 const reader: TestClient = { id: 'e2e-reader', secret: generateSecret(), scopes: ['triples:read', 'validation:read'] };
 const writer: TestClient = { id: 'e2e-writer', secret: generateSecret(), scopes: ['triples:read', 'triples:write', 'triples:transaction'] };
 const admin: TestClient = { ...TEST_CLIENT };
+// A client that may see the validation's capabilities and shapes, and no data.
+const validationReader: TestClient = { id: 'e2e-validation-reader', secret: generateSecret(), scopes: ['validation:read'] };
 
 describe('Client authentication and scopes against PostgreSQL', () => {
   let app: NestFastifyApplication;
   let db: DatabaseService;
   let core: CoreValidationService;
   let triples: TripleService;
+  let datasets: CoreDatasetRepository;
   const as = (client: TestClient | undefined, method: 'GET' | 'POST', url: string, payload?: object, headers: Record<string, string> = {}) =>
     app.inject({ method, url, headers: { ...(client ? { authorization: bearer(client) } : {}), ...headers }, ...(payload ? { payload } : {}) });
   const count = async () => Number((await db.query<{ count: string }>('SELECT count(*)::text AS count FROM "Triples"')).rows[0]!.count);
 
   beforeAll(async () => {
     configureOneDbTestEnv();
-    configureTestAuthEnv([reader, writer, admin]);
+    configureTestAuthEnv([reader, writer, admin, validationReader]);
     await ensureOneDbTestDatabase();
     const module = await Test.createTestingModule({ imports: [AppModule] }).compile();
     app = module.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
@@ -46,6 +51,7 @@ describe('Client authentication and scopes against PostgreSQL', () => {
     db = module.get(DatabaseService);
     core = module.get(CoreValidationService);
     triples = module.get(TripleService);
+    datasets = module.get(CoreDatasetRepository);
     await ensureOneDbTestSchema(db);
   });
   beforeEach(async () => { await resetOneDbTestData(db); });
@@ -384,6 +390,77 @@ describe('Client authentication and scopes against PostgreSQL', () => {
       { route: '/triples/transaction', status: 200, committed: true },
       { route: '/triples/batch', status: 500, committed: true },
     ]);
+  });
+
+  // #125: the subject graph is data, and learning the shape triples starts no validation.
+  it('gives the subject graph of the shapes route only to a client with triples:read, without a validation run', async () => {
+    expect((await as(writer, 'POST', '/triples', t(base + 'patient', base + 'note', 'confidential', true))).statusCode).toBe(201);
+    const subjectId = (await db.query<{ id: string }>(
+      `SELECT "v"."id"::text AS "id" FROM "valueList" AS "v" INNER JOIN "dtIri" AS "s" ON "s"."id" = "v"."valueId" WHERE "v"."dataTypeId" = 14 AND "s"."value" = $1`, [base + 'patient'],
+    )).rows[0]!.id;
+    const validations = vi.spyOn(core, 'validate');
+
+    const warnings = vi.spyOn(auditLog, 'warn').mockImplementation(() => undefined);
+    const refused = await as(validationReader, 'GET', `/validation/subjects/${subjectId}/shapes?includeGraph=true`, undefined, { 'x-on-behalf-of': 'urn:user:7' });
+    expect(refused.statusCode).toBe(403);
+    expect(refused.json().message).toBe('triples:read scope required');
+    // Logged as the guard logs a missing scope.
+    const refusals = warnings.mock.calls.filter((_, index) => (warnings.mock.contexts[index] as { context?: string }).context === 'Audit').map(([line]) => JSON.parse(String(line)));
+    expect(refusals).toEqual([expect.objectContaining({ event: 'refused', status: 403, reason: 'missing triples:read', client: 'e2e-validation-reader', onBehalfOf: 'urn:user:7', route: '/validation/subjects/:subjectValueListId/shapes' })]);
+    expect((await as(validationReader, 'GET', `/validation/subjects/${subjectId}/shapes`)).json()).toEqual({ shapes: [] });
+    const allowed = await as(reader, 'GET', `/validation/subjects/${subjectId}/shapes?includeGraph=true`);
+    expect(allowed.statusCode).toBe(200);
+    expect(allowed.json().triples).toHaveLength(1);
+    expect(validations).not.toHaveBeenCalled();
+  });
+
+  it('reads the same shape triples as the validation worker collects, in the orders a client stores them', async () => {
+    const prefixes = `@prefix sh: <http://www.w3.org/ns/shacl#>. @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>. @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>. @prefix xsd: <http://www.w3.org/2001/XMLSchema#>. @prefix ex: <${base}shapes/>.`;
+    const store = async (turtle: string) => {
+      const items = new Parser().parse(prefixes + turtle).map((quad) => ({
+        subject: iri(quad.subject.value), predicate: iri(quad.predicate.value),
+        object: quad.object.termType !== 'Literal' ? iri(quad.object.value)
+          : quad.object.datatype.value.endsWith('#string') ? { term: JSON.stringify(quad.object.value) } : { term: `${JSON.stringify(quad.object.value)}^^<${quad.object.datatype.value}>` },
+      }));
+      expect((await as(admin, 'POST', '/triples/batch', { mode: 'all-or-nothing', items })).statusCode).toBe(201);
+    };
+    // Each batch is stored in its order: a class hierarchy before the shape on the same IRI, and
+    // path nodes and lists before the shapes that name them, as N3.js emits nested paths.
+    await store('ex:Patient rdfs:subClassOf ex:Person. ex:data1 a ex:Person. ex:list1 rdf:first ex:x; rdf:rest rdf:nil.');
+    await store(`
+      ex:alt sh:alternativePath ex:al1. ex:al1 rdf:first ex:a; rdf:rest ex:al2. ex:al2 rdf:first ex:seq; rdf:rest rdf:nil.
+      ex:seq rdf:first ex:b; rdf:rest ex:seq2. ex:seq2 rdf:first ex:zom; rdf:rest rdf:nil. ex:zom sh:zeroOrMorePath ex:inv. ex:inv sh:inversePath ex:c.
+      ex:or1 rdf:first ex:O1; rdf:rest rdf:nil. ex:ig1 rdf:first rdf:type; rdf:rest rdf:nil.
+      ex:shared rdf:first ex:M; rdf:rest rdf:nil. ex:in1 rdf:first "x"; rdf:rest rdf:nil.
+      ex:Patient a sh:NodeShape; sh:targetClass ex:Patient; sh:property ex:P; sh:or ex:or1; sh:node ex:N; sh:not ex:Not; sh:closed false; sh:ignoredProperties ex:ig1.
+      ex:P sh:path ex:alt; sh:qualifiedValueShape ex:Q; sh:qualifiedMinCount 0.
+      ex:T sh:targetClass ex:Other; sh:in ex:shared. ex:U sh:targetClass ex:Other; sh:and ex:shared. ex:V sh:targetClass ex:Other; sh:in ex:in1.
+      ex:in1 sh:node ex:N2.
+      ex:O1 rdfs:label "O1". ex:M rdfs:label "M". ex:N rdfs:label "N". ex:N2 rdfs:label "N2". ex:Not rdfs:label "Not". ex:Q rdfs:label "Q".
+      ex:report a sh:ValidationReport; sh:conforms true. ex:onto sh:declare ex:decl. ex:decl sh:prefix "ex".`);
+
+    const fromWorker = (await core.validate(await datasets.read(db), false, undefined, undefined, true)).shapeTriples ?? [];
+    const read = await datasets.readShapeTriples(1000, db);
+    expect(read.map((triple) => triple.id)).toEqual(fromWorker.map((triple) => triple.id).sort((a, b) => Number(a) - Number(b)));
+    // As the route reads them: both phases in one read-only snapshot.
+    const transactions = vi.spyOn(db, 'transaction');
+    expect((await datasets.readShapeTriples(1000)).map((triple) => triple.id)).toEqual(read.map((triple) => triple.id));
+    expect(transactions).toHaveBeenCalledWith(expect.any(Function), { readOnlySnapshot: true });
+    const subjects = new Set(read.map((triple) => triple.subject.value.slice((base + 'shapes/').length)));
+    // Reached only by reference, through a path node stored first, or through a shared list.
+    for (const node of ['O1', 'M', 'N', 'N2', 'Not', 'Q', 'al1', 'al2', 'seq2', 'zom', 'inv', 'ig1', 'or1', 'Patient']) expect(subjects).toContain(node);
+    for (const node of ['data1', 'list1', 'report', 'onto', 'decl']) expect(subjects).not.toContain(node);
+  });
+
+  it('reads at most the limit of structure triples, the lists of data included, as a full read', async () => {
+    const items = [
+      [base + 'limit/S', RDF + 'type', SH + 'NodeShape'], [base + 'limit/S', SH + 'targetClass', base + 'limit/A'],
+      [base + 'limit/list', RDF + 'first', base + 'limit/x'], [base + 'limit/list', RDF + 'rest', RDF + 'nil'],
+    ].map(([s, p, o]) => t(s!, p!, o!));
+    expect((await as(admin, 'POST', '/triples/batch', { mode: 'all-or-nothing', items })).statusCode).toBe(201);
+    // Four structure triples: the type, the target and the data list's two.
+    expect((await datasets.readShapeTriples(4, db)).map((triple) => triple.subject.value)).toEqual([base + 'limit/S', base + 'limit/S']);
+    await expect(datasets.readShapeTriples(3, db)).rejects.toMatchObject({ response: { code: 'ValidationResourceLimit', retryable: false } });
   });
 
   it('lets a client with triples:write write data', async () => {

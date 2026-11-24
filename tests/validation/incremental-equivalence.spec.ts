@@ -305,6 +305,13 @@ describe('incremental validation is equivalent to full validation', () => {
     expect((await expectSameErrors(shapes, data, () => false, 'ex:v ex:p ex:L.')).valid).toBe(valid);
   });
 
+  // A node of a shape's list is a blank node to the engine; the focus set and the report use its IRI.
+  it('agrees for a node of a list of the shapes as a focus node, and names it by its IRI', async () => {
+    const shapes = 'ex:S1 a sh:NodeShape; sh:targetClass ex:A; sh:property [sh:path ex:p; sh:in ex:l1]. ex:l1 rdf:first ex:x; rdf:rest rdf:nil. ex:S2 a sh:NodeShape; sh:targetObjectsOf ex:subject; sh:class ex:Patient.';
+    const full = await expectSameErrors(shapes, 'ex:n a ex:A.', () => false, 'ex:o ex:subject ex:l1.');
+    expect(full.errors.map((error) => [error.code, error.focusNode])).toEqual([['ClassMismatch', EX + 'l1']]);
+  });
+
   it('agrees for an RDF list node in data as a focus node, and names it by its IRI', async () => {
     const shapes = 'ex:S a sh:NodeShape; sh:targetClass ex:A; sh:property [sh:path ex:name; sh:minCount 1].';
     const data = 'ex:item rdf:first ex:x; rdf:rest rdf:nil; a ex:A; ex:name "n".';

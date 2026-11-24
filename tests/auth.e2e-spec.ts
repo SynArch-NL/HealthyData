@@ -401,18 +401,30 @@ describe.each([['full', 'false'], ['incremental', 'true']])('The structure of th
   ];
   const bogus = [t(ex + 'obs1', RDF + 'type', ex + 'Observation'), t(ex + 'obs1', ex + 'status', 'bogus', true)];
 
+  // The planted triple must matter for the data: the observations are typed through a subclass in the
+  // rdfs:subClassOf case. In incremental mode a write with an RDF list in data validates in full.
   it.each([
-    ['rdf:type', RDF + 'type'],
-    ['rdfs:subClassOf', 'http://www.w3.org/2000/01/rdf-schema#subClassOf'],
-  ])('keeps refusing invalid data after a client without shapes:write writes a list triple on %s', async (_name, node) => {
-    expect((await batch(admin, shape)).statusCode).toBe(201);
-    expect((await batch(writer, bogus)).statusCode).toBe(400);
+    ['rdf:type', RDF + 'type', ex + 'Observation'],
+    ['rdfs:subClassOf', 'http://www.w3.org/2000/01/rdf-schema#subClassOf', ex + 'LabObservation'],
+  ])('keeps refusing invalid data after a client without shapes:write writes a list triple on %s', async (_name, node, type) => {
+    const subclass = t(ex + 'LabObservation', 'http://www.w3.org/2000/01/rdf-schema#subClassOf', ex + 'Observation');
+    expect((await batch(admin, [...shape, subclass])).statusCode).toBe(201);
+    expect((await batch(writer, [t(ex + 'obs0', RDF + 'type', type), t(ex + 'obs0', ex + 'status', 'final', true)])).statusCode).toBe(201);
+    const bogusOf = (subject: string) => [t(ex + subject, RDF + 'type', type), t(ex + subject, ex + 'status', 'bogus', true)];
+    expect((await batch(writer, bogusOf('obs1'))).statusCode).toBe(400);
+
     expect((await as(writer, 'POST', '/triples', t(node, RDF + 'first', 'x', true))).statusCode).toBe(201);
-    const refused = await batch(writer, bogus);
-    expect(refused.statusCode).toBe(400);
-    expect(refused.json().errors.map((error: { code: string }) => error.code)).toEqual(['InViolation']);
+    for (const items of [
+      bogusOf('obs1'),
+      // An RDF list in data makes the write a shape change, which validates in full in either mode.
+      [...bogusOf('obs2'), t(ex + 'list', RDF + 'first', ex + 'x'), t(ex + 'list', RDF + 'rest', RDF + 'nil')],
+    ]) {
+      const refused = await batch(writer, items);
+      expect(refused.statusCode).toBe(400);
+      expect(refused.json().errors.map((error: { code: string }) => error.code)).toEqual(['InViolation']);
+    }
     const audit = await as(admin, 'POST', '/validation/dataset');
-    expect(audit.json()).toMatchObject({ valid: true, errors: [] });
+    expect(audit.json()).toMatchObject({ valid: true, errors: [], appliedShapeIds: [ex + 'ObservationShape'] });
   });
 
   it('refuses data that uses a node of a list of the shapes as a predicate', async () => {

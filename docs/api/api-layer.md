@@ -223,6 +223,8 @@ Only the designated triples are deleted; shared values and other graphs stay.
 
 Writes are validated with SHACL Core (`shacl-engine`) against shapes that are stored as triples in the same store; see the README for the supported constructs and how to store shapes. The validation routes are:
 
+OneDB has no blank nodes, so the validator treats the nodes of the shapes' RDF lists and paths (the lists of `sh:in`, `sh:and`, `sh:or`, `sh:xone`, `sh:languageIn`, `sh:ignoredProperties`, and the path nodes `sh:path` reaches) as blank nodes, and every other IRI as an IRI, also an RDF list in data. Reports name every node by its IRI. A write whose data uses such a node of the shapes as a predicate answers `400` `InvalidShapesGraph` ([ADR 0005](../architecture/adr-0005-blank-nodes-of-the-shapes-only.md)).
+
 - `GET /validation/capabilities`: the engine, the profile, the unsupported features, whether incremental validation is on, and the limits (`mutationTimeoutMs`, `auditTimeoutMs`, `maxDataTriples`, `workerMaxOldGenerationMb`).
 - `POST /validation/dataset`: validates the complete stored dataset without changing anything. Use it after SQL writes outside the API, or to check a dataset that predates a shape change.
 

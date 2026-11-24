@@ -33,9 +33,11 @@ const EXPECTED: Record<string, string> = {
   'POST /validation/subjects/:subjectValueListId/resolved': 'validation:audit',
 };
 
-// The routes the Swagger module serves outside Nest's controllers and guards: the UI, its assets and
-// the JSON document, all public under /docs. A route that anything else registers on the adapter
-// fails the test below until it is listed here or in EXPECTED, and documented.
+// The routes the Swagger module serves outside Nest's controllers and guards (SwaggerModule.setup:
+// the UI, its init script under both paths it uses, its assets and the JSON document), all public
+// under /docs. A route that a module or configureHttpApp registers outside a controller fails the
+// test below until it is listed here or in EXPECTED, and documented; a Swagger update that fails it
+// needs its new route checked.
 const DOCUMENT_ROUTES = [
   'GET /docs',
   'GET /docs/',
@@ -57,7 +59,7 @@ describe('route scopes', () => {
     expect(publicRoutes).toEqual([...PUBLIC_ROUTES]);
   });
 
-  it('cover every route Fastify serves, those registered outside a controller included', async () => {
+  it('cover every route the modules and configureHttpApp register, those outside a controller included', async () => {
     process.env.DB_HOST = process.env.DB_HOST ?? '127.0.0.1';
     process.env.DB_NAME = process.env.DB_NAME ?? 'onedb';
     process.env.DB_USER = process.env.DB_USER ?? 'onedb';
@@ -66,8 +68,7 @@ describe('route scopes', () => {
     const app = moduleRef.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
     const served = new Map<string, string[] | undefined>();
     app.getHttpAdapter().getInstance().addHook('onRoute', (route) => {
-      // Fastify adds a HEAD route to every GET route; HEAD is answered like the GET.
-      for (const method of [route.method].flat().filter((method) => method !== 'HEAD')) {
+      for (const method of [route.method].flat()) {
         served.set(`${method} ${route.url}`, (route.config as Record<string, string[] | undefined> | undefined)?.[ROUTE_CONFIG_SCOPES]);
       }
     });
@@ -79,6 +80,10 @@ describe('route scopes', () => {
       await app.close();
     }
 
+    // Fastify adds a HEAD route to every GET route, answered like the GET; any other HEAD route counts.
+    for (const route of [...served.keys()]) {
+      if (route.startsWith('HEAD ') && served.has(`GET ${route.slice('HEAD '.length)}`)) served.delete(route);
+    }
     expect([...served.keys()].sort()).toEqual([...Object.keys(EXPECTED), ...DOCUMENT_ROUTES].sort());
     for (const [route, scopes] of served) {
       if (DOCUMENT_ROUTES.includes(route)) expect(isPublicRoute(route.split(' ')[1]), route).toBe(true);

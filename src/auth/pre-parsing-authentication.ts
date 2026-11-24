@@ -53,18 +53,8 @@ export class PreParsingAuthentication implements OnModuleInit {
         return;
       }
 
-      const authentication = this.authenticator.authenticate(request.headers, request.raw.socket);
-      if (authentication.certificateExpired) {
-        // The connection outlived its client certificate; the next one presents the renewed one.
-        void reply.header('Connection', 'close');
-      }
+      const authentication = this.authenticate(request, reply);
       if ('client' in authentication) {
-        // Here too, not only in the guard: Fastify answers some requests before the guard runs
-        // (a body it cannot parse, one above the limit, a route that does not exist). One line per
-        // connection, whichever logs first.
-        if (authentication.ignoredCertificate) {
-          this.authenticator.logIgnoredCertificate(request, authentication.client, authentication.ignoredCertificate);
-        }
         // The guard checks x-on-behalf-of and answers 400; here a bad value is just left out.
         let onBehalfOf: string | undefined;
         try {
@@ -83,16 +73,10 @@ export class PreParsingAuthentication implements OnModuleInit {
     // Fastify's router answers a path it cannot decode before this hook runs; such a request gets
     // the same 401 without credentials, and HD's error payload and log line with them.
     setRouterErrorHandler(fastify, (error, request, reply) => {
-      const authentication = this.authenticator.authenticate(request.headers, request.raw.socket);
-      if (authentication.certificateExpired) {
-        void reply.header('Connection', 'close');
-      }
+      const authentication = this.authenticate(request, reply);
       if (!('client' in authentication)) {
         this.refuse(request, reply, authentication);
         return;
-      }
-      if (authentication.ignoredCertificate) {
-        this.authenticator.logIgnoredCertificate(request, authentication.client, authentication.ignoredCertificate);
       }
       const statusCode = error.statusCode ?? 400;
       logRefusedRequest(request, statusCode, error);
@@ -110,6 +94,24 @@ export class PreParsingAuthentication implements OnModuleInit {
       }
       writeAuditLine(this.auditLogger, client, request, reply.statusCode, Math.round(reply.elapsedTime));
     });
+  }
+
+  /**
+   * Authenticates a request before the guard, for the hook and for a request the router refused.
+   * Closes a connection that outlived its client certificate, and writes the `certificate-ignored`
+   * line for a client that authenticated otherwise: here too, not only in the guard, because Fastify
+   * answers some requests before the guard runs. One line per connection, whichever logs first.
+   */
+  private authenticate(request: FastifyRequest, reply: FastifyReply): Authentication {
+    const authentication = this.authenticator.authenticate(request.headers, request.raw.socket);
+    if (authentication.certificateExpired) {
+      // The connection outlived its client certificate; the next one presents the renewed one.
+      void reply.header('Connection', 'close');
+    }
+    if ('client' in authentication && authentication.ignoredCertificate) {
+      this.authenticator.logIgnoredCertificate(request, authentication.client, authentication.ignoredCertificate);
+    }
+    return authentication;
   }
 
   /** The 401 of a request without valid credentials, with its refusal line: the guard's answer. */

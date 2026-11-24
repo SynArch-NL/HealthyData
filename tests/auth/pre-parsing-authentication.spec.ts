@@ -67,9 +67,10 @@ describe('authentication before the body is parsed', () => {
     return rest;
   };
 
-  it('answers a route parameter longer than 100 characters without credentials with the 401', async () => {
-    // Fastify 5's router answers a parameter above maxParamLength with its own 414, before any hook;
-    // HD's adapter raises the limit, so the hook still refuses an anonymous request first.
+  it('lets an authenticated request with a route parameter longer than 100 characters reach its route', async () => {
+    // Fastify 5's router refuses a parameter above maxParamLength (default 100) with a 414, which
+    // frameworkErrors answers with HD's 401 or payload; HD's adapter raises the limit, so an
+    // authenticated request reaches its route.
     await start({}, { adapter: createHttpAdapter({ HTTP_BODY_LIMIT_BYTES: 1024 }) });
     const id = 'a'.repeat(4096);
     const anonymous = await send('GET', `/read/${id}`);

@@ -1,8 +1,10 @@
 import { STATUS_CODES } from 'node:http';
 
+import { Logger } from '@nestjs/common';
 import { FastifyAdapter } from '@nestjs/platform-fastify';
 import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 
+import { stackForLog } from './common/log-text';
 import { httpsServerOptions, type TlsSettings } from './infrastructure/tls/tls-context.service';
 import type { AppConfig } from './validation/env.schema';
 
@@ -19,6 +21,7 @@ export const MAX_ROUTE_PARAM_LENGTH = 16 * 1024;
 export type RouterErrorHandler = (error: FastifyError, request: FastifyRequest, reply: FastifyReply) => void;
 
 const routerErrorHandlers = new WeakMap<object, RouterErrorHandler>();
+const routerErrorLogger = new Logger('HttpAdapter');
 
 /**
  * Sets how the app answers a request that Fastify's router refuses before any hook or guard runs:
@@ -39,7 +42,13 @@ export function routerErrorPayload(error: FastifyError, request: FastifyRequest)
 function answerRouterError(error: FastifyError, request: FastifyRequest, reply: FastifyReply): void {
   const handler = routerErrorHandlers.get(request.server);
   if (handler) {
-    handler(error, request, reply);
+    // Fastify calls this outside any try/catch: a throw here would end the process.
+    try {
+      handler(error, request, reply);
+    } catch (failure: unknown) {
+      routerErrorLogger.error(`Answering a request the router refused failed`, stackForLog(failure));
+      if (!reply.sent) void reply.code(500).send({ ...routerErrorPayload(error, request), statusCode: 500, message: 'Internal server error' });
+    }
     return;
   }
   // An app without the authentication module, as in some tests: HD's payload all the same.
@@ -62,9 +71,10 @@ export function createHttpAdapter(config: HttpAdapterConfig): FastifyAdapter {
   return new FastifyAdapter({
     logger: false,
     bodyLimit: config.HTTP_BODY_LIMIT_BYTES,
-    // Fastify 5 answers a route parameter above maxParamLength (default 100) with its own 414 in the
-    // router, before any hook, so the authentication hook would not run. HD has no regex parameters,
-    // and Node already bounds the request line (16 KiB with its default header limit).
+    // Fastify 5's router refuses a route parameter above maxParamLength (default 100) with a 414;
+    // frameworkErrors gives it HD's 401 or payload, but an authenticated request with a long
+    // parameter would not reach its route. HD has no regex parameters, and Node already bounds the
+    // request line (16 KiB with its default header limit).
     routerOptions: { maxParamLength: MAX_ROUTE_PARAM_LENGTH },
     frameworkErrors: answerRouterError,
     ...(https ? { https } : {}),

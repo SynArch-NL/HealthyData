@@ -228,28 +228,36 @@ export class TripleService {
     items: SubjectValidationGraph[];
     nextCursor?: string;
   }> {
-    const patterns = await Promise.all(input.patterns.map(async (pattern) => {
-      const predicateValueListIds = await this.resolveValueListFilter(undefined, pattern.predicate, 'predicate') ?? [];
-      const objectValueListIds = uniqueValueListIds((await Promise.all(
-        pattern.objects.map(async (object) => (await this.resolveValueListFilter(undefined, object, 'object')) ?? []),
-      )).flat());
-
-      if (predicateValueListIds.length === 0 || objectValueListIds.length === 0) {
-        return undefined;
-      }
-
-      return {
-        predicateValueListIds,
-        objectValueListIds,
-      } satisfies TripleRepositorySubjectGraphPattern;
+    // Every predicate and object of the search once, resolved with one statement per value table.
+    const terms = new Map<string, ValueStorageInput>();
+    const termKey = (value: TripleValueInput, position: 'predicate' | 'object'): string => {
+      const stored = toStoredValueInput(value, position);
+      const key = storageInputKey(stored);
+      terms.set(key, stored);
+      return key;
+    };
+    const searched = input.patterns.map((pattern) => ({
+      predicate: termKey(pattern.predicate, 'predicate'),
+      objects: [...new Set(pattern.objects.map((object) => termKey(object, 'object')))],
     }));
+    const keys = [...terms.keys()];
+    const found = await this.valueLookupService.findMatchingValueListIdsOfEach(keys.map((key) => terms.get(key)!));
+    const idsByKey = new Map(keys.map((key, index) => [key, found[index] ?? []]));
 
-    if (patterns.some((pattern) => pattern === undefined)) {
-      return { items: [] };
+    // Equal patterns ask the same; one of them is enough.
+    const patterns = new Map<string, TripleRepositorySubjectGraphPattern>();
+    for (const pattern of searched) {
+      const predicateValueListIds = idsByKey.get(pattern.predicate) ?? [];
+      const objectValueListIds = uniqueValueListIds(pattern.objects.flatMap((key) => idsByKey.get(key) ?? []));
+      if (predicateValueListIds.length === 0 || objectValueListIds.length === 0) {
+        return { items: [] };
+      }
+      const identity = JSON.stringify([[...predicateValueListIds].sort(), [...objectValueListIds].sort()]);
+      patterns.set(identity, { predicateValueListIds, objectValueListIds });
     }
 
     const subjectValueListIds = await this.tripleRepository.findSubjectIdsMatchingPatterns(
-      patterns as TripleRepositorySubjectGraphPattern[],
+      [...patterns.values()],
       input.limit + 1,
       input.cursor,
     );

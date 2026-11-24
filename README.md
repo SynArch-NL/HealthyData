@@ -26,7 +26,7 @@ src/
   api/                    HTTP controllers, DTOs and request mappers
   auth/                   client authentication, scopes, request context and audit line
   application/services/   health use case
-  domain/                 RDF and XSD lexical helpers, without database code (not yet without Nest: #143)
+  domain/                 RDF and XSD lexical helpers, without SQL (not yet free of Nest, infrastructure types and table names: #143)
   infrastructure/db/      PostgreSQL connection and transactions
   infrastructure/tls/     the HTTPS listener's certificate and its reload
   infrastructure/onedb-values/   typed-value mapping, storage and reads
@@ -181,7 +181,7 @@ SPARQL, scripts, AF, imports and recursive shapes are rejected, and so is
 `InvalidShapesGraph` (400) distinguishes schema errors from data violations.
 Worker errors, timeouts and the triple limit return recognizable 503 codes and a rollback,
 never a bypass. The error response carries the code in `code` (`ValidationEngineFailure`,
-`ValidationTimeout`, `ValidationResourceLimit`) and `retryable`. The worker caches compiled shapes by content hash, never data.
+`ValidationTimeout`, `ValidationResourceLimit`) and, except for an engine failure that the worker reports, `retryable`, which is `false` for now (#129). The worker caches compiled shapes by content hash, never data.
 Defaults: 30 seconds of engine execution per mutation, 5 minutes for an audit,
 250,000 stored triples and a worker heap limit of 512 MiB.
 All four are configurable through the SHACL environment variables; the heap through

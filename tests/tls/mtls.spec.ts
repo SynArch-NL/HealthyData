@@ -11,6 +11,7 @@ import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { Test } from '@nestjs/testing';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 
+import { auditLog } from '../../src/auth/audit-line';
 import { AuditInterceptor } from '../../src/auth/audit.interceptor';
 import { ClientAuthGuard } from '../../src/auth/client-auth.guard';
 import { ClientAuthenticator } from '../../src/auth/client-authenticator';
@@ -214,7 +215,7 @@ function refusals(): () => Record<string, unknown>[] {
 
 /** The Audit warnings of an event, parsed; one spy per test. */
 function auditWarnings(): (event: string) => Record<string, unknown>[] {
-  const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+  const warn = vi.spyOn(auditLog, 'warn').mockImplementation(() => undefined);
   return (event) => warn.mock.calls.map((args) => JSON.parse(String(args[0])) as Record<string, unknown>).filter((line) => line.event === event);
 }
 
@@ -261,6 +262,7 @@ describe('client certificates on the HTTPS listener (TLS_CLIENT_CERT)', () => {
           client: 'both',
           credential: 'bearer',
           certificate: { subject: 'reader', fingerprint: described(foreignReader).fingerprint, error: expect.any(String) },
+          peer: '127.0.0.1',
           method: 'GET',
           route: '/read',
         },
@@ -316,7 +318,7 @@ describe('client certificates on the HTTPS listener (TLS_CLIENT_CERT)', () => {
 
   it('names the certificate that authenticated a request in its audit line, and fingerprints in the form step prints them', async () => {
     await start('optional', { AUDIT_LOG_READS: 'true' });
-    const lines = vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    const lines = vi.spyOn(auditLog, 'log').mockImplementation(() => undefined);
     const requests = () => lines.mock.calls
       .filter((_, index) => (lines.mock.contexts[index] as { context?: string }).context === 'Audit')
       .map(([line]) => JSON.parse(String(line)) as Record<string, unknown>);
@@ -341,7 +343,7 @@ describe('client certificates on the HTTPS listener (TLS_CLIENT_CERT)', () => {
 
   it('names the authenticating certificate in the 403 and 400 refusal lines and in the line of a write Fastify answers itself', async () => {
     await start('optional');
-    const lines = vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    const lines = vi.spyOn(auditLog, 'log').mockImplementation(() => undefined);
     const requests = () => lines.mock.calls
       .filter((_, index) => (lines.mock.contexts[index] as { context?: string }).context === 'Audit')
       .map(([line]) => JSON.parse(String(line)) as Record<string, unknown>);
@@ -365,7 +367,7 @@ describe('client certificates on the HTTPS listener (TLS_CLIENT_CERT)', () => {
 
   it('escapes characters that would disguise an audit line, so the line parses to what the certificate says', async () => {
     await start('optional');
-    const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const warn = vi.spyOn(auditLog, 'warn').mockImplementation(() => undefined);
     expect(await call('/read', { certificate: disguised })).toMatchObject({ status: 401 });
     const raw = warn.mock.calls.map(([line]) => String(line));
     expect(raw).toHaveLength(1);
@@ -376,7 +378,7 @@ describe('client certificates on the HTTPS listener (TLS_CLIENT_CERT)', () => {
 
   it('escapes and bounds caller-chosen text in certificate-ignored and refused lines', async () => {
     await start('optional');
-    const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const warn = vi.spyOn(auditLog, 'warn').mockImplementation(() => undefined);
     const auditLines = () => warn.mock.calls
       .filter((_, index) => (warn.mock.contexts[index] as { context?: string }).context === 'Audit')
       .map(([line]) => String(line));

@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
+import { Inject, Injectable, type OnModuleInit } from '@nestjs/common';
 import { HttpAdapterHost } from '@nestjs/core';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 
@@ -32,8 +32,6 @@ export function isPublicRoute(routeUrl: string | undefined): boolean {
  */
 @Injectable()
 export class PreParsingAuthentication implements OnModuleInit {
-  private readonly auditLogger = new Logger('Audit');
-
   constructor(
     @Inject(HttpAdapterHost) private readonly adapterHost: HttpAdapterHost,
     @Inject(ClientAuthenticator) private readonly authenticator: ClientAuthenticator,
@@ -91,7 +89,7 @@ export class PreParsingAuthentication implements OnModuleInit {
       if (!isMutating(scopes) && !(scopes && this.config.AUDIT_LOG_READS)) {
         return;
       }
-      writeAuditLine(this.auditLogger, client, request, reply.statusCode, Math.round(reply.elapsedTime));
+      writeAuditLine(client, request, reply.statusCode, Math.round(reply.elapsedTime), {}, isMutating(scopes));
     });
   }
 }

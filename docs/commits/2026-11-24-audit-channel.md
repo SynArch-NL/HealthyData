@@ -1,0 +1,35 @@
+# The audit line of a write is written at every LOG_LEVEL and says whether the write was committed
+
+## Summary
+
+Issue [#128](https://github.com/SynArch-NL/HealthyData/issues/128). ADR 0001 (decision 4) relies on one audit line per write, but there were three gaps:
+
+- The line was written with the application's logger at level `log`, so `LOG_LEVEL=warn` dropped every write's line and `LOG_LEVEL=error` the refusals too.
+- The line's `status` was the HTTP answer, so a write that committed and then failed in its read-back looked like a failed write.
+- No line named the address of the caller.
+
+Now:
+- The audit lines go to a logger of their own (`auditLog`, a `ConsoleLogger` in the application's format with fixed levels), which every `LOG_LEVEL` writes.
+- `TripleService` records a commit for the request after each write's transaction (`markCommitted()`), and a write's line carries `committed`.
+- Every audit line carries `peer`, the address of the calling host. That is a choice, recorded as an amendment of ADR 0001: HD's callers are services and HD has no proxy in front of it, so the address shows where a credential was used from.
+
+## Changes included
+
+- `src/auth/audit-line.ts`: `auditLog` and `auditPeer`.
+- `src/auth/audit.interceptor.ts`, `src/auth/client-authenticator.ts`, `src/auth/pre-parsing-authentication.ts`: the `request`, `refused` and `certificate-ignored` lines on `auditLog`, with `peer`; `committed` in a write's line.
+- `src/auth/request-context.ts`: `markCommitted()` and `wasCommitted()`.
+- `src/infrastructure/onedb-triples/triple.service.ts`: a commit is recorded after the single write, the all-or-nothing batch, each best-effort item and a transaction that is no dry run.
+- Tests:
+  - `tests/auth/audit.interceptor.spec.ts`: the line at `LOG_LEVEL=warn` and `error` while an application line is hidden; a committed write that answers 500 against one that was not committed.
+  - `tests/auth.e2e-spec.ts`: `POST /triples` whose read-back fails answers 500, is stored, and its line says `committed: true`.
+  - The spies of the audit tests (`audit.interceptor`, `pre-parsing-authentication`, `auth.e2e`, `tls/mtls`) on `auditLog`, and their exact lines with `peer` and `committed`.
+- README ("Authentication, scopes and TLS"), `docs/api/api-layer.md` (the example line and what it guarantees), `AGENTS.md`, ADR 0001 (an amendment of decision 4).
+
+## Verification
+
+- `npm run typecheck` passes, and the full suite passes against a disposable PostgreSQL 16.
+- With the previous logger (`new Logger('Audit')`), the `LOG_LEVEL` tests fail.
+
+## Remarks
+
+- A refusal the guard writes before any handler runs has no `committed`, because nothing ran.

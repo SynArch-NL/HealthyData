@@ -6,6 +6,7 @@ import { request as httpRequest } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { auditLog } from '../../src/auth/audit-line';
 import { AuditInterceptor } from '../../src/auth/audit.interceptor';
 import { ClientAuthGuard } from '../../src/auth/client-auth.guard';
 import { ClientAuthenticator } from '../../src/auth/client-authenticator';
@@ -189,8 +190,8 @@ describe('the audit line of a write that fails before the guard', () => {
     app.useGlobalFilters(new AllExceptionsFilter());
     await app.init();
     await app.getHttpAdapter().getInstance().ready();
-    const info = vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
-    const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const info = vi.spyOn(auditLog, 'log').mockImplementation(() => undefined);
+    const warn = vi.spyOn(auditLog, 'warn').mockImplementation(() => undefined);
     const lines = (spy: typeof info) => spy.mock.calls
       .filter((_, index) => (spy.mock.contexts[index] as { context?: string }).context === 'Audit')
       .map(([line]) => JSON.parse(String(line)) as Record<string, unknown>);
@@ -203,7 +204,7 @@ describe('the audit line of a write that fails before the guard', () => {
   it('writes exactly one line for a body Fastify cannot parse (400), with the client and end user', async () => {
     const { requests } = await start();
     expect((await post('/write', { authorization: bearer(TEST_CLIENT), 'x-on-behalf-of': 'urn:user:7' }, '{broken')).statusCode).toBe(400);
-    expect(requests()).toEqual([{ event: 'request', client: 'hd-test', credential: 'bearer', onBehalfOf: 'urn:user:7', method: 'POST', route: '/write', status: 400, durationMs: expect.any(Number) }]);
+    expect(requests()).toEqual([{ event: 'request', client: 'hd-test', credential: 'bearer', onBehalfOf: 'urn:user:7', peer: '127.0.0.1', method: 'POST', route: '/write', status: 400, durationMs: expect.any(Number), committed: false }]);
   });
 
   it('writes exactly one line for a body above the limit (413)', async () => {

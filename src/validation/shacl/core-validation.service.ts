@@ -106,10 +106,6 @@ export class CoreValidationService implements OnModuleDestroy {
     return rest;
   }
 
-  async inspectShapes() {
-    return this.validate(await this.datasets.read(this.database, this.config.SHACL_MAX_DATA_TRIPLES), true, undefined, undefined, true);
-  }
-
   async resolved(subject: string, executor?: QueryExecutor): Promise<ShapeValidationResult> {
     const result = await this.validate(await this.datasets.read(executor, this.config.SHACL_MAX_DATA_TRIPLES), true, undefined, subject);
     const errors = result.errors.filter(error => error.subject === subject);

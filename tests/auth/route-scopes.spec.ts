@@ -22,6 +22,7 @@ const EXPECTED: Record<string, string> = {
   'POST /triples/batch': 'triples:write',
   'POST /triples/transaction': 'triples:transaction',
   'GET /validation/capabilities': 'validation:read',
+  // With includeGraph=true the handler also requires triples:read (tests/auth.e2e-spec.ts, #125).
   'GET /validation/subjects/:subjectValueListId/shapes': 'validation:read',
   'POST /validation/dataset': 'validation:audit',
   'POST /validation/subjects/:subjectValueListId': 'validation:audit',

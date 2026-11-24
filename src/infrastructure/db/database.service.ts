@@ -92,6 +92,14 @@ interface PoolGeneration {
   ended: boolean;
 }
 
+export interface TransactionOptions {
+  /**
+   * Reads only, and all of its queries see one snapshot of the database (REPEATABLE READ): for
+   * reads in several queries that must not combine two states.
+   */
+  readOnlySnapshot?: boolean;
+}
+
 export interface QueryExecutor {
   query<T extends QueryResultRow>(
     sql: string,
@@ -170,8 +178,8 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
    * query that overlaps another and deprecates that ("Calling client.query() when the client is
    * already executing a query"); pg 9 will refuse it.
    */
-  async transaction<T>(callback: (executor: QueryExecutor) => Promise<T>): Promise<T> {
-    return this.withPool((pool) => this.transactionOn(pool, callback));
+  async transaction<T>(callback: (executor: QueryExecutor) => Promise<T>, options: TransactionOptions = {}): Promise<T> {
+    return this.withPool((pool) => this.transactionOn(pool, callback, options));
   }
 
   /**
@@ -204,7 +212,7 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
     }
   }
 
-  private async transactionOn<T>(pool: Pool, callback: (executor: QueryExecutor) => Promise<T>): Promise<T> {
+  private async transactionOn<T>(pool: Pool, callback: (executor: QueryExecutor) => Promise<T>, options: TransactionOptions = {}): Promise<T> {
     const client = await this.connect(pool);
     // pg emits 'error' on a checked-out client when its connection ends: between two queries, for
     // example while the SHACL worker validates, or during one, after that query has failed. pg-pool
@@ -226,7 +234,7 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
     };
 
     try {
-      await client.query('BEGIN');
+      await client.query(options.readOnlySnapshot ? 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY' : 'BEGIN');
 
       const requestClient = currentRequestClient();
       if (requestClient) {

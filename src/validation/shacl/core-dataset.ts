@@ -8,6 +8,7 @@ import { rdfDatatypeToIri } from '../../domain/rdf/rdf-datatype-registry';
 import type { TripleCreateInput } from '../../infrastructure/onedb-triples/triple.types';
 import type { GraphReader } from './core-incremental';
 import { RDF_FIRST, RDF_REST, SHACL_NAMESPACE } from './core-read-patterns';
+import { SHACL_CORE_PARAMETERS, SHACL_EXTENSION_ROOTS, SHACL_REFUSED_CLASSES } from './shacl-core-parameters';
 
 /** An RDF term; `language` is the lower-case tag of an `rdf:langString` literal. */
 export type CoreTerm = { type: 'iri' | 'literal'; value: string; datatype?: string; language?: string };
@@ -26,6 +27,102 @@ const SHAPE_PREDICATES = [
   'http://www.w3.org/2002/07/owl#imports',
 ];
 const SELECT_ROWS = 'SELECT "id"::text, "subjectId"::text, "predicateId"::text, "objectId"::text FROM "Triples"';
+const RDF_TYPE = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type';
+const RDF_NIL = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#nil';
+const RDFS_SUBCLASS_OF = 'http://www.w3.org/2000/01/rdf-schema#subClassOf';
+/** SHACL parameters whose object is a shape. */
+const SHAPE_REFERENCES = ['property', 'node', 'not', 'qualifiedValueShape'].map((name) => SH + name);
+/** SHACL parameters whose object is an RDF list; for the logical ones its members are shapes. */
+const LIST_PARAMETERS = ['and', 'or', 'xone', 'in', 'languageIn', 'ignoredProperties'].map((name) => SH + name);
+const LOGICAL_PARAMETERS = new Set(['and', 'or', 'xone'].map((name) => SH + name));
+const PATH_OPERATORS = ['inversePath', 'alternativePath', 'zeroOrMorePath', 'oneOrMorePath', 'zeroOrOnePath'].map((name) => SH + name);
+/** The predicates that make their subject a shape for the validation worker, and its two shape classes. */
+const SHAPE_PARAMETERS = new Set([...SHACL_CORE_PARAMETERS, ...SHACL_EXTENSION_ROOTS].map((name) => SH + name));
+const SHAPE_CLASSES = [SH + 'NodeShape', SH + 'PropertyShape'];
+/** Declarations the worker refuses wherever they are stored; their triples are returned as they are. */
+const REFUSED_CLASSES = SHACL_REFUSED_CLASSES.map((name) => SH + name);
+const OWL_IMPORTS = 'http://www.w3.org/2002/07/owl#imports';
+
+/** What a node is to the shapes; a node can be several of these at once, and is walked as each. */
+type Role = 'shape' | 'path' | 'list' | 'shape list' | 'path list';
+
+/**
+ * The subjects whose triples make up the shapes, from the triples with SHACL, list and subclass
+ * predicates: the closure the validation worker's shape check walks (core-worker-source.ts). The
+ * roots are the worker's: a subject with a SHACL Core parameter or a predicate of an unsupported
+ * extension, or typed `sh:NodeShape` or `sh:PropertyShape`. Each node is walked once per role, whatever the order of the triples, and
+ * with a work list rather than recursion, so deep paths and long lists do not exhaust the stack.
+ * The subjects of `owl:imports` and of the SHACL classes the worker refuses (`SHACL_REFUSED_CLASSES`)
+ * are returned with their triples, not walked: the worker refuses a store that holds them.
+ * IRIs only: the worker also counts a literal subject with a SHACL parameter as a shape, which names
+ * no node of the store.
+ */
+export function shapeNodes(structure: readonly CoreTriple[]): Set<string> {
+  const bySubject = new Map<string, CoreTriple[]>();
+  for (const triple of structure) {
+    if (triple.subject.type !== 'iri') continue;
+    const list = bySubject.get(triple.subject.value);
+    if (list) list.push(triple); else bySubject.set(triple.subject.value, [triple]);
+  }
+  const objects = (node: string, predicate: string) =>
+    (bySubject.get(node) ?? []).filter((t) => t.predicate.value === predicate && t.object.type === 'iri').map((t) => t.object.value);
+
+  const result = new Set<string>();
+  const walked = new Map<Role, Set<string>>();
+  const work: Array<[Role, string]> = [];
+  const add = (role: Role, node: string) => {
+    const seen = walked.get(role) ?? walked.set(role, new Set()).get(role)!;
+    if (!seen.has(node)) {
+      seen.add(node);
+      work.push([role, node]);
+    }
+  };
+  const walkList = (head: string, member: Role | undefined) => {
+    const seen = new Set<string>();
+    for (let node: string | undefined = head; node !== undefined && node !== RDF_NIL && !seen.has(node); node = objects(node, RDF_REST)[0]) {
+      seen.add(node);
+      result.add(node);
+      if (member) for (const first of objects(node, RDF_FIRST)) add(member, first);
+    }
+  };
+
+  for (const triple of structure) {
+    if (triple.subject.type !== 'iri') continue;
+    const predicate = triple.predicate.value;
+    if (predicate === RDFS_SUBCLASS_OF || predicate === OWL_IMPORTS) result.add(triple.subject.value);
+    else if (predicate === RDF_TYPE && triple.object.type === 'iri' && REFUSED_CLASSES.includes(triple.object.value)) result.add(triple.subject.value);
+    else if (predicate.startsWith(SH) && SHAPE_PARAMETERS.has(predicate)) add('shape', triple.subject.value);
+    else if (predicate === RDF_TYPE && triple.object.type === 'iri' && SHAPE_CLASSES.includes(triple.object.value)) add('shape', triple.subject.value);
+  }
+
+  for (let next = work.pop(); next; next = work.pop()) {
+    const [role, node] = next;
+    if (role === 'list') walkList(node, undefined);
+    else if (role === 'shape list') walkList(node, 'shape');
+    else if (role === 'path list') walkList(node, 'path');
+    else if (role === 'path') {
+      // An IRI without path triples is a predicate path; a node with rdf:first is a sequence.
+      if (objects(node, RDF_FIRST).length > 0) {
+        add('path list', node);
+        continue;
+      }
+      const operator = (bySubject.get(node) ?? []).find((t) => PATH_OPERATORS.includes(t.predicate.value) && t.object.type === 'iri');
+      if (!operator) continue;
+      result.add(node);
+      add(operator.predicate.value === SH + 'alternativePath' ? 'path list' : 'path', operator.object.value);
+    } else {
+      result.add(node);
+      for (const triple of bySubject.get(node) ?? []) {
+        if (triple.object.type !== 'iri') continue;
+        const predicate = triple.predicate.value;
+        if (SHAPE_REFERENCES.includes(predicate)) add('shape', triple.object.value);
+        else if (LIST_PARAMETERS.includes(predicate)) add(LOGICAL_PARAMETERS.has(predicate) ? 'shape list' : 'list', triple.object.value);
+        else if (predicate === SH + 'path') add('path', triple.object.value);
+      }
+    }
+  }
+  return result;
+}
 
 @Injectable()
 export class CoreDatasetRepository {
@@ -153,6 +250,41 @@ export class CoreDatasetRepository {
       ],
     );
     return rows[0]?.touches === true;
+  }
+
+  /**
+   * The triples of the stored shapes, as the validation worker collects them, without validating: all
+   * triples of every shape (a subject with a SHACL Core parameter, or typed `sh:NodeShape` or
+   * `sh:PropertyShape`), of the shapes they name (`sh:property`, `sh:node`, `sh:not`,
+   * `sh:qualifiedValueShape`, the members of `sh:and`, `sh:or`, `sh:xone`), of the nodes of their
+   * RDF lists and of their path nodes, and every `rdfs:subClassOf` triple with all triples of its
+   * subject (see `shapeNodes`, which also names the one difference with the worker). Reads the
+   * triples with those predicates first, at most `limit` (SHACL_MAX_DATA_TRIPLES, as a full read;
+   * 503 ValidationResourceLimit above it), then the triples of the nodes found; without an executor,
+   * both in one read-only snapshot. Only the first read is capped: the second reads the triples of
+   * the shape nodes, a part of a store that validated writes keep below the same limit.
+   */
+  async readShapeTriples(limit: number, executor?: QueryExecutor): Promise<CoreTriple[]> {
+    // Two phases, so one snapshot: a shape write that commits in between must not mix two states.
+    if (!executor) return this.database.transaction((snapshot) => this.readShapeTriples(limit, snapshot), { readOnlySnapshot: true });
+    const { rows } = await executor.query<TripleRow>(
+      `WITH "structure" AS (
+         SELECT "v"."id", "s"."value" FROM "valueList" AS "v" INNER JOIN "dtIri" AS "s" ON "s"."id" = "v"."valueId"
+         WHERE "v"."dataTypeId" = $1 AND ("s"."value" LIKE $2 OR "s"."value" = ANY($3::text[])))
+       ${SELECT_ROWS} AS "t"
+       WHERE "t"."predicateId" IN (SELECT "id" FROM "structure" WHERE "value" <> $4)
+          OR ("t"."predicateId" IN (SELECT "id" FROM "structure" WHERE "value" = $4)
+              AND "t"."objectId" IN (SELECT "id" FROM "structure" WHERE "value" = ANY($5::text[])))
+       ORDER BY "t"."id" LIMIT $6`,
+      [this.iriDataTypeId, SH + '%', [...SHAPE_PREDICATES, RDF_TYPE], RDF_TYPE, [...SHAPE_CLASSES, ...REFUSED_CLASSES], limit + 1],
+    );
+    // Lists and class hierarchies of data are read too, so the read is bounded as a full read is.
+    if (rows.length > limit) throw new ServiceUnavailableException({ code: 'ValidationResourceLimit', message: 'SHACL dataset triple limit exceeded', retryable: false });
+    const structure = await this.toCoreTriples(rows.map((row) => ({ ...row })), executor);
+    const nodes = shapeNodes(structure);
+    const triples = new Map<string, CoreTriple>();
+    for (const triple of await this.reader(executor).triplesOfSubjects([...nodes])) triples.set(triple.id, triple);
+    return [...triples.values()].sort((a, b) => (BigInt(a.id) < BigInt(b.id) ? -1 : 1));
   }
 
   /** The valueList IDs of IRIs; IRIs that are not stored have none. */

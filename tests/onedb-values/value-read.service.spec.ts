@@ -42,7 +42,7 @@ describe('ValueReadService', () => {
   it.each([
     ['0001-01-01 00:00:00', '0001-01-01T00:00:00.000Z'],
     ['2026-03-29 02:30:00', '2026-03-29T02:30:00.000Z'],
-    ['2026-04-15 13:45:00.123456', '2026-04-15T13:45:00.123456Z'],
+    ['2026-04-15 13:45:00.123456', '2026-04-15T13:45:00.123Z'],
   ])('reads the timestamp text %s back as %s', async (stored, expected) => {
     const valueRepository = {
       findValueListById: vi.fn().mockResolvedValue({ dataTypeId: 10, valueId: '210' }),

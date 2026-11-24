@@ -70,7 +70,9 @@ describe('shared lexical helpers', () => {
   it('reads a stored timestamp, which is in UTC, back as the canonical xsd:dateTime', () => {
     expect(dateTimeFromStoredTimestamp('0001-01-01 00:00:00')).toBe('0001-01-01T00:00:00.000Z');
     expect(dateTimeFromStoredTimestamp('2026-03-29 02:30:00')).toBe('2026-03-29T02:30:00.000Z');
-    expect(dateTimeFromStoredTimestamp('2026-04-15 13:45:00.123456')).toBe('2026-04-15T13:45:00.123456Z');
+    // Only SQL outside the API stores more than milliseconds; the read keeps the documented form.
+    expect(dateTimeFromStoredTimestamp('2026-04-15 13:45:00.123456')).toBe('2026-04-15T13:45:00.123Z');
+    expect(dateTimeFromStoredTimestamp('2026-04-15 13:45:00.1')).toBe('2026-04-15T13:45:00.100Z');
     expect(normalizeDateTimeForOneDbStorage('2026-04-15T13:45:00.123456Z', 'xsd:dateTime values')).toBe('2026-04-15 13:45:00.123');
   });
 

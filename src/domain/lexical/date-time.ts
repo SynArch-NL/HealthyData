@@ -80,7 +80,7 @@ export function normalizeAndValidateDateTimeLiteral(value: string, fieldName: st
     throw new BadRequestException(`${fieldName} must lie between the years 0001 and 9999 in UTC`);
   }
 
-  return `${formatUtc(instant)}.${fraction.slice(0, STORED_FRACTION_DIGITS).padEnd(STORED_FRACTION_DIGITS, '0')}Z`;
+  return `${formatUtc(instant)}.${millisecondFraction(fraction)}Z`;
 }
 
 /** The storage form of an `xsd:dateTime` for `timestamp without time zone`, in UTC. */
@@ -101,7 +101,7 @@ export function dateTimeFromStoredTimestamp(text: string): string | undefined {
 
   const [, year = '', month, day, hour, minute, second, fraction = '', bc] = match;
 
-  return `${xsdYear(year, bc)}-${month}-${day}T${hour}:${minute}:${second}.${canonicalFraction(fraction)}Z`;
+  return `${xsdYear(year, bc)}-${month}-${day}T${hour}:${minute}:${second}.${millisecondFraction(fraction)}Z`;
 }
 
 /** The `xsd:date` of a stored `date`; `undefined` when the text has another form. */
@@ -137,7 +137,7 @@ function formatUtc(instant: Date): string {
   return `${pad(instant.getUTCFullYear(), 4)}-${pad(instant.getUTCMonth() + 1)}-${pad(instant.getUTCDate())}T${pad(instant.getUTCHours())}:${pad(instant.getUTCMinutes())}:${pad(instant.getUTCSeconds())}`;
 }
 
-/** At least three fraction digits, and the rest of a value stored outside the API up to its last non-zero one. */
-function canonicalFraction(fraction: string): string {
-  return fraction.padEnd(3, '0').replace(/(?<=\d{3})0+$/, '');
+/** Three fraction digits: further ones, which only SQL outside the API can store, are dropped. */
+function millisecondFraction(fraction: string): string {
+  return fraction.slice(0, STORED_FRACTION_DIGITS).padEnd(STORED_FRACTION_DIGITS, '0');
 }

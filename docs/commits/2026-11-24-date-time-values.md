@@ -25,3 +25,4 @@ Issue [#117](https://github.com/SynArch-NL/HealthyData/issues/117). HD checked a
 
 - Inputs that were accepted before and are refused now: everything but `YYYY-MM-DDThh:mm:ss[.f](Z|±hh:mm)`, such as non-ISO texts (`April 15, 2026 13:45:00 Z`, a space instead of `T`), a time without seconds (`2026-04-15T13:45Z`), a date without a time (`2026-04-15Z`, `2026-04Z`), a lowercase `t` or `z`, an extended year (`+002026-…`); and dates that do not exist, offsets beyond 14 hours, and UTC years outside 0001 to 9999. The returned form is unchanged.
 - `xsd:time` and the duplicate lexical rules in the API and the storage mapping stay for #122 and #140.
+- Codex's review: a value stored by SQL outside the API with a finer fraction than milliseconds was returned with up to six fraction digits, against the documented `.fffZ`; the read now cuts it to milliseconds, as before this change.

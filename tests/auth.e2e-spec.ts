@@ -407,12 +407,21 @@ describe('Client authentication and scopes against PostgreSQL', () => {
     const transactions = vi.spyOn(db, 'transaction');
     expect((await datasets.readShapeTriples(1000)).map((triple) => triple.id)).toEqual(read.map((triple) => triple.id));
     expect(transactions).toHaveBeenCalledWith(expect.any(Function), { readOnlySnapshot: true });
-    // Lists and class hierarchies of data count towards the limit, as in a full read.
-    await expect(datasets.readShapeTriples(5, db)).rejects.toMatchObject({ response: { code: 'ValidationResourceLimit' } });
     const subjects = new Set(read.map((triple) => triple.subject.value.slice((base + 'shapes/').length)));
     // Reached only by reference, through a path node stored first, or through a shared list.
     for (const node of ['O1', 'M', 'N', 'N2', 'Not', 'Q', 'al1', 'al2', 'seq2', 'zom', 'inv', 'ig1', 'or1', 'Patient']) expect(subjects).toContain(node);
     for (const node of ['data1', 'list1', 'report', 'onto', 'decl']) expect(subjects).not.toContain(node);
+  });
+
+  it('reads at most the limit of structure triples, the lists of data included, as a full read', async () => {
+    const items = [
+      [base + 'limit/S', RDF + 'type', SH + 'NodeShape'], [base + 'limit/S', SH + 'targetClass', base + 'limit/A'],
+      [base + 'limit/list', RDF + 'first', base + 'limit/x'], [base + 'limit/list', RDF + 'rest', RDF + 'nil'],
+    ].map(([s, p, o]) => t(s!, p!, o!));
+    expect((await as(admin, 'POST', '/triples/batch', { mode: 'all-or-nothing', items })).statusCode).toBe(201);
+    // Four structure triples: the type, the target and the data list's two.
+    expect((await datasets.readShapeTriples(4, db)).map((triple) => triple.subject.value)).toEqual([base + 'limit/S', base + 'limit/S']);
+    await expect(datasets.readShapeTriples(3, db)).rejects.toMatchObject({ response: { code: 'ValidationResourceLimit', retryable: false } });
   });
 
   it('lets a client with triples:write write data', async () => {

@@ -261,7 +261,8 @@ export class CoreDatasetRepository {
    * subject (see `shapeNodes`, which also names the one difference with the worker). Reads the
    * triples with those predicates first, at most `limit` (SHACL_MAX_DATA_TRIPLES, as a full read;
    * 503 ValidationResourceLimit above it), then the triples of the nodes found; without an executor,
-   * both in one read-only snapshot.
+   * both in one read-only snapshot. Only the first read is capped: the second reads the triples of
+   * the shape nodes, a part of a store that validated writes keep below the same limit.
    */
   async readShapeTriples(limit: number, executor?: QueryExecutor): Promise<CoreTriple[]> {
     // Two phases, so one snapshot: a shape write that commits in between must not mix two states.

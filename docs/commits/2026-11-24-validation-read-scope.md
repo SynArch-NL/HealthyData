@@ -54,22 +54,26 @@ Both reads run in one read-only snapshot. No job reaches the worker.
   - **The route table of the plan, the `includeGraph` description and the 403 cases of `docs/api/api-layer.md` did not name the extra scope.**
   - **This note claimed coverage that the test did not give.**
 
-  Codex's review found two more, both fixed:
+  Codex's reviews found four more, all fixed:
   - the two reads of `readShapeTriples` could combine two states when a shape write committed in between;
   - the refusal line left out the end user of `x-on-behalf-of`, which the guard's line names;
   - the roots left out the worker's unsupported extension predicates (`sh:sparql`, `sh:js`, `sh:rule`, `sh:target`, `sh:expression`, `sh:values`), so such a shape, written outside the API, was left out; the list is now shared with the worker too;
   - likewise the subjects of `owl:imports` and of the SHACL classes the worker refuses (`sh:ConstraintComponent`, `sh:JSConstraint`, `sh:SPARQLConstraint`, `sh:SPARQLTarget`): their triples are now returned, so a store the validator refuses shows why, and that class list is shared with the worker as well.
 
   Codex's last review found two more, both fixed:
-  - the structure read selects the lists and class hierarchies of data as well, without the bound the old full read had; it now reads at most `SHACL_MAX_DATA_TRIPLES` triples and answers 503 `ValidationResourceLimit` above it, as a full read does;
-  - the worker took a subject typed with a literal that spells `sh:NodeShape` or `sh:PropertyShape` as a shape, where `readShapeTriples`, `touchesStoredShapes` and the engine take an IRI only; the worker now requires an IRI too (`tests/validation/core-validation.spec.ts`).
+  - the structure read selects the lists and class hierarchies of data as well, without the bound the old full read had; that read now takes at most `SHACL_MAX_DATA_TRIPLES` triples and answers 503 `ValidationResourceLimit` above it, as a full read does (the second read, of the shape nodes' triples, stays a part of a store that validated writes keep below that limit);
+  - the worker took a subject typed with a literal that spells `sh:NodeShape` or `sh:PropertyShape` as a shape, where `readShapeTriples`, `touchesStoredShapes` and the engine take an IRI only; the worker now requires an IRI for that root too (`tests/validation/core-validation.spec.ts`). This changes a verdict: an unreferenced `S rdf:type "…#PropertyShape"` (a literal) answered 400 and is now an ordinary data triple. It is part of #124, whose other by-value comparisons of `rdf:type` in the worker stay with #124.
+
+  Own review of that last commit (Codex reviews four commits of a pull request at most): the boundary of the limit is now tested with a data list, and this note is corrected.
 
   Refuted or out of scope:
   - that `x-required-scopes` must name the extra scope (the description says it, as for `shapes:write`);
   - that a client with `validation:read` still learns whether an id exists and which shape-targeted classes it has (what the route is for; #125 accepts the summaries);
-  - that `readShapeTriples` needs a cap of its own (it reads part of a store that validated writes keep below `SHACL_MAX_DATA_TRIPLES`).
+  - at first, that `readShapeTriples` needs a cap of its own; Codex's last review showed that the structure read takes the lists of data too, and it is capped now.
 
 ## Remarks
 
 - No known consumer calls the route with `includeGraph=true`.
-- One deliberate difference with the worker remains: the worker also counts a literal subject with a SHACL parameter as a shape, which names no node of the store; `readShapeTriples` takes IRIs only, as `touchesStoredShapes` does.
+- Two deliberate differences with the worker remain, both with literals that name no node of the store; `readShapeTriples` takes IRIs only, as `touchesStoredShapes` does:
+  - the worker counts a literal subject with a SHACL parameter as a shape;
+  - it refuses a literal `rdf:type` that spells one of the refused classes, which `readShapeTriples` does not return. This is #124's.

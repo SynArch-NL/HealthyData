@@ -55,12 +55,15 @@ describe('Reads and /health while writers wait for the validation lock', () => {
   it('answers reads and /health at once, and every waiting writer 503 LockTimeout, retryable', async () => {
     let release!: () => void;
     const released = new Promise<void>((resolve) => (release = resolve));
+    let locked!: () => void;
+    const lockTaken = new Promise<void>((resolve) => (locked = resolve));
     // Stands for a long validation or an audit in another session.
     const holding = admin.transaction(async (executor) => {
       await executor.query(validationLock);
+      locked();
       await released;
     });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await lockTaken;
 
     const startedAt = Date.now();
     const writers = Array.from({ length: POOL_MAX + 2 }, (_, index) => timed('POST', '/triples', triple(index)));
@@ -77,6 +80,12 @@ describe('Reads and /health while writers wait for the validation lock', () => {
       expect(response.json()).toMatchObject({ statusCode: 503, code: 'LockTimeout', retryable: true });
     }
     expect(Date.now() - startedAt).toBeLessThan(LOCK_TIMEOUT_MS + 1500);
+
+    // An audit waits for the same lock, within the same limit, without a pooled connection.
+    const audit = await timed('POST', '/validation/dataset');
+    expect(audit.response.statusCode).toBe(503);
+    expect(audit.response.json()).toMatchObject({ code: 'LockTimeout', retryable: true });
+    expect(audit.ms).toBeLessThan(LOCK_TIMEOUT_MS + 1000);
 
     release();
     await holding;

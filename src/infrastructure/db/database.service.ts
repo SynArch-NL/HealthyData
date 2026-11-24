@@ -67,6 +67,10 @@ const KEEPALIVE_INITIAL_DELAY_MS = 10_000;
 
 /** Bounds the wait for the lock that follows it to the rest of the caller's time limit. */
 const LOCK_TIMEOUT_SQL = "SELECT set_config('lock_timeout', $1, true)";
+/** After the lock: the database's or role's own lock_timeout again, for the rest of the transaction. */
+const RESET_LOCK_TIMEOUT_SQL = 'SET LOCAL lock_timeout TO DEFAULT';
+/** pg-pool's error when no pooled connection becomes free within connectionTimeoutMillis. */
+const POOL_WAIT_TIMEOUT = 'timeout exceeded when trying to connect';
 
 /** PostgreSQL's SQLSTATEs of a cancelled statement and of a lock wait that ran out of time. */
 const QUERY_CANCELED = '57014';
@@ -187,10 +191,12 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
         try {
           await executor.query(lock);
         } catch (error: unknown) {
-          // statement_timeout can end the wait before lock_timeout does.
-          if (error instanceof ServiceUnavailableException && errorCode(error) === 'StatementTimeout') throw lockTimeout();
+          // lock_timeout ends the wait, or statement_timeout before it.
+          if (error instanceof ServiceUnavailableException && ['LockTimeout', 'StatementTimeout'].includes(String(errorCode(error)))) throw lockTimeout();
           throw error;
         }
+        // The limit was for this lock only; a later lock wait of the write keeps the usual setting.
+        await executor.query(RESET_LOCK_TIMEOUT_SQL);
         return callback(executor);
       });
     } finally {
@@ -458,7 +464,13 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
     try {
       return await pool.connect();
     } catch (error: unknown) {
-      this.logger.error(`Cannot get a PostgreSQL connection${describeSqlState(error)}`, stackForLog(error));
+      // A busy pool is a time limit, like a cancelled statement: a warning without a stack. A database
+      // that cannot be reached or refuses the connection is an error.
+      if (error instanceof Error && error.message === POOL_WAIT_TIMEOUT) {
+        this.logger.warn(`No pooled PostgreSQL connection became free within ${this.config.DB_POOL_ACQUIRE_TIMEOUT_MS} ms`);
+      } else {
+        this.logger.error(`Cannot get a PostgreSQL connection${describeSqlState(error)}`, stackForLog(error));
+      }
       throw new ServiceUnavailableException({ code: 'DatabaseUnavailable', message: 'Database is unavailable', retryable: true });
     }
   }
@@ -491,7 +503,7 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
         this.logger.warn(`PostgreSQL ${sqlState === QUERY_CANCELED ? 'cancelled a statement' : 'stopped waiting for a lock'} (SQLSTATE ${sqlState})`);
         throw sqlState === QUERY_CANCELED
           ? new ServiceUnavailableException({ code: 'StatementTimeout', message: 'Database statement time limit exceeded', retryable: false })
-          : lockTimeout();
+          : new ServiceUnavailableException({ code: 'LockTimeout', message: 'Timed out waiting for a database lock', retryable: true });
       }
       const constraint =
         typeof error === 'object' && error !== null && 'constraint' in error

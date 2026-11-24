@@ -15,7 +15,7 @@ const fake = vi.hoisted(() => {
 
   class FakePool {
     static failNextQuery: Error | undefined;
-    readonly options: { max: number; ssl: { cert?: Buffer; key?: Buffer; ca?: Buffer } | false };
+    readonly options: { max: number; keepAlive?: boolean; keepAliveInitialDelayMillis?: number; ssl: { cert?: Buffer; key?: Buffer; ca?: Buffer } | false };
     readonly queries: string[] = [];
     readonly listeners = new Map<string, Listener[]>();
     checkedOut = 0;
@@ -152,6 +152,8 @@ describe('database pool rotation on a renewed client certificate', () => {
     expect(fake.pools).toHaveLength(1);
     expect(fake.pools[0]!.options.ssl).toMatchObject({ rejectUnauthorized: true, ca: readFileSync(root.cert), cert: readFileSync(first.cert), key: readFileSync(first.key) });
     expect(fake.healthPools).toHaveLength(1);
+    // A connection that goes silent while idle is noticed by TCP keepalive.
+    for (const pool of [...fake.pools, ...fake.healthPools]) expect(pool.options).toMatchObject({ keepAlive: true, keepAliveInitialDelayMillis: 10_000 });
     expect(fake.healthPools[0]!.options.ssl).toMatchObject({ rejectUnauthorized: true, ca: readFileSync(root.cert), cert: readFileSync(first.cert), key: readFileSync(first.key) });
     expect(await service.ping()).toMatchObject({
       status: 'ok',

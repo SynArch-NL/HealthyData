@@ -244,22 +244,27 @@ The summaries come from `ShapeRepository`, behind the `ShapeCatalog` port, and t
 
 ## Limits on waiting
 
-Every wait of a request has a limit. Each is an environment variable in milliseconds, from 1 to
-86,400,000 (a day):
+A request waits for a pooled connection, for the validation lock, for PostgreSQL and for the
+client's own data, and each of these waits has a limit while PostgreSQL answers. The four `DB_*` and
+`HTTP_*` limits below are environment variables in milliseconds, from 1 to 86,400,000 (a day):
 
 | Variable | Default | Bounds | When exceeded |
 | --- | --- | --- | --- |
 | `DB_POOL_ACQUIRE_TIMEOUT_MS` | `10000` | the wait for a pooled connection, connecting included | `503` `DatabaseUnavailable`, `retryable: true`; also when PostgreSQL cannot be reached or refuses the connection |
-| `DB_LOCK_TIMEOUT_MS` | `60000` | the wait of a write, a dry run or an audit for the validation lock, in the process and in PostgreSQL together | `503` `LockTimeout`, `retryable: true`; nothing is written |
+| `DB_LOCK_TIMEOUT_MS` | `60000` | the wait of a write, a dry run or an audit for the validation lock, in the process and in PostgreSQL together; a connection that the pool gives only after that limit adds up to `DB_POOL_ACQUIRE_TIMEOUT_MS` | `503` `LockTimeout`, `retryable: true`; nothing is written |
 | `DB_STATEMENT_TIMEOUT_MS` | `60000` | one SQL statement (PostgreSQL's `statement_timeout`) | PostgreSQL cancels the statement, also when its caller has gone; `503` `StatementTimeout`, `retryable: false` |
-| `HTTP_REQUEST_TIMEOUT_MS` | `60000` | the time a client takes to send a whole request, headers and body | Node answers `408` and closes the connection; it checks every 30 seconds, so the answer can come up to 30 seconds later |
+| `HTTP_REQUEST_TIMEOUT_MS` | `60000` | the time a client takes to send a whole request, headers and body (also Node's `headersTimeout`, which is no longer) | Node answers `408` and closes the connection; it checks every 30 seconds, so the answer can come up to 30 seconds later |
 | `SHACL_MUTATION_TIMEOUT_MS`, `SHACL_AUDIT_TIMEOUT_MS` | `30000`, `300000` | the validation of a write and of an audit | `503` `ValidationTimeout` (see [SHACL Core validation](#shacl-core-validation)) |
 
 The validation lock serializes the writes, dry runs and audits of every HD instance on one
 database. Within one process they wait for it in a queue, first come first served, without a
 database connection; only the first of them waits in PostgreSQL. So writers that wait cannot take
 the pool from reads. `GET /health` checks the database over a connection of its own, so it answers
-while the pool is busy; PostgreSQL sees up to `DB_POOL_MAX` + 1 connections per instance.
+while the pool is busy. PostgreSQL sees up to `DB_POOL_MAX` + 1 connections per instance, plus those
+of the previous pool while a renewed client certificate replaces it. The limit on the validation lock
+applies to that lock only: the rest of the write's transaction has the database's own
+`lock_timeout`, and another lock that is not free in time answers `503` `LockTimeout` "Timed out
+waiting for a database lock".
 
 An audit (`POST /validation/dataset`) holds the validation lock for its whole validation, up to
 `SHACL_AUDIT_TIMEOUT_MS`: writes that arrive meanwhile wait, and answer `503` `LockTimeout` after
@@ -268,12 +273,18 @@ Reading a snapshot instead would not let writes through sooner: the validator ru
 a time, so they would wait behind the audit there, without a limit.
 
 HD's connections to PostgreSQL use TCP keepalive, first probing after 10 seconds without traffic, so
-a connection that goes silent without being closed is given up after the operating system's
+an idle connection that goes silent without being closed is given up after the operating system's
 keepalive probes fail, not after its default idle time of hours.
 
-Not bounded yet: the wait of a validation for the ones before it in the validator. Writes never
-wait there behind one another, but they can wait behind the legacy subject routes, which validate
-without the lock ([#165](https://github.com/SynArch-NL/HealthyData/issues/165)).
+Not bounded yet:
+
+- the wait of a validation for the ones before it in the validator. Writes never wait there behind
+  one another, but they can wait behind the legacy subject routes, which validate without the lock
+  ([#165](https://github.com/SynArch-NL/HealthyData/issues/165));
+- a statement whose reply never comes: a server or proxy that keeps the connection open without
+  answering, or a host that disappears while HD's data is still unacknowledged. Keepalive does not
+  probe such a connection, so the write waits until TCP gives up, and the writes behind it in the
+  process answer `LockTimeout` meanwhile ([#169](https://github.com/SynArch-NL/HealthyData/issues/169)).
 
 ## Reliability and consistency
 
@@ -281,7 +292,7 @@ without the lock ([#165](https://github.com/SynArch-NL/HealthyData/issues/165)).
 - RDF metadata resolution for triple reads and subject graph reads lives in one place, so semantic interpretation stays consistent
 - batch error mapping uses one shared helper, so request mapping and runtime processing follow the same status and message rules
 - explicit shape input guards that `minCount` may not exceed `maxCount`
-- a transaction whose PostgreSQL connection ends (PostgreSQL restarts or fails over, its backend is terminated, the network connection is reset) answers `503` `Database connection lost`, and the process keeps serving with new connections; a connection that goes silent without being closed is noticed by TCP keepalive (see [Limits on waiting](#limits-on-waiting))
+- a transaction whose PostgreSQL connection ends (PostgreSQL restarts or fails over, its backend is terminated, the network connection is reset) answers `503` `Database connection lost`, and the process keeps serving with new connections; an idle connection that goes silent without being closed is noticed by TCP keepalive, one with a statement in flight only when TCP gives up (see [Limits on waiting](#limits-on-waiting))
 - any other uncaught exception ends the process, as Node does by default: run HD under a supervisor that restarts it, such as systemd or a container restart policy (`npm run dev` starts it again only after a file changes)
 
 Remaining risk inherent to the existing OneDB schema:

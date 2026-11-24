@@ -27,7 +27,7 @@ export function createHttpAdapter(config: HttpAdapterConfig): FastifyAdapter {
         })
       : undefined;
 
-  return new FastifyAdapter({
+  const adapter = new FastifyAdapter({
     logger: false,
     bodyLimit: config.HTTP_BODY_LIMIT_BYTES,
     // Fastify 5 answers a route parameter above maxParamLength (default 100) with its own 414 in the
@@ -39,4 +39,11 @@ export function createHttpAdapter(config: HttpAdapterConfig): FastifyAdapter {
     ...(config.HTTP_REQUEST_TIMEOUT_MS ? { requestTimeout: config.HTTP_REQUEST_TIMEOUT_MS } : {}),
     ...(https ? { https } : {}),
   });
+  if (config.HTTP_REQUEST_TIMEOUT_MS) {
+    // Node bounds a whole request by the larger of headersTimeout (60 s by default) and
+    // requestTimeout, so a shorter limit needs a headersTimeout that is no longer.
+    const server = adapter.getInstance().server;
+    server.headersTimeout = Math.min(server.headersTimeout, config.HTTP_REQUEST_TIMEOUT_MS);
+  }
+  return adapter;
 }

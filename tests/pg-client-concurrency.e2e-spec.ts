@@ -149,8 +149,9 @@ describe.each([false, true])('One query at a time per PostgreSQL client (increme
         expect((await repository.getShapeDefinitions(executor)).map((shape) => shape.id)).toEqual([base + 'PersonShape']);
       }
       const reader = datasets.reader(executor);
-      expect((await reader.triplesWithObjects([base + 'link'], [base + 'p', base + 'nobody'])).map((triple) => triple.subject.value)).toEqual([base + 'x']);
-      expect((await reader.triplesOfSubjects([base + 'p'])).length).toBe(7);
+      const node = (value: string) => ({ type: 'iri' as const, value });
+      expect((await reader.triplesWithObjects([base + 'link'], [node(base + 'p'), node(base + 'nobody')])).map((triple) => triple.subject.value)).toEqual([base + 'x']);
+      expect((await reader.triplesOfSubjects([node(base + 'p')])).length).toBe(7);
     });
     expectOneQueryAtATime();
   });

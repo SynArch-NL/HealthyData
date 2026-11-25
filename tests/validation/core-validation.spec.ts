@@ -244,3 +244,18 @@ describe('the blank nodes of the shapes', () => {
     await expect(service().validate(dataset(rdf + shape + planted + bogus))).rejects.toMatchObject({response:{code:'InvalidShapesGraph'}});
   });
 });
+
+// A type is an IRI: a literal that spells a SHACL class is data, in the shape check too (#124).
+describe('the shape check compares rdf:type objects by term kind', () => {
+  const SH = 'http://www.w3.org/ns/shacl#';
+  const typed = (cls: string, literal: boolean) => `rdf:type ${literal ? JSON.stringify(SH + cls) : 'sh:' + cls}`;
+  const rdf = '@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>. ';
+  it.each([
+    ['sh:PropertyShape on a shape without a path', (literal: boolean) => `ex:S a sh:NodeShape; sh:targetClass ex:A; sh:node ex:T. ex:T ${typed('PropertyShape', literal)}; sh:nodeKind sh:IRI.`],
+    ['sh:NodeShape on a property shape', (literal: boolean) => `ex:S a sh:NodeShape; sh:targetClass ex:A; sh:property ex:P. ex:P sh:path ex:p; ${typed('NodeShape', literal)}.`],
+    ...['ConstraintComponent', 'JSConstraint', 'SPARQLConstraint', 'SPARQLTarget'].map((cls) => [`sh:${cls} on a data node`, (literal: boolean) => `ex:x ${typed(cls, literal)}.`] as const),
+  ] as const)('accepts a literal that spells %s, and refuses the IRI', async (_case, shapes) => {
+    expect((await service().validate(dataset(rdf + shapes(true) + ' ex:a a ex:A.'))).valid).toBe(true);
+    await expect(service().validate(dataset(rdf + shapes(false) + ' ex:a a ex:A.'))).rejects.toMatchObject({ response: { code: 'InvalidShapesGraph' } });
+  });
+});

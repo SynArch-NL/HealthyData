@@ -12,6 +12,11 @@ const SH = 'http://www.w3.org/ns/shacl#';
 const RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
 const allowed = new Set(${JSON.stringify(SHACL_CORE_PARAMETERS)});
 function fail(message) { const error = new Error(message); error.code = 'InvalidShapesGraph'; throw error; }
+// Whether a quad types its subject with the class IRI; a literal object of that spelling does not.
+const isType = (q, iri) => q.predicate.value === RDF+'type' && q.object.termType === 'NamedNode' && q.object.value === iri;
+// The identity of a term, as termKey in core-incremental.ts gives it: kind and value, and a literal's
+// language or else its datatype. A node of the shapes' lists and paths counts by its IRI.
+const keyOf = t => JSON.stringify(t.termType === 'Literal' ? ['literal', t.value, t.language ? '@'+t.language : t.datatype.value] : ['iri', nameOf(t)]);
 function checkShapes(dataset) {
   const all = [...dataset];
   const bySubject = new Map();
@@ -90,8 +95,9 @@ function checkShapes(dataset) {
     for (const predicate of new Set(qs.filter(q => q.predicate.value.startsWith(SH)).map(q => q.predicate.value))) {
       if (['path','datatype','nodeKind','minCount','maxCount','minExclusive','minInclusive','maxExclusive','maxInclusive','minLength','maxLength','pattern','flags','uniqueLang','qualifiedValueShape','qualifiedMinCount','qualifiedMaxCount','qualifiedValueShapesDisjoint','closed','ignoredProperties','deactivated','severity'].some(name => predicate === SH+name) && qs.filter(q => q.predicate.value === predicate).length > 1) fail('Multiple SHACL parameter values for '+predicate);
     }
-    if (qs.some(q => q.predicate.value === RDF+'type' && q.object.value === SH+'PropertyShape') && paths.length !== 1) fail('Property shape requires exactly one path');
-    if (qs.some(q => q.predicate.value === RDF+'type' && q.object.value === SH+'NodeShape') && paths.length) fail('Node shape cannot have a path');
+    // A type is an IRI: a literal that spells a SHACL class is data, as everywhere in this check.
+    if (qs.some(q => isType(q, SH+'PropertyShape')) && paths.length !== 1) fail('Property shape requires exactly one path');
+    if (qs.some(q => isType(q, SH+'NodeShape')) && paths.length) fail('Node shape cannot have a path');
     if (!paths.length && qs.some(q => ['minCount','maxCount','uniqueLang','lessThan','lessThanOrEquals','qualifiedValueShape','qualifiedMinCount','qualifiedMaxCount'].some(name => q.predicate.value === SH+name))) fail('Property-only constraint on a node shape');
     if (qs.some(q => [SH+'qualifiedMinCount',SH+'qualifiedMaxCount'].includes(q.predicate.value)) && !qs.some(q => q.predicate.value === SH+'qualifiedValueShape')) fail('Qualified count requires qualifiedValueShape');
     for (const pattern of qs.filter(q => q.predicate.value === SH+'pattern')) {
@@ -103,7 +109,7 @@ function checkShapes(dataset) {
   }
   roots.forEach(root => visit(root));
   // Reject extension declarations even if they have no conventional target.
-  for (const q of all) if ((shapeNodes.has(q.subject.value) && q.predicate.value.startsWith(SH) && !allowed.has(q.predicate.value.slice(SH.length))) || q.predicate.value === 'http://www.w3.org/2002/07/owl#imports' || (q.predicate.value === RDF+'type' && ${JSON.stringify(SHACL_REFUSED_CLASSES)}.map(name => SH+name).includes(q.object.value))) fail('Unsupported SHACL/import construct '+q.predicate.value);
+  for (const q of all) if ((shapeNodes.has(q.subject.value) && q.predicate.value.startsWith(SH) && !allowed.has(q.predicate.value.slice(SH.length))) || q.predicate.value === 'http://www.w3.org/2002/07/owl#imports' || ${JSON.stringify(SHACL_REFUSED_CLASSES)}.some(name => isType(q, SH+name))) fail('Unsupported SHACL/import construct '+q.predicate.value);
   // sh:class includes rdfs:subClassOf semantics; preserve ontology triples for compilation.
   all.filter(q => q.predicate.value === 'http://www.w3.org/2000/01/rdf-schema#subClassOf').forEach(q => shapeQuads.add(q));
   return { quads: [...shapeQuads], roots: [...roots] };
@@ -182,9 +188,10 @@ parentPort.on('message', async ({ triples, explicitShapes, subject, inspect, foc
     const targetContext = { focusNode: new PathList({dataset:data,factory}) };
     // With focus nodes (incremental validation), the data is a subgraph around them. Each shape
     // validates only its targets among them, with everything that follows from them, such as the
-    // results of nested shapes, which name a value node as focus node.
-    const focusSet = focus ? new Set(focus) : undefined;
-    const counts = term => (!subject || nameOf(term) === subject) && (!focusSet || focusSet.has(nameOf(term)));
+    // results of nested shapes, which name a value node as focus node. A focus node is a term: a
+    // literal target is validated when that literal is a focus node, not an IRI of its spelling.
+    const focusSet = focus ? new Set(focus.map(t => keyOf(term(t)))) : undefined;
+    const counts = t => (!subject || nameOf(t) === subject) && (!focusSet || focusSet.has(keyOf(t)));
     const appliedShapeIds = [];
     const reportResults = [];
     for (const shape of [...cachedValidator.shapes.values()]) {

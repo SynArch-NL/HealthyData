@@ -3,8 +3,8 @@ import { Worker } from 'node:worker_threads';
 import { APP_CONFIG } from '../../infrastructure/db/database.constants';
 import { DatabaseService, type QueryExecutor } from '../../infrastructure/db/database.service';
 import type { AppConfig } from '../env.schema';
-import { CoreDatasetRepository, validationLock, type CoreTriple } from './core-dataset';
-import { affectedFocusNodes, focusSubgraph, plannedReader, type DatasetChange } from './core-incremental';
+import { CoreDatasetRepository, validationLock, type CoreTerm, type CoreTriple } from './core-dataset';
+import { affectedFocusNodes, focusSubgraph, plannedReader, UnreadableNode, type DatasetChange } from './core-incremental';
 import { analyzeShapes, isShapeChange, type ReadModel } from './core-read-patterns';
 import { coreWorkerSource } from './core-worker-source';
 import type { ShapeDefinition } from './shape-definition';
@@ -62,7 +62,7 @@ export class CoreValidationService implements OnModuleDestroy {
    * Incremental validation (core-incremental.ts). It relies on the stored dataset conforming before
    * the change, which every validated write keeps. It falls back to a full validation when the
    * shapes are not known yet, changed since they were read, are changed by this change, or can
-   * read without bound.
+   * read without bound, and when a literal node has no stored form to look it up by.
    */
   private async validateChange(executor: QueryExecutor, change: DatasetChange, planned: boolean): Promise<ShapeValidationResult> {
     const fingerprint = await this.datasets.shapeFingerprint(executor);
@@ -77,9 +77,17 @@ export class CoreValidationService implements OnModuleDestroy {
     if (count > this.config.SHACL_MAX_DATA_TRIPLES) throw new ServiceUnavailableException({ code:'ValidationResourceLimit',message:'SHACL dataset triple limit exceeded',retryable:false });
     const stored = this.datasets.reader(executor);
     const reader = planned ? plannedReader(stored, change) : stored;
-    const focus = await affectedFocusNodes(shapes.model, change, reader);
-    if (focus.size === 0) return { valid: true, conforms: true, errors: [], warnings: [], appliedShapeIds: [] };
-    return this.validate(await focusSubgraph(shapes.model, focus, reader), false, shapes.triples, undefined, false, [...focus]);
+    let focus: CoreTerm[], subgraph: CoreTriple[];
+    try {
+      focus = await affectedFocusNodes(shapes.model, change, reader);
+      subgraph = focus.length === 0 ? [] : await focusSubgraph(shapes.model, focus, reader);
+    } catch (error) {
+      // A literal that the store cannot be asked for: a full validation needs no lookup.
+      if (!(error instanceof UnreadableNode)) throw error;
+      return planned ? this.validatePlannedFully(executor, change, fingerprint) : this.validateStored(executor, false, fingerprint);
+    }
+    if (focus.length === 0) return { valid: true, conforms: true, errors: [], warnings: [], appliedShapeIds: [] };
+    return this.validate(subgraph, false, shapes.triples, undefined, false, focus);
   }
 
   /** Validates the stored dataset; with incremental validation on, it keeps the shapes it found. */
@@ -132,7 +140,7 @@ export class CoreValidationService implements OnModuleDestroy {
     return this.validate(data, true, shapes);
   }
 
-  validate(triples: CoreTriple[], audit = false, explicitShapes?: CoreTriple[], subject?: string, inspect = false, focus?: readonly string[]): Promise<ShapeValidationResult> {
+  validate(triples: CoreTriple[], audit = false, explicitShapes?: CoreTriple[], subject?: string, inspect = false, focus?: readonly CoreTerm[]): Promise<ShapeValidationResult> {
     if (triples.length > this.config.SHACL_MAX_DATA_TRIPLES) return Promise.reject(new ServiceUnavailableException({ code:'ValidationResourceLimit',message:'SHACL dataset triple limit exceeded',retryable:false }));
     const run = () => new Promise<ShapeValidationResult>((resolve,reject) => {
       const worker = this.worker ??= new Worker(coreWorkerSource, { eval: true, resourceLimits: { maxOldGenerationSizeMb: this.config.SHACL_WORKER_MAX_OLD_GENERATION_MB } });

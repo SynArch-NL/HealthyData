@@ -21,7 +21,7 @@ Without the lock, two writes overlap only between their insert and their validat
 
 ## Verification
 
-- `npm run typecheck` passes, and the full suite passes against a disposable PostgreSQL 16: 70 files, 746 tests.
+- `npm run typecheck` passes, and the full suite passes against a disposable PostgreSQL 16: 71 files, 753 tests, with `main` merged in.
 - `tests/validation-lock.e2e-spec.ts` passed in five runs in a row with the lock in place.
 - Each mutation below was applied alone, and both test files were run against it. "Both modes" means the case failed with incremental validation off and on.
 

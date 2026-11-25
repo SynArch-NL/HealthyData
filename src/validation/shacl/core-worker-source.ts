@@ -4,7 +4,7 @@ import { SHACL_CORE_PARAMETERS, SHACL_EXTENSION_ROOTS, SHACL_REFUSED_CLASSES } f
 export const coreWorkerSource = String.raw`
 const { parentPort } = require('node:worker_threads');
 const { createHash } = require('node:crypto');
-let cachedHash, cachedValidator, factory;
+let cachedHash, cachedValidator, factory, safeRegex;
 // The IRI of a term as the caller knows it: a node of the shapes' lists and paths is a blank node to
 // the engine, labelled by a hash of its IRI (see structuralNodes); reports and filters use the IRI.
 let nameOf = term => term.value;
@@ -70,6 +70,9 @@ function checkShapes(dataset) {
       if (['class','datatype','nodeKind','targetClass','targetSubjectsOf','targetObjectsOf'].includes(name) && q.object.termType !== 'NamedNode') fail('SHACL '+name+' requires an IRI');
       if (name === 'nodeKind' && !['IRI','Literal','BlankNode','BlankNodeOrIRI','BlankNodeOrLiteral','IRIOrLiteral'].some(kind => q.object.value === SH+kind)) fail('Unknown SHACL node kind');
       if (['pattern','flags'].includes(name) && q.object.datatype?.value !== 'http://www.w3.org/2001/XMLSchema#string') fail('SHACL '+name+' requires a string');
+      // The flags that SHACL defines and JavaScript shares. The engine compiles a pattern once per shape
+      // and reuses it, so a stateful flag (g, y) would make the verdict depend on the order of the values.
+      if (name === 'flags' && !/^[ims]*$/.test(q.object.value)) fail('SHACL flags support only i, m and s');
       if (['minCount','maxCount','minLength','maxLength','qualifiedMinCount','qualifiedMaxCount'].includes(name) && (!/^\d+$/.test(q.object.value) || q.object.datatype?.value !== 'http://www.w3.org/2001/XMLSchema#integer')) fail('Invalid SHACL count '+name);
       if (['deactivated','closed','uniqueLang','qualifiedValueShapesDisjoint'].includes(name) && (q.object.datatype?.value !== 'http://www.w3.org/2001/XMLSchema#boolean' || !['true','false','1','0'].includes(q.object.value))) fail('Invalid SHACL boolean '+name);
       // Until shacl-engine's result cache stops replaying a nested failure as conforming, a disjoint
@@ -80,6 +83,9 @@ function checkShapes(dataset) {
       if (['and','or','xone','in','languageIn','ignoredProperties'].includes(name)) {
         const members = list(q.object);
         if (name === 'languageIn' && members.some(t => t.datatype?.value !== 'http://www.w3.org/2001/XMLSchema#string')) fail('languageIn requires string list members');
+        // HD stores language tags in lower case, and the engine compares them by case: an upper-case
+        // member could never match.
+        if (name === 'languageIn' && members.some(t => t.value !== t.value.toLowerCase())) fail('languageIn requires lower-case language tags');
         if (name === 'ignoredProperties' && members.some(t => t.termType !== 'NamedNode')) fail('ignoredProperties requires IRI list members');
         if (['and','or','xone'].includes(name) && members.some(t => t.termType === 'Literal')) fail('Logical shape list members must be resources');
         if (['and','or','xone'].includes(name)) refs.push(...members.map(t => t.value));
@@ -102,7 +108,12 @@ function checkShapes(dataset) {
     if (qs.some(q => [SH+'qualifiedMinCount',SH+'qualifiedMaxCount'].includes(q.predicate.value)) && !qs.some(q => q.predicate.value === SH+'qualifiedValueShape')) fail('Qualified count requires qualifiedValueShape');
     for (const pattern of qs.filter(q => q.predicate.value === SH+'pattern')) {
       const flags = qs.find(q => q.predicate.value === SH+'flags')?.object.value || '';
-      try { new RegExp(pattern.object.value,flags); } catch { fail('Invalid SHACL pattern or flags'); }
+      let expression;
+      try { expression = new RegExp(pattern.object.value,flags); } catch { fail('Invalid SHACL pattern or flags'); }
+      // A JavaScript expression backtracks: nested quantifiers such as ^(a+)+$ take exponential time on
+      // some values, holding the validation lock. safe-regex2 refuses a star height above one, more than
+      // 25 repetitions, and syntax it cannot read, such as lookbehind, which XPath patterns lack too.
+      if (!safeRegex(expression)) fail('SHACL pattern refused: nested quantifiers, more than 25 repetitions, or syntax outside the supported dialect');
     }
     dependencies.set(id, refs);
     refs.forEach(ref => visit(ref, next));
@@ -167,9 +178,10 @@ function shapeStructure(triples) {
 parentPort.on('message', async ({ triples, explicitShapes, subject, inspect, focus }) => {
   try {
     if (!factory) {
-      const [model, datasets] = await Promise.all([import('@rdfjs/data-model'), import('@rdfjs/dataset')]);
+      const [model, datasets, safe] = await Promise.all([import('@rdfjs/data-model'), import('@rdfjs/dataset'), import('safe-regex2')]);
       factory = Object.create(model.default);
       factory.dataset = datasets.default.dataset.bind(datasets.default);
+      safeRegex = safe.default;
     }
     const structuralNodes = shapeStructure([...triples,...(explicitShapes || [])]);
     const labels = new Map([...structuralNodes].map(iri => [createHash('sha256').update(iri).digest('hex'), iri]));

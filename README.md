@@ -178,7 +178,10 @@ Only Violation blocks; Warning/Info are listed separately in `warnings`.
 SPARQL, scripts, AF, imports and recursive shapes are rejected, and so is
 `sh:qualifiedValueShapesDisjoint true` until the engine counts disjoint qualified values correctly
 ([ADR 0004](docs/architecture/adr-0004-refuse-disjoint-qualified-value-shapes.md),
-[#102](https://github.com/SynArch-NL/HealthyData/issues/102)). A dataset that already holds such a shape answers
+[#102](https://github.com/SynArch-NL/HealthyData/issues/102)). So are `sh:flags` other than `i`, `m` and `s`,
+a `sh:pattern` with nested quantifiers, and a `sh:languageIn` member with an upper-case letter, where the engine's
+verdict would be wrong or costly ([ADR 0006](docs/architecture/adr-0006-deviations-from-shacl-core.md); see
+[Storing shapes](#storing-shapes) for the deviations that are documented instead). A dataset that already holds such a shape answers
 400 to every validated write until a write with `shapes:write` deletes the triple or sets it to `false`.
 `InvalidShapesGraph` (400) distinguishes schema errors from data violations.
 Worker errors, timeouts and the triple limit return recognizable 503 codes and a rollback,
@@ -209,7 +212,16 @@ Shapes are ordinary triples in the same store as the data, written through the s
 - Counts and lengths (`sh:minCount`, `sh:maxCount`, `sh:minLength`, `sh:maxLength`, `sh:qualifiedMinCount`, `sh:qualifiedMaxCount`) are `xsd:integer` literals, `sh:pattern` and `sh:flags` are `xsd:string`, and `sh:closed`, `sh:deactivated`, `sh:uniqueLang` and `sh:qualifiedValueShapesDisjoint` are `xsd:boolean`. `sh:class`, `sh:datatype`, `sh:nodeKind`, `sh:targetClass`, `sh:targetSubjectsOf` and `sh:targetObjectsOf` take an IRI.
 - `rdfs:subClassOf` triples in the store count for `sh:targetClass` and `sh:class`, as SHACL Core defines.
 - Literal values in shapes (`sh:in`, `sh:hasValue`, the range constraints) must match how OneDB stores values; OneDB normalizes some lexical forms, for example `xsd:dateTime` to UTC.
-- The members of `sh:languageIn` are `xsd:string` literals (`"nl"`). `sh:message`, `sh:name` and `sh:description` may be language-tagged; a validation report joins all messages of a result with `; `, whatever their language.
+- The members of `sh:languageIn` are `xsd:string` literals in lower case (`"nl"`, `"en-us"`): HD stores language tags in lower case, so an upper-case member is refused with `InvalidShapesGraph`. `sh:message`, `sh:name` and `sh:description` may be language-tagged; a validation report joins all messages of a result with `; `, whatever their language.
+- `sh:pattern` runs as a JavaScript regular expression, not in the XPath dialect that SHACL names. Character class subtraction and the classes `\i` and `\c` do not exist, and `\p{Lu}` is not a Unicode class, because the `u` flag is not accepted. `sh:flags` takes only `i`, `m` and `s`. A pattern with nested quantifiers (`^(a+)+$`), more than 25 repetitions, or lookbehind is refused with `InvalidShapesGraph`, because such a pattern can take exponential time on some values. The check is a heuristic: it also refuses `^[a-z]+(-[a-z]+)*$`, and it lets `^(a|a)*$` through, which the mutation timeout then bounds ([ADR 0006](docs/architecture/adr-0006-deviations-from-shacl-core.md)).
+
+The engine deviates from SHACL Core in a few places that HD does not refuse. A shape that relies on SHACL Core there gets another verdict:
+
+- **Closed shapes.** A closed shape (`sh:closed true`) whose property shape has the path `[sh:inversePath ex:p]` also allows a forward `ex:p`.
+- **Implicit class targets.** Every `sh:NodeShape` is an implicit class target, also when it is not an `rdfs:Class`. Data typed with the IRI of a node shape is validated against it.
+- **`sh:languageIn` prefixes.** It matches a prefix without a hyphen boundary: `("en")` also accepts `@eng`, not only `@en` and `@en-us`.
+
+A run of the W3C SHACL Core test suite is recorded in [ADR 0006](docs/architecture/adr-0006-deviations-from-shacl-core.md#conformance-run).
 
 For example, an observation must have exactly one status, `final` or `amended`. In Turtle, with every node an IRI:
 

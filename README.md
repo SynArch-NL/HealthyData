@@ -164,7 +164,8 @@ Routes:
   Use that hash for the commit. Missing delete IDs or a stale hash
   return 409. A commit writes within the transaction and then validates
   the dataset as written once; a violation returns 400 and rolls back the whole
-  transaction. A dry run validates the intended end state in memory. Only exactly designated triples are
+  transaction. A dry run validates the intended end state in memory, with the inserted values as
+  storage will hold them, so it gives the verdict of the commit. Only exactly designated triples are
   deleted; shared values and other graphs are preserved.
 
 The subject routes under `/validation/subjects` are legacy adapters to the same engine (see

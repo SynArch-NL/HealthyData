@@ -27,7 +27,7 @@ import { ValueStorageService } from '../onedb-values/value-storage.service';
 import { SubjectShapeValidationService } from '../../validation/shacl/subject-shape-validation.service';
 import type { SubjectValidationGraph, ValidationGraphTriple, ValidationGraphValue } from '../../validation/shacl/validation.types';
 import { TripleRepository } from './triple.repository';
-import { validationLock, inputTriple, stateHash, type CoreTriple } from '../../validation/shacl/core-dataset';
+import { validationLock, inputTriple, stateHash, storedTerm, type CoreTriple } from '../../validation/shacl/core-dataset';
 import { CoreValidationService } from '../../validation/shacl/core-validation.service';
 import { containsShapeTriples, listNodeSubjects } from '../../validation/shacl/core-read-patterns';
 import { ValidationFailedException } from '../../validation/shacl/validation.exception';
@@ -86,7 +86,9 @@ export class TripleService {
       const deleted = new Set(request.deleteTripleIds);
       const deletedTriples = before ? before.filter(t => deleted.has(t.id)) : await core.datasets.readByIds(executor,[...deleted]);
       if (deleted.size !== request.deleteTripleIds.length || deletedTriples.length !== deleted.size) throw new ConflictException('Deleted triples are missing or duplicated');
-      const inserts = request.insert.map((input,index) => inputTriple(input,'pending-'+index));
+      // The terms as the commit stores and reads them back, so the dry run judges the same forms,
+      // refuses what storage refuses, and hashes the subjects as stored.
+      const inserts = await this.planInserts(request.insert, executor);
       // HD's reserved namespace is not for the API to delete from either.
       if (deletedTriples.some(triple => isReservedMetadataTriple(triple.subject.value, triple.predicate.value))) throw new BadRequestException(RESERVED_NAMESPACE_MESSAGE);
       await this.assertShapeScope(executor, inserts, deletedTriples);
@@ -111,6 +113,17 @@ export class TripleService {
     // A dry run commits nothing; a commit is recorded for the request's audit line.
     if (!request.dryRun) markCommitted();
     return result;
+  }
+
+  /**
+   * Triples to insert, with the terms the commit will store and read back (#121): each value goes
+   * through the storage mapping, which refuses what storage refuses, and is read back as stored.
+   */
+  async planInserts(inputs: readonly TripleCreateInput[], executor: QueryExecutor): Promise<CoreTriple[]> {
+    const positions = ['subject', 'predicate', 'object'] as const;
+    const resolved = inputs.flatMap((input) => positions.map((position) => resolveOneDbWriteMapping(toStoredValueInput(input[position], position))));
+    const terms = (await this.valueReadService.plannedReadValues(resolved, executor)).map(storedTerm);
+    return inputs.map((_, index) => ({ id: `pending-${index}`, subject: terms[3 * index]!, predicate: terms[3 * index + 1]!, object: terms[3 * index + 2]! }));
   }
 
   async createTriple(input: TripleCreateInput): Promise<ExpandedTriple> {

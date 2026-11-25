@@ -151,6 +151,22 @@ export class OneDbValueRepository {
     return mapStoredRows(mapping, values.length, result.rows);
   }
 
+  /**
+   * The values that PostgreSQL reads back for these floats once they are stored as `real`: its own
+   * text form of each, as node-postgres parses it. Only the database knows that form exactly (it
+   * depends on its float output rules and `extra_float_digits`), so a dry run asks it (#121).
+   */
+  async readBackReals(executor: QueryExecutor, values: readonly number[]): Promise<number[]> {
+    if (values.length === 0) return [];
+    const result = await executor.query<{ value: number }>(
+      `SELECT "input"."value"
+       FROM unnest($1::real[]) WITH ORDINALITY AS "input"("value", "position")
+       ORDER BY "input"."position"`,
+      [[...values]],
+    );
+    return result.rows.map((row) => row.value);
+  }
+
   async insertValueList(
     executor: QueryExecutor,
     dataTypeId: number,

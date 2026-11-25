@@ -38,4 +38,4 @@ A dry run now builds its inserted terms through the storage mapping (`resolveOne
 ## Remarks
 
 - One implementation of the lexical rules per datatype is #140; it would make `plannedReadValue` a lookup.
-- A string with a lone surrogate is still planned as sent and stored with U+FFFD: #176.
+- A string with a lone surrogate is planned as node-postgres sends it to PostgreSQL, with U+FFFD in its place, so the dry run judges and hashes what is stored (from Codex's review). Refusing such strings altogether is #176.

@@ -123,11 +123,18 @@ export class ValueReadService {
  * What reading a value back gives once it is stored, computed from what the mapping writes
  * (`resolveOneDbWriteMapping`). A dry run of a transaction validates these, so that it judges what
  * the commit stores and reads back (#121). Every column returns what was written, apart from a
- * `real`, whose read-back `plannedReadValues` asks the database for.
+ * `real`, whose read-back `plannedReadValues` asks the database for, and text with a lone surrogate:
+ * node-postgres encodes it as UTF-8 with U+FFFD in its place (#176), as `asStoredText` does.
  */
 export function plannedReadValue(resolved: ResolvedValueWrite): ValueReadResult {
-  const { mapping, rawValue, qualifier } = resolved;
-  return toValueReadResult('planned', mapping, { value: rawValue as StoredPrimitiveValue, ...(qualifier !== undefined ? { qualifier } : {}) } as StoredValueRow);
+  const { mapping, qualifier } = resolved;
+  const rawValue = typeof resolved.rawValue === 'string' ? asStoredText(resolved.rawValue) : resolved.rawValue;
+  return toValueReadResult('planned', mapping, { value: rawValue as StoredPrimitiveValue, ...(qualifier !== undefined ? { qualifier: asStoredText(qualifier) } : {}) } as StoredValueRow);
+}
+
+/** Text as PostgreSQL receives it from node-postgres: UTF-8, with U+FFFD for a lone surrogate. */
+function asStoredText(text: string): string {
+  return Buffer.from(text, 'utf8').toString('utf8');
 }
 
 function toValueReadResult(valueListId: string, mapping: OneDbValueMapping, stored: StoredValueRow): ValueReadResult {

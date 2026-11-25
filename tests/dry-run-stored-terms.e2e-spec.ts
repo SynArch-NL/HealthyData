@@ -124,6 +124,16 @@ describe('A dry run of POST /triples/transaction', () => {
     expect(commit.statusCode, commit.body).toBe(200);
   });
 
+  it('hashes a subject IRI with a lone surrogate as stored, so a dry run that has gone stale answers 409', async () => {
+    // PostgreSQL stores the IRI with U+FFFD in place of the surrogate.
+    const insert = [triple(`${EX}s\uD800`, `${EX}p`, { term: '"a"' })];
+    const dryRun = await send({ deleteTripleIds: [], insert, dryRun: true });
+    expect(dryRun.statusCode, dryRun.body).toBe(200);
+    expect((await app.inject({ method: 'POST', url: '/triples', payload: triple(`${EX}s\uDBFF`, `${EX}q`, { term: '"b"' }) })).statusCode).toBe(201);
+    const commit = await send({ deleteTripleIds: [], insert, dryRun: false, expectedStateHash: dryRun.json().expectedStateHash });
+    expect(commit.statusCode).toBe(409);
+  });
+
   it('hashes a literal subject as stored, so a dry run that has gone stale answers 409', async () => {
     const insert = [{ subject: { type: 'decimal', value: '1.50' }, predicate: iri(`${EX}p`), object: { term: '"a"' } }];
     const dryRun = await send({ deleteTripleIds: [], insert, dryRun: true });
@@ -159,6 +169,9 @@ describe('A dry run of POST /triples/transaction', () => {
     ['rdf:langString', '"tekst"@NL'],
     ['xsd:anyURI', '"https://dry-run.e2e/x"^^xsd:anyURI'],
     ['an IRI', '<https://dry-run.e2e/o>'],
+    ['a string with a lone surrogate', '"a\uD800b"'],
+    ['an IRI with a lone surrogate', '<https://dry-run.e2e/o\uD800>'],
+    ['an anyURI with a lone surrogate', '"https://dry-run.e2e/x\uD800"^^xsd:anyURI'],
   ])('plans for %s the term that is read back after storing it', async (_datatype, term) => {
     const input = toCreateTripleInput(triple(`${EX}s`, `${EX}p`, { term }) as never);
     const [planned] = await triples.planInserts([input], db);

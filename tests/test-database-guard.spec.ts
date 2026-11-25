@@ -47,6 +47,7 @@ describe('the test database guard', () => {
     expect(() => assertDisposableTestDatabase('onedb', { TEST_DB_DISPOSABLE: 'onedb_ci' })).toThrow('Test database guard');
     expect(() => assertDisposableTestDatabase('onedb', { TEST_DB_DISPOSABLE: 'true' })).toThrow('Test database guard');
     expect(() => assertDisposableTestDatabase('OneDB', { TEST_DB_DISPOSABLE: 'onedb' })).toThrow('Test database guard');
+    expect(() => assertDisposableTestDatabase(`${ONEDB_TEST_DATABASE}_keep`, {})).toThrow('Test database guard');
     expect(() => assertDisposableTestDatabase('', { TEST_DB_DISPOSABLE: '' })).toThrow('a connection without a database name');
     expect(() => assertDisposableTestDatabase(undefined, {})).toThrow('a connection without a database name');
   });
@@ -60,6 +61,16 @@ describe('the test database guard', () => {
     vi.stubEnv('TEST_DB_DISPOSABLE', '');
 
     await expect(ensureOneDbTestDatabase()).rejects.toThrow('Test database guard');
+  });
+
+  it('judges the name that the app connects to, which parseEnv trims', async () => {
+    vi.stubEnv('DB_HOST', '127.0.0.1');
+    vi.stubEnv('DB_PORT', '1');
+    vi.stubEnv('DB_NAME', 'x_dev ');
+    vi.stubEnv('DB_SSL_MODE', 'disable');
+    vi.stubEnv('TEST_DB_DISPOSABLE', 'x_dev ');
+
+    await expect(ensureOneDbTestDatabase()).rejects.toThrow('refuse database "x_dev"');
   });
 
   it('checks the database a connection is on before it empties or migrates it, whatever DB_NAME says', async () => {

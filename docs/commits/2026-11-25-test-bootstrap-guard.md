@@ -46,7 +46,7 @@ Now the tests do not load `.env`. A guard in the bootstrap refuses every databas
 ## Verification
 
 - `npm run typecheck` passes.
-- `npm test` against a disposable PostgreSQL 16, with only `DB_PORT` set in the shell (the other variables are the defaults): 70 files, 738 tests pass.
+- `npm test` against a disposable PostgreSQL 16, with only `DB_PORT` set in the shell (the other variables are the defaults): 70 files, 739 tests pass.
   - Part of that run had a `.env` in the working tree with `DB_NAME=onedb` and the port of another database; the suites did not pick it up.
 - **Development database steps of the README,** followed against a fresh `postgres:16-alpine` container (on another host port):
   - `pg_isready` loop, schema through `psql`, `npm run seed`: 8 triples;
@@ -57,7 +57,10 @@ Now the tests do not load `.env`. A guard in the bootstrap refuses every databas
   - The development database kept its 8 triples, 14 values and its owner, and no role or test database was created on it.
 - **The opt-in:** with `DB_NAME=onedb_scratch TEST_DB_DISPOSABLE=onedb_scratch` the same two suites pass; with `TEST_DB_DISPOSABLE` naming another database the guard refuses.
 - **Mutation checks:** removing each of the three guard calls (in `ensureOneDbTestDatabase`, `ensureOneDbTestSchema` and `resetOneDbTestData`) makes a test of `tests/test-database-guard.spec.ts` fail.
-- Own review: still to come.
+- Own review, one reviewer for correctness and edge cases and one for tests and documentation, each finding then checked by a separate refuter. Three findings were confirmed and fixed:
+  - `tests/schema-term-kind-split.e2e-spec.ts` applied the schema in `afterAll` also when the guard had refused the connection in `beforeAll`. It now does so only once its `beforeAll` has passed, as `tests/onedb-schema.e2e-spec.ts` does. The route there was a `DB_NAME` with surrounding spaces: the first check judged the raw name while the app connects to the trimmed one. `ensureOneDbTestDatabase` now judges the trimmed name, and a test covers it.
+  - A guard weakened to prefix matching passed every test; a refused name with the default as prefix covers it.
+  - This note did not yet name the review.
 
 ## Remarks
 

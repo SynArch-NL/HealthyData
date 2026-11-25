@@ -50,6 +50,9 @@ const LEGACY_ANNOTATIONS = [
 describe('the split of IRIs and typed literals from the strings (ADR 0002)', () => {
   let app: NestFastifyApplication;
   let db: DatabaseService;
+  // Set once the guard has passed: afterAll applies the schema again, which it must not do to a
+  // database the guard refused.
+  let suiteReady = false;
 
   beforeAll(async () => {
     configureOneDbTestEnv();
@@ -63,9 +66,10 @@ describe('the split of IRIs and typed literals from the strings (ADR 0002)', () 
     db = module.get(DatabaseService);
     await ensureOneDbTestSchema(db);
     await resetOneDbTestData(db);
+    suiteReady = true;
   });
   afterAll(async () => {
-    if (db) {
+    if (suiteReady) {
       await db.query(schemaSql());
       await resetOneDbTestData(db);
     }

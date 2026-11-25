@@ -56,7 +56,8 @@ export function configureOneDbTestEnv(): void {
 }
 
 export async function ensureOneDbTestDatabase(): Promise<void> {
-  const targetDatabaseName = process.env.DB_NAME;
+  // The name the app connects to: parseEnv trims DB_NAME.
+  const targetDatabaseName = process.env.DB_NAME?.trim();
 
   if (!targetDatabaseName) {
     throw new Error('DB_NAME must be configured before ensuring the OneDB test database');

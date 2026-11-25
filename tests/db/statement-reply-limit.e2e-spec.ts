@@ -1,15 +1,17 @@
 import { ServiceUnavailableException } from '@nestjs/common';
 import { connect, createServer, type Server, type Socket } from 'node:net';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
+import { runWithRequestClient } from '../../src/auth/request-context';
 import { DatabaseService } from '../../src/infrastructure/db/database.service';
 import { parseEnv } from '../../src/validation/env.schema';
 import { validationLock } from '../../src/validation/shacl/core-dataset';
 import { configureOneDbTestEnv, ensureOneDbTestDatabase } from '../onedb-test-db';
 
-// A statement whose reply never comes, from a server or proxy that keeps the connection open without
-// answering, waited until TCP gave up, minutes later, and held the validation lock's queue meanwhile
-// (#169). HD now ends such a connection after DB_STATEMENT_TIMEOUT_MS and a grace of five seconds.
+// A statement whose reply never came, from a server or proxy that keeps the connection open without
+// answering, waited without end: the peer acknowledges data and keepalive probes, so TCP never gives
+// up. Meanwhile it held the validation lock's queue (#169). HD now ends such a connection after
+// DB_STATEMENT_TIMEOUT_MS and a grace of five seconds.
 const STATEMENT_TIMEOUT_MS = 300;
 const REPLY_LIMIT_MS = STATEMENT_TIMEOUT_MS + 5_000;
 
@@ -17,6 +19,8 @@ const REPLY_LIMIT_MS = STATEMENT_TIMEOUT_MS + 5_000;
 interface SilentProxy {
   port: number;
   silence(): void;
+  /** Stops forwarding replies once HD sends a statement whose text contains `marker`. */
+  silenceAt(marker: string): void;
   resume(): void;
   close(): Promise<void>;
 }
@@ -24,10 +28,17 @@ interface SilentProxy {
 async function silentProxy(): Promise<SilentProxy> {
   const sockets: Socket[] = [];
   let silent = false;
+  let marker: string | undefined;
   const server: Server = createServer((client) => {
     const upstream = connect(Number(process.env.DB_PORT), process.env.DB_HOST);
     sockets.push(client, upstream);
-    client.pipe(upstream);
+    client.on('data', (chunk: Buffer) => {
+      if (marker !== undefined && chunk.includes(marker)) {
+        silent = true;
+        marker = undefined;
+      }
+      upstream.write(chunk);
+    });
     // While silent, PostgreSQL's replies are dropped: the connection stays open and nothing arrives.
     upstream.on('data', (chunk: Buffer) => {
       if (!silent) client.write(chunk);
@@ -43,8 +54,12 @@ async function silentProxy(): Promise<SilentProxy> {
     silence: () => {
       silent = true;
     },
+    silenceAt: (text) => {
+      marker = text;
+    },
     resume: () => {
       silent = false;
+      marker = undefined;
     },
     close: async () => {
       for (const socket of sockets) socket.destroy();
@@ -80,10 +95,16 @@ describe('A statement whose reply never comes', () => {
     admin = make();
     proxy = await silentProxy();
   });
+  // A case that fails must not leave the proxy silent for the next one.
+  afterEach(() => {
+    proxy.resume();
+  });
   afterAll(async () => {
     proxy?.resume();
-    await Promise.all(services.map((created) => created.onModuleDestroy()));
+    // Closing the proxy first ends every connection through it, so no pool waits for a reply that a
+    // failed case left unanswered.
     await proxy?.close();
+    await Promise.all(services.map((created) => created.onModuleDestroy()));
   });
 
   // The replies stop at BEGIN, at a statement under the validation lock, or at COMMIT.
@@ -126,6 +147,48 @@ describe('A statement whose reply never comes', () => {
     expect(failed.error).toMatchObject({ message: 'Database connection lost' });
     expect(failed.ms).toBeLessThan(REPLY_LIMIT_MS + 2_000);
     expect((await database.query<{ one: number }>('SELECT 1 AS one')).rows).toEqual([{ one: 1 }]);
+  }, 20_000);
+
+  // A transaction that fails rolls back; the reply to its ROLLBACK can stop coming too.
+  it('ends the connection of a transaction whose reply to ROLLBACK never comes, answers 503, and lets the next write through', async () => {
+    const database = throughProxy({ DB_LOCK_TIMEOUT_MS: '30000' });
+    await database.exclusiveTransaction(validationLock, (executor) => executor.query('SELECT 1'));
+    const failed = await settle(database.exclusiveTransaction(validationLock, async (executor) => {
+      await executor.query('SELECT 1');
+      proxy.silence();
+      throw new Error('the validation failed');
+    }));
+    proxy.resume();
+    expect(failed.error).toMatchObject({ message: 'Database connection lost' });
+    expect(failed.ms).toBeGreaterThanOrEqual(REPLY_LIMIT_MS - 200);
+    expect(failed.ms).toBeLessThan(REPLY_LIMIT_MS + 2_000);
+    const next = await settle(database.exclusiveTransaction(validationLock, (executor) => executor.query<{ two: number }>('SELECT 2 AS two')));
+    expect(next.value?.rows).toEqual([{ two: 2 }]);
+  }, 20_000);
+
+  // The attribution statement runs after BEGIN in a transaction of a request's client.
+  it('ends the connection of a transaction whose reply to its attribution never comes, and answers 503', async () => {
+    const database = throughProxy();
+    await database.query('SELECT 1');
+    proxy.silenceAt("set_config('hd.client'");
+    const client = { id: 'reply-limit-test', scopes: new Set<never>(), credential: 'bearer' as const };
+    const failed = await settle(runWithRequestClient(client, () => database.transaction((executor) => executor.query('SELECT 1'))));
+    proxy.resume();
+    expect(failed.error).toMatchObject({ message: 'Database connection lost' });
+    expect(failed.ms).toBeLessThan(REPLY_LIMIT_MS + 2_000);
+  }, 20_000);
+
+  // GET /health checks the database over a connection of its own, within the same limit.
+  it('ends the health check\'s connection when its reply never comes, and reports the database unavailable', async () => {
+    const database = throughProxy();
+    expect((await database.ping()).status).toBe('ok');
+    proxy.silence();
+    const failed = await settle(database.ping());
+    proxy.resume();
+    expect(failed.error).toMatchObject({ message: 'Database is unavailable' });
+    expect(failed.ms).toBeGreaterThanOrEqual(REPLY_LIMIT_MS - 200);
+    expect(failed.ms).toBeLessThan(REPLY_LIMIT_MS + 2_000);
+    expect((await database.ping()).status).toBe('ok');
   }, 20_000);
 
   it('leaves a statement that PostgreSQL cancels to PostgreSQL: 503 StatementTimeout, and the transaction keeps its connection', async () => {
@@ -173,4 +236,12 @@ describe('A transaction left idle', () => {
     const ended = await held;
     expect(ended.error).toMatchObject({ message: 'Database connection lost' });
   }, 20_000);
+
+  // The SHACL time limits have no maximum of their own; the session limit stays one PostgreSQL takes.
+  it('stays within the largest value PostgreSQL takes for the limit, whatever the SHACL time limits', async () => {
+    const database = new DatabaseService(parseEnv({ ...process.env, SHACL_AUDIT_TIMEOUT_MS: '2147483647' }));
+    services.push(database);
+    const setting = await database.query<{ value: string }>("SELECT current_setting('idle_in_transaction_session_timeout') AS value");
+    expect(setting.rows).toEqual([{ value: '2147483647ms' }]);
+  });
 });

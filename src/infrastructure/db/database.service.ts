@@ -68,10 +68,14 @@ const KEEPALIVE_INITIAL_DELAY_MS = 10_000;
 /**
  * How much longer than `statement_timeout` HD waits for the reply to a statement before it ends the
  * connection itself. PostgreSQL cancels a statement that runs too long and answers; this limit is for
- * a reply that never comes: a server or proxy that keeps the connection open without answering, or a
- * host that has gone while HD's data is unacknowledged, which TCP would give up on only after minutes.
+ * a reply that never comes. A server or proxy that keeps the connection open without answering
+ * acknowledges HD's data and keepalive probes, so TCP never gives up on it; a host that has gone while
+ * HD's data is unacknowledged, TCP gives up on only after minutes.
  */
 const REPLY_GRACE_MS = 5_000;
+
+/** PostgreSQL's largest value for a time setting in milliseconds, such as idle_in_transaction_session_timeout. */
+const MAX_SETTING_MS = 2_147_483_647;
 
 /** Bounds the wait for the lock that follows it to the rest of the caller's time limit. */
 const LOCK_TIMEOUT_SQL = "SELECT set_config('lock_timeout', $1, true)";
@@ -303,7 +307,7 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
     const startedAt = Date.now();
 
     try {
-      await this.withGeneration((generation) => generation.healthPool.query('select 1 as healthy'));
+      await this.withGeneration((generation) => this.checkHealth(generation.healthPool));
 
       return {
         status: 'ok',
@@ -418,9 +422,10 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
         // whether or not its caller still waits for it.
         statement_timeout: this.config.DB_STATEMENT_TIMEOUT_MS,
         // PostgreSQL ends a session that stays idle in a transaction longer than this, so that a
-        // transaction left by an HD process that has gone does not hold the validation lock for
-        // hours. A transaction of HD is idle while the SHACL worker validates; this lies above an
-        // audit's validation together with a write's (#165: a validation can wait behind another).
+        // transaction left by an HD process that has gone, or cut off from it, does not hold the
+        // validation lock for hours. A transaction of HD is idle while the SHACL worker validates;
+        // this lies above an audit's validation together with a write's, but a validation that waits
+        // behind several others in the worker can still pass it (#165).
         idle_in_transaction_session_timeout: this.idleInTransactionLimitMs(),
         keepAlive: true,
         keepAliveInitialDelayMillis: KEEPALIVE_INITIAL_DELAY_MS,
@@ -507,9 +512,35 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
     return this.config.DB_STATEMENT_TIMEOUT_MS + REPLY_GRACE_MS;
   }
 
-  /** PostgreSQL's limit on a session idle in a transaction (see createGeneration). */
+  /**
+   * PostgreSQL's limit on a session idle in a transaction (see createGeneration), at most the largest
+   * value PostgreSQL takes: above it, every connection would fail to start.
+   */
   private idleInTransactionLimitMs(): number {
-    return this.config.SHACL_AUDIT_TIMEOUT_MS + this.config.SHACL_MUTATION_TIMEOUT_MS + REPLY_GRACE_MS;
+    return Math.min(this.config.SHACL_AUDIT_TIMEOUT_MS + this.config.SHACL_MUTATION_TIMEOUT_MS + REPLY_GRACE_MS, MAX_SETTING_MS);
+  }
+
+  /**
+   * One statement on the health pool's connection, within the reply limit: a database that keeps the
+   * connection open without answering does not hold up `GET /health`. As pg-pool's own pool.query, a
+   * client that failed is removed from the pool.
+   */
+  private async checkHealth(pool: Pool): Promise<void> {
+    const client = await pool.connect();
+    let failure: Error | undefined;
+    const onError = (error: Error): void => {
+      failure ??= error;
+    };
+    client.on('error', onError);
+    try {
+      await this.withReplyLimit(client, () => client.query('select 1 as healthy'));
+    } catch (error: unknown) {
+      failure ??= error instanceof Error ? error : new Error(String(error));
+      throw error;
+    } finally {
+      client.release(failure);
+      client.off('error', onError);
+    }
   }
 
   /**

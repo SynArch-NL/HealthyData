@@ -27,7 +27,7 @@ HD now waits at most `DB_STATEMENT_TIMEOUT_MS` plus five seconds for the reply t
 
 ## Verification
 
-- `npm run typecheck` passes, and the full suite passes against a disposable PostgreSQL 16: 79 files, 909 tests.
+- `npm run typecheck` passes, and the full suite passes against a disposable PostgreSQL 16: 79 files, 932 tests, with `main` merged in.
 - With `main`'s `database.service.ts`, nine of the ten new tests fail, each on its own: the seven cases of a reply that never comes wait until the test's time limit of 20 seconds, and the two of the idle limit find no such setting. The tenth, a statement that PostgreSQL cancels, passes on `main`: it guards that the reply limit stays above `statement_timeout`.
 - Each change below, applied alone, makes exactly the named tests fail:
 

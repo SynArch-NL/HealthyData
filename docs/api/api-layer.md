@@ -129,6 +129,7 @@ The API layer normalizes both forms into an internal `TripleCreateInput`, so the
 - HD stores the instant in UTC to the millisecond and drops further fraction digits, since SHACL's comparisons of `xsd:dateTime` (`sh:minInclusive`, `sh:lessThan` …) see milliseconds only; what a shape judged is what is stored. It returns `YYYY-MM-DDThh:mm:ss.fffZ`: `"2026-04-15T15:45:00+02:00"` is returned as `"2026-04-15T13:45:00.000Z"`, `"…13:45:00.123456Z"` as `"…13:45:00.123Z"`.
 - `xsd:date` takes `YYYY-MM-DD` from `0001-01-01` to `9999-12-31`, and is stored and returned unchanged. The time zone of HD's process does not affect either datatype.
 - A stored value outside those years, from an older HD (a UTC year after 9999) or from SQL outside the API (a year BC), is read as the `xsd:dateTime` or `xsd:date` it is, with years BC as XSD 1.1 counts them (`44 BC` is `-0043`), so it can be read and deleted; it cannot be written again. A stored fraction finer than milliseconds, which only SQL outside the API can write, is read to the millisecond.
+- `xsd:time` takes `hh:mm:ss` with up to six fraction digits, without a time zone. It is stored and returned in its canonical form, without trailing zeros in the fraction: `"13:45:00.10"` and `"13:45:00.1"` are one value, returned as `"13:45:00.1"`, and `"13:45:00.000"` is `"13:45:00"`. The time zone of HD's process does not affect it either.
 
 ### Language-tagged literals
 

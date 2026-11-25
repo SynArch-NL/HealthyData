@@ -293,15 +293,26 @@ HD's connections to PostgreSQL use TCP keepalive, first probing after 10 seconds
 an idle connection that goes silent without being closed is given up after the operating system's
 keepalive probes fail, not after its default idle time of hours.
 
+A statement whose reply does not come within `DB_STATEMENT_TIMEOUT_MS` plus five seconds ends its
+connection. PostgreSQL cancels a statement that runs longer than `DB_STATEMENT_TIMEOUT_MS` itself and
+answers, so this limit is for a server or proxy that keeps the connection open without answering, or
+a host that has gone while HD's data is unacknowledged, which TCP would give up on only after minutes.
+The request answers `503` `Database connection lost`, the pool drops the connection, and the writes
+behind it in the process go on. The limit applies to `BEGIN` and `COMMIT` too; whether a `COMMIT`
+that got no reply took effect is unknown, and HD logs that.
+
+PostgreSQL ends a session of HD that stays idle in a transaction for longer than
+`SHACL_AUDIT_TIMEOUT_MS` plus `SHACL_MUTATION_TIMEOUT_MS` plus five seconds
+(`idle_in_transaction_session_timeout`, set when the connection starts; 335 seconds by default). A
+transaction of HD is idle only while the SHACL worker validates, so this ends only a transaction that
+an HD process left behind when it went, which releases the validation lock it held.
+
 Not bounded yet:
 
 - the wait of a validation for the ones before it in the validator. Writes never wait there behind
   one another, but they can wait behind the legacy subject routes, which validate without the lock
-  ([#165](https://github.com/SynArch-NL/HealthyData/issues/165));
-- a statement whose reply never comes: a server or proxy that keeps the connection open without
-  answering, or a host that disappears while HD's data is still unacknowledged. Keepalive does not
-  probe such a connection, so the write waits until TCP gives up, and the writes behind it in the
-  process answer `LockTimeout` meanwhile ([#169](https://github.com/SynArch-NL/HealthyData/issues/169)).
+  ([#165](https://github.com/SynArch-NL/HealthyData/issues/165)). A write that waits there longer than
+  the limit on a session idle in a transaction above answers `503` `Database connection lost`.
 
 ## Reliability and consistency
 

@@ -68,6 +68,32 @@ describe('Numbers beyond the limits of PostgreSQL numeric', () => {
     expect((await app.inject({ method: 'GET', url: '/triples' })).json().items).toEqual([]);
   });
 
+  it('refuses an oversized value in a commit as in its dry run', async () => {
+    const valid = triple({ type: 'decimal', value: '1.5' });
+    const dryRun = await transaction({ deleteTripleIds: [], insert: [valid], dryRun: true });
+    expect(dryRun.statusCode, dryRun.body).toBe(200);
+    const commit = await transaction({ deleteTripleIds: [], insert: [triple(tooManyFractionDigits)], dryRun: false, expectedStateHash: dryRun.json().expectedStateHash });
+    expect(commit.statusCode).toBe(400);
+    expect(commit.json().message).toContain(DECIMAL_MESSAGE);
+  });
+
+  // A run of zeros that a non-zero digit ends took quadratic time before the limit was checked, also
+  // for a client that may only read (the subject search parses its patterns' values), and a body-sized
+  // integer took seconds in BigInt.
+  it.each([
+    ['a decimal with 200,000 fraction zeros before a 1, in a write', () => post(triple({ type: 'decimal', value: `0.${'0'.repeat(200_000)}1` }))],
+    ['a decimal with 200,000 fraction zeros before a 1, in a subject search', () => app.inject({
+      method: 'POST', url: '/triples/subjects/search',
+      payload: { patterns: [{ predicate: iri(`${EX}p`), objects: [{ type: 'decimal', value: `0.${'0'.repeat(200_000)}1` }] }] },
+    })],
+    ['an xsd:integer of 900,000 digits', () => post(triple({ term: `"${'9'.repeat(900_000)}"^^<http://www.w3.org/2001/XMLSchema#integer>` }))],
+  ])('refuses %s quickly', async (_case, send) => {
+    const started = performance.now();
+    const response = await send();
+    expect(response.statusCode, response.body.slice(0, 300)).toBe(400);
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
+
   it('stores a value at the limits as before', async () => {
     const atLimits = `-${'9'.repeat(131_072)}.${'9'.repeat(16_383)}`;
     const integer = '9'.repeat(131_072);

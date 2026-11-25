@@ -58,7 +58,14 @@ describe('A batch with two spellings of one value', () => {
     ['dtDouble', { type: 'double', value: '1.5' }, { type: 'double', value: 1.5 }],
     ['dtDateTime', { type: 'dateTime', value: '2026-01-01T00:00:00Z' }, { type: 'dateTime', value: '2026-01-01T01:00:00+01:00' }],
     ['dtBinary', { type: 'hexBinary', value: 'ab' }, { type: 'hexBinary', value: 'AB' }],
+    ['dtShort', { type: 'short', value: '07' }, { type: 'short', value: 7 }],
+    ['dtInt', { type: 'int', value: '+7' }, { type: 'int', value: 7 }],
+    ['dtInteger', { type: 'integer', value: '007' }, { type: 'integer', value: '7' }],
+    ['dtFloat', { type: 'float', value: '1.5' }, { type: 'float', value: 1.5 }],
     ['dtString', { type: 'string', value: 'a\uD800' }, { type: 'string', value: 'a\uDBFF' }],
+    ['dtIri', { type: 'uri', value: 'https://identity.e2e/x\uD800' }, { type: 'uri', value: 'https://identity.e2e/x\uDBFF' }],
+    ['dtTypedLiteral', { type: 'typedLiteral', value: 'a\uD800', datatype: 'http://www.w3.org/2001/XMLSchema#anyURI' }, { type: 'typedLiteral', value: 'a\uDBFF', datatype: 'http://www.w3.org/2001/XMLSchema#anyURI' }],
+    ['dtTypedLiteral', { type: 'typedLiteral', value: 'a', datatype: 'https://identity.e2e/type\uD800' }, { type: 'typedLiteral', value: 'a', datatype: 'https://identity.e2e/type\uDBFF' }],
     ['dtLangString', { type: 'langString', value: 'a\uD800', language: 'en' }, { type: 'langString', value: 'a\uDBFF', language: 'en' }],
   ])('stores two inputs of %s that are one value once, in one valueList row', async (table, first, second) => {
     const ids = await db.transaction((executor) => values.storeValuesInTransaction(executor, [first, second, first]));

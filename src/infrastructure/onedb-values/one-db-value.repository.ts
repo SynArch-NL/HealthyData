@@ -174,9 +174,10 @@ export class OneDbValueRepository {
     valueIds: readonly string[],
   ): Promise<Array<{ id: string; valueId: string }>> {
     if (valueIds.length === 0) return [];
-    // Two inputs can resolve to one stored value, which only the database decides (a time written
-    // two ways, strings that PostgreSQL stores alike). Naming that row twice would make the upsert
-    // affect it twice in one statement (SQLSTATE 21000), so each value id goes in once.
+    // Two inputs can resolve to one stored value that only the database decides, such as strings
+    // that differ only in a lone surrogate, which PostgreSQL stores as U+FFFD. Naming that row twice
+    // would make the upsert affect it twice in one statement (SQLSTATE 21000), so each value id goes
+    // in once.
     const distinctValueIds = [...new Set(valueIds)];
     const result = await executor.query<{ id: string | number | bigint; valueId: string | number | bigint }>(
       `INSERT INTO "valueList" ("dataTypeId", "valueId")

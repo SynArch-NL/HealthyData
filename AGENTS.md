@@ -39,24 +39,25 @@ npm run dev                 # node --watch -r @swc-node/register src/main.ts; ne
 npm run build               # tsc -p tsconfig.build.json -> dist/src/main.js (excludes tests)
 npm run check:build         # after a build: its DTO parameters carry the decorator metadata the ValidationPipe needs
 npm run typecheck           # tsc --noEmit over src, scripts and tests
-npm test                    # vitest run: all of tests/**, against the database of "Tests and the database"
-npm run test:integration    # the same tests, but with DB_USER=onedb and DB_PASSWORD=change-me as defaults; the tests need a superuser (#137)
+npm test                    # vitest run: all of tests/**; needs a disposable PostgreSQL with a superuser, and openssl (see "Tests and the database")
 npm run seed                # apply sql/fixtures/*.sql (idempotent)
 npm run smoke:triple-batch-performance  # plain HTTP without a credential (HEALTHYDATA_API_BASE_URL): only against npm run dev with TLS_MODE=off and AUTH_DISABLED=true (#155)
 npm run smoke:tls           # HTTPS listener, 401/200, client certificates, /health, certificate renewal against a running stack (HD_URL, HD_CA_FILE, HD_CLIENT_CERT_FILE, HD_RENEW_COMMAND)
 docker compose up --build   # CA, Postgres 16 with TLS, API on https://localhost:3000 (client hd-dev); needs CA_PROVISIONER_PASSWORD and POSTGRES_PASSWORD in .env; `docker compose down -v` resets
 ```
 
-The stack's certificate names `localhost` and not `127.0.0.1`, so a client that verifies it uses `https://localhost:<HD_PUBLISHED_PORT>`. To run one file or one test: `npx vitest run tests/validation/core-validation.spec.ts` or `npx vitest run -t "test name"`. There is no linter or formatter configured (#153).
+The stack's certificate names `localhost` and not `127.0.0.1`, so a client that verifies it uses `https://localhost:<HD_PUBLISHED_PORT>`. To run one file or one test: `npx vitest run tests/validation/core-validation.spec.ts` or `npx vitest run -t "test name"`; `npx vitest` watches. There is no linter or formatter configured (#153).
 
 ### Tests and the database
 
 - `*.spec.ts` are unit tests with mocked executors. `*.e2e-spec.ts` need a real PostgreSQL. `tests/onedb-test-db.ts` is the shared DB bootstrap helper.
-- The DB-backed suites create the database if it is missing, apply `sql/OneDB Postgres.sql`, and **TRUNCATE the OneDB tables** (all but the datatype catalog `dataTypes`): most before each test, some also after each test or after the file. Without `DB_*` they use `onedb_schema_test_codex` as `postgres`/`postgres` on `127.0.0.1:5432`, but `tests/setup.ts` loads `.env` first and its `DB_*` values win: don't point `.env` at a database whose data you need while running tests (#137).
+- The DB-backed suites create the database if it is missing, apply `sql/OneDB Postgres.sql`, and **TRUNCATE the OneDB tables** (all but the datatype catalog `dataTypes`): most before each test, some also after each test or after the file. Some also drop and alter objects, create the roles `onedb_owner` and `onedb_api` and hand the database to `onedb_owner`, so they need a superuser and a disposable PostgreSQL. Without `DB_*` they use `onedb_schema_test_codex` as `postgres`/`postgres` on `127.0.0.1:5432`.
+- The tests do not load `.env` (it holds the settings of `npm run dev`); set `DB_*` in the shell. The test database guard (`assertDisposableTestDatabase` in `tests/onedb-test-db.ts`) refuses every database but `onedb_schema_test_codex`, unless `TEST_DB_DISPOSABLE` names it: in `ensureOneDbTestDatabase` before the first connection, and on the connection itself (`current_database()`) before the schema is applied and before the tables are emptied. A suite that opens a connection of its own for destructive statements checks it with `assertDisposableTestConnection`, as `tests/onedb-roles.e2e-spec.ts` does. `TEST_DB_DISPOSABLE` is a test variable, not HD configuration, so it is not in `env.schema.ts` or `.env.example`.
+- Four spec files create test certificates with the `openssl` command: `tests/tls/mtls.spec.ts`, `tests/tls/tls-context.spec.ts`, `tests/db/pool-rotation.spec.ts` and `tests/db/pg-ssl-options.spec.ts`.
 - The suites connect without TLS (`DB_SSL_MODE=disable`, set by `configureTestAuthEnv` unless `DB_SSL_MODE` is set), because HD's default is `verify-full`, which needs a CA. A unit test that calls `parseEnv` with an explicit object adds `DB_SSL_MODE: 'disable'` next to `TLS_MODE: 'off'`.
 - An e2e suite that needs PostgreSQL fails when it is unreachable (`ensureOneDbTestDatabase` in `beforeAll`); only `tests/health.e2e-spec.ts` runs without it.
 - Vitest runs one file at a time (`fileParallelism: false`, `maxWorkers: 1` in `vitest.config.mts`) because all suites share one database; each file gets a fork of its own, so a module mock stays within its file.
-- The suites run with `TLS_MODE=off` and an all-scope test client (`tests/auth/test-client.helper.ts`), set by `configureOneDbTestEnv()` whatever `.env` says; a suite that builds `AppModule` sends the client's bearer through `authenticateAsTestClient(app)`. A unit test that calls `parseEnv` with an explicit object passes `TLS_MODE: 'off'` and `AUTH_DISABLED: 'true'`. A test that calls `TripleService` directly to write shapes runs it in `runAsSystem(...)`: without a request client the `shapes:write` check fails closed.
+- The suites run with `TLS_MODE=off` and an all-scope test client (`tests/auth/test-client.helper.ts`), set by `configureOneDbTestEnv()` whatever the environment says; a suite that builds `AppModule` sends the client's bearer through `authenticateAsTestClient(app)`. A unit test that calls `parseEnv` with an explicit object passes `TLS_MODE: 'off'` and `AUTH_DISABLED: 'true'`. A test that calls `TripleService` directly to write shapes runs it in `runAsSystem(...)`: without a request client the `shapes:write` check fails closed.
 
 ## Architecture
 

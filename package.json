@@ -15,9 +15,6 @@
     "start:dev": "npm run dev",
     "start:prod": "node dist/src/main.js",
     "test": "vitest run",
-    "test:integration": "tsx scripts/run-integration-tests.ts",
-    "test:watch": "vitest",
-    "test:e2e": "vitest run tests",
     "smoke:triple-batch-performance": "tsx scripts/triple-batch-performance.ts",
     "smoke:tls": "tsx scripts/smoke-tls.ts",
     "typecheck": "node node_modules/@typescript/native/bin/tsc -p tsconfig.json --noEmit"

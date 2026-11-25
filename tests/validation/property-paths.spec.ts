@@ -132,6 +132,6 @@ describe('the property paths that HD refuses, which the engine does not follow',
 
 describe('the capabilities', () => {
   it('list the property paths HD refuses', () => {
-    expect(service.capabilities().unsupported).toContain('property paths with an operator around another operator or a sequence, or a sequence inside a sequence');
+    expect(service.capabilities().unsupported).toContain('property paths with an operator around another operator or a sequence, a sequence inside a sequence, or rdf:nil as the whole path');
   });
 });

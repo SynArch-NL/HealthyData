@@ -17,7 +17,7 @@ On the owner's decision, the shape check now refuses every path form the engine 
   - an operator or a sequence where the engine evaluates only a predicate (the operand of an operator, a member of an alternative);
   - a sequence inside a sequence;
   - `rdf:nil` as the whole path.
-- `src/validation/shacl/core-validation.service.ts`: `capabilities().unsupported` lists the refused paths.
+- `src/validation/shacl/core-validation.service.ts`: `capabilities().unsupported` lists the refused paths, `rdf:nil` as the whole path included.
 - `tests/validation/property-paths.spec.ts` (new), one case per path form of SHACL Core:
   - **Accepted forms** compare the set of values the engine finds with the set that a small reference evaluator of SHACL 2.3.1 gives: a predicate, inverse, sequence, alternative, the three repetitions, sequences with an inverse, alternative, zero-or-one or one-or-more step, and a sequence of three steps.
   - **Refused forms:** nine nested forms, each with its message, `rdf:nil` as the whole path (and accepted as a step), and the shapes of the issue.
@@ -45,5 +45,7 @@ On the owner's decision, the shape check now refuses every path form the engine 
   - two missing nestings in the tests;
   - the dates;
   - the 503's condition, and the data behind the upstream draft's table.
+
+  Codex's review then found that `capabilities()` did not list the refusal of `rdf:nil`; it does now.
 
   Refuted: the capabilities string does cover an alternative with a member that is not a predicate. The cost of repetition paths in the engine, on `main` already, is #194.

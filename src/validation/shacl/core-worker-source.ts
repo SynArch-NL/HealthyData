@@ -4,7 +4,7 @@ import { SHACL_CORE_PARAMETERS, SHACL_EXTENSION_ROOTS, SHACL_REFUSED_CLASSES } f
 export const coreWorkerSource = String.raw`
 const { parentPort } = require('node:worker_threads');
 const { createHash } = require('node:crypto');
-let cachedHash, cachedValidator, factory, safeRegex;
+let cachedHash, cachedValidator, factory, parseRegex;
 // The IRI of a term as the caller knows it: a node of the shapes' lists and paths is a blank node to
 // the engine, labelled by a hash of its IRI (see structuralNodes); reports and filters use the IRI.
 let nameOf = term => term.value;
@@ -12,6 +12,35 @@ const SH = 'http://www.w3.org/ns/shacl#';
 const RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
 const allowed = new Set(${JSON.stringify(SHACL_CORE_PARAMETERS)});
 function fail(message) { const error = new Error(message); error.code = 'InvalidShapesGraph'; throw error; }
+// Whether a pattern can backtrack exponentially (ADR 0006). A JavaScript expression backtracks when a
+// part that repeats (a quantifier with a maximum above one) holds a quantifier whose count varies, as in
+// ^(a+)+$ or ^(a?){25}a{25}$: the repetitions can split a value in exponentially many ways. A part
+// that is only optional (?), or a fixed count ({2}), cannot. More than 25 varying quantifiers in one
+// pattern, and syntax the parser (ret, as safe-regex2 uses it) cannot read, such as lookbehind, which
+// the XPath patterns of SHACL lack too, are refused as well. Overlapping alternatives (^(a|a)*$) and
+// polynomial patterns (.*.*=.*) are not caught; the mutation timeout bounds them.
+function riskyPattern(source) {
+  let tree;
+  try { tree = parseRegex(source); } catch { return true; }
+  const types = parseRegex.types;
+  let varying = 0;
+  const work = [[tree, false]];
+  while (work.length) {
+    const [node, repeated] = work.pop();
+    let inside = repeated;
+    if (node.type === types.REPETITION) {
+      if (node.min !== node.max) {
+        if (repeated) return true;
+        varying++;
+      }
+      if (node.max > 1) inside = true;
+    }
+    const body = node.type === types.REPETITION ? node.value : node;
+    for (const option of body.options || []) for (const child of option) work.push([child, inside]);
+    for (const child of body.stack || []) work.push([child, inside]);
+  }
+  return varying > 25;
+}
 // Whether a quad types its subject with the class IRI; a literal object of that spelling does not.
 const isType = (q, iri) => q.predicate.value === RDF+'type' && q.object.termType === 'NamedNode' && q.object.value === iri;
 // The identity of a term, as termKey in core-incremental.ts gives it: kind and value, and a literal's
@@ -84,8 +113,9 @@ function checkShapes(dataset) {
         const members = list(q.object);
         if (name === 'languageIn' && members.some(t => t.datatype?.value !== 'http://www.w3.org/2001/XMLSchema#string')) fail('languageIn requires string list members');
         // HD stores language tags in lower case, and the engine compares them by case: an upper-case
-        // member could never match.
+        // member could never match. Nor could the wildcard, which the engine compares as a prefix.
         if (name === 'languageIn' && members.some(t => t.value !== t.value.toLowerCase())) fail('languageIn requires lower-case language tags');
+        if (name === 'languageIn' && members.some(t => t.value === '*')) fail('languageIn does not support the wildcard *');
         if (name === 'ignoredProperties' && members.some(t => t.termType !== 'NamedNode')) fail('ignoredProperties requires IRI list members');
         if (['and','or','xone'].includes(name) && members.some(t => t.termType === 'Literal')) fail('Logical shape list members must be resources');
         if (['and','or','xone'].includes(name)) refs.push(...members.map(t => t.value));
@@ -108,12 +138,9 @@ function checkShapes(dataset) {
     if (qs.some(q => [SH+'qualifiedMinCount',SH+'qualifiedMaxCount'].includes(q.predicate.value)) && !qs.some(q => q.predicate.value === SH+'qualifiedValueShape')) fail('Qualified count requires qualifiedValueShape');
     for (const pattern of qs.filter(q => q.predicate.value === SH+'pattern')) {
       const flags = qs.find(q => q.predicate.value === SH+'flags')?.object.value || '';
-      let expression;
-      try { expression = new RegExp(pattern.object.value,flags); } catch { fail('Invalid SHACL pattern or flags'); }
-      // A JavaScript expression backtracks: nested quantifiers such as ^(a+)+$ take exponential time on
-      // some values, holding the validation lock. safe-regex2 refuses a star height above one, more than
-      // 25 repetitions, and syntax it cannot read, such as lookbehind, which XPath patterns lack too.
-      if (!safeRegex(expression)) fail('SHACL pattern refused: nested quantifiers, more than 25 repetitions, or syntax outside the supported dialect');
+      try { new RegExp(pattern.object.value,flags); } catch { fail('Invalid SHACL pattern or flags'); }
+      // Such a pattern could hold the validation lock for the whole mutation timeout.
+      if (riskyPattern(pattern.object.value)) fail('SHACL pattern refused: a repeated part with a varying quantifier, more than 25 varying quantifiers, or syntax outside the supported dialect');
     }
     dependencies.set(id, refs);
     refs.forEach(ref => visit(ref, next));
@@ -178,10 +205,10 @@ function shapeStructure(triples) {
 parentPort.on('message', async ({ triples, explicitShapes, subject, inspect, focus }) => {
   try {
     if (!factory) {
-      const [model, datasets, safe] = await Promise.all([import('@rdfjs/data-model'), import('@rdfjs/dataset'), import('safe-regex2')]);
+      const [model, datasets, regex] = await Promise.all([import('@rdfjs/data-model'), import('@rdfjs/dataset'), import('ret')]);
       factory = Object.create(model.default);
       factory.dataset = datasets.default.dataset.bind(datasets.default);
-      safeRegex = safe.default;
+      parseRegex = regex.default;
     }
     const structuralNodes = shapeStructure([...triples,...(explicitShapes || [])]);
     const labels = new Map([...structuralNodes].map(iri => [createHash('sha256').update(iri).digest('hex'), iri]));

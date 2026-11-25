@@ -9,24 +9,29 @@
 `GET /validation/capabilities` reports the profile "SHACL Core 1.0", and HD validates every write with shacl-engine. In several places the engine does not do what SHACL Core specifies:
 
 - **Flags.** It accepts every flag of a JavaScript regular expression in `sh:flags` and compiles a pattern once per shape. With the stateful flags `g` and `y` the verdict depends on the order of the values.
-- **Patterns.** It runs `sh:pattern` as a JavaScript regular expression, which backtracks. A pattern with nested quantifiers (`^(a+)+$`) takes exponential time on some values. A client that may write data can then hold the validation lock for the whole mutation timeout per request.
-- **Closed shapes.** A closed shape whose property shape has the path `[sh:inversePath ex:p]` allows a forward `ex:p`.
-- **Implicit class targets.** Every `sh:NodeShape` is an implicit class target, also when it is not an `rdfs:Class`.
-- **`sh:languageIn`.** It matches a prefix without the hyphen boundary of `langMatches` (`("en")` accepts `@eng`) and compares case-sensitively (`("NL")` refuses `@nl`). HD stores language tags in lower case.
+- **Patterns.** It runs `sh:pattern` as a JavaScript regular expression, which backtracks. A pattern in which a repeated part holds a varying quantifier (`^(a+)+$`, `^(a?){25}a{25}$`) takes exponential time on some values. A client that may write data can then hold the validation lock for the whole mutation timeout per request.
+- **Closed shapes.** A closed shape allows the first predicate of every property shape's path, where SHACL Core allows only the paths that are IRIs: an inverse, sequence or repeated path of `ex:p` allows a forward `ex:p`, and an alternative path its first member. It does not allow the path of a deactivated property shape, which SHACL Core does.
+- **Implicit class targets.** Every `sh:NodeShape` is an implicit class target, also when it is not an `rdfs:Class`; a `sh:PropertyShape` that is an `rdfs:Class` is none.
+- **`sh:languageIn`.** It matches a prefix without the hyphen boundary of `langMatches` (`("en")` accepts `@eng`), compares case-sensitively (`("NL")` refuses `@nl`), and matches the wildcard `"*"` against no tag. HD stores language tags in lower case.
 
 ## Decision
 
 HD refuses the constructs whose verdict would otherwise be wrong or costly. The SHACL worker answers `InvalidShapesGraph` (400) for:
 
 - `sh:flags` with a flag other than `i`, `m` and `s`, the flags that SHACL defines and JavaScript shares;
-- a `sh:pattern` that the static check of safe-regex2 does not accept: a star height above one (nested quantifiers), more than 25 repetitions, or syntax it cannot read, such as lookbehind, which the XPath patterns of SHACL do not have either;
-- a member of `sh:languageIn` with an upper-case letter, which could never match a stored tag.
+- a `sh:pattern` that a static check finds able to backtrack exponentially:
+  - a quantifier with a maximum above one around a part that holds a quantifier whose count varies;
+  - more than 25 varying quantifiers;
+  - syntax that the parser cannot read, such as lookbehind, which the XPath patterns of SHACL do not have either.
+
+  An optional part (`?`) and a fixed count (`{2}`) are fine. The check runs on the parse tree of ret, the parser that safe-regex2 uses.
+- a member of `sh:languageIn` with an upper-case letter, or the wildcard `"*"`, which could never match a stored tag.
 
 `/validation/capabilities` lists these refusals under `unsupported`.
 
 The other deviations stay as the engine has them. The README lists them under "Storing shapes", and #142 holds a draft upstream report for each:
-- the closed shape with an inverse path;
-- the implicit class targets;
+- the allowed properties of a closed shape;
+- the implicit class targets of node and property shapes;
 - the prefix match of `sh:languageIn`;
 - the JavaScript dialect of `sh:pattern`.
 
@@ -38,14 +43,18 @@ The refusals and the list end when shacl-engine follows SHACL Core there; a new 
 
 - **Refused at the shape write.** A shape with such a construct is refused when it is written, before it can judge data.
 - **A dataset that already holds such a shape is blocked,** as with ADR 0004. Every validated write, dry run and validation of the stored dataset answers 400 until a write with `shapes:write` changes the shape. The known consumers' shapes use none of the refused constructs: their patterns have a single level of repetition.
-- **The pattern check is a heuristic.** It refuses some patterns that run in linear time, such as `^[a-z]+(-[a-z]+)*$`. It does not refuse every slow one: alternatives that overlap (`^(a|a)*$`) and polynomial patterns (`.*.*=.*`) pass. For those the mutation timeout remains the bound.
+- **The pattern check is a heuristic.**
+  - It accepts the common patterns with optional parts and fixed counts, such as a date with an optional time (`^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$`) or a postcode (`^[1-9][0-9]{3}( ?[A-Z]{2})?$`).
+  - It refuses some patterns that run in linear time, such as `^[a-z]+(-[a-z]+)*$`; `^[a-z](-[a-z]|[a-z])*$` matches the same values and passes.
+  - It does not refuse every slow pattern: alternatives that overlap (`^(a|a)*$`, `^(a|){25}a{25}$`) and polynomial patterns (`.*.*=.*`) pass. For those the mutation timeout remains the bound.
 - **Some verdicts differ from SHACL Core,** where the deviations are documented, not refused. Tests pin each of them, so an update of the engine that changes one shows.
-- **safe-regex2 becomes a direct dependency.** It was already installed, through Fastify's router.
+- **ret becomes a direct dependency.** It was already installed, through Fastify's router and safe-regex2.
 
 ## Options considered
 
 - **Document the pattern dialect and keep the mutation timeout as the only bound.** No change of contract, and every write can be held for the full timeout. Not chosen.
 - **Run patterns through a linear-time engine (RE2).** Exact, but it needs a patch or fork of shacl-engine and a native or WebAssembly dependency. Not chosen.
+- **The static check of safe-regex2 as it is.** It counts every quantifier, `?` and `{n}` included, toward the nesting and the limit. It therefore refuses common linear patterns, such as the date with an optional time and the postcode above, and a pattern with more than 25 fixed counts. First chosen, then replaced by the check above, which refuses the same exponential forms.
 - **Refuse closed shapes with a path other than a single IRI, and node shapes that are used as classes without `rdfs:Class`.** That refuses valid SHACL to avoid a deviation that affects few shapes. Not chosen.
 
 ## Conformance run
@@ -60,7 +69,7 @@ The W3C SHACL Core test suite (`w3c/data-shapes`, `data-shapes-test-suite/tests/
 | Tests | Why |
 | --- | --- |
 | `node/qualified-001`, `property/qualifiedMinCountDisjoint-001`, `property/qualifiedValueShapesDisjoint-001` | refused: `sh:qualifiedValueShapesDisjoint true` (ADR 0004) |
-| `path/path-strange-001`, `path/path-strange-002` | refused: a path node with more than one path definition is ambiguous, and HD refuses it rather than choose one |
+| `path/path-strange-001`, `path/path-strange-002` | refused: the path node is both a sequence and an inverse path, which SHACL 2.3.1 calls ill-formed; HD refuses an ill-formed shapes graph rather than choose one reading |
 | `node/minLength-001` | a blank node as focus node: OneDB stores no blank nodes, and an IRI in its place has a length |
 
 The suite has no test for the deviations listed above; the tests in `tests/validation/shacl-core-deviations.spec.ts` pin them.

@@ -28,6 +28,7 @@ import {
   TRIPLE_BATCH_MODES,
   TRIPLE_DEFAULT_LIMIT,
   TRIPLE_MAX_LIMIT,
+  TRIPLE_MAX_OFFSET,
   TRIPLE_RAW_DATATYPES,
 } from '../../infrastructure/onedb-triples/triple.types';
 import type { OneDbDataTypeName, SupportedPrimitiveValue } from '../../infrastructure/onedb-values/one-db-value.types';
@@ -266,11 +267,12 @@ export class TripleQueryDto {
   @Max(TRIPLE_MAX_LIMIT)
   limit?: number;
 
-  @ApiPropertyOptional({ default: 0, minimum: 0 })
+  @ApiPropertyOptional({ default: 0, minimum: 0, maximum: TRIPLE_MAX_OFFSET })
   @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(0)
+  @Max(TRIPLE_MAX_OFFSET)
   offset?: number;
 
   @ApiPropertyOptional({

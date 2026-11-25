@@ -22,6 +22,9 @@ export const TRIPLE_DEFAULT_LIMIT = 50;
 // The largest page a client may ask for; without a limit, a page holds TRIPLE_DEFAULT_LIMIT items.
 export const TRIPLE_MAX_LIMIT = 1000;
 export const TRIPLE_DEFAULT_OFFSET = 0;
+// The largest offset: above it JavaScript rounds an integer, writes it in exponent notation from
+// 1e21 on, and PostgreSQL's bigint ends at 2^63 - 1.
+export const TRIPLE_MAX_OFFSET = Number.MAX_SAFE_INTEGER;
 export const RDF_TERM_TYPES = ['iri', 'literal'] as const;
 export const TRIPLE_BATCH_MODES = ['all-or-nothing', 'best-effort'] as const;
 

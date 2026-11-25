@@ -124,7 +124,7 @@ The core API deliberately exposes triples only through generic routes:
 
 Every route except `GET /health` and the OpenAPI document requires a client credential and a scope; see [Authentication, scopes and TLS](#authentication-scopes-and-tls).
 
-The HTTP request body limit is configurable through `HTTP_BODY_LIMIT_BYTES` (default `8388608`, i.e. 8 MiB; at most 64 MiB). It applies to all routes, including the transactional `POST /triples/batch`; a body above the configured limit returns `413` before any processing or storage starts.
+The HTTP request body limit is configurable through `HTTP_BODY_LIMIT_BYTES` (default `8388608`, i.e. 8 MiB; at most 64 MiB). It applies to all routes, including the transactional `POST /triples/batch`; a body above the configured limit returns `413` before any processing or storage starts. A JSON body may nest at most 32 levels of objects and arrays; a deeper one returns `400` before it is validated.
 
 All triple storage uses only:
 

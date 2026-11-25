@@ -4,6 +4,7 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 
 import { BEARER_SCHEME_DESCRIPTION, documentAuthentication } from './auth/openapi-security';
 import { AllExceptionsFilter, logRefusedRequests } from './common/filters/all-exceptions.filter';
+import { limitBodyDepth } from './common/json-depth';
 
 interface ConfigureHttpAppOptions {
   enableSwagger?: boolean;
@@ -15,6 +16,8 @@ export function configureHttpApp(
 ): void {
   app.useGlobalFilters(new AllExceptionsFilter());
   logRefusedRequests(app.getHttpAdapter().getInstance());
+  // Before the ValidationPipe, which walks a body recursively.
+  limitBodyDepth(app.getHttpAdapter().getInstance());
   app.useGlobalPipes(
     new ValidationPipe({
       transform: true,

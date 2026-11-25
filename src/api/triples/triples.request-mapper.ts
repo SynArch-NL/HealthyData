@@ -14,6 +14,7 @@ import {
   TRIPLE_DEFAULT_LIMIT,
   TRIPLE_DEFAULT_OFFSET,
   TRIPLE_MAX_LIMIT,
+  TRIPLE_MAX_OFFSET,
 } from '../../infrastructure/onedb-triples/triple.types';
 import { defaultRdfSemanticsForDatatype, parsePrimitiveValue, parseTripleBodyComponent } from './triple-rdf-term';
 import { assertNoNullCharacter } from './triple-rdf-term-parser';
@@ -189,8 +190,9 @@ function resolveOffset(value: number | string | undefined): number {
 
   const parsedValue = parseQueryInteger(value, 'offset');
 
-  if (parsedValue < 0) {
-    throw new BadRequestException('offset must be an integer greater than or equal to 0');
+  // parseInt rounds a string above the bound, so the comparison also catches the rounded value.
+  if (parsedValue < 0 || parsedValue > TRIPLE_MAX_OFFSET) {
+    throw new BadRequestException(`offset must be an integer between 0 and ${TRIPLE_MAX_OFFSET}`);
   }
 
   return parsedValue;

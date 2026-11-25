@@ -176,4 +176,14 @@ describe('OneDB value mapping', () => {
     expect(getOneDbValueMappingByDataTypeId(17)).toBeUndefined();
     expect(getOneDbValueMappingByDataTypeId(999)).toBeUndefined();
   });
+
+  it.each([
+    ['13:45:00.10', '13:45:00.1'],
+    ['13:45:00.100000', '13:45:00.1'],
+    ['13:45:00.000', '13:45:00'],
+    ['13:45:00', '13:45:00'],
+    ['13:45:00.120300', '13:45:00.1203'],
+  ])('writes the time %s in its canonical form %s, as PostgreSQL does (#122)', (value, canonical) => {
+    expect(resolveOneDbWriteMapping({ type: 'time', value })).toMatchObject({ rawValue: canonical });
+  });
 });

@@ -370,7 +370,9 @@ function normalizeTimeStorageValue(value: string): string {
     throw new BadRequestException('xsd:time values must represent valid clock times without timezone');
   }
 
-  return normalizedValue;
+  // The canonical form, as PostgreSQL writes a time back: no trailing zeros in the fraction, and no
+  // fraction of zero. Two spellings of one time are then one value before the database sees them.
+  return normalizedValue.replace(/\.(\d*?)0+$/, (_, digits: string) => (digits ? `.${digits}` : ''));
 }
 
 function normalizeHexBinaryStorageValue(value: string): Buffer {

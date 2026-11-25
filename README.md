@@ -114,7 +114,7 @@ The core API deliberately exposes triples only through generic routes:
 - `POST /triples`: store one triple
 - `POST /triples/batch`: store several triples, `all-or-nothing` or `best-effort`
 - `POST /triples/transaction`: delete and insert exact triples atomically (see SHACL Core validation)
-- `GET /triples`: query by IDs or exact values, with `limit` (`1` to `1000`, default `50`) and `cursor` or `offset`
+- `GET /triples`: query by IDs or exact values, with `limit` (`1` to `1000`, default `50`) and `cursor` or `offset`, each in decimal digits
 - `GET /triples/:tripleId`
 - `GET /triples/subjects/:subjectValueListId`
 - `GET /triples/subjects/:subjectValueListId/predicates/:predicateValueListId`

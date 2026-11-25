@@ -77,6 +77,9 @@ describe('the shapes:write scope in TripleService', () => {
       await executor.query(lock);
       return callback(executor);
     });
+    // A transaction without the lock, so that a route that used it fails on the order of statements,
+    // not on a missing method.
+    const transaction = vi.fn(async (callback: (executor: QueryExecutor) => Promise<unknown>) => callback(executor));
     const touchesStoredShapes = vi.fn().mockResolvedValue(storedShapes);
     const datasets = { read: vi.fn().mockResolvedValue(stored), readByIds: vi.fn().mockResolvedValue(stored), reader: vi.fn(), touchesStoredShapes };
     const core = {
@@ -86,7 +89,7 @@ describe('the shapes:write scope in TripleService', () => {
     } as unknown as CoreValidationService;
     const writes = { storeValueInTransaction: vi.fn().mockRejectedValue(new Error('write reached')) };
     const reads = { plannedReadValues: async (resolved: ResolvedValueWrite[]) => resolved.map(plannedReadValue) };
-    const service = new TripleService({ exclusiveTransaction, query: vi.fn() } as unknown as DatabaseService, {} as never, writes as never, {} as never, reads as never, {} as never, core);
+    const service = new TripleService({ exclusiveTransaction, transaction, query: vi.fn() } as unknown as DatabaseService, {} as never, writes as never, {} as never, reads as never, {} as never, core);
     return { service, statements, touchesStoredShapes, writes };
   }
 

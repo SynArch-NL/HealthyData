@@ -61,6 +61,19 @@ const hold = {
 
 type Route = 'POST /triples' | 'all-or-nothing batch' | 'best-effort batch' | 'transaction';
 type Outcome = 'written' | 'refused';
+const STALE_HASH = 'Touched subject graphs have changed';
+const ALREADY_DELETED = 'Deleted triples are missing or duplicated';
+const TIMEOUT_MS = 20_000;
+
+/**
+ * The refusals a case expects: a validation failure with the code `violation`, and for a transaction
+ * the `409` messages it may answer, and whether its validation may fail instead (`transactionViolates`).
+ */
+interface Refusals {
+  violation: string;
+  transactionConflicts: readonly string[];
+  transactionViolates: boolean;
+}
 interface Write {
   route: Route;
   app: NestFastifyApplication;
@@ -107,10 +120,16 @@ describe.each([false, true])('the validation lock, incremental validation %s', (
     delete process.env.SHACL_INCREMENTAL_VALIDATION;
   });
 
-  /** Stores triples outside the race and returns their IDs. */
+  /**
+   * Stores triples outside the race and returns their IDs. Each instance then audits the store, which
+   * makes it read the shapes again: the tables restart their IDs for each test, and the shape
+   * fingerprint of incremental validation is the count and the highest ID of the shape triples, so an
+   * instance could otherwise take the shapes of the test before for a shape with the same IDs.
+   */
   async function store(items: TripleBody[]): Promise<string[]> {
     const response = await apps[0]!.inject({ method: 'POST', url: '/triples/batch', payload: { mode: 'all-or-nothing', items } });
     expect(response.statusCode, response.body).toBe(201);
+    for (const app of apps) expect((await app.inject({ method: 'POST', url: '/validation/dataset' })).json().valid).toBe(true);
     return response.json().items.map((item: { triple: { tripleId: string } }) => item.triple.tripleId);
   }
 
@@ -127,10 +146,10 @@ describe.each([false, true])('the validation lock, incremental validation %s', (
   }
 
   /**
-   * The outcome of one write. A refusal is a validation failure with the code `violation`, or, for a
-   * transaction, a stale state hash or an already deleted triple; any other answer fails the test.
+   * The outcome of one write. A refusal must be one that `refusals` expects; any other answer fails
+   * the test. A best-effort item reports only the status and message of its error, not the code.
    */
-  async function send(write: Write, violation: string): Promise<Outcome> {
+  async function send(write: Write, refusals: Refusals): Promise<Outcome> {
     const { app, route } = write;
     const response = route === 'POST /triples'
       ? await app.inject({ method: 'POST', url: '/triples', payload: write.insert! })
@@ -144,19 +163,20 @@ describe.each([false, true])('the validation lock, incremental validation %s', (
       if (body.failed === 1 && body.items[0]?.error?.statusCode === 400 && body.items[0].error.message === 'SHACL validation failed') return 'refused';
     } else if (response.statusCode === (route === 'transaction' ? 200 : 201)) {
       return 'written';
-    } else if (response.statusCode === 400 && body.message === 'SHACL validation failed' && body.errors.some((error: { code: string }) => error.code === violation)) {
+    } else if (response.statusCode === 400 && body.message === 'SHACL validation failed' && body.errors.some((error: { code: string }) => error.code === refusals.violation)
+      && (route !== 'transaction' || refusals.transactionViolates)) {
       return 'refused';
-    } else if (route === 'transaction' && response.statusCode === 409 && ['Touched subject graphs have changed', 'Deleted triples are missing or duplicated'].includes(body.message)) {
+    } else if (route === 'transaction' && response.statusCode === 409 && refusals.transactionConflicts.includes(body.message)) {
       return 'refused';
     }
     throw new Error(`${route}: unexpected answer ${response.statusCode} ${response.body}`);
   }
 
   /** Sends the writes at the same time and returns their outcomes, in order, once all have ended. */
-  async function race(writes: Write[], violation: string): Promise<Outcome[]> {
+  async function race(writes: Write[], refusals: Refusals): Promise<Outcome[]> {
     hold.active = true;
     // Every write ends before the test does, also when one fails: the next test empties the tables.
-    const settled = await Promise.allSettled(writes.map((write) => send(write, violation)));
+    const settled = await Promise.allSettled(writes.map((write) => send(write, refusals)));
     hold.active = false;
     return settled.map((result) => {
       if (result.status === 'rejected') throw result.reason;
@@ -191,11 +211,13 @@ describe.each([false, true])('the validation lock, incremental validation %s', (
       writes.push(write.route === 'transaction' ? await withDryRun(write) : write);
     }
 
-    const outcomes = await race(writes, 'MaxCountViolation');
+    // A transaction's dry run was made before the race, so once a value has committed its hash is
+    // stale: the commit answers 409 under the lock, before it reads anything it validates.
+    const outcomes = await race(writes, { violation: 'MaxCountViolation', transactionConflicts: [STALE_HASH], transactionViolates: false });
 
     expect(outcomes.filter((outcome) => outcome === 'written')).toHaveLength(1);
     await expectConformingStore();
-  });
+  }, TIMEOUT_MS);
 
   /*
    * The test above cannot catch an all-or-nothing batch without the lock: a batch upserts the
@@ -205,10 +227,6 @@ describe.each([false, true])('the validation lock, incremental validation %s', (
    */
   it('lets either the links sent as all-or-nothing batches or the deletion of the linked node\'s type commit', async () => {
     const person = base + 'o';
-    // Stored before the shape: each test restarts the triple IDs, and an instance that did not write
-    // the shape still holds the shapes of the test before, under a fingerprint of their count and
-    // highest ID. With the same five IDs it would take them for this shape.
-    const [typeTriple] = await store([triple(person, RDF + 'type', iri(base + 'Person'))]);
     await store([
       triple(base + 'L', RDF + 'type', iri(SH + 'NodeShape')),
       triple(base + 'L', SH + 'targetSubjectsOf', iri(base + 'link')),
@@ -216,6 +234,7 @@ describe.each([false, true])('the validation lock, incremental validation %s', (
       triple(base + 'LP', SH + 'path', iri(base + 'link')),
       triple(base + 'LP', SH + 'class', iri(base + 'Person')),
     ]);
+    const [typeTriple] = await store([triple(person, RDF + 'type', iri(base + 'Person'))]);
     const writes: Write[] = [];
     for (let index = 0; index < WRITES; index += 1) {
       const app = apps[Math.floor(index / 2) % 2]!;
@@ -224,11 +243,13 @@ describe.each([false, true])('the validation lock, incremental validation %s', (
         : await withDryRun({ route: 'transaction', app, deleteTripleIds: [typeTriple!] }));
     }
 
-    const outcomes = await race(writes, 'ClassMismatch');
+    // A batch does not touch the graph of the person, so a deletion's hash stays fresh: once the type
+    // is gone the other deletions find no triple to delete, and after a link a deletion fails validation.
+    const outcomes = await race(writes, { violation: 'ClassMismatch', transactionConflicts: [ALREADY_DELETED], transactionViolates: true });
 
     const written = (route: Route) => outcomes.filter((outcome, index) => outcome === 'written' && writes[index]!.route === route).length;
     expect(written('transaction') + written('all-or-nothing batch')).toBeGreaterThan(0);
     expect(written('transaction') === 0 || written('all-or-nothing batch') === 0, `${written('transaction')} deletions and ${written('all-or-nothing batch')} links written`).toBe(true);
     await expectConformingStore();
-  });
+  }, TIMEOUT_MS);
 });

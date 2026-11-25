@@ -327,7 +327,7 @@ export function storedTerm(value: StoredValue): CoreTerm {
 
 /**
  * The terms of a triple as given, before the storage mapping: enough to see which namespaces it
- * touches. A dry run validates `plannedTriple` (triple.service.ts) instead, the terms as stored.
+ * touches. A dry run validates `TripleService.planInserts` instead, the terms as stored.
  */
 export function inputTriple(input: TripleCreateInput, id: string): CoreTriple {
   const term = (value: TripleCreateInput['object']): CoreTerm => ({ type: value.rdfTermType, value: String(value.value), ...(value.rdfDatatype ? { datatype: rdfDatatypeToIri(value.rdfDatatype) } : {}), ...(value.language !== undefined ? { language: value.language } : {}) });

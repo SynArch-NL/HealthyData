@@ -5,7 +5,8 @@ import type { DatabaseService, QueryExecutor } from '../../src/infrastructure/db
 import type { TripleRepository } from '../../src/infrastructure/onedb-triples/triple.repository';
 import { TripleService } from '../../src/infrastructure/onedb-triples/triple.service';
 import type { ValueLookupService } from '../../src/infrastructure/onedb-values/value-lookup.service';
-import type { ValueReadService } from '../../src/infrastructure/onedb-values/value-read.service';
+import type { ResolvedValueWrite } from '../../src/infrastructure/onedb-values/one-db-value.mapping';
+import { plannedReadValue, type ValueReadService } from '../../src/infrastructure/onedb-values/value-read.service';
 import type { ValueStorageService } from '../../src/infrastructure/onedb-values/value-storage.service';
 import type { SubjectShapeValidationService } from '../../src/validation/shacl/subject-shape-validation.service';
 import { stateHash, type CoreTriple } from '../../src/validation/shacl/core-dataset';
@@ -1049,7 +1050,8 @@ describe('TripleService', () => {
         tripleRepository,
         valueStorageService,
         { findMatchingValueListIds: vi.fn().mockResolvedValue([]) } as unknown as ValueLookupService,
-        {} as ValueReadService,
+        // The dry run plans its values without a database; no float here needs one.
+        { plannedReadValues: async (resolved: ResolvedValueWrite[]) => resolved.map(plannedReadValue) } as unknown as ValueReadService,
         subjectShapeValidationService,
         core,
       );

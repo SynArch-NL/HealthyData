@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import type { ResolvedValueWrite } from '../../src/infrastructure/onedb-values/one-db-value.mapping';
+import { plannedReadValue } from '../../src/infrastructure/onedb-values/value-read.service';
 import { ALL_SCOPES, type Scope } from '../../src/auth/auth.config';
 import { type RequestClient, runAsSystem, runWithRequestClient } from '../../src/auth/request-context';
 import type { DatabaseService, QueryExecutor } from '../../src/infrastructure/db/database.service';
@@ -83,7 +85,8 @@ describe('the shapes:write scope in TripleService', () => {
       validatePlanned: vi.fn().mockRejectedValue(new Error('validation reached')),
     } as unknown as CoreValidationService;
     const writes = { storeValueInTransaction: vi.fn().mockRejectedValue(new Error('write reached')) };
-    const service = new TripleService({ exclusiveTransaction, query: vi.fn() } as unknown as DatabaseService, {} as never, writes as never, {} as never, {} as never, {} as never, core);
+    const reads = { plannedReadValues: async (resolved: ResolvedValueWrite[]) => resolved.map(plannedReadValue) };
+    const service = new TripleService({ exclusiveTransaction, query: vi.fn() } as unknown as DatabaseService, {} as never, writes as never, {} as never, reads as never, {} as never, core);
     return { service, statements, touchesStoredShapes, writes };
   }
 

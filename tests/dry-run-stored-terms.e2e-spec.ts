@@ -6,7 +6,7 @@ import { toCreateTripleInput } from '../src/api/triples/triples.request-mapper';
 import { AppModule } from '../src/app.module';
 import { configureHttpApp } from '../src/app.setup';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
-import { plannedTriple, TripleService } from '../src/infrastructure/onedb-triples/triple.service';
+import { TripleService } from '../src/infrastructure/onedb-triples/triple.service';
 import { CoreDatasetRepository } from '../src/validation/shacl/core-dataset';
 import { authenticateAsTestClient } from './auth/test-client.helper';
 import { configureOneDbTestEnv, ensureOneDbTestDatabase, ensureOneDbTestSchema, resetOneDbTestData } from './onedb-test-db';
@@ -100,11 +100,42 @@ describe('A dry run of POST /triples/transaction', () => {
     const insert = [triple(`${EX}a`, `${EX}amount`, { type: 'decimal', value: 1e-7 })];
     const dryRun = await send({ deleteTripleIds: [], insert, dryRun: true });
     const commit = await send({ deleteTripleIds: [], insert, dryRun: false, expectedStateHash: '0'.repeat(64) });
+    const single = await app.inject({ method: 'POST', url: '/triples', payload: insert[0]! });
     expect(dryRun.statusCode).toBe(400);
+    expect(commit.statusCode).toBe(400);
     expect(dryRun.json().message).toBe(commit.json().message);
+    // The same refusal as storing the value on its own.
+    expect(single.statusCode).toBe(400);
+    expect(single.json().message).toBe(dryRun.json().message);
   });
 
-  // Every supported datatype, written in a form that storage changes where it can.
+  it('gives the verdict of the commit for a float that PostgreSQL writes back in another form', async () => {
+    expect((await batch([
+      triple(`${EX}S`, `${SH}targetNode`, iri(`${EX}a`)),
+      triple(`${EX}S`, `${SH}property`, iri(`${EX}S-weight`)),
+      triple(`${EX}S-weight`, `${SH}path`, iri(`${EX}weight`)),
+      triple(`${EX}S-weight`, `${SH}in`, iri(`${EX}list`)),
+      triple(`${EX}list`, `${RDF}first`, { term: '"133.20312"^^xsd:float' }),
+      triple(`${EX}list`, `${RDF}rest`, iri(`${RDF}nil`)),
+    ])).statusCode).toBe(201);
+    // 133.203125 is the same 32-bit float, which PostgreSQL writes as 133.20312.
+    const { dryRun, commit } = await dryRunThenCommit([triple(`${EX}a`, `${EX}weight`, { term: '"133.203125"^^xsd:float' })]);
+    expect(dryRun).toMatchObject({ valid: true, errors: [] });
+    expect(commit.statusCode, commit.body).toBe(200);
+  });
+
+  it('hashes a literal subject as stored, so a dry run that has gone stale answers 409', async () => {
+    const insert = [{ subject: { type: 'decimal', value: '1.50' }, predicate: iri(`${EX}p`), object: { term: '"a"' } }];
+    const dryRun = await send({ deleteTripleIds: [], insert, dryRun: true });
+    expect(dryRun.statusCode, dryRun.body).toBe(200);
+    // Another write to the subject 1.5, which is the stored form of 1.50.
+    expect((await app.inject({ method: 'POST', url: '/triples', payload: { subject: { type: 'decimal', value: '1.5' }, predicate: iri(`${EX}q`), object: { term: '"b"' } } })).statusCode).toBe(201);
+    const commit = await send({ deleteTripleIds: [], insert, dryRun: false, expectedStateHash: dryRun.json().expectedStateHash });
+    expect(commit.statusCode).toBe(409);
+  });
+
+  // Every supported datatype in the term style, written in a form that storage changes where it can,
+  // and floats that PostgreSQL writes back in another form (ties, boundaries, powers of two).
   it.each([
     ['xsd:boolean', '"1"^^xsd:boolean'],
     ['xsd:short', '"007"^^xsd:short'],
@@ -115,6 +146,11 @@ describe('A dry run of POST /triples/transaction', () => {
     ['xsd:double', '"0.1"^^xsd:double'],
     ['xsd:float', '"0.1"^^xsd:float'],
     ['xsd:float, large', '"3.4028235E38"^^xsd:float'],
+    ['xsd:float, rounded', '"0.10000001"^^xsd:float'],
+    ['xsd:float, a tie', '"133.203125"^^xsd:float'],
+    ['xsd:float, another tie', '"1048576.25"^^xsd:float'],
+    ['xsd:float, a boundary', '"191905792"^^xsd:float'],
+    ['xsd:float, a power of two', '"1.2621774483536189E-29"^^xsd:float'],
     ['xsd:date', '"2026-04-15"^^xsd:date'],
     ['xsd:time', '"13:45:00.10"^^xsd:time'],
     ['xsd:dateTime', '"2026-04-15T15:45:00.123456+02:00"^^xsd:dateTime'],
@@ -125,9 +161,24 @@ describe('A dry run of POST /triples/transaction', () => {
     ['an IRI', '<https://dry-run.e2e/o>'],
   ])('plans for %s the term that is read back after storing it', async (_datatype, term) => {
     const input = toCreateTripleInput(triple(`${EX}s`, `${EX}p`, { term }) as never);
-    const planned = plannedTriple(input, 'pending-0');
+    const [planned] = await triples.planInserts([input], db);
     const stored = await triples.createTriple(input);
     const [readBack] = await datasets.readByIds(db, [stored.tripleId]);
-    expect({ subject: planned.subject, predicate: planned.predicate, object: planned.object }).toEqual({ subject: readBack!.subject, predicate: readBack!.predicate, object: readBack!.object });
+    expect({ subject: planned!.subject, predicate: planned!.predicate, object: planned!.object }).toEqual({ subject: readBack!.subject, predicate: readBack!.predicate, object: readBack!.object });
+  });
+
+  // The legacy and structured input styles, a literal subject and predicate included.
+  it.each([
+    ['numeric', { subject: iri(`${EX}s`), predicate: iri(`${EX}p`), object: { type: 'numeric', value: '1.50' } }],
+    ['a decimal as a JSON number', { subject: iri(`${EX}s`), predicate: iri(`${EX}p`), object: { type: 'decimal', value: 1.5 } }],
+    ['a float as a JSON number', { subject: iri(`${EX}s`), predicate: iri(`${EX}p`), object: { type: 'float', value: 133.203125 } }],
+    ['a structured literal', { subject: iri(`${EX}s`), predicate: iri(`${EX}p`), object: { termType: 'literal', value: '1.50', datatype: 'xsd:decimal' } }],
+    ['a literal subject and predicate', { subject: { type: 'decimal', value: '1.50' }, predicate: { type: 'time', value: '13:45:00.10' }, object: { term: '"o"' } }],
+  ])('plans %s as it is read back after storing it', async (_case, body) => {
+    const input = toCreateTripleInput(body as never);
+    const [planned] = await triples.planInserts([input], db);
+    const stored = await triples.createTriple(input);
+    const [readBack] = await datasets.readByIds(db, [stored.tripleId]);
+    expect({ subject: planned!.subject, predicate: planned!.predicate, object: planned!.object }).toEqual({ subject: readBack!.subject, predicate: readBack!.predicate, object: readBack!.object });
   });
 });

@@ -50,6 +50,17 @@ export class ValueReadService {
     return toValueReadResult(valueListId, mapping, stored);
   }
 
+  /**
+   * `plannedReadValue` for several values, with each float as PostgreSQL reads it back: one query on
+   * `executor` for all of them, none without a float.
+   */
+  async plannedReadValues(resolved: readonly ResolvedValueWrite[], executor: QueryExecutor): Promise<ValueReadResult[]> {
+    const floats = resolved.flatMap((value, index) => (value.mapping.dataType === 'dtFloat' && typeof value.rawValue === 'number' ? [{ index, value: value.rawValue }] : []));
+    const readBack = await this.valueRepository.readBackReals(executor, floats.map((float) => float.value));
+    const asReadBack = new Map(floats.map((float, position) => [float.index, readBack[position]!]));
+    return resolved.map((value, index) => plannedReadValue(asReadBack.has(index) ? { ...value, rawValue: asReadBack.get(index)! } : value));
+  }
+
   async readValues(
     valueListIdsInput: readonly (string | number | bigint)[],
     executor?: QueryExecutor,
@@ -110,25 +121,13 @@ export class ValueReadService {
 
 /**
  * What reading a value back gives once it is stored, computed from what the mapping writes
- * (`resolveOneDbWriteMapping`), without the database. A dry run of a transaction validates these,
- * so that it judges what the commit stores and reads back (#121). Every column returns what was
- * written, apart from a `real`: PostgreSQL writes it as the shortest decimal that is the same float,
- * and node-postgres parses that as a double.
+ * (`resolveOneDbWriteMapping`). A dry run of a transaction validates these, so that it judges what
+ * the commit stores and reads back (#121). Every column returns what was written, apart from a
+ * `real`, whose read-back `plannedReadValues` asks the database for.
  */
 export function plannedReadValue(resolved: ResolvedValueWrite): ValueReadResult {
   const { mapping, rawValue, qualifier } = resolved;
-  const stored = mapping.dataType === 'dtFloat' && typeof rawValue === 'number' ? shortestFloat32(rawValue) : rawValue;
-  return toValueReadResult('planned', mapping, { value: stored as StoredPrimitiveValue, ...(qualifier !== undefined ? { qualifier } : {}) } as StoredValueRow);
-}
-
-/** The shortest decimal that rounds to the same 32-bit float, as PostgreSQL writes a `real`. */
-function shortestFloat32(value: number): number {
-  if (!Number.isFinite(value) || value === 0) return value;
-  for (let digits = 1; digits <= 9; digits++) {
-    const candidate = Number(value.toPrecision(digits));
-    if (Math.fround(candidate) === value) return candidate;
-  }
-  return value;
+  return toValueReadResult('planned', mapping, { value: rawValue as StoredPrimitiveValue, ...(qualifier !== undefined ? { qualifier } : {}) } as StoredValueRow);
 }
 
 function toValueReadResult(valueListId: string, mapping: OneDbValueMapping, stored: StoredValueRow): ValueReadResult {

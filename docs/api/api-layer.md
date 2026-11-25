@@ -123,6 +123,8 @@ More RDF-oriented example:
 
 The API layer normalizes both forms into an internal `TripleCreateInput`, so the underlying services do not need to know which HTTP form the client used.
 
+An `xsd:decimal` or `xsd:integer` is stored in PostgreSQL's `numeric`, which holds at most 131,072 digits before the decimal point and 16,383 after it. A larger value answers `400` with a message that names the limit, written and in a dry run alike. The limits count the value as stored, without leading zeros or the trailing zeros of a fraction.
+
 ### Dates and times
 
 - `xsd:dateTime` takes the lexical form `YYYY-MM-DDThh:mm:ss`, with an optional fraction and a time zone, `Z` or `+hh:mm`/`-hh:mm` up to 14 hours. The year runs from `0001` to `9999`, also after the conversion to UTC, and the date must exist in the calendar; `24:00:00` is the start of the next day. Anything else answers `400`: also a time without seconds, a date without a time, a lowercase `t` or `z`, an extended year such as `+002026`, and forms that JavaScript's `Date` would accept, such as `April 15, 2026 13:45:00 Z`.
@@ -229,7 +231,7 @@ By default, batch writes return the expanded triple for each successful input. A
 
 `POST /triples/transaction` deletes exact triples by ID and inserts new ones in one transaction: `{deleteTripleIds, insert, expectedStateHash, dryRun}`. It is meant for managing data and shapes, and requires the `triples:transaction` scope; inserting or deleting a shape triple also requires `shapes:write`, for the dry run as well. Only client credentials grant them: the `x-triple-mutation-token` header was removed (see below).
 
-1. Send the change with `dryRun: true`. The response contains `expectedStateHash` (a SHA-256 of the exact graphs of all affected subjects), the counts and the validation report of the intended end state. The report judges the inserted values as storage will hold and read them back (a decimal `"1.50"` as `1.5`, a time `"13:45:00.10"` as `13:45:00.1`, a float as PostgreSQL writes its 32-bit value, `"133.203125"` as `133.20312`), so it gives the commit's verdict, and a value that HD's storage mapping refuses answers `400` here as it would at the commit. A number beyond PostgreSQL's own limits still passes the dry run and fails at the commit ([#178](https://github.com/SynArch-NL/HealthyData/issues/178)). Nothing is written.
+1. Send the change with `dryRun: true`. The response contains `expectedStateHash` (a SHA-256 of the exact graphs of all affected subjects), the counts and the validation report of the intended end state. The report judges the inserted values as storage will hold and read them back (a decimal `"1.50"` as `1.5`, a time `"13:45:00.10"` as `13:45:00.1`, a float as PostgreSQL writes its 32-bit value, `"133.203125"` as `133.20312`), so it gives the commit's verdict, and a value that HD's storage mapping refuses answers `400` here as it would at the commit. Nothing is written.
 2. Send the same change with `dryRun: false` and that hash. If an ID to delete is missing or duplicated, or the affected graphs have changed since the dry run, the route answers `409`. A violation answers `400` and rolls back the whole transaction.
 
 Only the designated triples are deleted; shared values and other graphs stay.

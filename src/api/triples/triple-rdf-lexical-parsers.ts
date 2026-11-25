@@ -3,6 +3,7 @@ import { BadRequestException } from '@nestjs/common';
 import { isCalendarDate, normalizeAndValidateDateTimeLiteral, looksLikeDateTimeLexicalForm } from '../../domain/lexical/date-time';
 import { normalizeAndValidateAbsoluteUri, looksLikeAbsoluteUri } from '../../domain/lexical/uri';
 import type { TripleRawDatatype } from '../../infrastructure/onedb-triples/triple.types';
+import { integerDigitCount, NUMERIC_MAX_INTEGER_DIGITS } from '../../infrastructure/onedb-values/one-db-value.mapping';
 
 const SHORT_MIN = -32768n;
 const SHORT_MAX = 32767n;
@@ -195,6 +196,14 @@ function parseCanonicalIntegerString(
 
   if (!looksLikeIntegerToken(normalized)) {
     throw new BadRequestException(`${fieldName} must be a whole-number string`);
+  }
+
+  // No integer type holds more digits than PostgreSQL's numeric, and `BigInt` takes seconds to parse a
+  // token of the body's size, so a longer one is refused first (#178).
+  if (integerDigitCount(normalized) > NUMERIC_MAX_INTEGER_DIGITS) {
+    throw new BadRequestException(datatype === 'xsd:integer'
+      ? `${datatype} values must have at most ${NUMERIC_MAX_INTEGER_DIGITS} digits, as PostgreSQL's numeric holds`
+      : `${fieldName} must fit the ${datatype} lexical range`);
   }
 
   return BigInt(normalized).toString();

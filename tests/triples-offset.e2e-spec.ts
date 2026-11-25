@@ -48,10 +48,29 @@ describe('The offset of GET /triples', () => {
     expect(response.json().message).toContain(`offset must not be greater than ${Number.MAX_SAFE_INTEGER}`);
   });
 
+  // Number() took 0x10 as 16, 1e3 as 1000 and a fraction as its rounded value, so a client got a page
+  // for a value it did not write (#187). Only decimal digits are a limit or an offset.
+  it.each([
+    ['hexadecimal', '0x10'],
+    ['binary', '0b11'],
+    ['in exponent notation', '1e3'],
+    ['with spaces around it', '%205%20'],
+    ['with a plus sign', '%2B5'],
+    ['a fraction', '1.0000000000000001'],
+    ['a decimal just above the bound', '9007199254740991.4'],
+    ['empty', ''],
+  ])('answers 400 naming the parameter for a limit or offset that is %s', async (_case, value) => {
+    for (const name of ['limit', 'offset']) {
+      const response = await list(`${name}=${value}`);
+      expect(response.statusCode, `${name}=${value}: ${response.body}`).toBe(400);
+      expect(response.json().message).toContain(`${name} must be an integer number`);
+    }
+  });
+
   it('pages as before within the bound, up to the largest safe integer', async () => {
     const triples = ['a', 'b', 'c'].map((name) => ({ subject: { term: `<${EX}${name}>` }, predicate: { term: `<${EX}p>` }, object: { term: '"o"' } }));
     expect((await app.inject({ method: 'POST', url: '/triples/batch', payload: { mode: 'all-or-nothing', items: triples } })).statusCode).toBe(201);
-    const page = await list('offset=1&limit=1');
+    const page = await list('offset=001&limit=01');
     expect(page.statusCode, page.body).toBe(200);
     expect(page.json()).toMatchObject({ offset: 1, limit: 1 });
     expect(page.json().items.map((item: { subject: { rawValue: string } }) => item.subject.rawValue)).toEqual([`${EX}b`]);

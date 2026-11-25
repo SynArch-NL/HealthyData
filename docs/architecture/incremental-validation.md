@@ -22,7 +22,7 @@ The stored dataset conforms before the write. Every validated write and the audi
 
 `rdfs:subClassOf` belongs to the shapes: `shacl-engine` resolves subclasses when it compiles the shapes.
 
-**Not incremental.** For paths of unbounded length (`sh:zeroOrMorePath`, `sh:oneOrMorePath`), recursive shapes and `sh:qualifiedValueShapesDisjoint`, the analysis reports `incremental: false`. Every write then validates in full.
+**Not incremental.** For paths of unbounded length (`sh:zeroOrMorePath`, `sh:oneOrMorePath`), recursive shapes and `sh:qualifiedValueShapesDisjoint true` (which the worker refuses, ADR 0004), the analysis reports `incremental: false`, and every write then validates in full. `sh:qualifiedValueShapesDisjoint false` counts every qualified value, as without the parameter, and stays incremental.
 
 ## Affected focus nodes and subgraph (`src/validation/shacl/core-incremental.ts`)
 

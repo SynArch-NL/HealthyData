@@ -111,7 +111,9 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
     const constraints = bySubject.get(shape) ?? [];
     for (const triple of constraints) {
       const name = triple.predicate.value.startsWith(SH) ? triple.predicate.value.slice(SH.length) : undefined;
-      if (name === 'qualifiedValueShapesDisjoint') throw new Unbounded('sh:qualifiedValueShapesDisjoint');
+      // false counts every qualified value, as without the parameter; true compares each value with the
+      // sibling shapes, which the analysis does not model (the worker refuses it while ADR 0004 stands).
+      if (name === 'qualifiedValueShapesDisjoint' && ['true', '1'].includes(triple.object.value)) throw new Unbounded('sh:qualifiedValueShapesDisjoint');
       // Apart from the paths below and the rdf:type of sh:class, these are the only constraints that
       // read triples of the node the shape applies to; the others look only at the value node's term.
       if (name === 'closed' || name === 'equals' || name === 'disjoint' || name === 'lessThan' || name === 'lessThanOrEquals') {

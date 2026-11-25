@@ -178,8 +178,15 @@ Only Violation blocks; Warning/Info are listed separately in `warnings`.
 SPARQL, scripts, AF, imports and recursive shapes are rejected, and so is
 `sh:qualifiedValueShapesDisjoint true` until the engine counts disjoint qualified values correctly
 ([ADR 0004](docs/architecture/adr-0004-refuse-disjoint-qualified-value-shapes.md),
-[#102](https://github.com/SynArch-NL/HealthyData/issues/102)). A dataset that already holds such a shape answers
-400 to every validated write until a write with `shapes:write` deletes the triple or sets it to `false`.
+[#102](https://github.com/SynArch-NL/HealthyData/issues/102)). So are `sh:flags` other than `i`, `m` and `s`,
+a `sh:pattern` that can backtrack exponentially, and a `sh:languageIn` member with an upper-case letter or the
+wildcard `*`, where the engine's verdict would be wrong or costly
+([ADR 0006](docs/architecture/adr-0006-deviations-from-shacl-core.md); see [Storing shapes](#storing-shapes)
+for the rules and for the deviations that are documented instead). A dataset that already holds such a shape answers
+400 to every validated write until a write with `shapes:write` removes or corrects the refused triple: it sets
+`sh:qualifiedValueShapesDisjoint` to `false`, or changes the pattern or the flags. A `sh:languageIn` member is replaced
+in the same transaction, or the `sh:languageIn` triple is deleted; deleting only the member's `rdf:first` leaves a
+malformed list.
 `InvalidShapesGraph` (400) distinguishes schema errors from data violations.
 Worker errors, timeouts and the triple limit return recognizable 503 codes and a rollback,
 never a bypass. The error response carries the code in `code` (`ValidationEngineFailure`,
@@ -209,7 +216,16 @@ Shapes are ordinary triples in the same store as the data, written through the s
 - Counts and lengths (`sh:minCount`, `sh:maxCount`, `sh:minLength`, `sh:maxLength`, `sh:qualifiedMinCount`, `sh:qualifiedMaxCount`) are `xsd:integer` literals, `sh:pattern` and `sh:flags` are `xsd:string`, and `sh:closed`, `sh:deactivated`, `sh:uniqueLang` and `sh:qualifiedValueShapesDisjoint` are `xsd:boolean`. `sh:class`, `sh:datatype`, `sh:nodeKind`, `sh:targetClass`, `sh:targetSubjectsOf` and `sh:targetObjectsOf` take an IRI.
 - `rdfs:subClassOf` triples in the store count for `sh:targetClass` and `sh:class`, as SHACL Core defines.
 - Literal values in shapes (`sh:in`, `sh:hasValue`, the range constraints) must match how OneDB stores values; OneDB normalizes some lexical forms, for example `xsd:dateTime` to UTC.
-- The members of `sh:languageIn` are `xsd:string` literals (`"nl"`). `sh:message`, `sh:name` and `sh:description` may be language-tagged; a validation report joins all messages of a result with `; `, whatever their language.
+- The members of `sh:languageIn` are `xsd:string` literals in lower case (`"nl"`, `"en-us"`): HD stores language tags in lower case, so an upper-case member is refused with `InvalidShapesGraph`. So is the wildcard `"*"`, which the engine would match against no tag at all; to allow any language, leave `sh:languageIn` out. `sh:message`, `sh:name` and `sh:description` may be language-tagged; a validation report joins all messages of a result with `; `, whatever their language.
+- `sh:pattern` runs as a JavaScript regular expression, not in the XPath dialect that SHACL names. Character class subtraction and the classes `\i` and `\c` do not exist, and `\p{Lu}` is not a Unicode class, because the `u` flag is not accepted. `sh:flags` takes only `i`, `m` and `s`. A pattern that can take exponential time on some values is refused with `InvalidShapesGraph`: one in which a part that repeats (`*`, `+`, `{2,}`, `{25}`) holds a quantifier whose count varies (`*`, `+`, `?`, `{1,3}`), as `^(a+)+$` and `^(a?){25}a{25}$` do; one with more than 25 varying quantifiers; and one with syntax the check cannot read, such as lookbehind. An optional part and a fixed count are fine: `^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$` and `^[1-9][0-9]{3}( ?[A-Z]{2})?$` are accepted. The check is a heuristic. It also refuses `^[a-z]+(-[a-z]+)*$`, which runs in linear time; `^[a-z](-[a-z]|[a-z])*$` matches the same values and is accepted. It lets `^(a|a)*$` and polynomial patterns such as `.*.*=.*` through, which the mutation timeout then bounds ([ADR 0006](docs/architecture/adr-0006-deviations-from-shacl-core.md)).
+
+The engine deviates from SHACL Core in a few places that HD does not refuse. A shape that relies on SHACL Core there gets another verdict:
+
+- **Closed shapes.** A closed shape (`sh:closed true`) allows the first predicate of every property shape's path, where SHACL Core allows only the paths that are IRIs. A forward `ex:p` is therefore allowed by `[sh:inversePath ex:p]`, a sequence `(ex:p ex:q)`, `[sh:zeroOrMorePath ex:p]`, `[sh:oneOrMorePath ex:p]` and `[sh:zeroOrOnePath ex:p]`, and by `[sh:alternativePath (ex:p ex:q)]`, which does not allow `ex:q`. The path of a deactivated property shape is not allowed.
+- **Implicit class targets.** Every `sh:NodeShape` is an implicit class target, also when it is not an `rdfs:Class`, so data typed with the IRI of a node shape is validated against it. A `sh:PropertyShape` that is also an `rdfs:Class` is not one, so data typed with its IRI is not validated against it.
+- **`sh:languageIn` prefixes.** It matches a prefix without a hyphen boundary: `("en")` also accepts `@eng`, not only `@en` and `@en-us`.
+
+A run of the W3C SHACL Core test suite is recorded in [ADR 0006](docs/architecture/adr-0006-deviations-from-shacl-core.md#conformance-run).
 
 For example, an observation must have exactly one status, `final` or `amended`. In Turtle, with every node an IRI:
 
@@ -326,7 +342,7 @@ Supported RDF literal datatypes:
 - `xsd:hexBinary`
 - `rdf:langString`, only with a language tag, and only as object
 
-A language-tagged literal is stored with its tag in lower case (RDF compares tags case-insensitively), so `"x"@nl`, `"x"@en` and the plain `"x"` are three values and three triples on one subject and predicate. Reads return the lexical form as `rawValue` and the tag as `language`, with or without metadata. SHACL validation sees the literal with its language, so `sh:languageIn`, `sh:uniqueLang`, `sh:datatype rdf:langString` and `sh:pattern` work as specified. See `docs/api/api-layer.md` for the input rules.
+A language-tagged literal is stored with its tag in lower case (RDF compares tags case-insensitively), so `"x"@nl`, `"x"@en` and the plain `"x"` are three values and three triples on one subject and predicate. Reads return the lexical form as `rawValue` and the tag as `language`, with or without metadata. SHACL validation sees the literal with its language, so `sh:languageIn`, `sh:uniqueLang`, `sh:datatype rdf:langString` and `sh:pattern` apply to it; see [Storing shapes](#storing-shapes) for where `sh:languageIn` and `sh:pattern` deviate from SHACL Core. See `docs/api/api-layer.md` for the input rules.
 
 ## Examples
 

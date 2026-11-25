@@ -211,13 +211,12 @@ function parseQueryInteger(value: unknown, fieldName: 'limit' | 'offset'): numbe
     throw new BadRequestException(`${fieldName} must be an integer`);
   }
 
-  const normalizedValue = value.trim();
-
-  if (!/^-?\d+$/.test(normalizedValue)) {
+  // Decimal digits only, as the DTO takes them (#187): no spaces, sign, exponent, prefix or fraction.
+  if (!/^\d+$/.test(value)) {
     throw new BadRequestException(`${fieldName} must be an integer`);
   }
 
-  return Number.parseInt(normalizedValue, 10);
+  return Number.parseInt(value, 10);
 }
 
 function toTripleBatchItemError(error: unknown): TripleBatchItemError {

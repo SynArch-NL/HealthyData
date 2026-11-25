@@ -29,7 +29,7 @@ Both checks now judge the rounded value, so a float beyond the float range answe
 ## Verification
 
 - With `main`'s code the new e2e test reproduced the issue: `1e39` was stored and read back as `"Infinity"` with `rawValue: null`.
-- `npm run typecheck` passes, and the full suite passes against a disposable PostgreSQL 16: 79 files, 915 tests.
+- `npm run typecheck` passes, and the full suite passes against a disposable PostgreSQL 16: 79 files, 938 tests, with `main` merged in.
 - With rdf-literal 2.0.0 installed instead, the two range-constraint cases fail (the audit reports a violation); with 2.1.0 they pass.
 - Each change below, applied alone, makes tests fail:
 

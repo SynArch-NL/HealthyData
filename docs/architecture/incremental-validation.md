@@ -60,20 +60,34 @@ A full validation rejects a dataset above `SHACL_MAX_DATA_TRIPLES` when it reads
 
 ## Evidence
 
-`tests/validation/incremental-equivalence.spec.ts` compares the incremental validation with the full one in 6,000 random cases. Each case has:
+`tests/validation/incremental-equivalence.spec.ts` compares the incremental validation with the full one through `CoreValidationService`, so the decisions of `validateChange` (incremental or full, and with which shapes) are part of what it checks. Two services share a dataset in memory, one with incremental validation off and one with it on. The in-memory dataset reads, counts, looks up by term and computes the shape fingerprint as `CoreDatasetRepository` does. For each case the incremental service first audits the stored dataset, which makes it learn the shapes as an instance does. It then validates the change as a dry run and as written, and the other service validates the written change in full.
 
-- one to three of thirty-four shape templates, together covering all the constructs above, also nested on value nodes (including `sh:closed`, the pair constraints and a qualified value shape there), with a subclass, and with literals as nodes (object targets, a literal target node, and a path through a literal value);
+The spec runs 6,000 random cases. Each has:
+
+- one to three of thirty-four shape templates, together covering all the constructs above, also nested on value nodes (including `sh:closed`, the pair constraints and a qualified value shape there), with a sequence path that ends in an optional step, with a subclass, and with literals as nodes (object targets, a literal target node, and a path through a literal value);
 - literal objects on the predicates that the shapes target or follow, spelled like the IRIs of the nodes and classes;
 - a valid dataset;
 - a random change.
 
-Both approaches must give exactly the same errors, both for the written dataset and for a planned change. To check that the test really covers the engine, each part of the analysis and the engine was broken separately (eleven variants); the test failed for every variant. Random cases rarely build the structure that some reads need, so separate tests check those directly, and each of them fails when its read is left out:
+The incremental results, of the dry run and of the written change, must give exactly the same errors as the full one. At least three in four of the incremental validations must validate a subgraph, so that the cases take the incremental path rather than fall back.
+
+Random cases rarely build the structure that some reads need, so separate tests check those directly. Each of them fails when its read or its decision is left out:
 
 - a `sh:class` under `sh:and`, `sh:or`, `sh:xone`, `sh:not`, `sh:node` or `sh:qualifiedValueShape` reads only the `rdf:type` of the value nodes;
 - `sh:closed` and each pair constraint on a nested shape still read all triples of its node;
 - a qualified value shape below a value node, two values of `sh:not`, and a nested `sh:nodeKind` on an RDF list node in data, give the same errors in both modes;
-- qualified value shapes nested twelve levels deep are analysed without doubling the work per level.
+- qualified value shapes nested twelve levels deep are analysed without doubling the work per level;
+- every step of a sequence path is read, and so is the value node before a nested `sh:zeroOrOnePath`;
+- shapes that read without bound, and a planned `rdfs:subClassOf`, are validated in full;
+- `isShapeChange` recognizes each kind of shape change, and not a literal that spells a SHACL term;
 - literal object targets, a literal target node and the uniqueness idiom `sh:path (ex:id [sh:inversePath ex:id])`, each next to an IRI or a literal of the same spelling, give the same errors in both modes, and so does a planned path through a literal value to a node of another item; a target that only shares its spelling with a focus node is not validated.
+
+`tests/incremental-orchestration.e2e-spec.ts` checks the decisions against the database, with two instances that share it:
+
+- a write under shapes that read without bound is refused;
+- an instance validates with the shapes that the other instance changed, which only the fingerprint shows it;
+- after a shape write that failed and was rolled back, a data write is validated with the stored shapes;
+- a dry run that adds `rdfs:subClassOf` is validated in full.
 
 `tests/literal-nodes.e2e-spec.ts` runs the literal cases through the API in both modes, and checks that the reader finds a stored literal of every datatype by its term.
 

@@ -16,17 +16,23 @@ export const BODY_TOO_DEEP_CODE = 'HD_BODY_TOO_DEEP';
 
 /**
  * Whether `value` nests objects and arrays more than `limit` levels deep; a value that is neither
- * has depth 0. Walks with a work list instead of recursion, so the depth it checks cannot exhaust
- * the stack.
+ * has depth 0. Walks depth first with one frame per level of the current path, instead of recursion
+ * and instead of a list of every container seen, so neither the stack nor the memory it uses grows
+ * with the size of the body: at most `limit + 1` frames.
  */
 export function nestsDeeperThan(value: unknown, limit: number): boolean {
-  const work: Array<{ node: object; depth: number }> = [];
-  if (typeof value === 'object' && value !== null) work.push({ node: value, depth: 1 });
-  for (let next = work.pop(); next; next = work.pop()) {
-    if (next.depth > limit) return true;
-    for (const child of Array.isArray(next.node) ? next.node : Object.values(next.node)) {
-      if (typeof child === 'object' && child !== null) work.push({ node: child, depth: next.depth + 1 });
+  if (typeof value !== 'object' || value === null) return false;
+  const childrenOf = (node: object): unknown[] => (Array.isArray(node) ? node : Object.values(node));
+  const path: Array<{ children: unknown[]; index: number }> = [{ children: childrenOf(value), index: 0 }];
+  while (path.length > 0) {
+    if (path.length > limit) return true;
+    const frame = path[path.length - 1]!;
+    if (frame.index === frame.children.length) {
+      path.pop();
+      continue;
     }
+    const child = frame.children[frame.index++];
+    if (typeof child === 'object' && child !== null) path.push({ children: childrenOf(child), index: 0 });
   }
   return false;
 }

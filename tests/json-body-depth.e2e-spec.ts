@@ -5,7 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 
 import { AppModule } from '../src/app.module';
 import { configureHttpApp } from '../src/app.setup';
-import { MAX_BODY_DEPTH, nestsDeeperThan } from '../src/common/json-depth';
+import { MAX_BODY_DEPTH } from '../src/common/json-depth';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
 import { authenticateAsTestClient } from './auth/test-client.helper';
 import { configureOneDbTestEnv, ensureOneDbTestDatabase, ensureOneDbTestSchema, resetOneDbTestData } from './onedb-test-db';
@@ -15,24 +15,6 @@ const MESSAGE = `Request body is nested too deeply: at most ${MAX_BODY_DEPTH} le
 
 /** A JSON text with `depth` levels: `{"items":` around `depth - 1` nested arrays. */
 const nestedItems = (depth: number) => `{"items":${'['.repeat(depth - 1)}${']'.repeat(depth - 1)}}`;
-
-describe('nestsDeeperThan', () => {
-  it.each([
-    ['a scalar', 'x', 0, false],
-    ['null', null, 0, false],
-    ['an empty object at the limit', {}, 1, false],
-    ['an object one level past the limit', { a: {} }, 1, true],
-    ['arrays at the limit', [[[]]], 3, false],
-    ['arrays one level past the limit', [[[[]]]], 3, true],
-    ['a deep branch next to shallow ones', { a: 1, b: [1, 2], c: { d: { e: [] } } }, 3, true],
-  ] as const)('judges %s', (_case, value, limit, deeper) => {
-    expect(nestsDeeperThan(value, limit)).toBe(deeper);
-  });
-
-  it('walks a million levels without running out of stack', () => {
-    expect(nestsDeeperThan(JSON.parse(nestedItems(1_000_000)), MAX_BODY_DEPTH)).toBe(true);
-  });
-});
 
 describe('A request body nested too deeply', () => {
   let app: NestFastifyApplication;

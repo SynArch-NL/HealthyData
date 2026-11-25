@@ -438,6 +438,14 @@ describe('triples request mapper', () => {
       expect(() => toCreateTripleInput(dto as never)).toThrow(message);
     });
 
+    // An offset beyond what PostgreSQL and JavaScript take answered 500 (#173).
+    it.each([
+      ['a number above the largest safe integer', 1e21],
+      ['a string above it', '9223372036854775808'],
+    ])('refuses an offset that is %s', (_case, offset) => {
+      expect(() => toTripleFilterInput({ offset } as never)).toThrow(`offset must be an integer between 0 and ${Number.MAX_SAFE_INTEGER}`);
+    });
+
     it('answers a query id that is not a bigint with 400', () => {
       expect(() => toTripleFilterInput({ subjectId: '9223372036854775808' } as never)).toThrow('subjectId must be a positive database id');
       expect(() => toTripleFilterInput({ cursor: 'abc' } as never)).toThrow('cursor must be a positive database id');
@@ -458,6 +466,11 @@ describe('triples request mapper', () => {
     it.each(['tripleId', 'subjectId', 'predicateId', 'objectId', 'cursor'])('refuses a %s outside bigint or with a leading zero in the query', (name) => {
       for (const value of ['9223372036854775808', '01', 'abc']) expect(errorsOf(TripleQueryDto, { [name]: value })).toContain('isDatabaseId');
       expect(errorsOf(TripleQueryDto, { [name]: '9223372036854775807' })).not.toContain('isDatabaseId');
+    });
+
+    it('refuses an offset above the largest safe integer', () => {
+      expect(errorsOf(TripleQueryDto, { offset: String(Number.MAX_SAFE_INTEGER) })).not.toContain('max');
+      expect(errorsOf(TripleQueryDto, { offset: '9007199254740992' })).toContain('max');
     });
 
     it('refuses a subject search cursor outside bigint, in the DTO and in the mapper', () => {

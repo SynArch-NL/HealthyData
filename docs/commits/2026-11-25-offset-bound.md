@@ -18,15 +18,26 @@ Issue [#173](https://github.com/SynArch-NL/HealthyData/issues/173). `offset` on 
 - `tests/triples-offset.e2e-spec.ts` (new):
   - The steps of the issue, one above the bound, and a decimal above it, each through the HTTP route: `400` with the DTO's message.
   - Paging within the bound, up to the bound itself.
-  - The mapper's own check for a number and a string above the bound.
+- `tests/triples.request-mapper.spec.ts`:
+  - the DTO rule at the bound and one above it;
+  - the mapper's own check for a number and a string above the bound.
 - `docs/api/api-layer.md` ("Query input"): the bound of `offset`.
 
 ## Verification
 
-- With `main`'s code the new test reproduced the issue: both steps answered `500`, and the values above 2^53 answered `200` with a rounded offset.
-- `npm run typecheck` passes, and the full suite passes against a disposable PostgreSQL 16: 74 files, 812 tests.
+- With `main`'s code the new test reproduced the issue:
+  - both steps answered `500`;
+  - `9007199254740992` answered `200` with that offset;
+  - `9007199254740993.5` answered `200` with the rounded offset `9007199254740994`.
+- `npm run typecheck` passes, and the full suite passes against a disposable PostgreSQL 16: 74 files, 813 tests.
 - Without `@Max` the four HTTP cases fail; without the mapper's bound its two cases fail.
 
 ## Remarks
 
-- The own review is still to come.
+- A decimal just above the bound, such as `9007199254740991.4`, still pages from the bound itself. `Number()` rounds it before the checks, as it turns `0x10` into 16 and `1e3` into 1000. That holds for `limit` as well, and is #187.
+- **Own review:** one reviewer for correctness, edge cases and security, one for tests and documentation, and each finding then checked by a separate refuter. Three findings were confirmed and fixed:
+  - the documentation said that a larger value answers `400`, where it is a larger integer;
+  - a test title and this note were inexact;
+  - the mapper's own checks needed a database, and are now in the mapper's unit spec.
+
+  The parsing of non-decimal numbers stays out of this change (#187).

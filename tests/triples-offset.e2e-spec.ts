@@ -4,8 +4,6 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { AppModule } from '../src/app.module';
 import { configureHttpApp } from '../src/app.setup';
-import { toTripleFilterInput } from '../src/api/triples/triples.request-mapper';
-import type { TripleQueryDto } from '../src/api/triples/triples.contracts';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
 import { authenticateAsTestClient } from './auth/test-client.helper';
 import { configureOneDbTestEnv, ensureOneDbTestDatabase, ensureOneDbTestSchema, resetOneDbTestData } from './onedb-test-db';
@@ -42,11 +40,11 @@ describe('The offset of GET /triples', () => {
     ['above PostgreSQL\'s bigint (the steps of the issue)', '9223372036854775808'],
     ['in exponent notation (the steps of the issue)', '1e21'],
     ['one above the largest safe integer', '9007199254740992'],
-    ['far above it, as a decimal', '9007199254740993.5'],
+    ['a decimal above it', '9007199254740993.5'],
   ])('answers 400 naming offset for an offset %s', async (_case, offset) => {
     const response = await list(`offset=${offset}`);
     expect(response.statusCode, response.body).toBe(400);
-    // The DTO refuses it; the request mapper's check is the second line (below).
+    // The DTO refuses it; the request mapper's check is the second line (tests/triples.request-mapper.spec.ts).
     expect(response.json().message).toContain(`offset must not be greater than ${Number.MAX_SAFE_INTEGER}`);
   });
 
@@ -60,13 +58,5 @@ describe('The offset of GET /triples', () => {
     const last = await list(`offset=${Number.MAX_SAFE_INTEGER}`);
     expect(last.statusCode, last.body).toBe(200);
     expect(last.json()).toMatchObject({ offset: Number.MAX_SAFE_INTEGER, items: [] });
-  });
-
-  // The request mapper's own check, for a caller without the ValidationPipe.
-  it.each([
-    ['a number above the largest safe integer', 1e21],
-    ['a string above it', '9223372036854775808'],
-  ])('refuses %s in the request mapper too', (_case, offset) => {
-    expect(() => toTripleFilterInput({ offset } as unknown as TripleQueryDto)).toThrow(`offset must be an integer between 0 and ${Number.MAX_SAFE_INTEGER}`);
   });
 });

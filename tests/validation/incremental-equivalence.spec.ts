@@ -1,11 +1,12 @@
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { Parser, type Term } from 'n3';
 
-import type { DatabaseService } from '../../src/infrastructure/db/database.service';
+import type { DatabaseService, QueryExecutor } from '../../src/infrastructure/db/database.service';
 import type { CoreDatasetRepository, CoreTriple } from '../../src/validation/shacl/core-dataset';
 import { affectedFocusNodes, focusSubgraph, plannedReader, termKey, type DatasetChange, type GraphReader } from '../../src/validation/shacl/core-incremental';
 import { analyzeShapes, isShapeChange } from '../../src/validation/shacl/core-read-patterns';
 import { CoreValidationService } from '../../src/validation/shacl/core-validation.service';
+import { ValidationFailedException } from '../../src/validation/shacl/validation.exception';
 import type { ShapeValidationResult } from '../../src/validation/shacl/validation.types';
 import { parseEnv } from '../../src/validation/env.schema';
 
@@ -14,6 +15,9 @@ const EX = 'https://incremental.test/';
 const RDF_TYPE = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type';
 const XSD = 'http://www.w3.org/2001/XMLSchema#';
 const RDF_LANG_STRING = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#langString';
+const SH = 'http://www.w3.org/ns/shacl#';
+/** The structure predicates of the shapes besides the SHACL terms, as `CoreDatasetRepository` counts them. */
+const STRUCTURE = ['http://www.w3.org/1999/02/22-rdf-syntax-ns#first', 'http://www.w3.org/1999/02/22-rdf-syntax-ns#rest', 'http://www.w3.org/2000/01/rdf-schema#subClassOf', 'http://www.w3.org/2002/07/owl#imports'];
 
 /** Shapes as Turtle; blank nodes become IRIs, as HealthyData stores them. */
 function parse(turtle: string, firstId: number): CoreTriple[] {
@@ -37,7 +41,7 @@ const SHAPES = [
   'ex:S10 a sh:NodeShape; sh:targetClass ex:C; sh:property [sh:path [sh:alternativePath (ex:p ex:r)]; sh:class ex:A].',
   'ex:S11 a sh:NodeShape; sh:targetClass ex:A; sh:property [sh:path ex:p; sh:qualifiedValueShape [sh:class ex:C]; sh:qualifiedMinCount 1].',
   'ex:S12 a sh:NodeShape; sh:targetClass ex:B; sh:not [sh:property [sh:path ex:r; sh:class ex:A]].',
-  'ex:S13 a sh:NodeShape; sh:targetClass ex:A; sh:property [sh:path [sh:zeroOrOnePath ex:p]; sh:in (ex:n0 ex:n1 ex:n2 ex:n3 ex:n4 ex:n5)].',
+  'ex:S13 a sh:NodeShape; sh:targetClass ex:A; sh:property [sh:path (ex:r [sh:zeroOrOnePath ex:p]); sh:in (ex:n0 ex:n1 ex:n2 ex:n3)].',
   // Nested shapes on value nodes, which read past the focus node.
   'ex:S14 a sh:NodeShape; sh:targetClass ex:A; sh:property [sh:path ex:p; sh:not [sh:class ex:C]].',
   'ex:S15 a sh:NodeShape; sh:targetClass ex:C; sh:property [sh:path ex:r; sh:or ([sh:class ex:A] [sh:class ex:B])].',
@@ -99,6 +103,24 @@ function memoryReader(triples: readonly CoreTriple[]): GraphReader {
   };
 }
 
+/**
+ * The dataset repository that `CoreValidationService` uses, over triples in memory: the whole dataset,
+ * its size, a reader by term, and the shape fingerprint, computed as
+ * `CoreDatasetRepository.shapeFingerprint` computes it: the count and the highest ID of the triples with
+ * a SHACL or structure IRI as predicate or object.
+ */
+class MemoryDataset {
+  triples: CoreTriple[] = [];
+  async read(): Promise<CoreTriple[]> { return [...this.triples]; }
+  async count(): Promise<number> { return this.triples.length; }
+  reader(): GraphReader { return memoryReader(this.triples); }
+  async shapeFingerprint(): Promise<string> {
+    const shapeTerm = (term: CoreTriple['object']) => term.type === 'iri' && (term.value.startsWith(SH) || STRUCTURE.includes(term.value));
+    const shaped = this.triples.filter((t) => shapeTerm(t.predicate) || shapeTerm(t.object));
+    return `${shaped.length}:${shaped.reduce((max, t) => Math.max(max, Number(t.id)), 0)}`;
+  }
+}
+
 const errorKeys = (result: ShapeValidationResult) =>
   result.errors.map((e) => [e.focusNode, e.sourceShape, e.constraintComponent, e.path ?? ''].join(' | ')).sort();
 
@@ -106,33 +128,65 @@ const errorKeys = (result: ShapeValidationResult) =>
 const fact = (id: string, s: string, p: string, o: string, literal = false): CoreTriple => ({ id, subject: { type: 'iri', value: EX + s }, predicate: { type: 'iri', value: p.startsWith('http') ? p : EX + p }, object: literal ? { type: 'literal', value: o, datatype: XSD + 'string' } : { type: 'iri', value: EX + o } });
 
 describe('incremental validation is equivalent to full validation', () => {
-  const service = new CoreValidationService({} as CoreDatasetRepository, {} as DatabaseService, parseEnv({ DB_HOST: 'test', DB_NAME: 'test', DB_USER: 'test', DB_SSL_MODE: 'disable', TLS_MODE: 'off', AUTH_DISABLED: 'true' }));
-  afterAll(async () => service.onModuleDestroy());
+  const config = (incremental: boolean) => parseEnv({ DB_HOST: 'test', DB_NAME: 'test', DB_USER: 'test', DB_SSL_MODE: 'disable', TLS_MODE: 'off', AUTH_DISABLED: 'true', SHACL_INCREMENTAL_VALIDATION: String(incremental) });
+  // Validates triples directly, to build valid datasets and for the read-pattern tests.
+  const service = new CoreValidationService({} as CoreDatasetRepository, {} as DatabaseService, config(false));
+  // Two services over one dataset in memory, which decide between full and incremental validation as
+  // in production (`validateChange`): one with incremental validation off, one with it on.
+  const memory = new MemoryDataset();
+  const executor = {} as QueryExecutor;
+  const database = { exclusiveTransaction: async (_lock: string, work: (executor: QueryExecutor) => Promise<unknown>) => work(executor) } as unknown as DatabaseService;
+  const full = new CoreValidationService(memory as unknown as CoreDatasetRepository, database, config(false));
+  const incremental = new CoreValidationService(memory as unknown as CoreDatasetRepository, database, config(true));
+  afterAll(async () => { for (const each of [service, full, incremental]) await each.onModuleDestroy(); });
+
+  /** The result of a write, also when it fails validation. */
+  const outcome = async (write: () => Promise<ShapeValidationResult>): Promise<ShapeValidationResult> => {
+    try {
+      return await write();
+    } catch (error) {
+      if (!(error instanceof ValidationFailedException)) throw error;
+      const response = error.getResponse() as Pick<ShapeValidationResult, 'errors' | 'appliedShapeIds'>;
+      return { valid: false, errors: response.errors, appliedShapeIds: response.appliedShapeIds };
+    }
+  };
 
   /**
-   * Validates a change of a valid dataset in full and incrementally (written and planned), expects the
-   * same errors, and returns the full result. `deletes` picks the deleted triples from the data.
+   * Validates a change of a stored dataset through `CoreValidationService`. The incremental service
+   * first audits `before`, which makes it learn the shapes as an instance does, then validates the
+   * change as planned (a dry run) and as written; the other service validates the written change in
+   * full. Returns the audit and the three results.
+   */
+  async function throughService(before: CoreTriple[], change: DatasetChange) {
+    const removed = new Set(change.deleted.map((t) => t.id));
+    const after = [...before.filter((t) => !removed.has(t.id)), ...change.inserted];
+    memory.triples = before;
+    const audited = await incremental.audit();
+    const planned = await incremental.validatePlanned(executor, change);
+    memory.triples = after;
+    const written = await outcome(() => incremental.assertWritten(executor, async () => change));
+    const inFull = await outcome(() => full.assertWritten(executor, async () => change));
+    return { audited, full: inFull, written, planned };
+  }
+
+  /**
+   * Validates a change of a valid dataset in full and incrementally (written and planned) through
+   * `CoreValidationService`, expects the same errors, and returns the full result. The change must not
+   * touch the shapes, so that the incremental service does validate incrementally. `deletes` picks the
+   * deleted triples from the data.
    */
   const expectSameErrors = async (shapesTurtle: string, dataTurtle: string, deletes: (t: CoreTriple) => boolean, insertTurtle = '') => {
     const shapes = parse(shapesTurtle, 1);
     const data = parse(dataTurtle, 1000);
-    const before = [...shapes, ...data];
-    const inspected = await service.validate(before, false, undefined, undefined, true);
-    expect(inspected.valid).toBe(true);
-    const model = analyzeShapes(inspected.shapeTriples ?? []);
+    const model = analyzeShapes(shapes);
     const change: DatasetChange = { deleted: data.filter(deletes), inserted: insertTurtle ? parse(insertTurtle, 2000) : [] };
+    expect(model.incremental).toBe(true);
     expect([...change.deleted, ...change.inserted].some((t) => isShapeChange(t, model))).toBe(false);
-    const removed = new Set(change.deleted.map((t) => t.id));
-    const after = [...before.filter((t) => !removed.has(t.id)), ...change.inserted];
-    const full = await service.validate(after);
-    for (const reader of [memoryReader(after), plannedReader(memoryReader(before), change)]) {
-      const focus = await affectedFocusNodes(model, change, reader);
-      const incremental = focus.length === 0
-        ? { valid: true, errors: [], appliedShapeIds: [] }
-        : await service.validate(await focusSubgraph(model, focus, reader), false, inspected.shapeTriples, undefined, false, focus);
-      expect(errorKeys(incremental)).toEqual(errorKeys(full));
-    }
-    return full;
+    const result = await throughService([...shapes, ...data], change);
+    expect(result.audited.valid).toBe(true);
+    expect(errorKeys(result.written)).toEqual(errorKeys(result.full));
+    expect(errorKeys(result.planned)).toEqual(errorKeys(result.full));
+    return result.full;
   };
   /** Matches a triple by its `ex:` subject and predicate (`a` for `rdf:type`). */
   const about = (s: string, p: string) => (t: CoreTriple) => t.subject.value === EX + s && t.predicate.value === (p === 'a' ? RDF_TYPE : EX + p);
@@ -140,6 +194,8 @@ describe('incremental validation is equivalent to full validation', () => {
   it('gives the same errors for random shapes, valid datasets, and changes', async () => {
     let compared = 0;
     let invalidChanges = 0;
+    // Counts the incremental validations of a subgraph: the cases must take that path, not fall back.
+    const validate = vi.spyOn(incremental, 'validate');
     for (let seed = 1; seed <= 6000; seed++) {
       const next = random(seed);
       const pick = <T>(items: readonly T[]): T => items[Math.floor(next() * items.length)]!;
@@ -168,11 +224,6 @@ describe('incremental validation is equivalent to full validation', () => {
         data = data.filter((t) => !failing.has(t.subject.value) && !(failing.has(t.object.value) && (t.object.type === 'literal' || next() < 0.5)));
       }
       const before = [...shapes, ...data];
-      const inspected = await service.validate(before, false, undefined, undefined, true);
-      if (!inspected.valid) continue;
-      const model = analyzeShapes(inspected.shapeTriples ?? []);
-      expect(model.incremental).toBe(true);
-
       const deleted = data.filter(() => next() < 0.2);
       // Half of the new triples are about a node that others refer to, which tests the reads past the focus node.
       const referred = data.flatMap((t) => (t.object.type === 'iri' && NODES.includes(t.object.value) ? [t.object.value] : []));
@@ -181,30 +232,92 @@ describe('incremental validation is equivalent to full validation', () => {
         return referred.length > 0 && next() < 0.5 ? { ...added, subject: { type: 'iri' as const, value: pick(referred) } } : added;
       });
       const change: DatasetChange = { deleted, inserted };
-      if ([...deleted, ...inserted].some((t) => isShapeChange(t, model))) continue;
-      const removed = new Set(deleted.map((t) => t.id));
-      const after = [...before.filter((t) => !removed.has(t.id)), ...inserted];
 
-      const full = await service.validate(after);
-      for (const reader of [memoryReader(after), plannedReader(memoryReader(before), change)]) {
-        const focus = await affectedFocusNodes(model, change, reader);
-        const subgraph = await focusSubgraph(model, focus, reader);
-        const incremental = focus.length === 0
-          ? { valid: true, errors: [], appliedShapeIds: [] }
-          : await service.validate(subgraph, false, inspected.shapeTriples, undefined, false, focus);
-        expect({ seed, valid: incremental.valid, errors: errorKeys(incremental) }).toEqual({ seed, valid: full.valid, errors: errorKeys(full) });
+      const result = await throughService(before, change);
+      if (!result.audited.valid) continue;
+      for (const each of [result.written, result.planned]) {
+        expect({ seed, valid: each.valid, errors: errorKeys(each) }).toEqual({ seed, valid: result.full.valid, errors: errorKeys(result.full) });
       }
       compared++;
-      if (!full.valid) invalidChanges++;
+      if (!result.full.valid) invalidChanges++;
     }
-    // The cases must exercise both outcomes.
+    // The cases must exercise both outcomes, and take the incremental path: of the two incremental
+    // validations per case (dry run and written), at least three in four validate a subgraph, which one
+    // that falls back to a full validation or finds no affected node does not.
+    const subgraphs = validate.mock.calls.filter((call) => call[5] !== undefined).length;
+    validate.mockRestore();
     expect(compared).toBeGreaterThan(4000);
     expect(invalidChanges).toBeGreaterThan(500);
+    expect(subgraphs).toBeGreaterThan(1.5 * compared);
   }, 300_000);
 
   it('falls back for shapes whose reads are unbounded', () => {
     const model = analyzeShapes(parse('ex:S a sh:NodeShape; sh:targetClass ex:A; sh:property [sh:path [sh:zeroOrMorePath ex:p]; sh:class ex:B].', 1));
     expect(model).toMatchObject({ incremental: false, reason: 'a path of unbounded length' });
+  });
+
+  // The service validates in full what the analysis cannot bound: the shapes give no read patterns, so
+  // an incremental validation would find no focus node and answer valid without validating.
+  it('validates a change in full when the shapes read without bound', async () => {
+    const shapes = parse('ex:S a sh:NodeShape; sh:targetClass ex:A; sh:property [sh:path [sh:oneOrMorePath ex:p]; sh:class ex:B].', 1);
+    const result = await throughService([...shapes, ...parse('ex:a a ex:A.', 1000)], { deleted: [], inserted: parse('ex:a ex:p ex:x.', 2000) });
+    expect(result.audited.valid).toBe(true);
+    expect(result.full.valid).toBe(false);
+    expect(errorKeys(result.written)).toEqual(errorKeys(result.full));
+    expect(errorKeys(result.planned)).toEqual(errorKeys(result.full));
+  });
+
+  // A dry run that falls back to a full validation validates the stored dataset without the triples it
+  // deletes, as its commit will.
+  it('validates a dry run with a deletion in full when the shapes read without bound', async () => {
+    const shapes = parse('ex:S a sh:NodeShape; sh:targetClass ex:A; sh:property [sh:path [sh:oneOrMorePath ex:p]; sh:minCount 1].', 1);
+    const data = parse('ex:a a ex:A; ex:p ex:x.', 1000);
+    const result = await throughService([...shapes, ...data], { deleted: data.filter(about('a', 'p')), inserted: [] });
+    expect(result.audited.valid).toBe(true);
+    expect(result.full.valid).toBe(false);
+    expect(errorKeys(result.planned)).toEqual(errorKeys(result.full));
+    expect(errorKeys(result.written)).toEqual(errorKeys(result.full));
+  });
+
+  // A dry run does not change the stored shapes, so their fingerprint does not show a planned subclass;
+  // only recognizing `rdfs:subClassOf` as a shape change sends it to a full validation.
+  it('validates a planned rdfs:subClassOf in full', async () => {
+    const shapes = parse('ex:S a sh:NodeShape; sh:targetClass ex:B; sh:property [sh:path ex:name; sh:minCount 1].', 1);
+    const result = await throughService([...shapes, ...parse('ex:x a ex:D.', 1000)], { deleted: [], inserted: parse('ex:D rdfs:subClassOf ex:B.', 2000) });
+    expect(result.audited.valid).toBe(true);
+    expect(result.full.errors.map((error) => error.focusNode)).toEqual([EX + 'x']);
+    expect(errorKeys(result.planned)).toEqual(errorKeys(result.full));
+    expect(errorKeys(result.written)).toEqual(errorKeys(result.full));
+  });
+
+  // Each step of a sequence path is read where the steps before it lead, not only the first.
+  it.each([
+    ['the second step', 'ex:a a ex:A; ex:p ex:v. ex:v ex:r ex:w. ex:w ex:q ex:z.', about('v', 'r'), '', false],
+    ['the third step', 'ex:a a ex:A; ex:p ex:v. ex:v ex:r ex:w. ex:w ex:q ex:z.', about('w', 'q'), '', false],
+    ['a new last step', 'ex:a a ex:A; ex:p ex:v. ex:v ex:r ex:w. ex:w ex:q ex:z.', about('w', 'q'), 'ex:w ex:q ex:y.', true],
+  ] as const)('agrees for a sequence path when %s changes', async (_step, data, deletes, insert, valid) => {
+    const shapes = 'ex:S a sh:NodeShape; sh:targetClass ex:A; sh:property [sh:path (ex:p ex:r ex:q); sh:minCount 1].';
+    expect((await expectSameErrors(shapes, data, deletes, insert)).valid).toBe(valid);
+  });
+
+  // The empty branch of a nested sh:zeroOrOnePath: the value nodes of the steps before it are values too.
+  it.each([
+    ['a value node before the optional step', 'ex:a a ex:A; ex:r ex:v. ex:v a ex:C.', about('v', 'a'), false],
+    ['a value node after the optional step', 'ex:a a ex:A; ex:r ex:v. ex:v a ex:C; ex:p ex:w. ex:w a ex:C.', about('w', 'a'), false],
+  ] as const)('agrees for a nested sh:zeroOrOnePath when the class of %s changes', async (_node, data, deletes, valid) => {
+    const shapes = 'ex:S a sh:NodeShape; sh:targetClass ex:A; sh:property [sh:path (ex:r [sh:zeroOrOnePath ex:p]); sh:class ex:C].';
+    expect((await expectSameErrors(shapes, data, deletes)).valid).toBe(valid);
+  });
+
+  it('recognizes the changes that touch the shapes', () => {
+    const model = analyzeShapes(parse('ex:S a sh:NodeShape; sh:targetClass ex:A; sh:property ex:P. ex:P sh:path ex:p; sh:in ex:l1. ex:l1 rdf:first ex:x; rdf:rest rdf:nil.', 1));
+    const one = (turtle: string) => parse(turtle, 1000)[0]!;
+    for (const turtle of ['ex:x sh:minCount 1.', 'ex:x a sh:NodeShape.', 'ex:x rdf:first ex:y.', 'ex:x rdf:rest rdf:nil.', 'ex:D rdfs:subClassOf ex:B.', 'ex:x <http://www.w3.org/2002/07/owl#imports> ex:y.', 'ex:P ex:label "x".', 'ex:l1 ex:label "x".', 'ex:x ex:P ex:y.']) {
+      expect(isShapeChange(one(turtle), model), turtle).toBe(true);
+    }
+    for (const turtle of ['ex:x a ex:A.', 'ex:x ex:p ex:y.', 'ex:x ex:p "http://www.w3.org/ns/shacl#NodeShape".', 'ex:x a "http://www.w3.org/ns/shacl#NodeShape".']) {
+      expect(isShapeChange(one(turtle), model), turtle).toBe(false);
+    }
   });
 
   it('reads only the rdf:type of a node that sh:class checks, so other changes there do not spread', async () => {

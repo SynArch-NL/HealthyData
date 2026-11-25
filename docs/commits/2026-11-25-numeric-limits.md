@@ -35,7 +35,7 @@ The storage mapping now refuses such a value with `400`, with a message that nam
   - 131,072 integer digits and 16,383 fraction digits are stored;
   - one more of either answers "value overflows numeric format".
 - With `main`'s code the new e2e test reproduced the issue: the three cases answered `500`, and the value at the limits was stored.
-- `npm run typecheck` passes, and the full suite passes against a disposable PostgreSQL 16: 79 files, 909 tests.
+- `npm run typecheck` passes, and the full suite passes against a disposable PostgreSQL 16: 79 files, 932 tests, with `main` merged in.
 - **Time before the check, on Node 22:**
   - Stripping the zeros of a fraction of 200,000 zeros before a 1 took 23.9 s with the regex and under a millisecond with the scan; through `POST /triples` and the subject search, which needs only `triples:read`, the request took about 24 s before the 400.
   - `BigInt` took 0.3 s to parse 900,000 digits and 0.6 s for four million, before `toString`.

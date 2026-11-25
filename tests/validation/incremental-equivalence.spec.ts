@@ -354,6 +354,14 @@ describe('incremental validation is equivalent to full validation', () => {
     expect((await expectSameErrors(unique, data, deletes, insert)).errors).toHaveLength(errors);
   });
 
+  // A planned literal object is found by the planned reader: here the dry run's new item reaches the
+  // first item through the shared literal, and that item's path goes on to a typed node.
+  it('agrees for a path through a planned literal value to a node of another item', async () => {
+    const shapes = 'ex:S a sh:NodeShape; sh:targetClass ex:A; sh:property [sh:path (ex:q [sh:inversePath ex:q] ex:r); sh:class ex:C].';
+    const data = 'ex:a a ex:A; ex:q "1"; ex:r ex:n1. ex:n1 a ex:C. ex:b ex:r ex:n2. ex:n2 a ex:C.';
+    expect((await expectSameErrors(shapes, data, () => false, 'ex:b ex:q "1".')).valid).toBe(true);
+  });
+
   it.each([
     ['a second literal pointing at it', 'ex:c ex:p "https://incremental.test/n".', false],
     ['an IRI of its spelling pointing at it', 'ex:c ex:p ex:n.', true],

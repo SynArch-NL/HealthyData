@@ -92,7 +92,7 @@ describe.each([false, true])('Literals as nodes, with incremental validation %s'
     expect(written.json().errors.map((error: { focusNode: string }) => error.focusNode).sort()).toEqual([`${EX}a`, `${EX}b`]);
     expect((await batch([duplicate])).statusCode).toBe(400);
     expect((await transaction({ deleteTripleIds: [], insert: [duplicate], dryRun: true })).json().validation.valid).toBe(false);
-    // An IRI of the spelling of another item's literal id is another id, and so is a literal of another datatype.
+    // A literal of another datatype is another id, and so is a literal that spells another item's IRI id.
     expect((await post(triple(`${EX}b`, `${EX}id`, term('"1"^^xsd:integer')))).statusCode).toBe(201);
     expect((await post(triple(`${EX}d`, `${EX}id`, term(`"${EX}one"`)))).statusCode).toBe(201);
     expect(await audit()).toMatchObject({ valid: true });
@@ -106,12 +106,14 @@ describe.each([false, true])('Literals as nodes, with incremental validation %s'
       triple(`${EX}T`, `${SH}nodeKind`, iri(`${SH}IRI`)),
     ])).statusCode).toBe(201);
     for (const cls of ['SPARQLConstraint', 'PropertyShape', 'NodeShape']) {
-      expect((await post(triple(`${EX}x`, `${RDF}type`, term(JSON.stringify(SH + cls))))).statusCode).toBe(201);
+      const typed = triple(`${EX}x`, `${RDF}type`, term(JSON.stringify(SH + cls)));
+      expect((await transaction({ deleteTripleIds: [], insert: [typed], dryRun: true })).json().validation).toMatchObject({ valid: true });
+      expect((await post(typed)).statusCode).toBe(201);
     }
     // On a shape that another shape names, without the path that a property shape would need.
     expect((await post(triple(`${EX}T`, `${RDF}type`, term(JSON.stringify(`${SH}PropertyShape`))))).statusCode).toBe(201);
     expect(await audit()).toMatchObject({ valid: true });
-    // Every later write that validates in full still passes, a shape write among them.
+    // Later writes still pass, a shape write that validates in full among them.
     expect((await post(triple(`${EX}S`, `${SH}targetClass`, iri(`${EX}B`)))).statusCode).toBe(201);
     expect((await post(triple(`${EX}a`, `${RDF}type`, iri(`${EX}A`)))).statusCode).toBe(201);
     // The IRI of the class is still refused.
@@ -122,10 +124,27 @@ describe.each([false, true])('Literals as nodes, with incremental validation %s'
     const insert = [{ subject: { type: 'string', value: `${EX}s` }, predicate: iri(`${EX}p`), object: term('"a"') }];
     const dryRun = await transaction({ deleteTripleIds: [], insert, dryRun: true });
     expect(dryRun.statusCode, dryRun.body).toBe(200);
-    // Another write to the literal subject; a write to the IRI of its spelling is another subject.
+    // A write to the IRI of its spelling is a write to another subject.
+    expect((await post(triple(`${EX}s`, `${EX}q`, term('"b"')))).statusCode).toBe(201);
+    expect((await transaction({ deleteTripleIds: [], insert, dryRun: true })).json().expectedStateHash).toBe(dryRun.json().expectedStateHash);
+    // Another write to the literal subject.
     expect((await post({ subject: { type: 'string', value: `${EX}s` }, predicate: iri(`${EX}q`), object: term('"b"') })).statusCode).toBe(201);
     const commit = await transaction({ deleteTripleIds: [], insert, dryRun: false, expectedStateHash: dryRun.json().expectedStateHash });
     expect(commit.statusCode).toBe(409);
+  });
+
+  it('hashes a literal subject that has no form the storage mapping accepts, from the whole dataset', async () => {
+    // A float beyond the float range is stored as infinity and reads back as "Infinity", which the
+    // storage mapping refuses, so the subject cannot be looked up by its value.
+    const subject = { type: 'float', value: '1e39' };
+    const stored = await post({ subject, predicate: iri(`${EX}p`), object: term('"a"') });
+    expect(stored.statusCode, stored.body).toBe(201);
+    const deletion = { deleteTripleIds: [stored.json().tripleId], insert: [] };
+    const dryRun = await transaction({ ...deletion, dryRun: true });
+    expect(dryRun.statusCode, dryRun.body).toBe(200);
+    expect((await transaction({ deleteTripleIds: [], insert: [{ subject, predicate: iri(`${EX}q`), object: term('"b"') }], dryRun: true })).statusCode).toBe(200);
+    expect((await post({ subject, predicate: iri(`${EX}r`), object: term('"c"') })).statusCode).toBe(201);
+    expect((await transaction({ ...deletion, dryRun: false, expectedStateHash: dryRun.json().expectedStateHash })).statusCode).toBe(409);
   });
 
   it('reads a stored literal of every datatype back by its term, and not an IRI of its spelling', async () => {

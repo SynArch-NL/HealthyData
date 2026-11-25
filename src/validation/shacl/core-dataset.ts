@@ -353,8 +353,10 @@ for (const type of TRIPLE_RAW_DATATYPES) {
 /**
  * The storage input of a literal term, the inverse of {@link storedTerm}: a language-tagged literal
  * goes to its table with its language, a literal of a datatype with a table of its own to that
- * table, any other literal is a typed literal. A stored literal reads back in a form that the
- * mapping accepts; a value it refuses has no stored form, and throws {@link UnreadableNode}.
+ * table, any other literal is a typed literal. A value that the mapping refuses throws
+ * {@link UnreadableNode}. Stored literals can read back in such a form: a float beyond the float range,
+ * stored as infinity, reads back as "Infinity"; a dateTime after the year 9999 that an older version
+ * wrote, or a date before the common era that SQL outside the API wrote, have no form the mapping takes.
  */
 export function literalStorageInput(term: CoreTerm): ValueStorageInput {
   const datatype = term.datatype ?? STRING_DATATYPE;
@@ -370,7 +372,7 @@ export function literalStorageInput(term: CoreTerm): ValueStorageInput {
   } catch {
     input = undefined;
   }
-  if (input === undefined) throw new UnreadableNode(`The literal ${JSON.stringify(term.value)} of ${datatype} has no stored form`);
+  if (input === undefined) throw new UnreadableNode('A literal has no form that the storage mapping accepts');
   return input;
 }
 
@@ -383,10 +385,14 @@ export function inputTriple(input: TripleCreateInput, id: string): CoreTriple {
   return { id, subject: term(input.subject), predicate: term(input.predicate), object: term(input.object) };
 }
 
-/** Hash exact, ordered stored triples of all touched subjects (including empty graphs). */
-export function stateHash(triples: CoreTriple[], subjects: string[]): string {
-  const touched = [...new Set(subjects)].sort();
-  const touchedSet = new Set(touched);
-  const selected = triples.filter(triple => touchedSet.has(triple.subject.value)).sort((a, b) => BigInt(a.id) < BigInt(b.id) ? -1 : 1);
+/**
+ * Hash exact, ordered stored triples of all touched subjects (including empty graphs). A subject is a
+ * term: an IRI and a literal of the same spelling have two graphs, in both validation modes. The hash
+ * names the subjects by value, so that of IRI subjects does not depend on how they were selected.
+ */
+export function stateHash(triples: CoreTriple[], subjects: readonly CoreTerm[]): string {
+  const touched = [...new Set(subjects.map((subject) => subject.value))].sort();
+  const keys = new Set(subjects.map(termKey));
+  const selected = triples.filter(triple => keys.has(termKey(triple.subject))).sort((a, b) => BigInt(a.id) < BigInt(b.id) ? -1 : 1);
   return createHash('sha256').update(JSON.stringify({ subjects: touched, triples: selected })).digest('hex');
 }

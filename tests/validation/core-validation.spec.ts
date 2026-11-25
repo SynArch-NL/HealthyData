@@ -133,13 +133,21 @@ describe('generic SHACL Core adapter', () => {
   });
   it('hashes only exact touched subject graphs and detects changes',() => {
     const data = dataset('ex:a ex:p "old".ex:b ex:p "other".');
-    const hash = stateHash(data,['https://generic.test/a']);
-    expect(stateHash(data.slice(0,1),['https://generic.test/a'])).toBe(hash);
-    expect(stateHash([],['https://generic.test/a'])).not.toBe(hash);
+    const hash = stateHash(data,[{type:'iri',value:'https://generic.test/a'}]);
+    expect(stateHash(data.slice(0,1),[{type:'iri',value:'https://generic.test/a'}])).toBe(hash);
+    expect(stateHash([],[{type:'iri',value:'https://generic.test/a'}])).not.toBe(hash);
     // A change of only the language of a literal is a change.
     const tagged = dataset('ex:a ex:p "old"@nl.');
-    expect(stateHash(dataset('ex:a ex:p "old"@en.'),['https://generic.test/a'])).not.toBe(stateHash(tagged,['https://generic.test/a']));
-    expect(stateHash(tagged,['https://generic.test/a'])).not.toBe(hash);
+    expect(stateHash(dataset('ex:a ex:p "old"@en.'),[{type:'iri',value:'https://generic.test/a'}])).not.toBe(stateHash(tagged,[{type:'iri',value:'https://generic.test/a'}]));
+    expect(stateHash(tagged,[{type:'iri',value:'https://generic.test/a'}])).not.toBe(hash);
+  });
+  it('hashes the graph of a subject term, not of a literal or an IRI of the same spelling',() => {
+    const subject = (value: string): CoreTriple['subject'] => ({type:'iri',value});
+    const literalSubject = (value: string): CoreTriple['subject'] => ({type:'literal',value,datatype:'http://www.w3.org/2001/XMLSchema#string'});
+    const data = dataset('ex:a ex:p "old".');
+    const both = [...data, {id:'9',subject:literalSubject('https://generic.test/a'),predicate:subject('https://generic.test/p'),object:{type:'literal' as const,value:'x'}}];
+    expect(stateHash(both,[subject('https://generic.test/a')])).toBe(stateHash(data,[subject('https://generic.test/a')]));
+    expect(stateHash(both,[literalSubject('https://generic.test/a')])).not.toBe(stateHash(data,[literalSubject('https://generic.test/a')]));
   });
   it('reports the datatype of a language-tagged literal with its rdf: prefix',async () => {
     const result = await service().validate(dataset('ex:S a sh:NodeShape;sh:targetNode ex:a;sh:property [sh:path ex:p;sh:datatype xsd:string]. ex:a ex:p "hallo"@nl.'));

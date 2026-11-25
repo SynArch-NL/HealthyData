@@ -32,6 +32,15 @@ The stored dataset conforms before the write. Every validated write and the audi
 - **Subgraph** (`focusSubgraph`). All triples of the affected nodes and of every node their patterns reach going forward, plus the triples that point to a reached node for inverse reads.
 - **Validation.** The worker validates the subgraph against the known shapes. Per shape it validates only the targets that are affected, with everything that follows from them. This is because results of nested shapes name the value node as `focusNode`, not the affected node.
 
+## Literals as nodes
+
+A node is an RDF term, identified by its kind and value, and for a literal by its language or else its datatype (`termKey` in `core-incremental.ts`). A literal and an IRI of the same spelling are two nodes, and so are `"1"` and `"1"^^xsd:integer`. Wherever SHACL lets a literal be a node, incremental validation treats it as one:
+
+- **Focus node.** `sh:targetObjectsOf` and `sh:targetNode` can make a literal a focus node. A change to a triple that points at the literal affects it, and the worker validates a target only when that term is among the affected focus nodes, not an IRI or a literal of the same spelling.
+- **Path step.** A path can lead through a literal. `sh:path (ex:id [sh:inversePath ex:id])` goes from an item to its id and back to every item with that id, so giving a second item a literal id that another item has affects both items.
+- **Lookup.** The reader finds an IRI by its IRI, and a literal by the value that the storage mapping writes for it: the lookup a write makes to reuse a stored value (`literalStorageInput` in `core-dataset.ts`). It then keeps only the triples whose term is the one asked for. The database compares values, so the numeric `1.50` that SQL outside the API stored equals `1.5`; RDF compares terms, so the two are different nodes. A literal subject is read the same way (whether a literal may be a subject is the decision of [#123](https://github.com/SynArch-NL/HealthyData/issues/123)). One case is not covered: a `dtDateTime` value reads back with three fraction digits, so a value with more digits, which only SQL outside the API stores, reads as the term of another value and is not found by it ([#140](https://github.com/SynArch-NL/HealthyData/issues/140)).
+- **Shapes.** A literal never types a shape. `ex:x rdf:type "http://www.w3.org/ns/shacl#PropertyShape"` is a data triple in both modes, and so is a literal that spells a class the worker refuses, such as `sh:SPARQLConstraint`.
+
 ## When to validate in full after all
 
 `CoreValidationService` validates in full in these cases:
@@ -39,6 +48,7 @@ The stored dataset conforms before the write. Every validated write and the audi
 - the shapes are not known yet, for example on the first write after a restart;
 - the shapes have changed since they were read;
 - the write touches the shapes themselves.
+- a node of the change or of its reads is a literal that reads back in a form the storage mapping refuses, so that it cannot be looked up by its value. A float beyond the float range is stored as infinity and reads back as `"Infinity"` ([#182](https://github.com/SynArch-NL/HealthyData/issues/182)); a dateTime after the year 9999 that an older version wrote, or a date before the common era that SQL outside the API wrote, has no form the mapping takes either. Every write that reaches such a literal validates in full, and a transaction with such a literal subject reads the whole dataset for its state hash.
 
 **Recognizing a shape change.** A write touches the shapes when it changes a triple with a SHACL term as predicate or object, an RDF list (`rdf:first`/`rdf:rest`), `rdfs:subClassOf` or `owl:imports`, or a triple of a node that belongs to the shapes, as subject or as predicate (the worker refuses a node of the shapes' lists and paths as a predicate, which only a full validation sees everywhere).
 
@@ -52,7 +62,8 @@ A full validation rejects a dataset above `SHACL_MAX_DATA_TRIPLES` when it reads
 
 `tests/validation/incremental-equivalence.spec.ts` compares the incremental validation with the full one in 6,000 random cases. Each case has:
 
-- one to three of thirty shape templates, together covering all the constructs above, also nested on value nodes (including `sh:closed`, the pair constraints and a qualified value shape there) and with a subclass;
+- one to three of thirty-four shape templates, together covering all the constructs above, also nested on value nodes (including `sh:closed`, the pair constraints and a qualified value shape there), with a subclass, and with literals as nodes (object targets, a literal target node, and a path through a literal value);
+- literal objects on the predicates that the shapes target or follow, spelled like the IRIs of the nodes and classes;
 - a valid dataset;
 - a random change.
 
@@ -60,8 +71,11 @@ Both approaches must give exactly the same errors, both for the written dataset 
 
 - a `sh:class` under `sh:and`, `sh:or`, `sh:xone`, `sh:not`, `sh:node` or `sh:qualifiedValueShape` reads only the `rdf:type` of the value nodes;
 - `sh:closed` and each pair constraint on a nested shape still read all triples of its node;
-- a qualified value shape below a value node, two values of `sh:not`, and a nested `sh:nodeKind` on an RDF list node in data, give the same errors in both modes.
+- a qualified value shape below a value node, two values of `sh:not`, and a nested `sh:nodeKind` on an RDF list node in data, give the same errors in both modes;
 - qualified value shapes nested twelve levels deep are analysed without doubling the work per level.
+- literal object targets, a literal target node and the uniqueness idiom `sh:path (ex:id [sh:inversePath ex:id])`, each next to an IRI or a literal of the same spelling, give the same errors in both modes, and so does a planned path through a literal value to a node of another item; a target that only shares its spelling with a focus node is not validated.
+
+`tests/literal-nodes.e2e-spec.ts` runs the literal cases through the API in both modes, and checks that the reader finds a stored literal of every datatype by its term.
 
 ## What changes for consumers
 

@@ -133,13 +133,21 @@ describe('generic SHACL Core adapter', () => {
   });
   it('hashes only exact touched subject graphs and detects changes',() => {
     const data = dataset('ex:a ex:p "old".ex:b ex:p "other".');
-    const hash = stateHash(data,['https://generic.test/a']);
-    expect(stateHash(data.slice(0,1),['https://generic.test/a'])).toBe(hash);
-    expect(stateHash([],['https://generic.test/a'])).not.toBe(hash);
+    const hash = stateHash(data,[{type:'iri',value:'https://generic.test/a'}]);
+    expect(stateHash(data.slice(0,1),[{type:'iri',value:'https://generic.test/a'}])).toBe(hash);
+    expect(stateHash([],[{type:'iri',value:'https://generic.test/a'}])).not.toBe(hash);
     // A change of only the language of a literal is a change.
     const tagged = dataset('ex:a ex:p "old"@nl.');
-    expect(stateHash(dataset('ex:a ex:p "old"@en.'),['https://generic.test/a'])).not.toBe(stateHash(tagged,['https://generic.test/a']));
-    expect(stateHash(tagged,['https://generic.test/a'])).not.toBe(hash);
+    expect(stateHash(dataset('ex:a ex:p "old"@en.'),[{type:'iri',value:'https://generic.test/a'}])).not.toBe(stateHash(tagged,[{type:'iri',value:'https://generic.test/a'}]));
+    expect(stateHash(tagged,[{type:'iri',value:'https://generic.test/a'}])).not.toBe(hash);
+  });
+  it('hashes the graph of a subject term, not of a literal or an IRI of the same spelling',() => {
+    const subject = (value: string): CoreTriple['subject'] => ({type:'iri',value});
+    const literalSubject = (value: string): CoreTriple['subject'] => ({type:'literal',value,datatype:'http://www.w3.org/2001/XMLSchema#string'});
+    const data = dataset('ex:a ex:p "old".');
+    const both = [...data, {id:'9',subject:literalSubject('https://generic.test/a'),predicate:subject('https://generic.test/p'),object:{type:'literal' as const,value:'x'}}];
+    expect(stateHash(both,[subject('https://generic.test/a')])).toBe(stateHash(data,[subject('https://generic.test/a')]));
+    expect(stateHash(both,[literalSubject('https://generic.test/a')])).not.toBe(stateHash(data,[literalSubject('https://generic.test/a')]));
   });
   it('reports the datatype of a language-tagged literal with its rdf: prefix',async () => {
     const result = await service().validate(dataset('ex:S a sh:NodeShape;sh:targetNode ex:a;sh:property [sh:path ex:p;sh:datatype xsd:string]. ex:a ex:p "hallo"@nl.'));
@@ -242,5 +250,20 @@ describe('the blank nodes of the shapes', () => {
   it('refuses a predicate with list triples as the path of a shape once data uses the predicate', async () => {
     const planted = 'ex:hasStatus rdf:first ex:a; rdf:rest ex:l2. ex:l2 rdf:first ex:b; rdf:rest rdf:nil. ';
     await expect(service().validate(dataset(rdf + shape + planted + bogus))).rejects.toMatchObject({response:{code:'InvalidShapesGraph'}});
+  });
+});
+
+// A type is an IRI: a literal that spells a SHACL class is data, in the shape check too (#124).
+describe('the shape check compares rdf:type objects by term kind', () => {
+  const SH = 'http://www.w3.org/ns/shacl#';
+  const typed = (cls: string, literal: boolean) => `rdf:type ${literal ? JSON.stringify(SH + cls) : 'sh:' + cls}`;
+  const rdf = '@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>. ';
+  it.each([
+    ['sh:PropertyShape on a shape without a path', (literal: boolean) => `ex:S a sh:NodeShape; sh:targetClass ex:A; sh:node ex:T. ex:T ${typed('PropertyShape', literal)}; sh:nodeKind sh:IRI.`],
+    ['sh:NodeShape on a property shape', (literal: boolean) => `ex:S a sh:NodeShape; sh:targetClass ex:A; sh:property ex:P. ex:P sh:path ex:p; ${typed('NodeShape', literal)}.`],
+    ...['ConstraintComponent', 'JSConstraint', 'SPARQLConstraint', 'SPARQLTarget'].map((cls) => [`sh:${cls} on a data node`, (literal: boolean) => `ex:x ${typed(cls, literal)}.`] as const),
+  ] as const)('accepts a literal that spells %s, and refuses the IRI', async (_case, shapes) => {
+    expect((await service().validate(dataset(rdf + shapes(true) + ' ex:a a ex:A.'))).valid).toBe(true);
+    await expect(service().validate(dataset(rdf + shapes(false) + ' ex:a a ex:A.'))).rejects.toMatchObject({ response: { code: 'InvalidShapesGraph' } });
   });
 });

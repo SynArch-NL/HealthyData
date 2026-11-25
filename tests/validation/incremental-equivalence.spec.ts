@@ -3,7 +3,7 @@ import { Parser, type Term } from 'n3';
 
 import type { DatabaseService } from '../../src/infrastructure/db/database.service';
 import type { CoreDatasetRepository, CoreTriple } from '../../src/validation/shacl/core-dataset';
-import { affectedFocusNodes, focusSubgraph, plannedReader, type DatasetChange, type GraphReader } from '../../src/validation/shacl/core-incremental';
+import { affectedFocusNodes, focusSubgraph, plannedReader, termKey, type DatasetChange, type GraphReader } from '../../src/validation/shacl/core-incremental';
 import { analyzeShapes, isShapeChange } from '../../src/validation/shacl/core-read-patterns';
 import { CoreValidationService } from '../../src/validation/shacl/core-validation.service';
 import type { ShapeValidationResult } from '../../src/validation/shacl/validation.types';
@@ -62,6 +62,12 @@ const SHAPES = [
   // A qualified value shape below a value node, which shacl-engine applies to the qualified values.
   'ex:S29 a sh:NodeShape; sh:targetClass ex:A; sh:property [sh:path ex:r; sh:node [sh:property [sh:path ex:p; sh:qualifiedValueShape [sh:class ex:B]; sh:qualifiedMinCount 1]]].',
   'ex:S30 a sh:NodeShape; sh:targetClass ex:C; sh:property [sh:path ex:s; sh:node [sh:property [sh:path ex:p; sh:qualifiedValueShape [sh:property [sh:path ex:q; sh:minCount 1]]; sh:qualifiedMaxCount 1]]].',
+  // Literals as nodes (#124): a path through a literal value back to the other nodes that have it, object
+  // targets that are literals, and a literal target node that spells the IRI of a node.
+  'ex:S31 a sh:NodeShape; sh:targetClass ex:A; sh:property [sh:path (ex:q [sh:inversePath ex:q]); sh:maxCount 1].',
+  'ex:S32 a sh:NodeShape; sh:targetObjectsOf ex:r; sh:nodeKind sh:IRI.',
+  'ex:S33 a sh:NodeShape; sh:targetObjectsOf ex:q; sh:maxInclusive 1.',
+  'ex:S34 a sh:NodeShape; sh:targetNode "https://incremental.test/n1"; sh:property [sh:path [sh:inversePath ex:p]; sh:maxCount 1].',
 ];
 const NODES = ['n0', 'n1', 'n2', 'n3', 'n4', 'n5'].map((name) => EX + name);
 const CLASSES = ['A', 'B', 'C', 'D'].map((name) => EX + name);
@@ -78,16 +84,17 @@ function random(seed: number) {
   };
 }
 
+/** Reads like `CoreDatasetRepository.reader`: nodes by term, predicates as IRIs. */
 function memoryReader(triples: readonly CoreTriple[]): GraphReader {
   return {
     async triplesOfSubjects(nodes) {
-      const wanted = new Set(nodes);
-      return triples.filter((t) => wanted.has(t.subject.value));
+      const wanted = new Set(nodes.map(termKey));
+      return triples.filter((t) => wanted.has(termKey(t.subject)));
     },
     async triplesWithObjects(predicates, nodes) {
       const p = new Set(predicates);
-      const o = new Set(nodes);
-      return triples.filter((t) => p.has(t.predicate.value) && t.object.type === 'iri' && o.has(t.object.value));
+      const o = new Set(nodes.map(termKey));
+      return triples.filter((t) => t.predicate.type === 'iri' && p.has(t.predicate.value) && o.has(termKey(t.object)));
     },
   };
 }
@@ -120,9 +127,9 @@ describe('incremental validation is equivalent to full validation', () => {
     const full = await service.validate(after);
     for (const reader of [memoryReader(after), plannedReader(memoryReader(before), change)]) {
       const focus = await affectedFocusNodes(model, change, reader);
-      const incremental = focus.size === 0
+      const incremental = focus.length === 0
         ? { valid: true, errors: [], appliedShapeIds: [] }
-        : await service.validate(await focusSubgraph(model, focus, reader), false, inspected.shapeTriples, undefined, false, [...focus]);
+        : await service.validate(await focusSubgraph(model, focus, reader), false, inspected.shapeTriples, undefined, false, focus);
       expect(errorKeys(incremental)).toEqual(errorKeys(full));
     }
     return full;
@@ -142,9 +149,12 @@ describe('incremental validation is equivalent to full validation', () => {
       let id = 1000;
       const triple = (): CoreTriple => {
         const predicate = next() < 0.3 ? RDF_TYPE : pick(PREDICATES);
-        const object = predicate === RDF_TYPE ? { type: 'iri' as const, value: pick(CLASSES) }
+        // Literals also on the predicates that shapes target or follow, spelled like a node or a
+        // class: the term kind, not the spelling, decides what they are (#124).
+        const object = predicate === RDF_TYPE ? { type: next() < 0.1 ? 'literal' as const : 'iri' as const, value: pick(CLASSES) }
           : predicate === EX + 'q' && next() < 0.6 ? { type: 'literal' as const, value: String(Math.floor(next() * 3)), datatype: XSD + (next() < 0.8 ? 'integer' : 'string') }
           : predicate === EX + 's' && next() < 0.5 ? { type: 'literal' as const, value: pick(['a', 'b']), datatype: RDF_LANG_STRING, language: pick(['nl', 'en', 'fr']) }
+          : (predicate === EX + 'p' || predicate === EX + 'r') && next() < 0.25 ? { type: 'literal' as const, value: pick(NODES), datatype: XSD + 'string' }
           : { type: 'iri' as const, value: pick(NODES) };
         return { id: String(id++), subject: { type: 'iri', value: pick(NODES) }, predicate: { type: 'iri', value: predicate }, object };
       };
@@ -153,8 +163,9 @@ describe('incremental validation is equivalent to full validation', () => {
       for (let round = 0; round < 10; round++) {
         const result = await service.validate([...shapes, ...data]);
         if (result.valid) break;
+        // A failing literal is only an object; a failing IRI loses its own triples and some that refer to it.
         const failing = new Set(result.errors.map((e) => e.focusNode));
-        data = data.filter((t) => !failing.has(t.subject.value) && !(t.object.type === 'iri' && failing.has(t.object.value) && next() < 0.5));
+        data = data.filter((t) => !failing.has(t.subject.value) && !(failing.has(t.object.value) && (t.object.type === 'literal' || next() < 0.5)));
       }
       const before = [...shapes, ...data];
       const inspected = await service.validate(before, false, undefined, undefined, true);
@@ -178,9 +189,9 @@ describe('incremental validation is equivalent to full validation', () => {
       for (const reader of [memoryReader(after), plannedReader(memoryReader(before), change)]) {
         const focus = await affectedFocusNodes(model, change, reader);
         const subgraph = await focusSubgraph(model, focus, reader);
-        const incremental = focus.size === 0
+        const incremental = focus.length === 0
           ? { valid: true, errors: [], appliedShapeIds: [] }
-          : await service.validate(subgraph, false, inspected.shapeTriples, undefined, false, [...focus]);
+          : await service.validate(subgraph, false, inspected.shapeTriples, undefined, false, focus);
         expect({ seed, valid: incremental.valid, errors: errorKeys(incremental) }).toEqual({ seed, valid: full.valid, errors: errorKeys(full) });
       }
       compared++;
@@ -202,9 +213,9 @@ describe('incremental validation is equivalent to full validation', () => {
     const data = [fact('1', 'model', RDF_TYPE, 'Model'), fact('2', 'e1', 'inModel', 'model'), fact('3', 'e2', 'inModel', 'model'), fact('4', 'model', 'name', 'old', true)];
     const reader = memoryReader([...shapes, ...data]);
     const rename = await affectedFocusNodes(model, { deleted: [data[3]!], inserted: [fact('5', 'model', 'name', 'new', true)] }, reader);
-    expect([...rename]).toEqual([EX + 'model']);
+    expect(rename.map((node) => node.value)).toEqual([EX + 'model']);
     const retype = await affectedFocusNodes(model, { deleted: [data[0]!], inserted: [] }, reader);
-    expect([...retype].sort()).toEqual([EX + 'e1', EX + 'e2', EX + 'model'].sort());
+    expect(retype.map((node) => node.value).sort()).toEqual([EX + 'e1', EX + 'e2', EX + 'model'].sort());
   });
 
   // A nested shape on the value nodes reads only what its own constraints read there (#72).
@@ -222,9 +233,9 @@ describe('incremental validation is equivalent to full validation', () => {
     const data = [fact('1', 'user', RDF_TYPE, 'User'), fact('2', 'r1', 'attributedTo', 'user'), fact('3', 'r2', 'attributedTo', 'user'), fact('4', 'user', 'name', 'old', true)];
     const reader = memoryReader([...shapes, ...data]);
     const rename = await affectedFocusNodes(model, { deleted: [data[3]!], inserted: [fact('5', 'user', 'name', 'new', true)] }, reader);
-    expect([...rename]).toEqual([EX + 'user']);
+    expect(rename.map((node) => node.value)).toEqual([EX + 'user']);
     const retype = await affectedFocusNodes(model, { deleted: [data[0]!], inserted: [fact('6', 'user', RDF_TYPE, 'Person')] }, reader);
-    expect([...retype].sort()).toEqual([EX + 'r1', EX + 'r2', EX + 'user'].sort());
+    expect(retype.map((node) => node.value).sort()).toEqual([EX + 'r1', EX + 'r2', EX + 'user'].sort());
   });
 
   it.each([
@@ -235,7 +246,7 @@ describe('incremental validation is equivalent to full validation', () => {
     const model = analyzeShapes(shapes);
     const data = [fact('1', 'user', RDF_TYPE, 'User'), fact('2', 'r1', 'attributedTo', 'user')];
     const change = await affectedFocusNodes(model, { deleted: [], inserted: [fact('3', 'user', 'blocks', 'r1')] }, memoryReader([...shapes, ...data]));
-    expect([...change].sort()).toEqual([EX + 'r1', EX + 'user'].sort());
+    expect(change.map((node) => node.value).sort()).toEqual([EX + 'r1', EX + 'user'].sort());
   });
 
   // shacl-engine 1.1.3 applies a qualified value shape below a value node to the qualified values
@@ -317,5 +328,63 @@ describe('incremental validation is equivalent to full validation', () => {
     const data = 'ex:item rdf:first ex:x; rdf:rest rdf:nil; a ex:A; ex:name "n".';
     const full = await expectSameErrors(shapes, data, (t) => t.predicate.value === EX + 'name');
     expect(full.errors.map((error) => [error.code, error.focusNode])).toEqual([['MinCountViolation', EX + 'item']]);
+  });
+  // A literal is a node like an IRI, and a literal and an IRI of the same spelling are two nodes (#124).
+  const email = (constraint: string) => `ex:S a sh:NodeShape; sh:targetObjectsOf ex:email; ${constraint}.`;
+  it.each([
+    ['an invalid literal', email('sh:pattern "@"'), 'ex:a ex:email "a@example.org".', 'ex:b ex:email "not-an-address".', false],
+    ['a valid literal', email('sh:pattern "@"'), 'ex:a ex:email "a@example.org".', 'ex:b ex:email "b@example.org".', true],
+    ['an IRI next to a literal of its spelling', email('sh:nodeKind sh:Literal'), 'ex:a ex:email "https://incremental.test/x".', 'ex:b ex:email ex:x.', false],
+    ['a literal next to an IRI of its spelling', email('sh:nodeKind sh:IRI'), 'ex:a ex:email ex:x.', 'ex:b ex:email "https://incremental.test/x".', false],
+    ['a literal that only spells a valid IRI target', email('sh:nodeKind sh:IRI'), 'ex:a ex:email ex:x.', 'ex:b ex:other "https://incremental.test/x".', true],
+  ] as const)('agrees for an object target with %s', async (_case, shapes, data, insert, valid) => {
+    expect((await expectSameErrors(shapes, data, () => false, insert)).valid).toBe(valid);
+  });
+
+  // The uniqueness idiom: from an item to its id and back to every item with that id.
+  const unique = 'ex:S a sh:NodeShape; sh:targetClass ex:Item; sh:property [sh:path (ex:id [sh:inversePath ex:id]); sh:maxCount 1].';
+  it.each([
+    ['a literal id given twice', 'ex:a a ex:Item; ex:id "1". ex:b a ex:Item.', () => false, 'ex:b ex:id "1".', 2],
+    ['a literal id taken over from another', 'ex:a a ex:Item; ex:id "1". ex:b a ex:Item; ex:id "2".', about('b', 'id'), 'ex:b ex:id "1".', 2],
+    ['a literal id given once', 'ex:a a ex:Item; ex:id "1". ex:b a ex:Item.', () => false, 'ex:b ex:id "2".', 0],
+    ['an IRI id given twice', 'ex:a a ex:Item; ex:id ex:one. ex:b a ex:Item.', () => false, 'ex:b ex:id ex:one.', 2],
+    ['an IRI next to a literal id of its spelling', 'ex:a a ex:Item; ex:id "https://incremental.test/one". ex:b a ex:Item.', () => false, 'ex:b ex:id ex:one.', 0],
+    ['a literal id of another datatype', 'ex:a a ex:Item; ex:id "1". ex:b a ex:Item.', () => false, 'ex:b ex:id 1.', 0],
+  ] as const)('agrees for the uniqueness idiom with %s', async (_case, data, deletes, insert, errors) => {
+    expect((await expectSameErrors(unique, data, deletes, insert)).errors).toHaveLength(errors);
+  });
+
+  // A planned literal object is found by the planned reader: here the dry run's new item reaches the
+  // first item through the shared literal, and that item's path goes on to a typed node.
+  it('agrees for a path through a planned literal value to a node of another item', async () => {
+    const shapes = 'ex:S a sh:NodeShape; sh:targetClass ex:A; sh:property [sh:path (ex:q [sh:inversePath ex:q] ex:r); sh:class ex:C].';
+    const data = 'ex:a a ex:A; ex:q "1"; ex:r ex:n1. ex:n1 a ex:C. ex:b ex:r ex:n2. ex:n2 a ex:C.';
+    expect((await expectSameErrors(shapes, data, () => false, 'ex:b ex:q "1".')).valid).toBe(true);
+  });
+
+  it.each([
+    ['a second literal pointing at it', 'ex:c ex:p "https://incremental.test/n".', false],
+    ['an IRI of its spelling pointing at it', 'ex:c ex:p ex:n.', true],
+  ] as const)('agrees for a literal target node with %s', async (_case, insert, valid) => {
+    const shapes = 'ex:S a sh:NodeShape; sh:targetNode "https://incremental.test/n"; sh:property [sh:path [sh:inversePath ex:p]; sh:maxCount 1].';
+    expect((await expectSameErrors(shapes, 'ex:a ex:p "https://incremental.test/n". ex:b ex:p ex:n.', () => false, insert)).valid).toBe(valid);
+  });
+
+  // The worker validates the targets among the focus nodes by term: a target that only shares its
+  // spelling with a focus node is unaffected, and the subgraph does not hold what it reads.
+  it.each([
+    ['a literal target, for a change to the IRI of its spelling', 'ex:S a sh:NodeShape; sh:targetNode "https://incremental.test/n"; sh:property [sh:path [sh:inversePath ex:p]; sh:minCount 1].', 'ex:a ex:p "https://incremental.test/n".', 'ex:n ex:q ex:z.'],
+    ['an IRI target, for a change to a literal of its spelling', 'ex:S a sh:NodeShape; sh:targetNode ex:n; sh:property [sh:path [sh:inversePath ex:p]; sh:minCount 1].', 'ex:a ex:p ex:n.', 'ex:b ex:p "https://incremental.test/n".'],
+  ] as const)('does not validate %s', async (_case, shapes, data, insert) => {
+    expect((await expectSameErrors(shapes, data, () => false, insert)).valid).toBe(true);
+  });
+
+  it('finds the literal focus nodes of a change, and not the IRIs of their spelling', async () => {
+    const shapes = parse(email('sh:pattern "@"'), 1);
+    const model = analyzeShapes(shapes);
+    const change = { deleted: [], inserted: [fact('2', 'b', 'email', EX + 'x', true)] };
+    const focus = await affectedFocusNodes(model, change, memoryReader([...shapes, fact('1', 'a', 'email', 'x')]));
+    expect(focus).toEqual(expect.arrayContaining([{ type: 'literal', value: EX + 'x', datatype: XSD + 'string' }, { type: 'iri', value: EX + 'b' }]));
+    expect(focus).toHaveLength(2);
   });
 });

@@ -2,11 +2,13 @@ import { createHash } from 'node:crypto';
 import { Injectable, Inject, ServiceUnavailableException } from '@nestjs/common';
 import { DatabaseService, type QueryExecutor } from '../../infrastructure/db/database.service';
 import { ValueReadService } from '../../infrastructure/onedb-values/value-read.service';
+import { ValueLookupService } from '../../infrastructure/onedb-values/value-lookup.service';
 import { resolveOneDbWriteMapping } from '../../infrastructure/onedb-values/one-db-value.mapping';
-import { inferRdfSemanticsFromStoredValue } from '../../domain/rdf/rdf-term-semantics';
+import type { ValueStorageInput } from '../../infrastructure/onedb-values/one-db-value.types';
+import { defaultRdfSemanticsForDatatype, inferRdfSemanticsFromStoredValue } from '../../domain/rdf/rdf-term-semantics';
 import { rdfDatatypeToIri } from '../../domain/rdf/rdf-datatype-registry';
-import type { TripleCreateInput } from '../../infrastructure/onedb-triples/triple.types';
-import type { GraphReader } from './core-incremental';
+import { TRIPLE_RAW_DATATYPES, type TripleCreateInput, type TripleRawDatatype } from '../../infrastructure/onedb-triples/triple.types';
+import { termKey, UnreadableNode, type GraphReader } from './core-incremental';
 import { RDF_FIRST, RDF_REST, SHACL_NAMESPACE } from './core-read-patterns';
 import { SHACL_CORE_PARAMETERS, SHACL_EXTENSION_ROOTS, SHACL_REFUSED_CLASSES } from './shacl-core-parameters';
 
@@ -19,6 +21,7 @@ type TripleRow = { id: string; subjectId: string; predicateId: string; objectId:
 type StoredValue = Awaited<ReturnType<ValueReadService['readValue']>>;
 
 const SH = 'http://www.w3.org/ns/shacl#';
+const STRING_DATATYPE = 'http://www.w3.org/2001/XMLSchema#string';
 /** Predicates whose triples belong to shapes or their ontology, besides the sh: terms. */
 const SHAPE_PREDICATES = [
   'http://www.w3.org/1999/02/22-rdf-syntax-ns#first',
@@ -129,7 +132,11 @@ export class CoreDatasetRepository {
   /** The valueList data type of the IRI table. */
   private readonly iriDataTypeId = resolveOneDbWriteMapping({ type: 'uri', value: 'urn:healthydata:iri' }).mapping.dataTypeId;
 
-  constructor(@Inject(DatabaseService) private readonly database: DatabaseService, @Inject(ValueReadService) private readonly values: ValueReadService) {}
+  constructor(
+    @Inject(DatabaseService) private readonly database: DatabaseService,
+    @Inject(ValueReadService) private readonly values: ValueReadService,
+    @Inject(ValueLookupService) private readonly lookup: ValueLookupService,
+  ) {}
 
   /** The whole dataset. */
   async read(executor: QueryExecutor = this.database, limit = 250000): Promise<CoreTriple[]> {
@@ -151,26 +158,35 @@ export class CoreDatasetRepository {
     return this.toCoreTriples(rows, executor);
   }
 
-  /** Reads the stored dataset by subject and by object, for incremental validation. */
+  /**
+   * Reads the stored dataset by subject and by object, for incremental validation. A node is found
+   * by its term: an IRI by its IRI, a literal by the value that the storage mapping writes for it,
+   * as a write looks it up to reuse it (see {@link literalStorageInput}). The triples are then kept
+   * by term, because the database compares some values more loosely than RDF compares terms.
+   */
   reader(executor: QueryExecutor = this.database): GraphReader {
     return {
       triplesOfSubjects: async (nodes) => {
-        const ids = await this.iriIds(executor, nodes);
+        const iris = nodes.filter((node) => node.type === 'iri').map((node) => node.value);
+        const ids = [...(await this.storedIris(executor, iris)).map((iri) => iri.id), ...await this.literalIds(executor, nodes)];
         if (ids.length === 0) return [];
         const { rows } = await executor.query<TripleRow>(`${SELECT_ROWS} WHERE "subjectId" = ANY($1::bigint[]) ORDER BY "id"`, [ids]);
-        return this.toCoreTriples(rows, executor);
+        const wanted = new Set(nodes.map(termKey));
+        return (await this.toCoreTriples(rows, executor)).filter((triple) => wanted.has(termKey(triple.subject)));
       },
       triplesWithObjects: async (predicates, nodes) => {
         if (predicates.length === 0 || nodes.length === 0) return [];
-        // One lookup for the predicates and the nodes together: the executor can be a transaction's
-        // client, which runs one query at a time.
-        const stored = await this.storedIris(executor, [...predicates, ...nodes]);
-        const wantedPredicates = new Set(predicates), wantedNodes = new Set(nodes);
+        // One lookup for the predicates and the IRI nodes together, then one per value table of the
+        // literal nodes: the executor can be a transaction's client, which runs one query at a time.
+        const iriNodes = nodes.filter((node) => node.type === 'iri').map((node) => node.value);
+        const stored = await this.storedIris(executor, [...predicates, ...iriNodes]);
+        const wantedPredicates = new Set(predicates), wantedIris = new Set(iriNodes);
         const predicateIds = stored.filter((iri) => wantedPredicates.has(iri.value)).map((iri) => iri.id);
-        const objectIds = stored.filter((iri) => wantedNodes.has(iri.value)).map((iri) => iri.id);
+        const objectIds = [...stored.filter((iri) => wantedIris.has(iri.value)).map((iri) => iri.id), ...await this.literalIds(executor, nodes)];
         if (predicateIds.length === 0 || objectIds.length === 0) return [];
         const { rows } = await executor.query<TripleRow>(`${SELECT_ROWS} WHERE "predicateId" = ANY($1::bigint[]) AND "objectId" = ANY($2::bigint[]) ORDER BY "id"`, [predicateIds, objectIds]);
-        return this.toCoreTriples(rows, executor);
+        const wanted = new Set(nodes.map(termKey));
+        return (await this.toCoreTriples(rows, executor)).filter((triple) => wanted.has(termKey(triple.object)));
       },
     };
   }
@@ -283,13 +299,15 @@ export class CoreDatasetRepository {
     const structure = await this.toCoreTriples(rows.map((row) => ({ ...row })), executor);
     const nodes = shapeNodes(structure);
     const triples = new Map<string, CoreTriple>();
-    for (const triple of await this.reader(executor).triplesOfSubjects([...nodes])) triples.set(triple.id, triple);
+    for (const triple of await this.reader(executor).triplesOfSubjects([...nodes].map((value) => ({ type: 'iri' as const, value })))) triples.set(triple.id, triple);
     return [...triples.values()].sort((a, b) => (BigInt(a.id) < BigInt(b.id) ? -1 : 1));
   }
 
-  /** The valueList IDs of IRIs; IRIs that are not stored have none. */
-  private async iriIds(executor: QueryExecutor, iris: readonly string[]): Promise<string[]> {
-    return (await this.storedIris(executor, iris)).map((iri) => iri.id);
+  /** The valueList IDs of the stored literals among `nodes`; the IRIs among them are skipped. */
+  private async literalIds(executor: QueryExecutor, nodes: readonly CoreTerm[]): Promise<string[]> {
+    const literals = nodes.filter((node) => node.type === 'literal');
+    if (literals.length === 0) return [];
+    return (await this.lookup.findMatchingValueListIdsOfEach(literals.map(literalStorageInput), executor)).flat();
   }
 
   /** The valueList IDs of the stored IRIs among `iris`, each with its IRI. */
@@ -325,6 +343,39 @@ export function storedTerm(value: StoredValue): CoreTerm {
   return { type: semantics.rdfTermType, value: String(value.rawValue), ...(semantics.rdfTermType === 'literal' && datatype ? { datatype } : {}), ...(semantics.language !== undefined ? { language: semantics.language } : {}) };
 }
 
+/** The legacy datatype of each literal datatype that has a value table of its own. */
+const STORAGE_TYPES = new Map<string, TripleRawDatatype>();
+for (const type of TRIPLE_RAW_DATATYPES) {
+  const { rdfDatatype } = defaultRdfSemanticsForDatatype(type);
+  if (rdfDatatype && !STORAGE_TYPES.has(rdfDatatypeToIri(rdfDatatype))) STORAGE_TYPES.set(rdfDatatypeToIri(rdfDatatype), type);
+}
+
+/**
+ * The storage input of a literal term, the inverse of {@link storedTerm}: a language-tagged literal
+ * goes to its table with its language, a literal of a datatype with a table of its own to that
+ * table, any other literal is a typed literal. A value that the mapping refuses throws
+ * {@link UnreadableNode}. Stored literals can read back in such a form: a float beyond the float range,
+ * stored as infinity, reads back as "Infinity"; a dateTime after the year 9999 that an older version
+ * wrote, or a date before the common era that SQL outside the API wrote, have no form the mapping takes.
+ */
+export function literalStorageInput(term: CoreTerm): ValueStorageInput {
+  const datatype = term.datatype ?? STRING_DATATYPE;
+  const type = STORAGE_TYPES.get(datatype);
+  let input: ValueStorageInput | undefined;
+  if (term.language) input = { type: 'langString', value: term.value, language: term.language };
+  else if (type === undefined) input = { type: 'typedLiteral', value: term.value, datatype };
+  // A stored boolean reads back as true or false.
+  else if (type === 'boolean') input = term.value === 'true' || term.value === 'false' ? { type, value: term.value === 'true' } : undefined;
+  else input = { type, value: term.value } as ValueStorageInput;
+  try {
+    if (input !== undefined) resolveOneDbWriteMapping(input);
+  } catch {
+    input = undefined;
+  }
+  if (input === undefined) throw new UnreadableNode('A literal has no form that the storage mapping accepts');
+  return input;
+}
+
 /**
  * The terms of a triple as given, before the storage mapping: enough to see which namespaces it
  * touches. A dry run validates `TripleService.planInserts` instead, the terms as stored.
@@ -334,10 +385,14 @@ export function inputTriple(input: TripleCreateInput, id: string): CoreTriple {
   return { id, subject: term(input.subject), predicate: term(input.predicate), object: term(input.object) };
 }
 
-/** Hash exact, ordered stored triples of all touched subjects (including empty graphs). */
-export function stateHash(triples: CoreTriple[], subjects: string[]): string {
-  const touched = [...new Set(subjects)].sort();
-  const touchedSet = new Set(touched);
-  const selected = triples.filter(triple => touchedSet.has(triple.subject.value)).sort((a, b) => BigInt(a.id) < BigInt(b.id) ? -1 : 1);
+/**
+ * Hash exact, ordered stored triples of all touched subjects (including empty graphs). A subject is a
+ * term: an IRI and a literal of the same spelling have two graphs, in both validation modes. The hash
+ * names the subjects by value, so that of IRI subjects does not depend on how they were selected.
+ */
+export function stateHash(triples: CoreTriple[], subjects: readonly CoreTerm[]): string {
+  const touched = [...new Set(subjects.map((subject) => subject.value))].sort();
+  const keys = new Set(subjects.map(termKey));
+  const selected = triples.filter(triple => keys.has(termKey(triple.subject))).sort((a, b) => BigInt(a.id) < BigInt(b.id) ? -1 : 1);
   return createHash('sha256').update(JSON.stringify({ subjects: touched, triples: selected })).digest('hex');
 }

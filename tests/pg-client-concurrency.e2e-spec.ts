@@ -149,8 +149,14 @@ describe.each([false, true])('One query at a time per PostgreSQL client (increme
         expect((await repository.getShapeDefinitions(executor)).map((shape) => shape.id)).toEqual([base + 'PersonShape']);
       }
       const reader = datasets.reader(executor);
-      expect((await reader.triplesWithObjects([base + 'link'], [base + 'p', base + 'nobody'])).map((triple) => triple.subject.value)).toEqual([base + 'x']);
-      expect((await reader.triplesOfSubjects([base + 'p'])).length).toBe(7);
+      const node = (value: string) => ({ type: 'iri' as const, value });
+      const literal = (value: string, datatype: string) => ({ type: 'literal' as const, value, datatype: 'http://www.w3.org/2001/XMLSchema#' + datatype });
+      expect((await reader.triplesWithObjects([base + 'link'], [node(base + 'p'), node(base + 'nobody')])).map((triple) => triple.subject.value)).toEqual([base + 'x']);
+      expect((await reader.triplesOfSubjects([node(base + 'p')])).length).toBe(7);
+      // Literal nodes of three value tables: one lookup after the other.
+      const literals = [literal('Pat', 'string'), literal('42', 'integer'), literal('1984-05-06', 'date')];
+      expect((await reader.triplesWithObjects([base + 'name', base + 'age', base + 'born'], literals)).map((triple) => triple.predicate.value).sort()).toEqual([base + 'age', base + 'born', base + 'name']);
+      expect(await reader.triplesOfSubjects(literals)).toEqual([]);
     });
     expectOneQueryAtATime();
   });

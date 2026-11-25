@@ -28,6 +28,7 @@ import { SubjectShapeValidationService } from '../../validation/shacl/subject-sh
 import type { SubjectValidationGraph, ValidationGraphTriple, ValidationGraphValue } from '../../validation/shacl/validation.types';
 import { TripleRepository } from './triple.repository';
 import { validationLock, inputTriple, stateHash, storedTerm, type CoreTriple } from '../../validation/shacl/core-dataset';
+import { UnreadableNode, uniqueTerms } from '../../validation/shacl/core-incremental';
 import { CoreValidationService } from '../../validation/shacl/core-validation.service';
 import { containsShapeTriples, listNodeSubjects } from '../../validation/shacl/core-read-patterns';
 import { ValidationFailedException } from '../../validation/shacl/validation.exception';
@@ -92,9 +93,14 @@ export class TripleService {
       // HD's reserved namespace is not for the API to delete from either.
       if (deletedTriples.some(triple => isReservedMetadataTriple(triple.subject.value, triple.predicate.value))) throw new BadRequestException(RESERVED_NAMESPACE_MESSAGE);
       await this.assertShapeScope(executor, inserts, deletedTriples);
-      const subjects = [...deletedTriples.map(t => t.subject.value), ...inserts.map(t => t.subject.value)];
-      const reader = core.datasets.reader(executor);
-      const hash = stateHash(before ?? await reader.triplesOfSubjects([...new Set(subjects)]),subjects);
+      const subjects = uniqueTerms([...deletedTriples.map(t => t.subject), ...inserts.map(t => t.subject)]);
+      // The graphs of the touched subjects, read by term. A literal subject that cannot be looked up
+      // by its value (UnreadableNode) is found in the whole dataset, as full validation reads it.
+      const graphs = before ?? await core.datasets.reader(executor).triplesOfSubjects(subjects).catch(async (error: unknown) => {
+        if (!(error instanceof UnreadableNode)) throw error;
+        return core.datasets.read(executor,core.config.SHACL_MAX_DATA_TRIPLES);
+      });
+      const hash = stateHash(graphs,subjects);
       if (request.expectedStateHash && request.expectedStateHash !== hash) throw new ConflictException('Touched subject graphs have changed');
       if (!request.dryRun && !request.expectedStateHash) throw new BadRequestException('expectedStateHash is required; obtain it with dryRun first');
       const counts = {dryRun:request.dryRun,expectedStateHash:hash,deletedCount:deleted.size,insertedCount:inserts.length};

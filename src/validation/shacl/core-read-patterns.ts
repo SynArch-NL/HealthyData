@@ -148,7 +148,7 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
 
   try {
     const roots = [...bySubject.keys()].filter((subject) => (bySubject.get(subject) ?? []).some((t) =>
-      (t.predicate.value === RDF_TYPE && (t.object.value === SH + 'NodeShape' || t.object.value === SH + 'PropertyShape'))
+      (t.predicate.value === RDF_TYPE && t.object.type === 'iri' && (t.object.value === SH + 'NodeShape' || t.object.value === SH + 'PropertyShape'))
       || ['targetClass', 'targetNode', 'targetSubjectsOf', 'targetObjectsOf', 'property', 'path'].some((name) => t.predicate.value === SH + name)));
     add([], undefined, false);
     for (const root of roots) collect(root, [], new Set());

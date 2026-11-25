@@ -1083,7 +1083,7 @@ describe('TripleService', () => {
       });
 
       expect(result).toMatchObject({ dryRun: true, deletedCount: 1, insertedCount: 1, validation: valid });
-      expect(result.expectedStateHash).toBe(stateHash([stored('1', 'old')], [S, S]));
+      expect(result.expectedStateHash).toBe(stateHash([stored('1', 'old')], [{ type: 'iri', value: S }]));
       expect(read).toHaveBeenCalledOnce();
       expect(core.validate).toHaveBeenCalledOnce();
       expect(vi.mocked(core.validate).mock.calls[0]![0]).toEqual([
@@ -1099,7 +1099,7 @@ describe('TripleService', () => {
 
     it('commits a transaction with one validation of the dataset as written', async () => {
       const { service, executor, tripleRepository, core, read } = setup();
-      const expectedStateHash = stateHash([stored('1', 'old')], [S, S]);
+      const expectedStateHash = stateHash([stored('1', 'old')], [{ type: 'iri', value: S }]);
       const result = await service.mutateTriples({
         deleteTripleIds: ['1'],
         insert: [input('new')],
@@ -1145,7 +1145,7 @@ describe('TripleService', () => {
 
     it('refuses a commit whose written dataset violates the shapes, which rolls it back', async () => {
       const { service } = setup({ valid: false, errors: [{ code: 'MaxCountViolation' }], appliedShapeIds: [] });
-      const expectedStateHash = stateHash([stored('1', 'old')], [S, S]);
+      const expectedStateHash = stateHash([stored('1', 'old')], [{ type: 'iri', value: S }]);
       await expect(
         service.mutateTriples({
           deleteTripleIds: ['1'],

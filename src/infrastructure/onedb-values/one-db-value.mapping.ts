@@ -211,10 +211,23 @@ function requireMapping(dataTypeId: number): OneDbValueMapping {
   return mapping;
 }
 
+/**
+ * The digits that PostgreSQL's unconstrained `numeric` holds before the decimal point and after it.
+ * The canonical value is checked, so leading and trailing zeros do not count; a value beyond the limits
+ * would fail in PostgreSQL (SQLSTATE 22003), after a dry run had accepted it (#178).
+ */
+const NUMERIC_MAX_INTEGER_DIGITS = 131072;
+const NUMERIC_MAX_FRACTION_DIGITS = 16383;
+
 function normalizeCanonicalIntegerValue(value: string | number | bigint, datatype: string): string {
   const normalized = normalizeIntegerToken(value, datatype);
+  const canonical = BigInt(normalized).toString();
 
-  return BigInt(normalized).toString();
+  if (canonical.replace(/^-/, '').length > NUMERIC_MAX_INTEGER_DIGITS) {
+    throw new BadRequestException(`${datatype} values must have at most ${NUMERIC_MAX_INTEGER_DIGITS} digits, as PostgreSQL's numeric holds`);
+  }
+
+  return canonical;
 }
 
 function normalizeBoundedIntegerNumber(
@@ -294,7 +307,16 @@ function normalizeDecimalStorageValue(value: string | number | bigint): string {
     );
   }
 
-  return canonicalizeDecimalString(normalizedValue);
+  const canonical = canonicalizeDecimalString(normalizedValue);
+  const [integerPart = '', fractionPart = ''] = canonical.replace(/^-/, '').split('.');
+
+  if (integerPart.length > NUMERIC_MAX_INTEGER_DIGITS || fractionPart.length > NUMERIC_MAX_FRACTION_DIGITS) {
+    throw new BadRequestException(
+      `xsd:decimal values must have at most ${NUMERIC_MAX_INTEGER_DIGITS} digits before the decimal point and ${NUMERIC_MAX_FRACTION_DIGITS} after it, as PostgreSQL's numeric holds`,
+    );
+  }
+
+  return canonical;
 }
 
 function canonicalizeDecimalString(value: string): string {

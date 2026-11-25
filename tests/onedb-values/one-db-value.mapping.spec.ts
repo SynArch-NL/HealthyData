@@ -101,6 +101,26 @@ describe('OneDB value mapping', () => {
     });
   });
 
+  // PostgreSQL's numeric holds at most 131,072 digits before the decimal point and 16,383 after it (#178).
+  it('refuses a decimal or integer beyond the limits of PostgreSQL numeric, counted on the canonical value', () => {
+    const decimal = (value: string) => () => resolveOneDbWriteMapping({ type: 'decimal', value });
+    const integer = (value: string) => () => resolveOneDbWriteMapping({ type: 'integer', value });
+    const decimalLimit = 'xsd:decimal values must have at most 131072 digits before the decimal point and 16383 after it';
+    const integerLimit = 'xsd:integer values must have at most 131072 digits';
+
+    expect(decimal(`-${'9'.repeat(131_072)}.${'9'.repeat(16_383)}`)).not.toThrow();
+    expect(decimal(`0.${'9'.repeat(16_384)}`)).toThrow(decimalLimit);
+    expect(decimal('9'.repeat(131_073))).toThrow(decimalLimit);
+    expect(() => resolveOneDbWriteMapping({ type: 'numeric', value: `0.${'9'.repeat(16_384)}` })).toThrow(decimalLimit);
+    // Leading and trailing zeros are not stored, so they do not count.
+    expect(decimal(`${'0'.repeat(10)}${'9'.repeat(131_072)}.${'9'.repeat(16_383)}${'0'.repeat(10)}`)).not.toThrow();
+
+    expect(integer('9'.repeat(131_072))).not.toThrow();
+    expect(integer(`-${'9'.repeat(131_072)}`)).not.toThrow();
+    expect(integer(`${'0'.repeat(10)}${'9'.repeat(131_072)}`)).not.toThrow();
+    expect(integer('9'.repeat(131_073))).toThrow(integerLimit);
+  });
+
   it('maps explicit double and float inputs to the active floating-point dt tables', () => {
     expect(resolveOneDbWriteMapping({ type: 'double', value: '12.5' }).mapping.dataTypeId).toBe(7);
     expect(resolveOneDbWriteMapping({ type: 'double', value: '12.5' }).rawValue).toBe(12.5);

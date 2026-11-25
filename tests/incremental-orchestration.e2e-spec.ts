@@ -99,6 +99,40 @@ describe('Incremental validation decides against the stored shapes', () => {
     expect(planned.json().validation).toMatchObject({ valid: false, errors: [expect.objectContaining({ code: 'MinCountViolation' })] });
   });
 
+  // A changed fingerprint also shows a structure triple that another instance writes: a subclass makes
+  // the subclass's instances targets, and a class that becomes a node shape is an implicit class target.
+  it.each([
+    ['a subclass', 'B', [triple('D', RDFS + 'subClassOf', node('B'))], 'D'],
+    ['a class typed as a node shape', 'A', [triple('A', RDF + 'type', iri(SH + 'NodeShape'))], 'A'],
+  ] as const)('validates with the shapes after another instance adds %s', async (_case, shaped, change, typed) => {
+    const [first, second] = apps;
+    // A shape whose property shape the class names; for the node shape, through the class itself.
+    const shape = shaped === 'A'
+      ? [triple('A', RDF + 'type', iri(RDFS + 'Class')), triple('A', SH + 'property', node('P')), triple('P', SH + 'path', node('name')), triple('P', SH + 'minCount', literal('1', XSD + 'integer'))]
+      : [triple('S', RDF + 'type', iri(SH + 'NodeShape')), triple('S', SH + 'targetClass', node('B')), triple('S', SH + 'property', node('P')), triple('P', SH + 'path', node('name')), triple('P', SH + 'minCount', literal('1', XSD + 'integer'))];
+    expect((await write(first!, shape)).statusCode).toBe(201);
+    // The first instance learns the shapes from a write it validates in full.
+    expect((await write(first!, [triple('a', 'name', literal('Ann'))])).statusCode).toBe(201);
+    expect((await write(second!, [...change])).statusCode).toBe(201);
+    const refused = await write(first!, [triple('x', RDF + 'type', node(typed))]);
+    expect(refused.statusCode, refused.body).toBe(400);
+    expect(refused.json().errors).toEqual([expect.objectContaining({ code: 'MinCountViolation', focusNode: base + 'x' })]);
+  });
+
+  // A dry run that changes the shapes validates them in full; the instance keeps the stored shapes, not
+  // the planned ones, so a later write is judged by the stored minimum.
+  it('keeps the stored shapes after a dry run that removes a constraint', async () => {
+    const [app] = apps;
+    const created = await write(app!, nameShape([['minCount', literal('1', XSD + 'integer')]]));
+    expect(created.statusCode).toBe(201);
+    const minCount = created.json().items.map((item: { triple: { tripleId: string } }) => item.triple.tripleId)[4];
+    expect((await write(app!, [triple('a', RDF + 'type', node('A')), triple('a', 'name', literal('Ann'))])).statusCode).toBe(201);
+    const planned = await app!.inject({ method: 'POST', url: '/triples/transaction', payload: { deleteTripleIds: [minCount], insert: [], dryRun: true } });
+    expect(planned.json().validation.valid).toBe(true);
+    const refused = await write(app!, [triple('b', RDF + 'type', node('A'))]);
+    expect(refused.statusCode, refused.body).toBe(400);
+  });
+
   // A shape write that fails validation is rolled back; the shapes it tried are not the stored ones.
   it('validates a data write after a failed shape write with the stored shapes', async () => {
     const [app] = apps;

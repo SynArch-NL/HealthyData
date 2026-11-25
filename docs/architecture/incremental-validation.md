@@ -85,7 +85,7 @@ Random cases rarely build the structure that some reads need, so separate tests 
 `tests/incremental-orchestration.e2e-spec.ts` checks the decisions against the database, with two instances that share it:
 
 - a write under shapes that read without bound is refused;
-- an instance validates with the shapes that the other instance changed, which only the fingerprint shows it;
+- an instance validates with the shapes that the other instance changed, which only the fingerprint shows;
 - after a shape write that failed and was rolled back, a data write is validated with the stored shapes;
 - a dry run that adds `rdfs:subClassOf` is validated in full.
 

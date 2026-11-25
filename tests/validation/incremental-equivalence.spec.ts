@@ -105,7 +105,7 @@ function memoryReader(triples: readonly CoreTriple[]): GraphReader {
 
 /**
  * The dataset repository that `CoreValidationService` uses, over triples in memory: the whole dataset,
- * its size, the triples by ID, a reader by term, and the shape fingerprint, computed as
+ * its size, a reader by term, and the shape fingerprint, computed as
  * `CoreDatasetRepository.shapeFingerprint` computes it: the count and the highest ID of the triples with
  * a SHACL or structure IRI as predicate or object.
  */
@@ -113,10 +113,6 @@ class MemoryDataset {
   triples: CoreTriple[] = [];
   async read(): Promise<CoreTriple[]> { return [...this.triples]; }
   async count(): Promise<number> { return this.triples.length; }
-  async readByIds(_executor: QueryExecutor, ids: readonly string[]): Promise<CoreTriple[]> {
-    const wanted = new Set(ids);
-    return this.triples.filter((t) => wanted.has(t.id));
-  }
   reader(): GraphReader { return memoryReader(this.triples); }
   async shapeFingerprint(): Promise<string> {
     const shapeTerm = (term: CoreTriple['object']) => term.type === 'iri' && (term.value.startsWith(SH) || STRUCTURE.includes(term.value));
@@ -269,6 +265,18 @@ describe('incremental validation is equivalent to full validation', () => {
     expect(result.full.valid).toBe(false);
     expect(errorKeys(result.written)).toEqual(errorKeys(result.full));
     expect(errorKeys(result.planned)).toEqual(errorKeys(result.full));
+  });
+
+  // A dry run that falls back to a full validation validates the stored dataset without the triples it
+  // deletes, as its commit will.
+  it('validates a dry run with a deletion in full when the shapes read without bound', async () => {
+    const shapes = parse('ex:S a sh:NodeShape; sh:targetClass ex:A; sh:property [sh:path [sh:oneOrMorePath ex:p]; sh:minCount 1].', 1);
+    const data = parse('ex:a a ex:A; ex:p ex:x.', 1000);
+    const result = await throughService([...shapes, ...data], { deleted: data.filter(about('a', 'p')), inserted: [] });
+    expect(result.audited.valid).toBe(true);
+    expect(result.full.valid).toBe(false);
+    expect(errorKeys(result.planned)).toEqual(errorKeys(result.full));
+    expect(errorKeys(result.written)).toEqual(errorKeys(result.full));
   });
 
   // A dry run does not change the stored shapes, so their fingerprint does not show a planned subclass;

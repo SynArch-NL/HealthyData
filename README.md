@@ -139,7 +139,7 @@ All triple storage uses only:
 
 The production write path runs `shacl-engine@1.1.3` directly on RDF from
 OneDB. A single snapshot contains the data and the stored shapes, including RDF lists,
-nested shapes, logical combinations, Core targets, property paths and
+nested shapes, logical combinations, Core targets, the property paths the engine evaluates (see [Storing shapes](#storing-shapes)) and
 `rdfs:subClassOf` semantics. There is no schema registry, extra table or default
 domain content. Install a complete shape set in one atomic batch.
 
@@ -178,13 +178,13 @@ Only Violation blocks; Warning/Info are listed separately in `warnings`.
 SPARQL, scripts, AF, imports and recursive shapes are rejected, and so is
 `sh:qualifiedValueShapesDisjoint true` until the engine counts disjoint qualified values correctly
 ([ADR 0004](docs/architecture/adr-0004-refuse-disjoint-qualified-value-shapes.md),
-[#102](https://github.com/SynArch-NL/HealthyData/issues/102)). So are `sh:flags` other than `i`, `m` and `s`,
+[#102](https://github.com/SynArch-NL/HealthyData/issues/102)). So are a property path that nests path operators, `sh:flags` other than `i`, `m` and `s`,
 a `sh:pattern` that can backtrack exponentially, and a `sh:languageIn` member with an upper-case letter or the
 wildcard `*`, where the engine's verdict would be wrong or costly
 ([ADR 0006](docs/architecture/adr-0006-deviations-from-shacl-core.md); see [Storing shapes](#storing-shapes)
 for the rules and for the deviations that are documented instead). A dataset that already holds such a shape answers
 400 to every validated write until a write with `shapes:write` removes or corrects the refused triple: it sets
-`sh:qualifiedValueShapesDisjoint` to `false`, or changes the pattern or the flags. A `sh:languageIn` member is replaced
+`sh:qualifiedValueShapesDisjoint` to `false`, or changes the path, the pattern or the flags. A `sh:languageIn` member is replaced
 in the same transaction, or the `sh:languageIn` triple is deleted; deleting only the member's `rdf:first` leaves a
 malformed list.
 `InvalidShapesGraph` (400) distinguishes schema errors from data violations.
@@ -213,6 +213,7 @@ Shapes are ordinary triples in the same store as the data, written through the s
 - Write a complete shape set in one `all-or-nothing` batch or one `POST /triples/transaction`, so validation never sees half a shape set. A write that touches the shapes validates the whole dataset against the new shapes.
 - OneDB has no blank nodes. Give node shapes, property shapes, RDF list nodes and path nodes an IRI of their own. The validator treats as blank nodes exactly the nodes of the shapes' lists and paths: the nodes of the lists that `sh:in`, `sh:and`, `sh:or`, `sh:xone`, `sh:languageIn` and `sh:ignoredProperties` name, and the path nodes that `sh:path` reaches (`rdf:first`/`rdf:rest` sequences, `sh:inversePath`, `sh:alternativePath`, `sh:zeroOrMorePath`, `sh:oneOrMorePath`, `sh:zeroOrOnePath`). Any other IRI stays an IRI, also an RDF list in data, and a report names it by its IRI. Such a node of the shapes may not be used as a predicate (`InvalidShapesGraph`), and a literal may not stand in for one. Check that the predicates of a new shape carry no `rdf:first` or `rdf:rest`: a list written on a predicate before a shape names it as its path turns the path into that list, until data uses the predicate and the write is refused ([ADR 0005](docs/architecture/adr-0005-blank-nodes-of-the-shapes-only.md), [#163](https://github.com/SynArch-NL/HealthyData/issues/163)).
 - `sh:in`, `sh:and`, `sh:or`, `sh:xone`, `sh:languageIn`, `sh:ignoredProperties` and sequence and alternative paths take an RDF list: an `rdf:first`/`rdf:rest` chain that ends in `rdf:nil`. A repeated `sh:in` without a list is rejected with `InvalidShapesGraph`.
+- A property path is a predicate, or a sequence of steps. A step is a predicate; `sh:inversePath`, `sh:zeroOrOnePath`, `sh:zeroOrMorePath` or `sh:oneOrMorePath` around a predicate; or `sh:alternativePath` of predicates. For example `(ex:id [sh:inversePath ex:id])` and `([sh:alternativePath (ex:p ex:q)] ex:r)` are supported. The engine reads the operand of an operator as a predicate, so a path that nests operators finds no or too few values, and a constraint on it would not be checked. HD refuses such a path with `InvalidShapesGraph`: an operator around another operator (`[sh:inversePath [sh:alternativePath (ex:p ex:q)]]`), an alternative with a member that is not a predicate, an operator around a sequence, and a sequence inside a sequence (write it as one sequence instead) ([ADR 0006](docs/architecture/adr-0006-deviations-from-shacl-core.md), [#116](https://github.com/SynArch-NL/HealthyData/issues/116)).
 - Counts and lengths (`sh:minCount`, `sh:maxCount`, `sh:minLength`, `sh:maxLength`, `sh:qualifiedMinCount`, `sh:qualifiedMaxCount`) are `xsd:integer` literals, `sh:pattern` and `sh:flags` are `xsd:string`, and `sh:closed`, `sh:deactivated`, `sh:uniqueLang` and `sh:qualifiedValueShapesDisjoint` are `xsd:boolean`. `sh:class`, `sh:datatype`, `sh:nodeKind`, `sh:targetClass`, `sh:targetSubjectsOf` and `sh:targetObjectsOf` take an IRI.
 - `rdfs:subClassOf` triples in the store count for `sh:targetClass` and `sh:class`, as SHACL Core defines.
 - Literal values in shapes (`sh:in`, `sh:hasValue`, the range constraints) must match how OneDB stores values; OneDB normalizes some lexical forms, for example `xsd:dateTime` to UTC.

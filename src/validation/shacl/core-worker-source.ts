@@ -66,7 +66,14 @@ function checkShapes(dataset) {
     }
     return result;
   }
-  function path(term, seen = new Set()) {
+  // The path forms that shacl-engine evaluates (its parsePath): a predicate, or a sequence of steps; a
+  // step is a predicate, one operator around a predicate (sh:inversePath, sh:zeroOrOnePath,
+  // sh:zeroOrMorePath, sh:oneOrMorePath), or sh:alternativePath of predicates. The engine reads any
+  // other operand as a predicate and finds no or too few values, so a constraint on such a path would
+  // not be checked: an operator around another operator, a sequence inside a step, an alternative with
+  // a member that is not a predicate. Those are refused (ADR 0006, #116). within: undefined for the
+  // path itself, 'step' for a member of a sequence, 'operand' where only a predicate is evaluated.
+  function path(term, within, seen = new Set()) {
     // An IRI is a predicate path; only a path node of the shapes (see structuralNodes) is a blank node.
     if (term.termType === 'Literal') fail('Invalid SHACL path: the literal '+term.value);
     if (term.termType === 'NamedNode') return;
@@ -76,13 +83,19 @@ function checkShapes(dataset) {
     if (seen.has(term.value)) fail('Cyclic SHACL path');
     const next = new Set([...seen, term.value]);
     if (definitions.length !== 1) fail('Ambiguous SHACL path');
+    if (within === 'operand') fail('Unsupported SHACL path: a path operator or sequence where the engine evaluates only a predicate');
     qs.forEach(q => shapeQuads.add(q));
     const def = definitions[0];
-    if ([RDF+'first', SH+'alternativePath'].includes(def.predicate.value)) {
-      const members = list(def.predicate.value === RDF+'first' ? term : def.object);
+    if (def.predicate.value === RDF+'first') {
+      if (within === 'step') fail('Unsupported SHACL path: a sequence inside a sequence');
+      const members = list(term);
       if (members.length < 2) fail('SHACL sequence/alternative path requires at least two members');
-      members.forEach(member => path(member, next));
-    } else path(def.object, next);
+      members.forEach(member => path(member, 'step', next));
+    } else if (def.predicate.value === SH+'alternativePath') {
+      const members = list(def.object);
+      if (members.length < 2) fail('SHACL sequence/alternative path requires at least two members');
+      members.forEach(member => path(member, 'operand', next));
+    } else path(def.object, 'operand', next);
   }
   function visit(id, stack = new Set()) {
     if (stack.has(id)) fail('Recursive shape dependency at '+id);

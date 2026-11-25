@@ -11,7 +11,7 @@ The one entry point for the decisions of this repository. A new decision that to
 | [ADR 0003](adr-0003-postgresql-message-in-logs.md) | PostgreSQL's message stays in HD's logs | accepted (2026-11-14) |
 | [ADR 0004](adr-0004-refuse-disjoint-qualified-value-shapes.md) | HD refuses `sh:qualifiedValueShapesDisjoint true` until the engine counts it correctly | accepted (2026-11-15) |
 | [ADR 0005](adr-0005-blank-nodes-of-the-shapes-only.md) | The validator turns only the RDF lists and paths of the shapes into blank nodes | accepted (2026-11-24) |
-| [ADR 0006](adr-0006-deviations-from-shacl-core.md) | HD refuses where the engine's verdict on SHACL Core is wrong or costly, and lists the other deviations | accepted (2026-11-25) |
+| [ADR 0006](adr-0006-deviations-from-shacl-core.md) | HD refuses where the engine's verdict on SHACL Core is wrong or costly, and lists the other deviations | accepted (2026-11-25; amended 2026-11-26 for nested property paths, #116) |
 
 ## Other decisions and decision sections
 

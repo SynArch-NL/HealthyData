@@ -455,6 +455,17 @@ Install:
 npm install
 ```
 
+A database for the development server: `.env` from `.env.example` points at the database `onedb` as `onedb`/`change-me` on `127.0.0.1:5432`, without TLS. Outside the Docker stack, a PostgreSQL container gives it; apply the schema file, then the generic fixtures:
+
+```bash
+docker run -d --name hd-devdb -p 127.0.0.1:5432:5432 -e POSTGRES_USER=onedb -e POSTGRES_PASSWORD=change-me -e POSTGRES_DB=onedb postgres:16-alpine
+until docker exec hd-devdb pg_isready -h 127.0.0.1 -U onedb >/dev/null; do sleep 1; done
+docker exec -i hd-devdb psql -v ON_ERROR_STOP=1 -q -U onedb -d onedb < "sql/OneDB Postgres.sql"
+npm run seed
+```
+
+Here HD connects as the container's bootstrap superuser, not as `onedb_api` as in the Docker stack. `docker stop hd-devdb` and `docker start hd-devdb` keep the data; `docker rm -f hd-devdb` removes it. After a pull, apply the schema file again: it is an idempotent migration.
+
 Development server (`.env` from `.env.example`: plain HTTP on `127.0.0.1` only with `TLS_MODE=off`, a database connection without TLS with `DB_SSL_MODE=disable`, and the development client `hd-dev`, see [Local Docker workflow](#local-docker-workflow); the warnings about `TLS_MODE=off` and `DB_SSL_MODE=disable` in the log are expected):
 
 ```bash
@@ -480,17 +491,21 @@ Typecheck:
 npm run typecheck
 ```
 
-Tests:
+Tests, unit and e2e, against a disposable PostgreSQL (`npm test` is the one test command; CI runs it too):
 
 ```bash
-npm run test
+docker run -d --rm --name hd-testdb -p 127.0.0.1::5432 -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres postgres:16-alpine
+until docker exec hd-testdb pg_isready -h 127.0.0.1 -U postgres >/dev/null; do sleep 1; done
+DB_PORT=$(docker port hd-testdb 5432/tcp | head -1 | sed 's/.*://') npm test
+docker stop hd-testdb
 ```
 
-Integration tests against a local PostgreSQL instance:
+What the tests need:
 
-```bash
-npm run test:integration
-```
+- A PostgreSQL whose contents may be lost, and a superuser on it. The e2e suites create their database, apply the schema file, empty the OneDB tables, drop and alter objects, create the roles `onedb_owner` and `onedb_api` and hand the database to `onedb_owner`. That is also why they do not run inside the Docker stack, whose HD connects as `onedb_api`. Without `DB_*` they connect to `onedb_schema_test_codex` on `127.0.0.1:5432` as `postgres`/`postgres`, and create that database if it is missing.
+- The `openssl` command: four spec files create test certificates with it.
+
+The tests do not load `.env`, which holds the settings of `npm run dev`; set `DB_*` in the shell. The test database guard refuses every database but `onedb_schema_test_codex` before the suites connect, unless `TEST_DB_DISPOSABLE` names it (`DB_NAME=onedb_ci TEST_DB_DISPOSABLE=onedb_ci npm test`); see [Test bootstrap](#test-bootstrap).
 
 Reload the generic fixtures:
 
@@ -503,7 +518,7 @@ Continuous integration:
 - GitHub Actions (`.github/workflows/ci.yml`) runs on every pull request and on pushes to `main`.
 - A pull request against `main` that only changes documentation (`docs/**` and Markdown files in the root) skips the tests and the TLS smoke test: the job `changes` classifies the changed files, renames under both names. When that job fails, the tests run anyway, as a skipped required check counts as passed.
 - It runs on the repository's configured runner: the Actions variable `CI_RUNS_ON` (one runner label), by default the self-hosted runner with the labels `self-hosted`, `Linux` and `X64`. A pull request from a fork goes to a GitHub-hosted runner, unless it changes the workflow, so this is no security boundary. On the self-hosted runner a job cannot install a system package, as it has no `sudo`.
-- On Node 22 it runs `npm ci`, `npm run typecheck`, `npm run build`, `npm run check:build` and the full Vitest suite (`npx vitest run tests`).
+- On Node 22 it runs `npm ci`, `npm run typecheck`, `npm run build`, `npm run check:build` and the full Vitest suite (`npm test`).
 - The e2e suites run against a disposable `postgres:16-alpine` service container; `DB_*` is set in the workflow, as there is no `.env` in CI, with `DB_SSL_MODE=disable` because the container has no CA. The container gets a free host port of Docker's choice on `127.0.0.1` only (`DB_PORT` on the test step), because the runner shares the host with other Docker stacks and the container's password is a fixed test value.
 - A second job, `tls-smoke`, writes a `.env` with development settings that the stack's HD must not load, starts a disposable copy of the Docker stack (its own Compose project `hd-ci-<run>`, a free published port, `net-db` on `10.231.9.0/24` through `HD_NET_DB_SUBNET`), exports the CA's root and the development client's certificate, and runs `npm run smoke:tls` with client certificates `optional` (forced renewals of HD's certificate and of its database client certificate, the database checks inside HD's host group, the CA's refusal of a name outside its policy), then recreates HD with `required` and runs it again; the stack is removed with its volumes afterwards, also when the job fails.
 
@@ -670,15 +685,6 @@ curl --cacert .pki/root_ca.crt -X POST https://localhost:3000/triples \
   }'
 ```
 
-4. The integration tests do not run inside the stack: they create their database, apply the schema and empty the tables, which `onedb_api` may not do (phase 2). Run them as CI does, against a disposable PostgreSQL:
-
-```bash
-docker run -d --rm --name hd-testdb -p 127.0.0.1::5432 -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres postgres:16-alpine
-DB_HOST=127.0.0.1 DB_PORT=$(docker port hd-testdb 5432/tcp | head -1 | sed 's/.*://') DB_NAME=onedb_schema_test_codex \
-  DB_USER=postgres DB_PASSWORD=postgres DB_SSL_MODE=disable npx vitest run tests
-docker stop hd-testdb
-```
-
 ## Test bootstrap
 
 The e2e tests stay Linux- and CI-friendly:
@@ -688,7 +694,9 @@ The e2e tests stay Linux- and CI-friendly:
 - they reset only the mutable OneDB tables between tests
 - they rely exclusively on `dataTypes`, `valueList`, `Triples` and the active `dt*` tables with their lookup tables
 
-They run over `app.inject()` without a socket: `tests/auth/test-client.helper.ts` sets `TLS_MODE=off` and an all-scope test client whatever `.env` says, and the suites send its bearer credential. It also sets `DB_SSL_MODE=disable` unless `DB_SSL_MODE` is set, and drops a `DB_SSL` left in `.env`; the test bootstrap's own connection uses the same TLS settings as HD (`src/infrastructure/db/pg-ssl-options.ts`), so inside the Docker stack the suites connect with `verify-full` and the client certificate. Run them only against a disposable database: they empty the mutable OneDB tables of the database that `DB_*` points to. The database name defaults to `onedb_schema_test_codex` and is created if it is missing, but values from `.env` take precedence. Without a reachable PostgreSQL every e2e suite that needs it fails; only `tests/health.e2e-spec.ts` runs without it.
+They run over `app.inject()` without a socket: `tests/auth/test-client.helper.ts` sets `TLS_MODE=off` and an all-scope test client whatever the environment says, and the suites send its bearer credential. It also sets `DB_SSL_MODE=disable` unless `DB_SSL_MODE` is set, and drops a `DB_SSL` left in the environment; the test bootstrap's own connection uses the same TLS settings as HD (`src/infrastructure/db/pg-ssl-options.ts`), so `DB_SSL_MODE` and the other `DB_SSL_*` variables apply to it as they do to HD.
+
+The tests do not load `.env`: `DB_*` come from the shell or from the defaults in `tests/onedb-test-db.ts` (`onedb_schema_test_codex` on `127.0.0.1:5432` as `postgres`/`postgres`; the database is created if it is missing). Run them only against a disposable database: besides emptying the OneDB tables, some suites drop and alter objects, create roles and hand the database to `onedb_owner`. The test database guard (`assertDisposableTestDatabase` in `tests/onedb-test-db.ts`) enforces that: every e2e suite stops before its first connection when `DB_NAME` is not `onedb_schema_test_codex` and `TEST_DB_DISPOSABLE` does not name it, and the bootstrap checks the database a connection is on (`current_database()`) again before it applies the schema and before it empties the tables. Without a reachable PostgreSQL every e2e suite that needs it fails; only `tests/health.e2e-spec.ts` runs without it.
 
 ## Out of scope
 

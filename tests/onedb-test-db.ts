@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Client } from 'pg';
+import { Client, type QueryResult } from 'pg';
 
 import type { DatabaseService } from '../src/infrastructure/db/database.service';
 import { pgSslOptions } from '../src/infrastructure/db/pg-ssl-options';
@@ -10,11 +10,45 @@ import { configureTestAuthEnv } from './auth/test-client.helper';
 let schemaInitializationPromise: Promise<void> | null = null;
 let schemaSql: string | null = null;
 
+/** The database the suites use when `DB_NAME` is not set, and the one the guard always allows. */
+export const ONEDB_TEST_DATABASE = 'onedb_schema_test_codex';
+
+/**
+ * The test database guard. The suites empty the OneDB tables, drop and alter objects, create roles
+ * and hand the database to `onedb_owner`, so they refuse any database but `ONEDB_TEST_DATABASE`,
+ * unless `TEST_DB_DISPOSABLE` names that database: an opt-in per database, not a switch, so a value
+ * left in a shell does not open every other database.
+ */
+export function assertDisposableTestDatabase(databaseName: string | undefined, env: NodeJS.ProcessEnv = process.env): void {
+  if (databaseName === ONEDB_TEST_DATABASE) {
+    return;
+  }
+
+  if (databaseName && env.TEST_DB_DISPOSABLE === databaseName) {
+    return;
+  }
+
+  const target = databaseName ? `database ${JSON.stringify(databaseName)}` : 'a connection without a database name';
+  throw new Error(
+    `Test database guard: the test suites empty, drop and re-own objects in the database they connect to, and they refuse ${target}. ` +
+      `They run against ${JSON.stringify(ONEDB_TEST_DATABASE)} (DB_NAME unset) or against the database that TEST_DB_DISPOSABLE names` +
+      (databaseName ? ` (TEST_DB_DISPOSABLE=${databaseName}, only if its contents may be lost).` : '.'),
+  );
+}
+
+/** Asks the connection which database it is on, and applies the guard to that name. */
+export async function assertDisposableTestConnection(
+  query: (sql: string) => Promise<QueryResult<{ databaseName: string }>>,
+): Promise<void> {
+  const result = await query('SELECT current_database() AS "databaseName"');
+  assertDisposableTestDatabase(result.rows[0]?.databaseName);
+}
+
 export function configureOneDbTestEnv(): void {
   process.env.NODE_ENV = process.env.NODE_ENV ?? 'test';
   process.env.DB_HOST = process.env.DB_HOST ?? '127.0.0.1';
   process.env.DB_PORT = process.env.DB_PORT ?? '5432';
-  process.env.DB_NAME = process.env.DB_NAME ?? 'onedb_schema_test_codex';
+  process.env.DB_NAME = process.env.DB_NAME ?? ONEDB_TEST_DATABASE;
   process.env.DB_USER = process.env.DB_USER ?? 'postgres';
   process.env.DB_PASSWORD = process.env.DB_PASSWORD ?? 'postgres';
   // configureTestAuthEnv sets DB_SSL_MODE=disable unless DB_SSL_MODE is set.
@@ -27,6 +61,9 @@ export async function ensureOneDbTestDatabase(): Promise<void> {
   if (!targetDatabaseName) {
     throw new Error('DB_NAME must be configured before ensuring the OneDB test database');
   }
+
+  // Before the first connection: every suite that needs PostgreSQL calls this in its beforeAll.
+  assertDisposableTestDatabase(targetDatabaseName);
 
   const maintenanceClient = await createMaintenanceClient();
 
@@ -55,6 +92,7 @@ export async function ensureOneDbTestDatabase(): Promise<void> {
 export async function ensureOneDbTestSchema(databaseService: DatabaseService): Promise<void> {
   if (!schemaInitializationPromise) {
     schemaInitializationPromise = (async () => {
+      await assertDisposableTestConnection((sql) => databaseService.query(sql));
       const schemaDefinition = loadOneDbSchemaSql();
 
       await databaseService.query(schemaDefinition);
@@ -69,6 +107,7 @@ export async function ensureOneDbTestSchema(databaseService: DatabaseService): P
 }
 
 export async function resetOneDbTestData(databaseService: DatabaseService): Promise<void> {
+  await assertDisposableTestConnection((sql) => databaseService.query(sql));
   await assertOneDbCoreSchema(databaseService);
   await databaseService.query(
     'TRUNCATE TABLE "Triples", "valueList", "dtShort", "dtInt", "dtLong", "dtDecimal", "dtInteger", "dtFloat", "dtDouble", "dtDate", "dtTime", "dtDateTime", "dtString", "dtBoolean", "dtBinary", "dtIri", "dtTypedLiteral", "literalDatatypes", "dtLangString", "languageTags" RESTART IDENTITY',

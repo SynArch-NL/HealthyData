@@ -123,7 +123,7 @@ jobs:
       - name: Test (unit and e2e)
         env:
           DB_PORT: ${{ job.services.postgres.ports['5432'] }}
-        run: npx vitest run tests
+        run: npm test
 
   tls-smoke:
     name: TLS smoke test of the Docker stack

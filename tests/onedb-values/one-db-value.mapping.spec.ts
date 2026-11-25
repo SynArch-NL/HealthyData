@@ -1,6 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import { describe, expect, it } from 'vitest';
 
+import { parsePrimitiveValue } from '../../src/api/triples/triple-rdf-lexical-parsers';
 import {
   getOneDbValueMappingByDataTypeId,
   ONE_DB_VALUE_MAPPINGS,
@@ -99,6 +100,42 @@ describe('OneDB value mapping', () => {
       mapping: { dataTypeId: 4, tableName: 'dtDecimal' },
       rawValue: '12.5',
     });
+  });
+
+  // PostgreSQL's numeric holds at most 131,072 digits before the decimal point and 16,383 after it (#178).
+  it('refuses a decimal or integer beyond the limits of PostgreSQL numeric, counted on the canonical value', () => {
+    const decimal = (value: string) => () => resolveOneDbWriteMapping({ type: 'decimal', value });
+    const integer = (value: string) => () => resolveOneDbWriteMapping({ type: 'integer', value });
+    const decimalLimit = 'xsd:decimal values must have at most 131072 digits before the decimal point and 16383 after it';
+    const integerLimit = 'xsd:integer values must have at most 131072 digits';
+
+    expect(decimal(`-${'9'.repeat(131_072)}.${'9'.repeat(16_383)}`)).not.toThrow();
+    expect(decimal(`0.${'9'.repeat(16_384)}`)).toThrow(decimalLimit);
+    expect(decimal('9'.repeat(131_073))).toThrow(decimalLimit);
+    expect(() => resolveOneDbWriteMapping({ type: 'numeric', value: `0.${'9'.repeat(16_384)}` })).toThrow(decimalLimit);
+    // Leading and trailing zeros are not stored, so they do not count.
+    expect(decimal(`${'0'.repeat(10)}${'9'.repeat(131_072)}.${'9'.repeat(16_383)}${'0'.repeat(10)}`)).not.toThrow();
+
+    expect(integer('9'.repeat(131_072))).not.toThrow();
+    expect(integer(`-${'9'.repeat(131_072)}`)).not.toThrow();
+    expect(integer(`${'0'.repeat(10)}${'9'.repeat(131_072)}`)).not.toThrow();
+    expect(integer('9'.repeat(131_073))).toThrow(integerLimit);
+  });
+
+  // Stripping the trailing zeros with a regex took quadratic time on many zeros that a non-zero digit
+  // ends, and BigInt took seconds on a body-sized integer; both ran before the limit was checked (#178).
+  it('refuses a decimal with very many fraction zeros and a very long integer in linear time', () => {
+    let started = performance.now();
+    expect(() => resolveOneDbWriteMapping({ type: 'decimal', value: `0.${'0'.repeat(200_000)}1` })).toThrow('xsd:decimal values must have at most');
+    expect(performance.now() - started).toBeLessThan(1000);
+    // BigInt takes about half a second for four million digits; counting them takes a few milliseconds.
+    started = performance.now();
+    expect(() => resolveOneDbWriteMapping({ type: 'integer', value: '9'.repeat(4_000_000) })).toThrow('xsd:integer values must have at most');
+    expect(() => parsePrimitiveValue('integer', '9'.repeat(4_000_000), 'object.value', 'body')).toThrow('xsd:integer values must have at most');
+    expect(() => parsePrimitiveValue('long', '9'.repeat(4_000_000), 'object.value', 'body')).toThrow('object.value must fit the xsd:long lexical range');
+    expect(performance.now() - started).toBeLessThan(200);
+    // Trailing zeros alone are still stripped, also many of them.
+    expect(resolveOneDbWriteMapping({ type: 'decimal', value: `1.5${'0'.repeat(200_000)}` }).rawValue).toBe('1.5');
   });
 
   it('maps explicit double and float inputs to the active floating-point dt tables', () => {

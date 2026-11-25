@@ -160,6 +160,9 @@ function normalizeReadValue(
       return normalizeDateTimeReadValue(rawValue);
     case 'dtBinary':
       return normalizeBinaryReadValue(rawValue);
+    case 'dtFloat':
+    case 'dtDouble':
+      return normalizeFloatingPointReadValue(rawValue);
     default:
       if (rawValue instanceof Date) {
         return rawValue.toISOString();
@@ -171,6 +174,21 @@ function normalizeReadValue(
 
       return rawValue;
   }
+}
+
+/**
+ * A stored float or double. HD stores finite values only, but a value that an earlier version stored
+ * as infinity (#182) reads back in the canonical XSD form, `INF` or `-INF`, not as JavaScript's
+ * `Infinity`, which is no XSD lexical form.
+ */
+function normalizeFloatingPointReadValue(rawValue: StoredPrimitiveValue): SupportedPrimitiveValue {
+  if (rawValue === Number.POSITIVE_INFINITY) return 'INF';
+  if (rawValue === Number.NEGATIVE_INFINITY) return '-INF';
+  if (rawValue instanceof Date || Buffer.isBuffer(rawValue)) {
+    throw new InternalServerErrorException('Floating-point values must round-trip as numbers');
+  }
+
+  return rawValue;
 }
 
 function normalizeDateReadValue(rawValue: StoredPrimitiveValue): string {

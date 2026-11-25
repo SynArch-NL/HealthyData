@@ -128,9 +128,15 @@ export function resolveOneDbWriteMapping(input: ValueStorageInput): ResolvedValu
   }
 
   if (isFloatValueInput(input)) {
+    // A double beyond the float range rounds to infinity, which HD does not store (#182).
+    const rawValue = Math.fround(normalizeFloatingPointValue(input.value, 'xsd:float'));
+    if (!Number.isFinite(rawValue)) {
+      throw new BadRequestException('xsd:float values must be finite numeric literals');
+    }
+
     return {
       mapping: requireMapping(6),
-      rawValue: Math.fround(normalizeFloatingPointValue(input.value, 'xsd:float')),
+      rawValue,
     };
   }
 

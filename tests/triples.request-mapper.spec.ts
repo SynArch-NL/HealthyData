@@ -446,6 +446,12 @@ describe('triples request mapper', () => {
       expect(() => toTripleFilterInput({ offset } as never)).toThrow(`offset must be an integer between 0 and ${Number.MAX_SAFE_INTEGER}`);
     });
 
+    // Only decimal digits, as the DTO takes them (#187).
+    it.each(['0x10', '1e3', ' 5 ', '+5', '1.5', ''])('refuses a limit or offset of %j', (value) => {
+      expect(() => toTripleFilterInput({ limit: value } as never)).toThrow('limit must be an integer');
+      expect(() => toTripleFilterInput({ offset: value } as never)).toThrow('offset must be an integer');
+    });
+
     it('answers a query id that is not a bigint with 400', () => {
       expect(() => toTripleFilterInput({ subjectId: '9223372036854775808' } as never)).toThrow('subjectId must be a positive database id');
       expect(() => toTripleFilterInput({ cursor: 'abc' } as never)).toThrow('cursor must be a positive database id');
@@ -466,6 +472,16 @@ describe('triples request mapper', () => {
     it.each(['tripleId', 'subjectId', 'predicateId', 'objectId', 'cursor'])('refuses a %s outside bigint or with a leading zero in the query', (name) => {
       for (const value of ['9223372036854775808', '01', 'abc']) expect(errorsOf(TripleQueryDto, { [name]: value })).toContain('isDatabaseId');
       expect(errorsOf(TripleQueryDto, { [name]: '9223372036854775807' })).not.toContain('isDatabaseId');
+    });
+
+    it.each(['0x10', '0b11', '1e3', ' 5 ', '+5', '1.0000000000000001', '9007199254740991.4', ''])('refuses a limit or offset of %j, which Number() would take', (value) => {
+      expect(errorsOf(TripleQueryDto, { limit: value })).toContain('isInt');
+      expect(errorsOf(TripleQueryDto, { offset: value })).toContain('isInt');
+    });
+
+    it('takes decimal digits with leading zeros as a limit and an offset', () => {
+      expect(errorsOf(TripleQueryDto, { limit: '010', offset: '000' })).toEqual([]);
+      expect(plainToInstance(TripleQueryDto, { limit: '010', offset: '000' })).toMatchObject({ limit: 10, offset: 0 });
     });
 
     it('refuses an offset above the largest safe integer', () => {

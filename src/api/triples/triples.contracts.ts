@@ -1,5 +1,5 @@
 import { ApiHideProperty, ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Transform, Type } from 'class-transformer';
+import { Transform, Type, type TransformFnParams } from 'class-transformer';
 import {
   ArrayMinSize,
   IsArray,
@@ -196,6 +196,15 @@ export class SubjectGraphSearchDto {
   includeMetadata?: boolean;
 }
 
+/**
+ * A query integer from its decimal digits, leading zeros allowed. `Number()`, which `@Type(() => Number)`
+ * calls, also takes `0x10`, `1e3`, `" 5 "`, `+5` and fractions, and an empty value as 0 (#187); any value
+ * that is not decimal digits stays as sent, so that `@IsInt()` refuses it.
+ */
+function decimalDigits({ value }: TransformFnParams): unknown {
+  return typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value;
+}
+
 export class TripleQueryDto {
   @ApiPropertyOptional({ description: 'Exact Triple.id filter.' })
   @IsOptional()
@@ -259,17 +268,17 @@ export class TripleQueryDto {
   @IsString()
   objectValue?: string;
 
-  @ApiPropertyOptional({ default: TRIPLE_DEFAULT_LIMIT, minimum: 1, maximum: TRIPLE_MAX_LIMIT })
+  @ApiPropertyOptional({ type: 'integer', default: TRIPLE_DEFAULT_LIMIT, minimum: 1, maximum: TRIPLE_MAX_LIMIT })
   @IsOptional()
-  @Type(() => Number)
+  @Transform(decimalDigits)
   @IsInt()
   @Min(1)
   @Max(TRIPLE_MAX_LIMIT)
   limit?: number;
 
-  @ApiPropertyOptional({ default: 0, minimum: 0, maximum: TRIPLE_MAX_OFFSET })
+  @ApiPropertyOptional({ type: 'integer', default: 0, minimum: 0, maximum: TRIPLE_MAX_OFFSET })
   @IsOptional()
-  @Type(() => Number)
+  @Transform(decimalDigits)
   @IsInt()
   @Min(0)
   @Max(TRIPLE_MAX_OFFSET)

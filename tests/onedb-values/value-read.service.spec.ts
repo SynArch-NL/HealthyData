@@ -60,7 +60,7 @@ describe('ValueReadService', () => {
     [7, Number.NEGATIVE_INFINITY, '-INF'],
     [6, 1.5, 1.5],
     [7, -0.25, -0.25],
-  ] as const)('reads the floating-point value %#, %s, back as %s', async (dataTypeId, stored, expected) => {
+  ] as const)('reads dataTypeId %s storing %s back as %s', async (dataTypeId, stored, expected) => {
     const valueRepository = {
       findValueListById: vi.fn().mockResolvedValue({ dataTypeId, valueId: '206' }),
       findStoredValueById: vi.fn().mockResolvedValue({ value: stored }),

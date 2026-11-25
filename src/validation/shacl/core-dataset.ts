@@ -354,9 +354,10 @@ for (const type of TRIPLE_RAW_DATATYPES) {
  * The storage input of a literal term, the inverse of {@link storedTerm}: a language-tagged literal
  * goes to its table with its language, a literal of a datatype with a table of its own to that
  * table, any other literal is a typed literal. A value that the mapping refuses throws
- * {@link UnreadableNode}. Stored literals can read back in such a form: a float beyond the float range,
- * stored as infinity, reads back as "Infinity"; a dateTime after the year 9999 that an older version
- * wrote, or a date before the common era that SQL outside the API wrote, have no form the mapping takes.
+ * {@link UnreadableNode}. Stored literals can read back in such a form: a float that an earlier
+ * version stored as infinity reads back as "INF", which the mapping refuses; a dateTime after the year
+ * 9999 that an older version wrote, or a date before the common era that SQL outside the API wrote,
+ * have no form the mapping takes.
  */
 export function literalStorageInput(term: CoreTerm): ValueStorageInput {
   const datatype = term.datatype ?? STRING_DATATYPE;

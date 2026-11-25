@@ -93,4 +93,27 @@ describe('A float beyond the float range', () => {
     expect(await floats()).toEqual([expect.objectContaining({ rawValue: read, rdfTerm: `"${read}"^^xsd:float` })]);
     expect((await app.inject({ method: 'POST', url: '/validation/dataset' })).json()).toMatchObject({ valid: true });
   });
+
+  // shacl-engine compares literals through rdf-literal, which reads "INF" as infinity since 2.1.0; with
+  // 2.0.0 it read NaN, so a range constraint refused a stored infinity that it had accepted as "Infinity".
+  it.each([
+    ['Infinity', `"0"^^<${XSD}float>`, 'minInclusive'],
+    ['-Infinity', `"0"^^<${XSD}float>`, 'maxInclusive'],
+  ])('judges a stored %s by a range constraint as the number it is', async (stored, bound, constraint) => {
+    expect((await batch('all-or-nothing', [
+      triple(iri(`${SH}NodeShape`), `${EX}S`, `${RDF}type`),
+      triple(iri(`${EX}value`), `${EX}S`, `${SH}targetSubjectsOf`),
+      triple(iri(`${EX}P`), `${EX}S`, `${SH}property`),
+      triple(iri(`${EX}value`), `${EX}P`, `${SH}path`),
+      triple({ term: bound }, `${EX}P`, `${SH}${constraint}`),
+    ])).statusCode).toBe(201);
+    const finite = stored === 'Infinity' ? '1.5' : '-1.5';
+    expect((await post(triple({ term: `"${finite}"^^<${XSD}float>` }))).statusCode).toBe(201);
+    // Only the data's value: the bound of the shape is a float too.
+    await db.query(`UPDATE "dtFloat" SET "value" = '${stored}'::real WHERE "value" = ${finite}`);
+    expect(await floats()).toEqual(expect.arrayContaining([expect.objectContaining({ rawValue: stored === 'Infinity' ? 'INF' : '-INF' })]));
+    expect((await app.inject({ method: 'POST', url: '/validation/dataset' })).json()).toMatchObject({ valid: true });
+    // A full validation of every later write sees the stored infinity too.
+    expect((await post(triple(iri(`${EX}o`), `${EX}other`, `${EX}link`))).statusCode).toBe(201);
+  });
 });

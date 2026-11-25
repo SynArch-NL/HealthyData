@@ -89,6 +89,7 @@ describe('the property paths that HD accepts give the values SHACL defines', () 
     ['a sequence with a zero-or-one step', { sequence: ['q', { zeroOrOne: 'r' }] }],
     ['a sequence with a one-or-more step', { sequence: ['q', { oneOrMore: 'p' }] }],
     ['a sequence of three steps', { sequence: [{ inverse: 'p' }, 'p', 'q'] }],
+    ['a sequence with a zero-or-more step', { sequence: ['q', { zeroOrMore: 'p' }] }],
   ])('%s', async (_form, path) => {
     const expected = values(path, new Set([EX + 'x']));
     expect(expected.size).toBeGreaterThan(0);
@@ -104,11 +105,22 @@ describe('the property paths that HD refuses, which the engine does not follow',
     ['a sequence with an alternative of an inverse', { sequence: ['r', { alternative: [{ inverse: 'p' }, 's'] }] }, 'a path operator or sequence where the engine evaluates only a predicate'],
     ['an inverse of a sequence', { inverse: { sequence: ['p', 'q'] } }, 'a path operator or sequence where the engine evaluates only a predicate'],
     ['a zero-or-more of a zero-or-more', { zeroOrMore: { zeroOrMore: 'p' } }, 'a path operator or sequence where the engine evaluates only a predicate'],
+    ['a one-or-more of an inverse', { oneOrMore: { inverse: 'p' } }, 'a path operator or sequence where the engine evaluates only a predicate'],
     ['an alternative with a sequence member', { alternative: [{ sequence: ['p', 'q'] }, 'r'] }, 'a path operator or sequence where the engine evaluates only a predicate'],
     ['a sequence inside a sequence', { sequence: ['p', { sequence: ['q', 'r'] }] }, 'a sequence inside a sequence'],
   ])('%s', async (_form, path, reason) => {
     await expect(service.validate(dataset(`ex:S sh:targetNode ex:x; sh:property ex:P. ex:P sh:path ${turtle(path)}; sh:minCount 1. ${DATA}`)))
       .rejects.toMatchObject({ response: { code: 'InvalidShapesGraph', message: 'Unsupported SHACL path: ' + reason } });
+  });
+
+  it('refuses rdf:nil as the whole path, which the engine reads as an empty sequence', async () => {
+    await expect(service.validate(dataset(`ex:S sh:targetNode ex:x; sh:property ex:P. ex:P sh:path rdf:nil; sh:minCount 1. ${DATA}`)))
+      .rejects.toMatchObject({ response: { code: 'InvalidShapesGraph', message: 'Unsupported SHACL path: rdf:nil, which the engine reads as an empty sequence' } });
+  });
+
+  it('accepts rdf:nil as a step, which the engine evaluates as a predicate', async () => {
+    const result = await service.validate(dataset(`ex:S sh:targetNode ex:x; sh:property ex:P. ex:P sh:path (ex:p rdf:nil); sh:minCount 1. ${DATA}`));
+    expect(result.errors.map((error) => error.code)).toEqual(['MinCountViolation']);
   });
 
   // The steps of the issue, with IRIs for the path nodes: the constraint would otherwise not be checked.

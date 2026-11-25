@@ -218,6 +218,8 @@ describe('Client authentication and scopes against PostgreSQL', () => {
       { deleteTripleIds: [await idOf(b + 'l2', RDF + 'first')], insert: [t(b + 'l2', RDF + 'first', b + 'x')] },
       // the operand of the inverse step of the sequence, replaced
       { deleteTripleIds: [await idOf(b + 'k2', SH + 'inversePath')], insert: [t(b + 'k2', SH + 'inversePath', b + 'x')] },
+      // no SHACL term: a predicate of the shapes' lists made a list, reachable only as an rdf:first object
+      { deleteTripleIds: [], insert: [t(b + 'a', RDF + 'first', b + 'x'), t(b + 'a', RDF + 'rest', RDF + 'nil')] },
       // no deletion: a triple on the inverse step of the sequence
       { deleteTripleIds: [], insert: [t(b + 'k2', RDFS + 'comment', 'x', true)] },
     ];

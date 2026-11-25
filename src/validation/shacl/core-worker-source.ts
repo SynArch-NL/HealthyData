@@ -66,8 +66,8 @@ function checkShapes(dataset) {
     }
     return result;
   }
-  // The path forms that shacl-engine evaluates (its parsePath): a predicate, or a sequence of steps; a
-  // step is a predicate, one operator around a predicate (sh:inversePath, sh:zeroOrOnePath,
+  // The path forms that shacl-engine evaluates (its parsePath): one step, or a sequence of two or more
+  // steps; a step is a predicate, one operator around a predicate (sh:inversePath, sh:zeroOrOnePath,
   // sh:zeroOrMorePath, sh:oneOrMorePath), or sh:alternativePath of predicates. The engine reads any
   // other operand as a predicate and finds no or too few values, so a constraint on such a path would
   // not be checked: an operator around another operator, a sequence inside a step, an alternative with
@@ -76,7 +76,11 @@ function checkShapes(dataset) {
   function path(term, within, seen = new Set()) {
     // An IRI is a predicate path; only a path node of the shapes (see structuralNodes) is a blank node.
     if (term.termType === 'Literal') fail('Invalid SHACL path: the literal '+term.value);
-    if (term.termType === 'NamedNode') return;
+    if (term.termType === 'NamedNode') {
+      // The engine reads rdf:nil as an empty sequence, whose value is the focus node itself.
+      if (within === undefined && term.value === RDF+'nil') fail('Unsupported SHACL path: rdf:nil, which the engine reads as an empty sequence');
+      return;
+    }
     const qs = bySubject.get(term.value) || [];
     const definitions = qs.filter(q => [SH+'inversePath', SH+'alternativePath', SH+'zeroOrMorePath', SH+'oneOrMorePath', SH+'zeroOrOnePath', RDF+'first'].includes(q.predicate.value));
     if (!definitions.length) fail('Invalid SHACL path');

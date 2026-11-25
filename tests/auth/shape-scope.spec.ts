@@ -77,6 +77,9 @@ describe('the shapes:write scope in TripleService', () => {
       await executor.query(lock);
       return callback(executor);
     });
+    // A transaction without the lock, so that a route that used it fails on the order of statements,
+    // not on a missing method.
+    const transaction = vi.fn(async (callback: (executor: QueryExecutor) => Promise<unknown>) => callback(executor));
     const touchesStoredShapes = vi.fn().mockResolvedValue(storedShapes);
     const datasets = { read: vi.fn().mockResolvedValue(stored), readByIds: vi.fn().mockResolvedValue(stored), reader: vi.fn(), touchesStoredShapes };
     const core = {
@@ -86,24 +89,44 @@ describe('the shapes:write scope in TripleService', () => {
     } as unknown as CoreValidationService;
     const writes = { storeValueInTransaction: vi.fn().mockRejectedValue(new Error('write reached')) };
     const reads = { plannedReadValues: async (resolved: ResolvedValueWrite[]) => resolved.map(plannedReadValue) };
-    const service = new TripleService({ exclusiveTransaction, query: vi.fn() } as unknown as DatabaseService, {} as never, writes as never, {} as never, reads as never, {} as never, core);
+    const service = new TripleService({ exclusiveTransaction, transaction, query: vi.fn() } as unknown as DatabaseService, {} as never, writes as never, {} as never, reads as never, {} as never, core);
     return { service, statements, touchesStoredShapes, writes };
   }
 
-  it('refuses a shape insert on all three write routes, under the validation lock and before any write', async () => {
+  // Per route: one route that refuses before its lock would hide behind the others in a shared list.
+  it.each<[string, (service: TripleService) => Promise<unknown>]>([
+    ['POST /triples', (service) => service.createTriple(shapeInsert)],
+    ['an all-or-nothing batch', (service) => service.createTripleBatch({ mode: 'all-or-nothing', items: [{ input: dataInsert }, { input: shapeInsert }] })],
+    ['a dry run', (service) => service.mutateTriples({ deleteTripleIds: [], insert: [shapeInsert], dryRun: true })],
+    ['a commit', (service) => service.mutateTriples({ deleteTripleIds: [], insert: [shapeInsert], dryRun: false })],
+  ])('refuses a shape insert through %s under the validation lock, before any write', async (_route, call) => {
     const { service, statements, writes } = setup();
 
     await runWithRequestClient(writer, async () => {
-      await expect(service.createTriple(shapeInsert)).rejects.toMatchObject(forbidden);
-      for (const mode of ['all-or-nothing', 'best-effort'] as const) {
-        await expect(service.createTripleBatch({ mode, items: [{ input: dataInsert }, { input: shapeInsert }] })).rejects.toMatchObject(forbidden);
-      }
-      for (const dryRun of [true, false]) {
-        await expect(service.mutateTriples({ deleteTripleIds: [], insert: [shapeInsert], dryRun })).rejects.toMatchObject(forbidden);
-      }
+      await expect(call(service)).rejects.toMatchObject(forbidden);
     });
-    expect(new Set(statements)).toEqual(new Set([validationLock]));
+    expect(statements).toEqual([validationLock]);
     expect(writes.storeValueInTransaction).not.toHaveBeenCalled();
+  });
+
+  it('refuses a best-effort batch with a shape insert before its first item, and checks each item again under the lock', async () => {
+    const early = setup();
+    await runWithRequestClient(writer, async () => {
+      await expect(early.service.createTripleBatch({ mode: 'best-effort', items: [{ input: dataInsert }, { input: shapeInsert }] })).rejects.toMatchObject(forbidden);
+    });
+    // The refusal of the whole batch comes before any transaction (AGENTS.md, "Rules").
+    expect(early.statements).toEqual([]);
+    expect(early.writes.storeValueInTransaction).not.toHaveBeenCalled();
+
+    // The stored shapes take in the item's subject between the check of the batch and that of the item.
+    const late = setup([], true);
+    late.touchesStoredShapes.mockResolvedValueOnce(false);
+    await runWithRequestClient(writer, async () => {
+      await expect(late.service.createTripleBatch({ mode: 'best-effort', items: [{ input: listInsert }] })).resolves.toMatchObject({ failed: 1, items: [{ error: { statusCode: 403, ...forbidden } }] });
+    });
+    expect(late.statements).toEqual([validationLock]);
+    expect(late.touchesStoredShapes).toHaveBeenCalledTimes(2);
+    expect(late.writes.storeValueInTransaction).not.toHaveBeenCalled();
   });
 
   it('refuses the deletion of a stored shape triple, judged by the stored terms', async () => {

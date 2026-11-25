@@ -37,15 +37,16 @@ describe('The offset of GET /triples', () => {
   const list = (query: string) => app.inject({ method: 'GET', url: `/triples?${query}` });
 
   it.each([
-    ['above PostgreSQL\'s bigint (the steps of the issue)', '9223372036854775808'],
-    ['in exponent notation (the steps of the issue)', '1e21'],
-    ['one above the largest safe integer', '9007199254740992'],
-    ['a decimal above it', '9007199254740993.5'],
-  ])('answers 400 naming offset for an offset %s', async (_case, offset) => {
+    ['above PostgreSQL\'s bigint (the steps of the issue)', '9223372036854775808', `offset must not be greater than ${Number.MAX_SAFE_INTEGER}`],
+    ['one above the largest safe integer', '9007199254740992', `offset must not be greater than ${Number.MAX_SAFE_INTEGER}`],
+    // Not decimal digits (#187): refused as no integer, whatever its size.
+    ['in exponent notation (the steps of the issue)', '1e21', 'offset must be an integer number'],
+    ['a decimal above it', '9007199254740993.5', 'offset must be an integer number'],
+  ])('answers 400 naming offset for an offset %s', async (_case, offset, message) => {
     const response = await list(`offset=${offset}`);
     expect(response.statusCode, response.body).toBe(400);
     // The DTO refuses it; the request mapper's check is the second line (tests/triples.request-mapper.spec.ts).
-    expect(response.json().message).toContain(`offset must not be greater than ${Number.MAX_SAFE_INTEGER}`);
+    expect(response.json().message).toContain(message);
   });
 
   // Number() took 0x10 as 16, 1e3 as 1000 and a fraction as its rounded value, so a client got a page

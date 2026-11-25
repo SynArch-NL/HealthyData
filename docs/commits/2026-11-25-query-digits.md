@@ -37,5 +37,12 @@ A client that sent a malformed number got a page for a value it did not write, w
 ## Remarks
 
 - An empty `limit` or `offset` now answers `400`; it paged as `0` before, which gave `limit` a `400` from its lower bound but let `offset=` page from the start.
-- The `limit` of `POST /triples/subjects/search` comes in a JSON body and is not part of #187; it still uses `@Type(() => Number)`.
-- The own review is still to come.
+- The `limit` of `POST /triples/subjects/search` comes in a JSON body and is not part of #187; it still uses `@Type(() => Number)` and accepts `"0x10"`, `"1e3"` and `true` (#193).
+- A value that is not decimal digits fails `@IsInt()` and, as no number, `@Min()` and `@Max()` as well, so the message joins those three, as it did on `main` for `abc`.
+- **Own review:** one reviewer for correctness, edge cases, security, tests and documentation, then a separate refuter. Confirmed and fixed:
+  - the space example rendered as `5`;
+  - OpenAPI typed `limit` and `offset` as numbers, now integers;
+  - two #173 cases passed through the `@Max` message that every non-digit string now gets, and now expect the integer message;
+  - this note's name and Remarks.
+
+  The search route's leniency stays outside this change (#193).

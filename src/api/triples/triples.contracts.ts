@@ -198,7 +198,7 @@ export class SubjectGraphSearchDto {
 
 /**
  * A query integer from its decimal digits, leading zeros allowed. `Number()`, which `@Type(() => Number)`
- * calls, also takes `0x10`, `1e3`, ` 5 `, `+5` and fractions, and an empty value as 0 (#187); any value
+ * calls, also takes `0x10`, `1e3`, `" 5 "`, `+5` and fractions, and an empty value as 0 (#187); any value
  * that is not decimal digits stays as sent, so that `@IsInt()` refuses it.
  */
 function decimalDigits({ value }: TransformFnParams): unknown {
@@ -268,7 +268,7 @@ export class TripleQueryDto {
   @IsString()
   objectValue?: string;
 
-  @ApiPropertyOptional({ default: TRIPLE_DEFAULT_LIMIT, minimum: 1, maximum: TRIPLE_MAX_LIMIT })
+  @ApiPropertyOptional({ type: 'integer', default: TRIPLE_DEFAULT_LIMIT, minimum: 1, maximum: TRIPLE_MAX_LIMIT })
   @IsOptional()
   @Transform(decimalDigits)
   @IsInt()
@@ -276,7 +276,7 @@ export class TripleQueryDto {
   @Max(TRIPLE_MAX_LIMIT)
   limit?: number;
 
-  @ApiPropertyOptional({ default: 0, minimum: 0, maximum: TRIPLE_MAX_OFFSET })
+  @ApiPropertyOptional({ type: 'integer', default: 0, minimum: 0, maximum: TRIPLE_MAX_OFFSET })
   @IsOptional()
   @Transform(decimalDigits)
   @IsInt()

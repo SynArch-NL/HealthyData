@@ -134,7 +134,7 @@ The API layer normalizes both forms into an internal `TripleCreateInput`, so the
 ### Floating-point values
 
 - `xsd:float` and `xsd:double` take finite values only: `INF`, `-INF` and `NaN` answer `400`. An `xsd:float` is stored as a 32-bit value, so a value beyond its range, such as `"1e39"^^xsd:float`, would round to infinity and answers `400` as well, written and in a dry run alike. The largest float, `"3.4028235e38"`, is stored.
-- A value that an earlier version stored as infinity reads back in the canonical XSD form, `INF` or `-INF`, as `rawValue` and in `rdfTerm`, so `sh:datatype xsd:float` accepts it. It can be read and deleted, not written again.
+- A value that an earlier version stored as infinity reads back in the canonical XSD form, `INF` or `-INF`, as `rawValue` and in `rdfTerm`, so `sh:datatype xsd:float` accepts it, and range constraints such as `sh:minInclusive` compare it as an infinity. It can be read and deleted, not written again.
 
 ### Language-tagged literals
 

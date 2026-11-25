@@ -310,16 +310,25 @@ export class CoreDatasetRepository {
     for (let offset = 0; offset < ids.length; offset += 10000) {
       for (const value of await this.values.readValues(ids.slice(offset, offset + 10000), executor)) values.set(value.valueListId, value);
     }
-    const term = (id: string): CoreTerm => {
-      const value = values.get(id)!;
-      const semantics = inferRdfSemanticsFromStoredValue(value);
-      const datatype = value.datatype ?? (semantics.rdfDatatype ? rdfDatatypeToIri(semantics.rdfDatatype) : undefined);
-      return { type: semantics.rdfTermType, value: String(value.rawValue), ...(semantics.rdfTermType === 'literal' && datatype ? { datatype } : {}), ...(semantics.language !== undefined ? { language: semantics.language } : {}) };
-    };
+    const term = (id: string): CoreTerm => storedTerm(values.get(id)!);
     return rows.map(row => ({ id: row.id, subject: term(row.subjectId), predicate: term(row.predicateId), object: term(row.objectId) }));
   }
 }
 
+/**
+ * The term of a stored value: the table that holds it decides its term kind and datatype. A dry run
+ * builds its planned terms the same way (`plannedReadValue`), so both judge one form.
+ */
+export function storedTerm(value: StoredValue): CoreTerm {
+  const semantics = inferRdfSemanticsFromStoredValue(value);
+  const datatype = value.datatype ?? (semantics.rdfDatatype ? rdfDatatypeToIri(semantics.rdfDatatype) : undefined);
+  return { type: semantics.rdfTermType, value: String(value.rawValue), ...(semantics.rdfTermType === 'literal' && datatype ? { datatype } : {}), ...(semantics.language !== undefined ? { language: semantics.language } : {}) };
+}
+
+/**
+ * The terms of a triple as given, before the storage mapping: enough to see which namespaces it
+ * touches. A dry run validates `plannedTriple` (triple.service.ts) instead, the terms as stored.
+ */
 export function inputTriple(input: TripleCreateInput, id: string): CoreTriple {
   const term = (value: TripleCreateInput['object']): CoreTerm => ({ type: value.rdfTermType, value: String(value.value), ...(value.rdfDatatype ? { datatype: rdfDatatypeToIri(value.rdfDatatype) } : {}), ...(value.language !== undefined ? { language: value.language } : {}) });
   return { id, subject: term(input.subject), predicate: term(input.predicate), object: term(input.object) };

@@ -22,12 +22,12 @@ import { DatabaseService, type QueryExecutor } from '../db/database.service';
 import { resolveOneDbWriteMapping } from '../onedb-values/one-db-value.mapping';
 import type { ValueStorageInput } from '../onedb-values/one-db-value.types';
 import { ValueLookupService } from '../onedb-values/value-lookup.service';
-import { ValueReadService } from '../onedb-values/value-read.service';
+import { plannedReadValue, ValueReadService } from '../onedb-values/value-read.service';
 import { ValueStorageService } from '../onedb-values/value-storage.service';
 import { SubjectShapeValidationService } from '../../validation/shacl/subject-shape-validation.service';
 import type { SubjectValidationGraph, ValidationGraphTriple, ValidationGraphValue } from '../../validation/shacl/validation.types';
 import { TripleRepository } from './triple.repository';
-import { validationLock, inputTriple, stateHash, type CoreTriple } from '../../validation/shacl/core-dataset';
+import { validationLock, inputTriple, stateHash, storedTerm, type CoreTriple } from '../../validation/shacl/core-dataset';
 import { CoreValidationService } from '../../validation/shacl/core-validation.service';
 import { containsShapeTriples, listNodeSubjects } from '../../validation/shacl/core-read-patterns';
 import { ValidationFailedException } from '../../validation/shacl/validation.exception';
@@ -86,7 +86,9 @@ export class TripleService {
       const deleted = new Set(request.deleteTripleIds);
       const deletedTriples = before ? before.filter(t => deleted.has(t.id)) : await core.datasets.readByIds(executor,[...deleted]);
       if (deleted.size !== request.deleteTripleIds.length || deletedTriples.length !== deleted.size) throw new ConflictException('Deleted triples are missing or duplicated');
-      const inserts = request.insert.map((input,index) => inputTriple(input,'pending-'+index));
+      // The terms as the commit stores and reads them back, so the dry run judges the same forms,
+      // refuses what storage refuses, and hashes the subjects as stored.
+      const inserts = request.insert.map((input,index) => plannedTriple(input,'pending-'+index));
       // HD's reserved namespace is not for the API to delete from either.
       if (deletedTriples.some(triple => isReservedMetadataTriple(triple.subject.value, triple.predicate.value))) throw new BadRequestException(RESERVED_NAMESPACE_MESSAGE);
       await this.assertShapeScope(executor, inserts, deletedTriples);
@@ -916,4 +918,11 @@ function isPreparedBatchFailure(item: TripleBatchPreparedItem): item is TripleBa
 
 function toBatchItemError(error: unknown): TripleBatchItemError {
   return toHttpErrorSummary(error, 'Unexpected batch processing error');
+}
+
+/** A triple to insert, with the terms the commit will store and read back (#121). */
+export function plannedTriple(input: TripleCreateInput, id: string): CoreTriple {
+  const term = (value: TripleValueInput, position: 'subject' | 'predicate' | 'object') =>
+    storedTerm(plannedReadValue(resolveOneDbWriteMapping(toStoredValueInput(value, position))));
+  return { id, subject: term(input.subject, 'subject'), predicate: term(input.predicate, 'predicate'), object: term(input.object, 'object') };
 }

@@ -2,7 +2,7 @@ import { Inject, Injectable, InternalServerErrorException, NotFoundException } f
 
 import { DatabaseService, type QueryExecutor } from '../db/database.service';
 import { normalizeOneDbId } from './one-db-value.db.util';
-import { getOneDbValueMappingByDataTypeId } from './one-db-value.mapping';
+import { getOneDbValueMappingByDataTypeId, type ResolvedValueWrite } from './one-db-value.mapping';
 import { OneDbValueRepository, type StoredValueRow } from './one-db-value.repository';
 import type { OneDbValueMapping, StoredPrimitiveValue, SupportedPrimitiveValue, ValueReadResult } from './one-db-value.types';
 import { dateFromStoredDate, dateTimeFromStoredTimestamp } from '../../domain/lexical/date-time';
@@ -106,6 +106,29 @@ export class ValueReadService {
       return toValueReadResult(valueListId, mapping, stored);
     });
   }
+}
+
+/**
+ * What reading a value back gives once it is stored, computed from what the mapping writes
+ * (`resolveOneDbWriteMapping`), without the database. A dry run of a transaction validates these,
+ * so that it judges what the commit stores and reads back (#121). Every column returns what was
+ * written, apart from a `real`: PostgreSQL writes it as the shortest decimal that is the same float,
+ * and node-postgres parses that as a double.
+ */
+export function plannedReadValue(resolved: ResolvedValueWrite): ValueReadResult {
+  const { mapping, rawValue, qualifier } = resolved;
+  const stored = mapping.dataType === 'dtFloat' && typeof rawValue === 'number' ? shortestFloat32(rawValue) : rawValue;
+  return toValueReadResult('planned', mapping, { value: stored as StoredPrimitiveValue, ...(qualifier !== undefined ? { qualifier } : {}) } as StoredValueRow);
+}
+
+/** The shortest decimal that rounds to the same 32-bit float, as PostgreSQL writes a `real`. */
+function shortestFloat32(value: number): number {
+  if (!Number.isFinite(value) || value === 0) return value;
+  for (let digits = 1; digits <= 9; digits++) {
+    const candidate = Number(value.toPrecision(digits));
+    if (Math.fround(candidate) === value) return candidate;
+  }
+  return value;
 }
 
 function toValueReadResult(valueListId: string, mapping: OneDbValueMapping, stored: StoredValueRow): ValueReadResult {

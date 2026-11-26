@@ -193,19 +193,19 @@ describe('Client authentication and scopes against PostgreSQL', () => {
     expect(audit).toEqual([expect.objectContaining({ event: 'request', client: writer.id, route: '/triples/batch', status: 400 })]);
   });
 
-  it('refuses lists under path operators and sequences nested in sequences without shapes:write', async () => {
+  it('refuses lists under path operators and the steps of sequences without shapes:write', async () => {
     const RDFS = 'http://www.w3.org/2000/01/rdf-schema#';
     const b = base + 'paths/';
     const list = (node: string, first: string, rest: string) => [t(b + node, RDF + 'first', first), t(b + node, RDF + 'rest', rest)];
     const shapes = [
-      // sh:path [ sh:inversePath ( ex:a ex:b ) ]
+      // sh:path [ sh:alternativePath ( ex:a ex:b ) ]
       t(b + 'S1', RDF + 'type', SH + 'NodeShape'), t(b + 'S1', SH + 'targetClass', b + 'Thing'), t(b + 'S1', SH + 'property', b + 'P1'),
-      t(b + 'P1', SH + 'path', b + 'n1'), t(b + 'P1', SH + 'maxCount', '5'), t(b + 'n1', SH + 'inversePath', b + 'l1'),
+      t(b + 'P1', SH + 'path', b + 'n1'), t(b + 'P1', SH + 'maxCount', '5'), t(b + 'n1', SH + 'alternativePath', b + 'l1'),
       ...list('l1', b + 'a', b + 'l2'), ...list('l2', b + 'b', RDF + 'nil'),
-      // sh:path ( ex:a ( ex:b ex:c ) )
+      // sh:path ( ex:a [ sh:inversePath ex:c ] )
       t(b + 'S2', RDF + 'type', SH + 'NodeShape'), t(b + 'S2', SH + 'targetClass', b + 'Thing'), t(b + 'S2', SH + 'property', b + 'P2'),
       t(b + 'P2', SH + 'path', b + 'm1'), t(b + 'P2', SH + 'maxCount', '5'),
-      ...list('m1', b + 'a', b + 'm2'), ...list('m2', b + 'k1', RDF + 'nil'), ...list('k1', b + 'b', b + 'k2'), ...list('k2', b + 'c', RDF + 'nil'),
+      ...list('m1', b + 'a', b + 'm2'), ...list('m2', b + 'k2', RDF + 'nil'), t(b + 'k2', SH + 'inversePath', b + 'c'),
     ].map((triple) => triple.predicate.term === `<${SH}maxCount>` ? { ...triple, object: { term: '5' } } : triple);
     const installed = await as(admin, 'POST', '/triples/batch', { mode: 'all-or-nothing', items: shapes });
     expect(installed.statusCode, installed.body).toBe(201);
@@ -214,11 +214,13 @@ describe('Client authentication and scopes against PostgreSQL', () => {
       .find((item: { predicate: { rawValue: string } }) => item.predicate.rawValue === predicate).tripleId as string);
 
     const attempts = [
-      // the second step of the inverse sequence, replaced
+      // the second member of the alternative, replaced
       { deleteTripleIds: [await idOf(b + 'l2', RDF + 'first')], insert: [t(b + 'l2', RDF + 'first', b + 'x')] },
-      // a member of the nested sequence, replaced
-      { deleteTripleIds: [await idOf(b + 'k2', RDF + 'first')], insert: [t(b + 'k2', RDF + 'first', b + 'x')] },
-      // no deletion: a triple on a node of the nested sequence
+      // the operand of the inverse step of the sequence, replaced
+      { deleteTripleIds: [await idOf(b + 'k2', SH + 'inversePath')], insert: [t(b + 'k2', SH + 'inversePath', b + 'x')] },
+      // no SHACL term: a predicate of the shapes' lists made a list, reachable only as an rdf:first object
+      { deleteTripleIds: [], insert: [t(b + 'a', RDF + 'first', b + 'x'), t(b + 'a', RDF + 'rest', RDF + 'nil')] },
+      // no deletion: a triple on the inverse step of the sequence
       { deleteTripleIds: [], insert: [t(b + 'k2', RDFS + 'comment', 'x', true)] },
     ];
     for (const attempt of attempts) {
@@ -425,15 +427,16 @@ describe('Client authentication and scopes against PostgreSQL', () => {
       expect((await as(admin, 'POST', '/triples/batch', { mode: 'all-or-nothing', items })).statusCode).toBe(201);
     };
     // Each batch is stored in its order: a class hierarchy before the shape on the same IRI, and
-    // path nodes and lists before the shapes that name them, as N3.js emits nested paths.
+    // path nodes and lists before the shapes that name them, as N3.js emits paths with operators.
     await store('ex:Patient rdfs:subClassOf ex:Person. ex:data1 a ex:Person. ex:list1 rdf:first ex:x; rdf:rest rdf:nil.');
     await store(`
-      ex:alt sh:alternativePath ex:al1. ex:al1 rdf:first ex:a; rdf:rest ex:al2. ex:al2 rdf:first ex:seq; rdf:rest rdf:nil.
-      ex:seq rdf:first ex:b; rdf:rest ex:seq2. ex:seq2 rdf:first ex:zom; rdf:rest rdf:nil. ex:zom sh:zeroOrMorePath ex:inv. ex:inv sh:inversePath ex:c.
+      ex:alt sh:alternativePath ex:al1. ex:al1 rdf:first ex:a; rdf:rest ex:al2. ex:al2 rdf:first ex:b; rdf:rest rdf:nil.
+      ex:zom sh:zeroOrMorePath ex:c. ex:inv sh:inversePath ex:d.
+      ex:seq rdf:first ex:alt; rdf:rest ex:seq2. ex:seq2 rdf:first ex:zom; rdf:rest ex:seq3. ex:seq3 rdf:first ex:inv; rdf:rest rdf:nil.
       ex:or1 rdf:first ex:O1; rdf:rest rdf:nil. ex:ig1 rdf:first rdf:type; rdf:rest rdf:nil.
       ex:shared rdf:first ex:M; rdf:rest rdf:nil. ex:in1 rdf:first "x"; rdf:rest rdf:nil.
       ex:Patient a sh:NodeShape; sh:targetClass ex:Patient; sh:property ex:P; sh:or ex:or1; sh:node ex:N; sh:not ex:Not; sh:closed false; sh:ignoredProperties ex:ig1.
-      ex:P sh:path ex:alt; sh:qualifiedValueShape ex:Q; sh:qualifiedMinCount 0.
+      ex:P sh:path ex:seq; sh:qualifiedValueShape ex:Q; sh:qualifiedMinCount 0.
       ex:T sh:targetClass ex:Other; sh:in ex:shared. ex:U sh:targetClass ex:Other; sh:and ex:shared. ex:V sh:targetClass ex:Other; sh:in ex:in1.
       ex:in1 sh:node ex:N2.
       ex:O1 rdfs:label "O1". ex:M rdfs:label "M". ex:N rdfs:label "N". ex:N2 rdfs:label "N2". ex:Not rdfs:label "Not". ex:Q rdfs:label "Q".
@@ -448,7 +451,7 @@ describe('Client authentication and scopes against PostgreSQL', () => {
     expect(transactions).toHaveBeenCalledWith(expect.any(Function), { readOnlySnapshot: true });
     const subjects = new Set(read.map((triple) => triple.subject.value.slice((base + 'shapes/').length)));
     // Reached only by reference, through a path node stored first, or through a shared list.
-    for (const node of ['O1', 'M', 'N', 'N2', 'Not', 'Q', 'al1', 'al2', 'seq2', 'zom', 'inv', 'ig1', 'or1', 'Patient']) expect(subjects).toContain(node);
+    for (const node of ['O1', 'M', 'N', 'N2', 'Not', 'Q', 'alt', 'al1', 'al2', 'seq', 'seq2', 'seq3', 'zom', 'inv', 'ig1', 'or1', 'Patient']) expect(subjects).toContain(node);
     for (const node of ['data1', 'list1', 'report', 'onto', 'decl']) expect(subjects).not.toContain(node);
   });
 

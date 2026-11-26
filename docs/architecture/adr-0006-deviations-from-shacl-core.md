@@ -1,8 +1,8 @@
 # ADR 0006: HD refuses where the engine's verdict on SHACL Core is wrong or costly, and lists the other deviations
 
-- Status: accepted (2026-11-25)
+- Status: accepted (2026-11-25; amended the same day for nested property paths)
 - Date: 2026-11-25
-- Related: [#142](https://github.com/SynArch-NL/HealthyData/issues/142), [ADR 0004](adr-0004-refuse-disjoint-qualified-value-shapes.md), [#102](https://github.com/SynArch-NL/HealthyData/issues/102), `src/validation/shacl/core-worker-source.ts` (`checkShapes`), `docs/commits/2026-11-25-shacl-core-deviations.md`
+- Related: [#142](https://github.com/SynArch-NL/HealthyData/issues/142), [#116](https://github.com/SynArch-NL/HealthyData/issues/116), [ADR 0004](adr-0004-refuse-disjoint-qualified-value-shapes.md), [#102](https://github.com/SynArch-NL/HealthyData/issues/102), `src/validation/shacl/core-worker-source.ts` (`checkShapes`), `docs/commits/2026-11-25-shacl-core-deviations.md`
 
 ## Context
 
@@ -25,7 +25,8 @@ HD refuses the constructs whose verdict would otherwise be wrong or costly. The 
   - syntax that the parser cannot read, such as lookbehind, which the XPath patterns of SHACL do not have either.
 
   An optional part (`?`) and a fixed count (`{2}`) are fine. The check runs on the parse tree of ret, the parser that safe-regex2 uses.
-- a member of `sh:languageIn` with an upper-case letter, or the wildcard `"*"`, which could never match a stored tag.
+- a member of `sh:languageIn` with an upper-case letter, or the wildcard `"*"`, which could never match a stored tag;
+- a property path that the engine does not evaluate (amended 2026-11-25, #116). The engine (its `parsePath`) evaluates one step, or a sequence of two or more steps, where a step is a predicate, one operator around a predicate (`sh:inversePath`, `sh:zeroOrOnePath`, `sh:zeroOrMorePath`, `sh:oneOrMorePath`), or `sh:alternativePath` of predicates. It reads any other operand as a predicate and finds no or too few values, so a constraint on such a path would silently not be checked. Refused are an operator around another operator or around a sequence, an alternative with a member that is not a predicate, a sequence inside a sequence, which made the engine fail with a 503 as soon as the shape had a focus node, and `rdf:nil` as the whole path, which the engine reads as an empty sequence whose value is the focus node. Repetition paths stay accepted; their cost in the engine is #194. A draft upstream report is on #116.
 
 `/validation/capabilities` lists these refusals under `unsupported`.
 

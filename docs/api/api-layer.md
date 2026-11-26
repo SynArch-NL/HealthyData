@@ -133,6 +133,11 @@ An `xsd:decimal` or `xsd:integer` is stored in PostgreSQL's `numeric`, which hol
 - A stored value outside those years, from an older HD (a UTC year after 9999) or from SQL outside the API (a year BC), is read as the `xsd:dateTime` or `xsd:date` it is, with years BC as XSD 1.1 counts them (`44 BC` is `-0043`), so it can be read and deleted; it cannot be written again. A stored fraction finer than milliseconds, which only SQL outside the API can write, is read to the millisecond.
 - `xsd:time` takes `hh:mm:ss` with up to six fraction digits, without a time zone. It is stored and returned in its canonical form, without trailing zeros in the fraction: `"13:45:00.10"` and `"13:45:00.1"` are one value, returned as `"13:45:00.1"`, and `"13:45:00.000"` is `"13:45:00"`. The time zone of HD's process does not affect it either.
 
+### Floating-point values
+
+- `xsd:float` and `xsd:double` take finite values only: `INF`, `-INF` and `NaN` answer `400`. An `xsd:float` is stored as a 32-bit value, so a value beyond its range, such as `"1e39"^^xsd:float`, would round to infinity and answers `400` as well, written and in a dry run alike. The largest float, `"3.4028235e38"`, is stored.
+- A value that an earlier version stored as infinity reads back in the canonical XSD form, `INF` or `-INF`, as `rawValue` and in `rdfTerm`, so `sh:datatype xsd:float` accepts it, and range constraints such as `sh:minInclusive` compare it as an infinity. It can be read and deleted, not written again.
+
 ### Language-tagged literals
 
 An object can be a language-tagged literal (`rdf:langString`), as a term such as `{ "term": "\"Bloeddruk\"@nl" }` or in the structured form:

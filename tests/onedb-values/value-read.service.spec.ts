@@ -52,6 +52,23 @@ describe('ValueReadService', () => {
     await expect(new ValueReadService(valueRepository).readValue('510')).resolves.toMatchObject({ rawValue: expected });
   });
 
+  // HD stores finite floats only; a value an earlier version stored as infinity reads back as XSD writes it (#182).
+  it.each([
+    [6, Number.POSITIVE_INFINITY, 'INF'],
+    [6, Number.NEGATIVE_INFINITY, '-INF'],
+    [7, Number.POSITIVE_INFINITY, 'INF'],
+    [7, Number.NEGATIVE_INFINITY, '-INF'],
+    [6, 1.5, 1.5],
+    [7, -0.25, -0.25],
+  ] as const)('reads dataTypeId %s storing %s back as %s', async (dataTypeId, stored, expected) => {
+    const valueRepository = {
+      findValueListById: vi.fn().mockResolvedValue({ dataTypeId, valueId: '206' }),
+      findStoredValueById: vi.fn().mockResolvedValue({ value: stored }),
+    } as unknown as OneDbValueRepository;
+
+    await expect(new ValueReadService(valueRepository).readValue('506')).resolves.toMatchObject({ rawValue: expected });
+  });
+
   it('refuses a dtDateTime or dtDate value that is not text, rather than read it through local time', async () => {
     for (const [dataTypeId, value] of [[10, new Date(Date.UTC(2026, 2, 29, 2, 30))], [8, new Date(Date.UTC(2026, 2, 29))]] as const) {
       const valueRepository = {

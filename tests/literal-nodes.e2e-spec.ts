@@ -134,16 +134,21 @@ describe.each([false, true])('Literals as nodes, with incremental validation %s'
   });
 
   it('hashes a literal subject that has no form the storage mapping accepts, from the whole dataset', async () => {
-    // A float beyond the float range is stored as infinity and reads back as "Infinity", which the
-    // storage mapping refuses, so the subject cannot be looked up by its value.
-    const subject = { type: 'float', value: '1e39' };
-    const stored = await post({ subject, predicate: iri(`${EX}p`), object: term('"a"') });
+    // A float that an earlier version stored as infinity reads back as "INF", which the storage mapping
+    // refuses (#182), so the subject cannot be looked up by its value.
+    const stored = await post({ subject: { type: 'float', value: '1.5' }, predicate: iri(`${EX}p`), object: term('"a"') });
     expect(stored.statusCode, stored.body).toBe(201);
+    const other = await post(triple(`${EX}x`, `${EX}q`, term('"b"')));
+    expect(other.statusCode, other.body).toBe(201);
+    await db.query(`UPDATE "dtFloat" SET "value" = 'Infinity'::real`);
     const deletion = { deleteTripleIds: [stored.json().tripleId], insert: [] };
     const dryRun = await transaction({ ...deletion, dryRun: true });
     expect(dryRun.statusCode, dryRun.body).toBe(200);
-    expect((await transaction({ deleteTripleIds: [], insert: [{ subject, predicate: iri(`${EX}q`), object: term('"b"') }], dryRun: true })).statusCode).toBe(200);
-    expect((await post({ subject, predicate: iri(`${EX}r`), object: term('"c"') })).statusCode).toBe(201);
+    // Another triple of that subject, written as SQL outside the API would, makes the dry run stale.
+    await db.query(
+      'INSERT INTO "Triples" ("subjectId", "predicateId", "objectId") SELECT s."subjectId", o."predicateId", o."objectId" FROM "Triples" AS s, "Triples" AS o WHERE s."id" = $1 AND o."id" = $2',
+      [stored.json().tripleId, other.json().tripleId],
+    );
     expect((await transaction({ ...deletion, dryRun: false, expectedStateHash: dryRun.json().expectedStateHash })).statusCode).toBe(409);
   });
 

@@ -260,8 +260,11 @@ function parseFiniteNumberValue(
   fieldName: string,
   datatype: 'float' | 'double',
 ): number {
+  // A float is stored as a 32-bit value: a double beyond its range rounds to infinity (#182).
+  const finite = (value: number) => Number.isFinite(datatype === 'float' ? Math.fround(value) : value);
+
   if (typeof rawValue === 'number') {
-    if (!Number.isFinite(rawValue)) {
+    if (!finite(rawValue)) {
       throw new BadRequestException(`${fieldName} must be a finite ${datatype} value`);
     }
 
@@ -280,7 +283,7 @@ function parseFiniteNumberValue(
 
   const parsed = Number(normalized);
 
-  if (!Number.isFinite(parsed)) {
+  if (!finite(parsed)) {
     throw new BadRequestException(`${fieldName} must be a finite ${datatype} lexical form`);
   }
 

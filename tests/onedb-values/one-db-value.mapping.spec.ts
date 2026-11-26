@@ -209,6 +209,15 @@ describe('OneDB value mapping', () => {
     );
   });
 
+  // A float is stored as a 32-bit value: a double beyond its range rounds to infinity, which HD does not store (#182).
+  it('refuses a float whose 32-bit value is not finite, and keeps the largest float', () => {
+    for (const value of ['1e39', '-1e39', '3.5e38', 1e39]) {
+      expect(() => resolveOneDbWriteMapping({ type: 'float', value })).toThrow('xsd:float values must be finite numeric literals');
+    }
+    expect(resolveOneDbWriteMapping({ type: 'float', value: '3.4028235e38' }).rawValue).toBe(Math.fround(3.4028235e38));
+    expect(resolveOneDbWriteMapping({ type: 'double', value: '1e39' }).rawValue).toBe(1e39);
+  });
+
   it('returns undefined for unsupported storage ids at read time', () => {
     expect(getOneDbValueMappingByDataTypeId(17)).toBeUndefined();
     expect(getOneDbValueMappingByDataTypeId(999)).toBeUndefined();

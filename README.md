@@ -294,15 +294,40 @@ HD's connections to PostgreSQL use TCP keepalive, first probing after 10 seconds
 an idle connection that goes silent without being closed is given up after the operating system's
 keepalive probes fail, not after its default idle time of hours.
 
+A statement whose reply does not come within `DB_STATEMENT_TIMEOUT_MS` plus five seconds ends its
+connection. PostgreSQL cancels a statement that runs longer than `DB_STATEMENT_TIMEOUT_MS` itself and
+answers, so this limit is for a reply that never comes: a server or proxy that keeps the connection
+open without answering acknowledges HD's data and its keepalive probes, so TCP never gives up on it,
+and a host that has gone while HD's data is unacknowledged, TCP gives up on only after minutes. The
+limit applies to every statement of a transaction (`BEGIN`, the attribution, `COMMIT` and `ROLLBACK`
+included), to a read, and to the database check of `GET /health`. The request answers `503`
+`Database connection lost` (`GET /health`: `Database is unavailable`), and the pool drops the
+connection. Whether a `COMMIT` that got no reply took effect is unknown, and HD logs that.
+
+The writes behind it in the process go on once PostgreSQL sees that HD ended the connection: the
+backend's transaction ends, and with it the validation lock. Writes that waited for the lock longer
+than `DB_LOCK_TIMEOUT_MS` meanwhile (60 seconds by default, less than the 65 seconds of the reply
+limit) have answered `503` `LockTimeout` before that. When PostgreSQL does not see the connection end,
+because the network between them dropped its state without a word, the backend keeps the validation
+lock, for the writes of every instance, until the limit on a session idle in a transaction below ends
+it. When the backend is blocked sending a large reply, it does not act on that limit or on
+`statement_timeout`, and keeps the lock until its own TCP gives up on the connection.
+
+PostgreSQL ends a session of HD that stays idle in a transaction for longer than
+`SHACL_AUDIT_TIMEOUT_MS` plus `SHACL_MUTATION_TIMEOUT_MS` plus five seconds
+(`idle_in_transaction_session_timeout`, set when the connection starts; 335 seconds by default, and at
+most 2,147,483,647 milliseconds, the largest value PostgreSQL takes). A transaction of HD is idle
+while the SHACL worker validates. This ends a transaction that an HD process left behind when it
+went, or that HD can no longer reach, which releases the validation lock it held. It can also end a
+live transaction whose validation waited too long in the validator (below).
+
 Not bounded yet:
 
 - the wait of a validation for the ones before it in the validator. Writes never wait there behind
   one another, but they can wait behind the legacy subject routes, which validate without the lock
-  ([#165](https://github.com/SynArch-NL/HealthyData/issues/165));
-- a statement whose reply never comes: a server or proxy that keeps the connection open without
-  answering, or a host that disappears while HD's data is still unacknowledged. Keepalive does not
-  probe such a connection, so the write waits until TCP gives up, and the writes behind it in the
-  process answer `LockTimeout` meanwhile ([#169](https://github.com/SynArch-NL/HealthyData/issues/169)).
+  and with the audit's time limit ([#165](https://github.com/SynArch-NL/HealthyData/issues/165)). A
+  write, a dry run or an audit that waits there for longer than the limit on a session idle in a
+  transaction above answers `503` `Database connection lost`, an audit after doing its work.
 
 ## Reliability and consistency
 
@@ -310,7 +335,7 @@ Not bounded yet:
 - RDF metadata resolution for triple reads and subject graph reads lives in one place, so semantic interpretation stays consistent
 - batch error mapping uses one shared helper, so request mapping and runtime processing follow the same status and message rules
 - explicit shape input guards that `minCount` may not exceed `maxCount`
-- a transaction whose PostgreSQL connection ends (PostgreSQL restarts or fails over, its backend is terminated, the network connection is reset) answers `503` `Database connection lost`, and the process keeps serving with new connections; an idle connection that goes silent without being closed is noticed by TCP keepalive, one with a statement in flight only when TCP gives up (see [Limits on waiting](#limits-on-waiting))
+- a transaction whose PostgreSQL connection ends (PostgreSQL restarts or fails over, its backend is terminated, the network connection is reset) answers `503` `Database connection lost`, and the process keeps serving with new connections; an idle connection that goes silent without being closed is noticed by TCP keepalive, one with a statement in flight when its reply has not come within `DB_STATEMENT_TIMEOUT_MS` plus five seconds (see [Limits on waiting](#limits-on-waiting))
 - any other uncaught exception ends the process, as Node does by default: run HD under a supervisor that restarts it, such as systemd or a container restart policy (`npm run dev` starts it again only after a file changes)
 
 Remaining risk inherent to the existing OneDB schema:

@@ -65,6 +65,18 @@ const POOL_PROBE_TIMEOUT_MS = 15_000;
  */
 const KEEPALIVE_INITIAL_DELAY_MS = 10_000;
 
+/**
+ * How much longer than `statement_timeout` HD waits for the reply to a statement before it ends the
+ * connection itself. PostgreSQL cancels a statement that runs too long and answers; this limit is for
+ * a reply that never comes. A server or proxy that keeps the connection open without answering
+ * acknowledges HD's data and keepalive probes, so TCP never gives up on it; a host that has gone while
+ * HD's data is unacknowledged, TCP gives up on only after minutes.
+ */
+const REPLY_GRACE_MS = 5_000;
+
+/** PostgreSQL's largest value for a time setting in milliseconds, such as idle_in_transaction_session_timeout. */
+const MAX_SETTING_MS = 2_147_483_647;
+
 /** Bounds the wait for the lock that follows it to the rest of the caller's time limit. */
 const LOCK_TIMEOUT_SQL = "SELECT set_config('lock_timeout', $1, true)";
 /** After the lock: the database's or role's own lock_timeout again, for the rest of the transaction. */
@@ -156,7 +168,9 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
       // As pg-pool's own pool.query: a listener for the 'error' that pg emits when the connection
       // ends during the query, and a client that failed is removed from the pool.
       let failure: Error | undefined;
+      let connectionLost = false;
       const onError = (error: Error): void => {
+        connectionLost = true;
         failure ??= error;
       };
       client.on('error', onError);
@@ -164,6 +178,10 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
         return await this.executeQuery<T>(client, sql, params);
       } catch (error: unknown) {
         failure ??= error instanceof Error ? error : new Error(String(error));
+        // As in a transaction: an ended connection is the database's unavailability, not HD's fault.
+        if (connectionLost && !(error instanceof HttpException && error.getStatus() < 500)) {
+          throw new ServiceUnavailableException('Database connection lost');
+        }
         throw error;
       } finally {
         client.release(failure);
@@ -234,17 +252,17 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
     };
 
     try {
-      await client.query(options.readOnlySnapshot ? 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY' : 'BEGIN');
+      await this.withReplyLimit(client, () => client.query(options.readOnlySnapshot ? 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY' : 'BEGIN'));
 
       const requestClient = currentRequestClient();
       if (requestClient) {
-        await client.query(ATTRIBUTION_SQL, attributionParameters(requestClient));
+        await this.withReplyLimit(client, () => client.query(ATTRIBUTION_SQL, attributionParameters(requestClient)));
       }
 
       const result = await callback(executor);
 
       committing = true;
-      await client.query('COMMIT');
+      await this.withReplyLimit(client, () => client.query('COMMIT'));
 
       return result;
     } catch (error: unknown) {
@@ -289,7 +307,7 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
     const startedAt = Date.now();
 
     try {
-      await this.withGeneration((generation) => generation.healthPool.query('select 1 as healthy'));
+      await this.withGeneration((generation) => this.checkHealth(generation.healthPool));
 
       return {
         status: 'ok',
@@ -403,6 +421,12 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
         // Sent when the connection starts, so PostgreSQL cancels a statement that runs longer,
         // whether or not its caller still waits for it.
         statement_timeout: this.config.DB_STATEMENT_TIMEOUT_MS,
+        // PostgreSQL ends a session that stays idle in a transaction longer than this, so that a
+        // transaction left by an HD process that has gone, or cut off from it, does not hold the
+        // validation lock for hours. A transaction of HD is idle while the SHACL worker validates;
+        // this lies above an audit's validation together with a write's, but a validation that waits
+        // behind several others in the worker can still pass it (#165).
+        idle_in_transaction_session_timeout: this.idleInTransactionLimitMs(),
         keepAlive: true,
         keepAliveInitialDelayMillis: KEEPALIVE_INITIAL_DELAY_MS,
         ssl: pgSslOptions(this.config, material),
@@ -483,6 +507,60 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
     }
   }
 
+  /** The longest HD waits for the reply to one statement: `DB_STATEMENT_TIMEOUT_MS` and a grace. */
+  private replyLimitMs(): number {
+    return this.config.DB_STATEMENT_TIMEOUT_MS + REPLY_GRACE_MS;
+  }
+
+  /**
+   * PostgreSQL's limit on a session idle in a transaction (see createGeneration), at most the largest
+   * value PostgreSQL takes: above it, every connection would fail to start.
+   */
+  private idleInTransactionLimitMs(): number {
+    return Math.min(this.config.SHACL_AUDIT_TIMEOUT_MS + this.config.SHACL_MUTATION_TIMEOUT_MS + REPLY_GRACE_MS, MAX_SETTING_MS);
+  }
+
+  /**
+   * One statement on the health pool's connection, within the reply limit: a database that keeps the
+   * connection open without answering does not hold up `GET /health`. As pg-pool's own pool.query, a
+   * client that failed is removed from the pool.
+   */
+  private async checkHealth(pool: Pool): Promise<void> {
+    const client = await pool.connect();
+    let failure: Error | undefined;
+    const onError = (error: Error): void => {
+      failure ??= error;
+    };
+    client.on('error', onError);
+    try {
+      await this.withReplyLimit(client, () => client.query('select 1 as healthy'));
+    } catch (error: unknown) {
+      failure ??= error instanceof Error ? error : new Error(String(error));
+      throw error;
+    } finally {
+      client.release(failure);
+      client.off('error', onError);
+    }
+  }
+
+  /**
+   * Runs one statement on `client`. A reply that does not come within the reply limit ends the
+   * connection: pg then fails the statement and emits 'error', so a transaction answers 503
+   * `Database connection lost`, and the pool drops the client instead of reusing it.
+   */
+  private async withReplyLimit<T>(client: PoolClient, statement: () => Promise<T>): Promise<T> {
+    const limit = this.replyLimitMs();
+    const timer = setTimeout(() => {
+      this.logger.warn(`No reply from PostgreSQL within ${limit} ms; ending the connection`);
+      endConnection(client);
+    }, limit);
+    try {
+      return await statement();
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   /** The expiry of PostgreSQL's certificate, from the handshake of a new connection. */
   private recordServerCertificate(client: PoolClient): void {
     const stream: unknown = (client as { connection?: { stream?: unknown } }).connection?.stream;
@@ -497,12 +575,12 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
   }
 
   private async executeQuery<T extends QueryResultRow>(
-    executor: Pool | PoolClient,
+    client: PoolClient,
     sql: string,
     params: readonly unknown[] = [],
   ): Promise<QueryResult<T>> {
     try {
-      return await executor.query<T>(sql, [...params]);
+      return await this.withReplyLimit(client, () => client.query<T>(sql, [...params]));
     } catch (error: unknown) {
       const sqlState = extractSqlState(error);
 
@@ -540,7 +618,7 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
 
   private async rollbackQuietly(client: PoolClient, connectionLost: () => boolean = () => false): Promise<void> {
     try {
-      await client.query('ROLLBACK');
+      await this.withReplyLimit(client, () => client.query('ROLLBACK'));
     } catch (rollbackError: unknown) {
       if (connectionLost()) {
         return;
@@ -573,6 +651,19 @@ function describeClientCertificate(material: PgSslMaterial): string {
   return certificate
     ? `, client certificate ${certificate.subject} valid until ${certificate.notAfter.toISOString()} (${certificate.fingerprint})`
     : '';
+}
+
+/**
+ * Ends a client's connection at once, without the goodbye of `client.end()`, which waits for a peer
+ * that may never answer. pg fails the statements in flight and emits 'error' on the client.
+ */
+function endConnection(client: PoolClient): void {
+  const stream = (client as { connection?: { stream?: { destroy?: () => void } } }).connection?.stream;
+  if (typeof stream?.destroy === 'function') {
+    stream.destroy();
+  } else {
+    void client.end().catch(() => undefined);
+  }
 }
 
 function isTlsSocket(stream: unknown): stream is Pick<TLSSocket, 'getPeerCertificate'> {

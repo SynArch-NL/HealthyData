@@ -1,7 +1,7 @@
 # Request: weigh a longer default idle time for the pool of connections to PostgreSQL
 
 - **Filed by:** WebArchi
-- **Issue:** to follow
+- **Issue:** #195
 - **Kind:** improvement
 - **Urgency:** not urgent: WebArchi sets the variable in its own stacks meanwhile
 

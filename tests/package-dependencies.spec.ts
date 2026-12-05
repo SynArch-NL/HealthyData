@@ -14,6 +14,7 @@ const manifest = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'u
 const dependenciesWithoutImport = [
   '@fastify/static', // @nestjs/swagger has it loaded to serve the Swagger UI's assets
   'lodash', // pins the version shacl-engine resolves
+  'rdf-validation', // pins the version shacl-engine resolves: 0.1.3 checks large values without a stack overflow (#89)
 ];
 
 function sourceFiles(directory: string): string[] {
@@ -62,7 +63,7 @@ describe('Declared dependencies', () => {
     }
   });
 
-  it.each(['grapoi', 'lodash'])('lets shacl-engine resolve the root copy of %s', (name) => {
+  it.each(['grapoi', 'lodash', 'rdf-validation'])('lets shacl-engine resolve the root copy of %s', (name) => {
     // A nested copy would mean the pinned version is not the one the engine uses.
     expect(existsSync(join(process.cwd(), 'node_modules', 'shacl-engine', 'node_modules', name))).toBe(false);
     expect(existsSync(join(process.cwd(), 'node_modules', name))).toBe(true);

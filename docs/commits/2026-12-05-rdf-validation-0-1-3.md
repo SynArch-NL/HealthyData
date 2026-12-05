@@ -12,6 +12,7 @@ Issues [#89](https://github.com/SynArch-NL/HealthyData/issues/89) and [#97](http
 - `tests/package-dependencies.spec.ts`: `rdf-validation` is a production dependency without an import, and `shacl-engine` must resolve its root copy.
 - `AGENTS.md`, "Conventions": three dependencies without an import instead of two.
 - `docs/api/api-layer.md`, "Large values and characters outside the BMP": the size of these values is bounded by the body limit and the validation limits, and `sh:datatype xsd:string` / `xsd:anyURI` accept characters above U+FFFF.
+- `README.md`, "RDF semantics": a summary of that section, with a link (Codex review).
 - `docs/architecture/README.md`: the decision of #97 (fix upstream, filed by the owner, rather than work around it in HD).
 
 ## Verification

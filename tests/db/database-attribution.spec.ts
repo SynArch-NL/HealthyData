@@ -14,6 +14,9 @@ function setup() {
       return { rows: [], rowCount: 0 };
     },
     release: () => undefined,
+    // A pg client is an event emitter; DatabaseService listens for a lost connection.
+    on: () => undefined,
+    off: () => undefined,
   };
   (service as unknown as { active: { pool: { connect: () => Promise<typeof client> } } }).active.pool.connect = async () => client;
   return { service, queries };

@@ -1,0 +1,190 @@
+import { Test } from '@nestjs/testing';
+import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+
+import { AppModule } from '../src/app.module';
+import { configureHttpApp } from '../src/app.setup';
+import { DatabaseService } from '../src/infrastructure/db/database.service';
+import { CoreDatasetRepository, type CoreTerm } from '../src/validation/shacl/core-dataset';
+import { authenticateAsTestClient } from './auth/test-client.helper';
+import { configureOneDbTestEnv, ensureOneDbTestDatabase, ensureOneDbTestSchema, resetOneDbTestData } from './onedb-test-db';
+
+const EX = 'https://literal-nodes.test/';
+const SH = 'http://www.w3.org/ns/shacl#';
+const RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
+const iri = (value: string) => ({ term: `<${value}>` });
+const term = (value: string) => ({ term: value });
+const triple = (s: string, p: string, object: object) => ({ subject: iri(s), predicate: iri(p), object });
+
+// A literal is a node like an IRI, and a literal and an IRI of the same spelling are two nodes (#124).
+// Both validation modes must agree, for a written dataset and for a dry run.
+describe.each([false, true])('Literals as nodes, with incremental validation %s', (incremental) => {
+  let app: NestFastifyApplication;
+  let db: DatabaseService;
+  let datasets: CoreDatasetRepository;
+  const post = (payload: object) => app.inject({ method: 'POST', url: '/triples', payload });
+  const batch = (items: object[]) => app.inject({ method: 'POST', url: '/triples/batch', payload: { mode: 'all-or-nothing', items } });
+  const transaction = (payload: object) => app.inject({ method: 'POST', url: '/triples/transaction', payload });
+  const audit = async () => (await app.inject({ method: 'POST', url: '/validation/dataset' })).json() as { valid: boolean };
+
+  beforeAll(async () => {
+    configureOneDbTestEnv();
+    await ensureOneDbTestDatabase();
+    process.env.SHACL_INCREMENTAL_VALIDATION = String(incremental);
+    const module = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    app = module.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
+    configureHttpApp(app, { enableSwagger: false });
+    authenticateAsTestClient(app);
+    await app.init();
+    await app.getHttpAdapter().getInstance().ready();
+    db = module.get(DatabaseService);
+    datasets = module.get(CoreDatasetRepository);
+    await ensureOneDbTestSchema(db);
+  });
+  beforeEach(async () => {
+    await resetOneDbTestData(db);
+  });
+  afterAll(async () => {
+    await app?.close();
+    delete process.env.SHACL_INCREMENTAL_VALIDATION;
+  });
+
+  it('refuses a literal object target that violates its shape, written and in a dry run (the steps of the issue)', async () => {
+    expect((await batch([
+      triple(`${EX}S`, `${RDF}type`, iri(`${SH}NodeShape`)),
+      triple(`${EX}S`, `${SH}targetObjectsOf`, iri(`${EX}email`)),
+      triple(`${EX}S`, `${SH}pattern`, term('"@"')),
+    ])).statusCode).toBe(201);
+    expect((await post(triple(`${EX}a`, `${EX}email`, term('"a@example.org"')))).statusCode).toBe(201);
+    const invalid = triple(`${EX}b`, `${EX}email`, term('"not-an-address"'));
+    const written = await post(invalid);
+    expect(written.statusCode, written.body).toBe(400);
+    expect(written.json().errors).toEqual([expect.objectContaining({ code: 'PatternViolation', focusNode: 'not-an-address' })]);
+    const dryRun = await transaction({ deleteTripleIds: [], insert: [invalid], dryRun: true });
+    expect(dryRun.json().validation).toMatchObject({ valid: false, errors: [expect.objectContaining({ code: 'PatternViolation' })] });
+    expect(await audit()).toMatchObject({ valid: true });
+  });
+
+  it('refuses a literal id that another item has (the uniqueness idiom)', async () => {
+    // sh:path (ex:id [sh:inversePath ex:id]), with the list and path nodes stored under IRIs.
+    expect((await batch([
+      triple(`${EX}S`, `${RDF}type`, iri(`${SH}NodeShape`)),
+      triple(`${EX}S`, `${SH}targetClass`, iri(`${EX}Item`)),
+      triple(`${EX}S`, `${SH}property`, iri(`${EX}P`)),
+      triple(`${EX}P`, `${SH}path`, iri(`${EX}l1`)),
+      triple(`${EX}P`, `${SH}maxCount`, term('"1"^^xsd:integer')),
+      triple(`${EX}l1`, `${RDF}first`, iri(`${EX}id`)),
+      triple(`${EX}l1`, `${RDF}rest`, iri(`${EX}l2`)),
+      triple(`${EX}l2`, `${RDF}first`, iri(`${EX}inverse`)),
+      triple(`${EX}l2`, `${RDF}rest`, iri(`${RDF}nil`)),
+      triple(`${EX}inverse`, `${SH}inversePath`, iri(`${EX}id`)),
+    ])).statusCode).toBe(201);
+    expect((await batch([
+      triple(`${EX}a`, `${RDF}type`, iri(`${EX}Item`)),
+      triple(`${EX}a`, `${EX}id`, term('"1"')),
+      triple(`${EX}b`, `${RDF}type`, iri(`${EX}Item`)),
+      triple(`${EX}c`, `${RDF}type`, iri(`${EX}Item`)),
+      triple(`${EX}c`, `${EX}id`, iri(`${EX}one`)),
+    ])).statusCode).toBe(201);
+    const duplicate = triple(`${EX}b`, `${EX}id`, term('"1"'));
+    const written = await post(duplicate);
+    expect(written.statusCode, written.body).toBe(400);
+    expect(written.json().errors.map((error: { focusNode: string }) => error.focusNode).sort()).toEqual([`${EX}a`, `${EX}b`]);
+    expect((await batch([duplicate])).statusCode).toBe(400);
+    expect((await transaction({ deleteTripleIds: [], insert: [duplicate], dryRun: true })).json().validation.valid).toBe(false);
+    // A literal of another datatype is another id, and so is a literal that spells another item's IRI id.
+    expect((await post(triple(`${EX}b`, `${EX}id`, term('"1"^^xsd:integer')))).statusCode).toBe(201);
+    expect((await post(triple(`${EX}d`, `${EX}id`, term(`"${EX}one"`)))).statusCode).toBe(201);
+    expect(await audit()).toMatchObject({ valid: true });
+  });
+
+  it('treats a literal that spells a SHACL class as data', async () => {
+    expect((await batch([
+      triple(`${EX}S`, `${RDF}type`, iri(`${SH}NodeShape`)),
+      triple(`${EX}S`, `${SH}targetClass`, iri(`${EX}A`)),
+      triple(`${EX}S`, `${SH}node`, iri(`${EX}T`)),
+      triple(`${EX}T`, `${SH}nodeKind`, iri(`${SH}IRI`)),
+    ])).statusCode).toBe(201);
+    for (const cls of ['SPARQLConstraint', 'PropertyShape', 'NodeShape']) {
+      const typed = triple(`${EX}x`, `${RDF}type`, term(JSON.stringify(SH + cls)));
+      expect((await transaction({ deleteTripleIds: [], insert: [typed], dryRun: true })).json().validation).toMatchObject({ valid: true });
+      expect((await post(typed)).statusCode).toBe(201);
+    }
+    // On a shape that another shape names, without the path that a property shape would need.
+    expect((await post(triple(`${EX}T`, `${RDF}type`, term(JSON.stringify(`${SH}PropertyShape`))))).statusCode).toBe(201);
+    expect(await audit()).toMatchObject({ valid: true });
+    // Later writes still pass, a shape write that validates in full among them.
+    expect((await post(triple(`${EX}S`, `${SH}targetClass`, iri(`${EX}B`)))).statusCode).toBe(201);
+    expect((await post(triple(`${EX}a`, `${RDF}type`, iri(`${EX}A`)))).statusCode).toBe(201);
+    // The IRI of the class is still refused.
+    expect((await post(triple(`${EX}y`, `${RDF}type`, iri(`${SH}SPARQLConstraint`)))).statusCode).toBe(400);
+  });
+
+  it('hashes the triples of a literal subject, so a dry run that has gone stale answers 409', async () => {
+    const insert = [{ subject: { type: 'string', value: `${EX}s` }, predicate: iri(`${EX}p`), object: term('"a"') }];
+    const dryRun = await transaction({ deleteTripleIds: [], insert, dryRun: true });
+    expect(dryRun.statusCode, dryRun.body).toBe(200);
+    // A write to the IRI of its spelling is a write to another subject.
+    expect((await post(triple(`${EX}s`, `${EX}q`, term('"b"')))).statusCode).toBe(201);
+    expect((await transaction({ deleteTripleIds: [], insert, dryRun: true })).json().expectedStateHash).toBe(dryRun.json().expectedStateHash);
+    // Another write to the literal subject.
+    expect((await post({ subject: { type: 'string', value: `${EX}s` }, predicate: iri(`${EX}q`), object: term('"b"') })).statusCode).toBe(201);
+    const commit = await transaction({ deleteTripleIds: [], insert, dryRun: false, expectedStateHash: dryRun.json().expectedStateHash });
+    expect(commit.statusCode).toBe(409);
+  });
+
+  it('hashes a literal subject that has no form the storage mapping accepts, from the whole dataset', async () => {
+    // A float that an earlier version stored as infinity reads back as "INF", which the storage mapping
+    // refuses (#182), so the subject cannot be looked up by its value.
+    const stored = await post({ subject: { type: 'float', value: '1.5' }, predicate: iri(`${EX}p`), object: term('"a"') });
+    expect(stored.statusCode, stored.body).toBe(201);
+    const other = await post(triple(`${EX}x`, `${EX}q`, term('"b"')));
+    expect(other.statusCode, other.body).toBe(201);
+    await db.query(`UPDATE "dtFloat" SET "value" = 'Infinity'::real`);
+    const deletion = { deleteTripleIds: [stored.json().tripleId], insert: [] };
+    const dryRun = await transaction({ ...deletion, dryRun: true });
+    expect(dryRun.statusCode, dryRun.body).toBe(200);
+    // Another triple of that subject, written as SQL outside the API would, makes the dry run stale.
+    await db.query(
+      'INSERT INTO "Triples" ("subjectId", "predicateId", "objectId") SELECT s."subjectId", o."predicateId", o."objectId" FROM "Triples" AS s, "Triples" AS o WHERE s."id" = $1 AND o."id" = $2',
+      [stored.json().tripleId, other.json().tripleId],
+    );
+    expect((await transaction({ ...deletion, dryRun: false, expectedStateHash: dryRun.json().expectedStateHash })).statusCode).toBe(409);
+  });
+
+  it('reads a stored literal of every datatype back by its term, and not an IRI of its spelling', async () => {
+    const objects = [
+      '"true"^^xsd:boolean', '"7"^^xsd:short', '"70000"^^xsd:int', '"9007199254740993"^^xsd:long',
+      '"123456789012345678901234567890"^^xsd:integer', '"1.50"^^xsd:decimal', '"-0.001"^^xsd:decimal',
+      '"1.0E-3"^^xsd:double', '"1.7976931348623157E308"^^xsd:double', '"133.203125"^^xsd:float', '"3.4028235E38"^^xsd:float', '"-0"^^xsd:float',
+      '"2024-02-29"^^xsd:date', '"13:45:00.10"^^xsd:time', '"2024-02-29T13:45:00.123456Z"^^xsd:dateTime', '"0AFF"^^xsd:hexBinary',
+      `"${EX}o"`, `"${EX}o"^^xsd:anyURI`, '"tekst"@nl', '"tekst"@en',
+    ];
+    expect((await batch([...objects.map((object) => triple(`${EX}s`, `${EX}p`, term(object))), triple(`${EX}s`, `${EX}p`, iri(`${EX}o`))])).statusCode).toBe(201);
+    expect((await post({ subject: { type: 'string', value: `${EX}s` }, predicate: iri(`${EX}p`), object: term('"of the literal"') })).statusCode).toBe(201);
+    const stored = await datasets.read(db);
+    expect(stored).toHaveLength(objects.length + 2);
+    const reader = datasets.reader(db);
+    for (const { id, object } of stored.filter((t) => t.subject.type === 'iri')) {
+      expect((await reader.triplesWithObjects([`${EX}p`], [object])).map((t) => t.id), JSON.stringify(object)).toEqual([id]);
+    }
+    const subject = (type: CoreTerm['type']): CoreTerm => (type === 'iri' ? { type, value: `${EX}s` } : { type, value: `${EX}s`, datatype: 'http://www.w3.org/2001/XMLSchema#string' });
+    expect((await reader.triplesOfSubjects([subject('literal')])).map((t) => t.object.value)).toEqual(['of the literal']);
+    expect(await reader.triplesOfSubjects([subject('iri')])).toHaveLength(objects.length + 1);
+  });
+  it('keeps the term it was asked for when the database finds an equal value of another form', async () => {
+    // Through the API 1.50 is stored as 1.5. SQL outside the API can store 1.50, which the database
+    // also finds for 1.5, as a subject and as an object; 1.5 is another term.
+    expect((await post(triple(`${EX}s`, `${EX}amount`, term('"2"^^xsd:decimal')))).statusCode).toBe(201);
+    const { rows: [value] } = await db.query<{ id: string }>(`INSERT INTO "dtDecimal" ("value") VALUES ('1.50') RETURNING "id"::text AS "id"`);
+    const { rows: [listed] } = await db.query<{ id: string }>('INSERT INTO "valueList" ("dataTypeId", "valueId") VALUES (4, $1) RETURNING "id"::text AS "id"', [value!.id]);
+    await db.query('INSERT INTO "Triples" ("subjectId", "predicateId", "objectId") SELECT "subjectId", "predicateId", $1 FROM "Triples"', [listed!.id]);
+    await db.query('INSERT INTO "Triples" ("subjectId", "predicateId", "objectId") SELECT $1, "predicateId", "objectId" FROM "Triples" ORDER BY "id" LIMIT 1', [listed!.id]);
+    const reader = datasets.reader(db);
+    const decimal = (lexical: string): CoreTerm => ({ type: 'literal', value: lexical, datatype: 'http://www.w3.org/2001/XMLSchema#decimal' });
+    expect((await reader.triplesWithObjects([`${EX}amount`], [decimal('1.50')])).map((t) => t.object.value)).toEqual(['1.50']);
+    expect(await reader.triplesWithObjects([`${EX}amount`], [decimal('1.5')])).toEqual([]);
+    expect((await reader.triplesOfSubjects([decimal('1.50')])).map((t) => t.subject.value)).toEqual(['1.50']);
+    expect(await reader.triplesOfSubjects([decimal('1.5')])).toEqual([]);
+  });
+});

@@ -5,7 +5,8 @@ import type { DatabaseService, QueryExecutor } from '../../src/infrastructure/db
 import type { TripleRepository } from '../../src/infrastructure/onedb-triples/triple.repository';
 import { TripleService } from '../../src/infrastructure/onedb-triples/triple.service';
 import type { ValueLookupService } from '../../src/infrastructure/onedb-values/value-lookup.service';
-import type { ValueReadService } from '../../src/infrastructure/onedb-values/value-read.service';
+import type { ResolvedValueWrite } from '../../src/infrastructure/onedb-values/one-db-value.mapping';
+import { plannedReadValue, type ValueReadService } from '../../src/infrastructure/onedb-values/value-read.service';
 import type { ValueStorageService } from '../../src/infrastructure/onedb-values/value-storage.service';
 import type { SubjectShapeValidationService } from '../../src/validation/shacl/subject-shape-validation.service';
 import { stateHash, type CoreTriple } from '../../src/validation/shacl/core-dataset';
@@ -27,7 +28,7 @@ describe('TripleService', () => {
   it('creates a triple from raw values and returns expanded OneDB values', async () => {
     const executor = { query: vi.fn() } as unknown as QueryExecutor;
     const databaseService = {
-      transaction: vi.fn(async (callback: (queryExecutor: QueryExecutor) => Promise<string>) =>
+      exclusiveTransaction: vi.fn(async (_lock: string, callback: (queryExecutor: QueryExecutor) => Promise<string>) =>
         callback(executor),
       ),
     } as unknown as DatabaseService;
@@ -281,7 +282,7 @@ describe('TripleService', () => {
     const executor = { query: vi.fn() } as unknown as QueryExecutor;
     const service = new TripleService(
       {
-        transaction: vi.fn(async (callback: (queryExecutor: QueryExecutor) => Promise<string>) =>
+        exclusiveTransaction: vi.fn(async (_lock: string, callback: (queryExecutor: QueryExecutor) => Promise<string>) =>
           callback(executor),
         ),
       } as unknown as DatabaseService,
@@ -689,7 +690,7 @@ describe('TripleService', () => {
   it('creates duplicate items atomically in all-or-nothing batches while reusing the same triple', async () => {
     const executor = { query: vi.fn() } as unknown as QueryExecutor;
     const databaseService = {
-      transaction: vi.fn(async (callback: (queryExecutor: QueryExecutor) => Promise<string[]>) =>
+      exclusiveTransaction: vi.fn(async (_lock: string, callback: (queryExecutor: QueryExecutor) => Promise<string[]>) =>
         callback(executor),
       ),
     } as unknown as DatabaseService;
@@ -789,7 +790,7 @@ describe('TripleService', () => {
       ],
     });
 
-    expect(databaseService.transaction).toHaveBeenCalledOnce();
+    expect(databaseService.exclusiveTransaction).toHaveBeenCalledOnce();
     expect(tripleRepository.findByIds).toHaveBeenCalledWith(['1001']);
     expect(tripleRepository.insertTriples).toHaveBeenCalledWith([
       { subjectValueListId: '601', predicateValueListId: '602', objectValueListId: '603' },
@@ -802,7 +803,7 @@ describe('TripleService', () => {
   it('returns all-or-nothing counts without expanded triples when includeItems is false', async () => {
     const executor = { query: vi.fn() } as unknown as QueryExecutor;
     const databaseService = {
-      transaction: vi.fn(async (callback: (queryExecutor: QueryExecutor) => Promise<string[]>) =>
+      exclusiveTransaction: vi.fn(async (_lock: string, callback: (queryExecutor: QueryExecutor) => Promise<string[]>) =>
         callback(executor),
       ),
     } as unknown as DatabaseService;
@@ -861,7 +862,7 @@ describe('TripleService', () => {
   it('returns per-item failures in best-effort batches without dropping successful triples', async () => {
     const executor = { query: vi.fn() } as unknown as QueryExecutor;
     const databaseService = {
-      transaction: vi.fn(async (callback: (queryExecutor: QueryExecutor) => Promise<string>) =>
+      exclusiveTransaction: vi.fn(async (_lock: string, callback: (queryExecutor: QueryExecutor) => Promise<string>) =>
         callback(executor),
       ),
     } as unknown as DatabaseService;
@@ -953,7 +954,7 @@ describe('TripleService', () => {
       ],
     });
 
-    expect(databaseService.transaction).toHaveBeenCalledTimes(2);
+    expect(databaseService.exclusiveTransaction).toHaveBeenCalledTimes(2);
   });
 
   it('preserves the original mapper status code for all-or-nothing batch failures', async () => {
@@ -1011,7 +1012,7 @@ describe('TripleService', () => {
     function setup(validation: unknown = valid) {
       const executor = { query: vi.fn().mockResolvedValue({ rows: [] }) } as unknown as QueryExecutor;
       const databaseService = {
-        transaction: vi.fn(async (callback: (queryExecutor: QueryExecutor) => Promise<unknown>) =>
+        exclusiveTransaction: vi.fn(async (_lock: string, callback: (queryExecutor: QueryExecutor) => Promise<unknown>) =>
           callback(executor),
         ),
       } as unknown as DatabaseService;
@@ -1049,7 +1050,8 @@ describe('TripleService', () => {
         tripleRepository,
         valueStorageService,
         { findMatchingValueListIds: vi.fn().mockResolvedValue([]) } as unknown as ValueLookupService,
-        {} as ValueReadService,
+        // The dry run plans its values without a database; no float here needs one.
+        { plannedReadValues: async (resolved: ResolvedValueWrite[]) => resolved.map(plannedReadValue) } as unknown as ValueReadService,
         subjectShapeValidationService,
         core,
       );
@@ -1081,7 +1083,7 @@ describe('TripleService', () => {
       });
 
       expect(result).toMatchObject({ dryRun: true, deletedCount: 1, insertedCount: 1, validation: valid });
-      expect(result.expectedStateHash).toBe(stateHash([stored('1', 'old')], [S, S]));
+      expect(result.expectedStateHash).toBe(stateHash([stored('1', 'old')], [{ type: 'iri', value: S }]));
       expect(read).toHaveBeenCalledOnce();
       expect(core.validate).toHaveBeenCalledOnce();
       expect(vi.mocked(core.validate).mock.calls[0]![0]).toEqual([
@@ -1097,7 +1099,7 @@ describe('TripleService', () => {
 
     it('commits a transaction with one validation of the dataset as written', async () => {
       const { service, executor, tripleRepository, core, read } = setup();
-      const expectedStateHash = stateHash([stored('1', 'old')], [S, S]);
+      const expectedStateHash = stateHash([stored('1', 'old')], [{ type: 'iri', value: S }]);
       const result = await service.mutateTriples({
         deleteTripleIds: ['1'],
         insert: [input('new')],
@@ -1143,7 +1145,7 @@ describe('TripleService', () => {
 
     it('refuses a commit whose written dataset violates the shapes, which rolls it back', async () => {
       const { service } = setup({ valid: false, errors: [{ code: 'MaxCountViolation' }], appliedShapeIds: [] });
-      const expectedStateHash = stateHash([stored('1', 'old')], [S, S]);
+      const expectedStateHash = stateHash([stored('1', 'old')], [{ type: 'iri', value: S }]);
       await expect(
         service.mutateTriples({
           deleteTripleIds: ['1'],
@@ -1160,5 +1162,40 @@ describe('TripleService', () => {
         service.mutateTriples({ deleteTripleIds: ['7'], insert: [], dryRun: true }),
       ).rejects.toThrow('Deleted triples are missing or duplicated');
     });
+  });
+});
+
+describe('TripleService.findExpandedSubjectGraphs', () => {
+  const iri = (value: string) => ({ type: 'uri' as const, value, rdfTermType: 'iri' as const });
+
+  it('looks every distinct term up once and searches equal patterns once', async () => {
+    const ids: Record<string, string> = { 'https://e.test/p': '1', 'https://e.test/a': '2', 'https://e.test/b': '3' };
+    const valueLookupService = {
+      findMatchingValueListIdsOfEach: vi.fn(async (inputs: Array<{ value: string }>) => inputs.map((input) => (ids[input.value] ? [ids[input.value]!] : []))),
+    } as unknown as ValueLookupService;
+    const tripleRepository = {
+      findSubjectIdsMatchingPatterns: vi.fn().mockResolvedValue([]),
+      findBySubjects: vi.fn().mockResolvedValue([]),
+    } as unknown as TripleRepository;
+    const service = new TripleService({} as DatabaseService, tripleRepository, {} as ValueStorageService, valueLookupService, {} as ValueReadService, {} as SubjectShapeValidationService);
+    const pattern = (object: string) => ({ predicate: iri('https://e.test/p'), objects: [iri(`https://e.test/${object}`)] });
+
+    await service.findExpandedSubjectGraphs({ patterns: [pattern('a'), pattern('a'), pattern('b')], limit: 10, includeMetadata: false });
+
+    expect(vi.mocked(valueLookupService.findMatchingValueListIdsOfEach)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(valueLookupService.findMatchingValueListIdsOfEach).mock.calls[0]![0]).toHaveLength(3);
+    expect(vi.mocked(tripleRepository.findSubjectIdsMatchingPatterns).mock.calls[0]![0]).toEqual([
+      { predicateValueListIds: ['1'], objectValueListIds: ['2'] },
+      { predicateValueListIds: ['1'], objectValueListIds: ['3'] },
+    ]);
+  });
+
+  it('searches nothing when a term is not stored', async () => {
+    const valueLookupService = { findMatchingValueListIdsOfEach: vi.fn().mockResolvedValue([['1'], []]) } as unknown as ValueLookupService;
+    const tripleRepository = { findSubjectIdsMatchingPatterns: vi.fn() } as unknown as TripleRepository;
+    const service = new TripleService({} as DatabaseService, tripleRepository, {} as ValueStorageService, valueLookupService, {} as ValueReadService, {} as SubjectShapeValidationService);
+
+    await expect(service.findExpandedSubjectGraphs({ patterns: [{ predicate: iri('https://e.test/p'), objects: [iri('https://e.test/unknown')] }], limit: 10, includeMetadata: false })).resolves.toEqual({ items: [] });
+    expect(vi.mocked(tripleRepository.findSubjectIdsMatchingPatterns)).not.toHaveBeenCalled();
   });
 });

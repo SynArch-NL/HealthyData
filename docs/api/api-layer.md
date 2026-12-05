@@ -70,7 +70,7 @@ Route groups and the scope each one requires (see [Authentication, scopes and TL
 | `POST /validation/dataset` | full, non-mutating SHACL audit of the stored dataset | `validation:audit` |
 | `POST /validation/subjects/:subjectValueListId` | legacy: validating a subject against a JSON shape in the request | `validation:audit` |
 | `POST /validation/subjects/:subjectValueListId/resolved` | legacy: the results of a full validation for one subject | `validation:audit` |
-| `GET /validation/subjects/:subjectValueListId/shapes` | legacy: summaries of the stored shapes that target a subject | `validation:read` |
+| `GET /validation/subjects/:subjectValueListId/shapes` | legacy: summaries of the stored shapes that target a subject; with `includeGraph=true` also the subject's triples and the stored shape triples | `validation:read`, and `triples:read` with `includeGraph=true` |
 
 ## Request Flow
 
@@ -123,6 +123,21 @@ More RDF-oriented example:
 
 The API layer normalizes both forms into an internal `TripleCreateInput`, so the underlying services do not need to know which HTTP form the client used.
 
+An `xsd:decimal` or `xsd:integer` is stored in PostgreSQL's `numeric`, which holds at most 131,072 digits before the decimal point and 16,383 after it. A larger value answers `400` with a message that names the limit, written and in a dry run alike. The limits count the value as stored, without leading zeros or the trailing zeros of a fraction.
+
+### Dates and times
+
+- `xsd:dateTime` takes the lexical form `YYYY-MM-DDThh:mm:ss`, with an optional fraction and a time zone, `Z` or `+hh:mm`/`-hh:mm` up to 14 hours. The year runs from `0001` to `9999`, also after the conversion to UTC, and the date must exist in the calendar; `24:00:00` is the start of the next day. Anything else answers `400`: also a time without seconds, a date without a time, a lowercase `t` or `z`, an extended year such as `+002026`, and forms that JavaScript's `Date` would accept, such as `April 15, 2026 13:45:00 Z`.
+- HD stores the instant in UTC to the millisecond and drops further fraction digits, since SHACL's comparisons of `xsd:dateTime` (`sh:minInclusive`, `sh:lessThan` …) see milliseconds only; what a shape judged is what is stored. It returns `YYYY-MM-DDThh:mm:ss.fffZ`: `"2026-04-15T15:45:00+02:00"` is returned as `"2026-04-15T13:45:00.000Z"`, `"…13:45:00.123456Z"` as `"…13:45:00.123Z"`.
+- `xsd:date` takes `YYYY-MM-DD` from `0001-01-01` to `9999-12-31`, and is stored and returned unchanged. The time zone of HD's process does not affect either datatype.
+- A stored value outside those years, from an older HD (a UTC year after 9999) or from SQL outside the API (a year BC), is read as the `xsd:dateTime` or `xsd:date` it is, with years BC as XSD 1.1 counts them (`44 BC` is `-0043`), so it can be read and deleted; it cannot be written again. A stored fraction finer than milliseconds, which only SQL outside the API can write, is read to the millisecond.
+- `xsd:time` takes `hh:mm:ss` with up to six fraction digits, without a time zone. It is stored and returned in its canonical form, without trailing zeros in the fraction: `"13:45:00.10"` and `"13:45:00.1"` are one value, returned as `"13:45:00.1"`, and `"13:45:00.000"` is `"13:45:00"`. The time zone of HD's process does not affect it either.
+
+### Floating-point values
+
+- `xsd:float` and `xsd:double` take finite values only: `INF`, `-INF` and `NaN` answer `400`. An `xsd:float` is stored as a 32-bit value, so a value beyond its range, such as `"1e39"^^xsd:float`, would round to infinity and answers `400` as well, written and in a dry run alike. The largest float, `"3.4028235e38"`, is stored.
+- A value that an earlier version stored as infinity reads back in the canonical XSD form, `INF` or `-INF`, as `rawValue` and in `rdfTerm`, so `sh:datatype xsd:float` accepts it, and range constraints such as `sh:minInclusive` compare it as an infinity. It can be read and deleted, not written again.
+
 ### Language-tagged literals
 
 An object can be a language-tagged literal (`rdf:langString`), as a term such as `{ "term": "\"Bloeddruk\"@nl" }` or in the structured form:
@@ -154,8 +169,10 @@ Key rules:
 - `subjectType` and `subjectValue` must be supplied together
 - the same applies to `predicateType + predicateValue` and `objectType + objectValue`
 - `cursor` and `offset` are mutually exclusive
+- `limit` and `offset` are decimal digits, leading zeros allowed; any other form, such as `0x10`, `1e3`, `+5`, `" 5 "` (with spaces), `1.5` or an empty value, answers `400`
 - `limit` is between `1` and `1000`; without `limit` a page contains `50` triples
-- `POST /triples/subjects/search` paginates the same way with `cursor` and `limit` (between `1` and `1000`, default `50`); there `limit` counts subjects, each with all of its triples
+- `offset` is between `0` and `9007199254740991` (JavaScript's largest safe integer); a larger integer, such as `9223372036854775808`, answers `400`
+- `POST /triples/subjects/search` paginates the same way with `cursor` and `limit` (between `1` and `1000`, default `50`); there `limit` counts subjects, each with all of its triples. A search takes at most `TRIPLE_SEARCH_MAX_PATTERNS` patterns (default `20`, configurable up to `50`) and at most `TRIPLE_SEARCH_MAX_OBJECTS` objects over all its patterns (default `10000`); every pattern and object counts as sent, repeated ones too, and more answers `400` before any value is looked up. HD looks the values of all patterns up together and searches patterns that resolve to the same values once
 - `includeMetadata=false` leaves the RDF term fields out of collection reads
 - the semantic filters name a table through the legacy `type`: `objectType=string&objectValue=x` finds the `xsd:string` literal `"x"` in `dtString`, not `"x"@nl` in `dtLangString`; `POST /triples/subjects/search` takes language-tagged terms
 
@@ -184,7 +201,7 @@ This form matters for higher-level projects, because:
 Functionally, the write flow is:
 
 1. The API input is validated and mapped.
-2. The service opens a transaction and takes the validation lock, which serializes all validated writes.
+2. The service opens a transaction and takes the validation lock, which serializes all validated writes. A write waits for it at most `DB_LOCK_TIMEOUT_MS`, in a queue in the process without a database connection, and otherwise answers `503` `LockTimeout` (README, "Limits on waiting").
 3. It stores subject, predicate and object through the correct `dt*` table and `valueList`, reusing existing values.
 4. Then the actual `Triples` record is written. The table that holds each value records its RDF term kind and datatype (ADR 0002), so nothing else is written.
 5. The result is validated with SHACL Core against the stored shapes: the complete dataset, or with `SHACL_INCREMENTAL_VALIDATION=true` only what the write can affect. A violation returns `400` and rolls back the transaction.
@@ -214,7 +231,7 @@ By default, batch writes return the expanded triple for each successful input. A
 
 `POST /triples/transaction` deletes exact triples by ID and inserts new ones in one transaction: `{deleteTripleIds, insert, expectedStateHash, dryRun}`. It is meant for managing data and shapes, and requires the `triples:transaction` scope; inserting or deleting a shape triple also requires `shapes:write`, for the dry run as well. Only client credentials grant them: the `x-triple-mutation-token` header was removed (see below).
 
-1. Send the change with `dryRun: true`. The response contains `expectedStateHash` (a SHA-256 of the exact graphs of all affected subjects), the counts and the validation report of the intended end state. Nothing is written.
+1. Send the change with `dryRun: true`. The response contains `expectedStateHash` (a SHA-256 of the exact graphs of all affected subjects), the counts and the validation report of the intended end state. The report judges the inserted values as storage will hold and read them back (a decimal `"1.50"` as `1.5`, a time `"13:45:00.10"` as `13:45:00.1`, a float as PostgreSQL writes its 32-bit value, `"133.203125"` as `133.20312`), so it gives the commit's verdict, and a value that HD's storage mapping refuses answers `400` here as it would at the commit. Nothing is written.
 2. Send the same change with `dryRun: false` and that hash. If an ID to delete is missing or duplicated, or the affected graphs have changed since the dry run, the route answers `409`. A violation answers `400` and rolls back the whole transaction.
 
 Only the designated triples are deleted; shared values and other graphs stay.
@@ -223,8 +240,10 @@ Only the designated triples are deleted; shared values and other graphs stay.
 
 Writes are validated with SHACL Core (`shacl-engine`) against shapes that are stored as triples in the same store; see the README for the supported constructs and how to store shapes. The validation routes are:
 
+OneDB has no blank nodes, so the validator treats the nodes of the shapes' RDF lists and paths (the lists of `sh:in`, `sh:and`, `sh:or`, `sh:xone`, `sh:languageIn`, `sh:ignoredProperties`, and the path nodes `sh:path` reaches) as blank nodes, and every other IRI as an IRI, also an RDF list in data. Reports name every node by its IRI. A write whose data uses such a node of the shapes as a predicate answers `400` `InvalidShapesGraph` ([ADR 0005](../architecture/adr-0005-blank-nodes-of-the-shapes-only.md)).
+
 - `GET /validation/capabilities`: the engine, the profile, the unsupported features, whether incremental validation is on, and the limits (`mutationTimeoutMs`, `auditTimeoutMs`, `maxDataTriples`, `workerMaxOldGenerationMb`).
-- `POST /validation/dataset`: validates the complete stored dataset without changing anything. Use it after SQL writes outside the API, or to check a dataset that predates a shape change.
+- `POST /validation/dataset`: validates the complete stored dataset without changing anything. Use it after SQL writes outside the API, or to check a dataset that predates a shape change. It holds the validation lock for its whole validation, up to `SHACL_AUDIT_TIMEOUT_MS`, so writes wait for it and answer `503` `LockTimeout` after `DB_LOCK_TIMEOUT_MS`.
 
 Validation reports contain `valid`, `errors` and `warnings` (`shapeId`, `subject`, `path`, `message`, `focusNode`, `sourceShape`, `constraintComponent`, `severity` and nested `details`) and `appliedShapeIds`. Only results with severity Violation block a write.
 
@@ -270,7 +289,7 @@ The refusal reasons in the log are `unknown-certificate`, `conflicting-credentia
 | `triples:write` | `POST /triples`, `POST /triples/batch` |
 | `triples:transaction` | `POST /triples/transaction` |
 | `shapes:write` | in addition, for any write (insert or delete, on the three write routes, a dry run included) that touches SHACL shape triples |
-| `validation:read` | `GET /validation/capabilities`, `GET /validation/subjects/:id/shapes` |
+| `validation:read` | `GET /validation/capabilities`, `GET /validation/subjects/:id/shapes` (with `includeGraph=true` also `triples:read`, since the answer holds the subject's triples) |
 | `validation:audit` | `POST /validation/dataset`, `POST /validation/subjects/*` |
 
 A triple touches the shapes when its subject, predicate or IRI object is a term of the SHACL namespace (`http://www.w3.org/ns/shacl#`), or when its subject is part of the stored shapes: a subject with a stored SHACL predicate or SHACL IRI object (a shape, a path node), or a node of an RDF list that hangs, directly or through enclosing lists, from a triple with a SHACL predicate, such as the list of `sh:in`, a sequence `sh:path`, the list under `sh:inversePath` or a sequence nested in a sequence. Classes and properties that a shape names, and RDF lists in data, do not count; a stored object counts by its RDF term kind, so a string literal that spells a SHACL IRI does not make its subject a shape. Nor does `rdfs:subClassOf`: a class hierarchy widens what `sh:class` accepts and `sh:targetClass` targets, but it is application data, and a client that may write `rdf:type` can change what a shape targets anyway; keep it with the installation client if it must be protected. For deletions the stored triple decides. The check runs in the write's transaction under the validation lock, before anything is written, so a refused write writes nothing; a best-effort batch is refused as a whole.
@@ -284,7 +303,7 @@ WWW-Authenticate: Bearer
 {"statusCode":401,"message":"Authentication required","method":"GET","path":"/triples","timestamp":"2026-10-20T12:00:00.000Z"}
 ```
 
-A valid credential without the scope of the route, or a write that touches the shapes without `shapes:write`:
+A valid credential without the scope of the route, a write that touches the shapes without `shapes:write`, or `GET /validation/subjects/:id/shapes` with `includeGraph=true` without `triples:read`:
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -299,10 +318,12 @@ The `message` is always `<scope> scope required`, naming the missing scope (`sha
 **Audit.** Every write request (and every read with `AUDIT_LOG_READS=true`) produces one JSON log line with logger context `Audit`:
 
 ```json
-{"event":"request","client":"ehr-api","credential":"bearer","onBehalfOf":"urn:user:42","method":"POST","route":"/triples/batch","status":201,"durationMs":35,"batchSize":2,"inserted":2,"failed":0}
+{"event":"request","client":"ehr-api","credential":"bearer","onBehalfOf":"urn:user:42","peer":"10.20.0.7","method":"POST","route":"/triples/batch","status":201,"durationMs":35,"committed":true,"batchSize":2,"inserted":2,"failed":0}
 ```
 
 When a client certificate authenticated the request (`credential: certificate`), the line also names that certificate: `"certificate":{"fingerprint":"3b1f…","notAfter":"2026-10-29T13:10:15.000Z"}`, its SHA-256 fingerprint and its expiry. A `refused` line uses the key `certificate` for two things: next to `credential` (a `400` or `403` of an authenticated client) it is that client's certificate in the same form; without `credential` (a `401`) it is the presented certificate that did not authenticate, `{"subject":…,"fingerprint":…,"error":…}`. Fingerprints in the audit lines (also in `certificate-ignored` lines) are lowercase hex without colons, the form `step certificate fingerprint <file>` prints, so a caller's certificate file compares with them directly; before 2026-10-28 they had Node's `AB:CD:…` form and request lines had no certificate. Texts a caller chooses (the CN of a certificate that did not authenticate, an unknown client id, the path of a request that matches no route) are cut to 256 characters, marked `…[truncated]`, and characters that could disguise a line in a log viewer (control characters beyond C0, format characters such as bidirectional overrides, line and paragraph separators) are written as `\uXXXX` escapes, so the line parses to the same values.
+
+The audit lines have a logger of their own, so every `LOG_LEVEL` writes them, `warn` and `error` included. `status` is the answer HD sent or meant to send: a caller that hangs up keeps the status of the answer it did not wait for. A write's line also says whether the write committed (`committed`), which the status cannot tell: a write that committed and then failed to answer (a failed read-back, a lost database connection after the commit) has a `5xx` status and `committed: true`; a dry run has `committed: false`. `false` means that HD saw no `COMMIT` succeed: when the database connection is lost during `COMMIT` itself, the write answers `503` `Database connection lost` and may have committed all the same. A best-effort batch has `committed: true` when any of its items committed. `peer` is the TCP peer of the connection as HD sees it, taken when the request arrives, in `request`, `refused` and `certificate-ignored` lines: the calling host when nothing forwards in between, otherwise that hop (a container runtime's published port, NAT, a load balancer).
 
 A write that Fastify answers before HD's handler runs, with a body it cannot parse (`400`) or one above `HTTP_BODY_LIMIT_BYTES` (`413`), gets the same line with the client that was authenticated; every request gets one `request` or `refused` line at most (a `certificate-ignored` warning comes in addition, once per connection). A refused request produces a warning `{"event":"refused","status":401,"reason":"wrong-secret","client":"ehr-api",…}` with the reason the response does not reveal. Every transaction of a request sets `hd.client`, `hd.on_behalf_of` and `application_name = hd:<clientId>` in PostgreSQL, local to the transaction (`current_setting('hd.client', true)`, `pg_stat_activity`).
 
@@ -339,7 +360,14 @@ Consequences for clients:
 
 - known query and body fields are converted to their types
 - unknown fields are rejected
-- invalid input is returned early as `400 Bad Request`
+- invalid input is returned early as `400 Bad Request`, with a message that names the field:
+  - a required component of a triple (`subject`, `predicate`, `object`, and the nested parts of a batch, a transaction, a subject search or a legacy shape) that is missing, or is not an object (an array included);
+  - a `value` that is not a string, a number or a boolean;
+  - an id in the query (`tripleId`, `subjectId`, `predicateId`, `objectId`), a `cursor` or a `deleteTripleIds` entry that is not a positive integer written in digits without a leading zero, within PostgreSQL's `bigint` (at most 9223372036854775807).
+
+  These refuse the whole request, a best-effort batch too.
+
+The request mappers then refuse a string with U+0000, which PostgreSQL's text types cannot hold, also when a quoted term writes it as an escape (`\u0000`). In a best-effort batch that fails only its item. An unexpected error of a batch item is answered as `Unexpected batch mapping error` or `Unexpected batch processing error`, never with its internal text, which goes to the log.
 
 The pipe finds the DTO of a route through decorator metadata. The `tsc` build (`npm run build`, `npm start`), `npm run dev` (`@swc-node/register`) and the tests (SWC through `unplugin-swc`) all emit it, so the same rules apply everywhere. An invalid DTO is rejected before a request mapper runs. What guards this, per runner:
 
@@ -363,18 +391,19 @@ The status codes clients should handle:
 
 | Status | Meaning |
 | --- | --- |
-| `400` | invalid input (also a JSON body that is empty or not valid JSON, or an array, string, number or boolean where an object is expected; `{}` and `null` on `POST /triples` still answer `500`, [#68](https://github.com/SynArch-NL/HealthyData/issues/68)), a SHACL violation (`errors`, `appliedShapeIds`), an invalid shapes graph (`code: InvalidShapesGraph`) or an invalid `x-on-behalf-of` |
+| `400` | invalid input (also a JSON body that is empty or not valid JSON, nested more than 32 levels of objects and arrays deep, `{}` or `null`, or an array, string, number or boolean where an object is expected), a SHACL violation (`errors`, `appliedShapeIds`), an invalid shapes graph (`code: InvalidShapesGraph`) or an invalid `x-on-behalf-of` |
 | `401` | missing, malformed, unknown or wrong client credentials (always `Authentication required`, with `WWW-Authenticate: Bearer`) |
 | `403` | a valid client without the required scope; the message names it (`<scope> scope required`) |
 | `404` | a triple or `valueList` record that does not exist |
+| `408` | a request whose headers and body did not arrive within `HTTP_REQUEST_TIMEOUT_MS`; Node answers it and closes the connection |
 | `409` | `POST /triples/transaction` with missing or duplicated delete IDs, or a stale `expectedStateHash` |
 | `413` | a request body above `HTTP_BODY_LIMIT_BYTES` |
 | `415` | a request body of a media type HD does not parse: a `Content-Type` other than `application/json`, `text/plain` or `application/x-www-form-urlencoded` (parameters such as `charset` aside). The media type is compared exactly, so `application/json-patch+json` is refused. |
-| `503` | validation could not complete (`code`: `ValidationEngineFailure`, `ValidationTimeout` or `ValidationResourceLimit`); nothing is written |
+| `503` | validation could not complete (`code`: `ValidationEngineFailure`, `ValidationTimeout` or `ValidationResourceLimit`); nothing is written. A limit on waiting was exceeded (README, "Limits on waiting"): no pooled connection within `DB_POOL_ACQUIRE_TIMEOUT_MS` or PostgreSQL unreachable (`DatabaseUnavailable`, `retryable: true`), the validation lock not free within `DB_LOCK_TIMEOUT_MS` (`LockTimeout`, `retryable: true`; another lock that is not free in time answers the same code with `Timed out waiting for a database lock`), a statement cancelled after `DB_STATEMENT_TIMEOUT_MS` (`StatementTimeout`, `retryable: false`); a write that answers one of these is not committed. Also `Database connection lost`, without a `code`, when the PostgreSQL connection of the request's transaction ends (PostgreSQL restarts or fails over, its backend is terminated, the network connection is reset), or when PostgreSQL's reply to a statement of a transaction or a read has not come within `DB_STATEMENT_TIMEOUT_MS` plus five seconds and HD ends the connection: the transaction is not committed, unless the connection ended during `COMMIT` itself, which the client cannot tell; a retry opens a new connection. `GET /health` answers `503` `Database is unavailable` when its own connection cannot reach PostgreSQL or its reply has not come within that limit |
 
 Validation errors can also return extra fields such as `errors` and `appliedShapeIds`. An error with a machine-readable reason returns it in `code`, possibly with `retryable`; this lets clients distinguish, for example, an exceeded triple limit (`ValidationResourceLimit`) from a validation timeout (`ValidationTimeout`) without relying on the message text. For client software this is the recommended error shape to integrate against.
 
-The filter's own log lines name the route pattern of the request, not its URL, which can carry data values (an unmatched path is cut to 256 characters). It logs a `5xx` that HD answers as a warning, with its message cut to 256 characters; an unexpected error with its stack as an error; and a request Fastify refused before HD's handler (an empty or invalid JSON body, a wrong `Content-Length`, one above the limit, an unsupported media type) as a warning with the error code only (for example `FST_ERR_CTP_INVALID_JSON_BODY`), written by an `onError` hook that sees Fastify's own error. Such a request is answered with Fastify's fixed text as `message` (for example `Unsupported Media Type`), never with text the caller sent; a `413` answers `Request body is too large.` Characters that could disguise a line in a log viewer are written as `\uXXXX` escapes, as in the audit lines. A stack's first line, the error's message, which can quote a caller's value (one PostgreSQL refused, for example), is escaped completely and cut to 256 characters; only the frames below it keep their line breaks. `DatabaseService` logs the stacks of PostgreSQL errors the same way. That PostgreSQL's message stays in the log, rather than only its SQLSTATE, is [ADR 0003](../architecture/adr-0003-postgresql-message-in-logs.md); a failed `ROLLBACK` and the connection check after a certificate reload are not yet logged this way ([#88](https://github.com/SynArch-NL/HealthyData/issues/88)).
+The filter's own log lines name the route pattern of the request, not its URL, which can carry data values (an unmatched path is cut to 256 characters). It logs a `5xx` that HD answers as a warning, with its message cut to 256 characters; an unexpected error with its stack as an error; and a request Fastify refused before HD's handler (an empty or invalid JSON body, a wrong `Content-Length`, one above the limit, an unsupported media type) as a warning with the error code only (for example `FST_ERR_CTP_INVALID_JSON_BODY`), written by an `onError` hook that sees Fastify's own error. Such a request is answered with Fastify's fixed text as `message` (for example `Unsupported Media Type`), never with text the caller sent; a `413` answers `Request body is too large.` A body nested more than 32 levels deep (`MAX_BODY_DEPTH`; HD's deepest body nests six) is refused after parsing and before the `ValidationPipe`, which walks a body recursively, with a `400` and a warning with the code `HD_BODY_TOO_DEEP`. A path that Fastify's router cannot decode (an invalid percent-encoding, `FST_ERR_BAD_URL`) never reaches the hooks; HD answers it through Fastify's `frameworkErrors`: without valid credentials with the same `401`, otherwise with a `400` whose `message` is the status text (`Bad Request`), and the same warning line. A request that Node's HTTP parser refuses (a malformed request line, a raw control byte in the path, headers above Node's limit) never becomes a request HD sees: Node and Fastify answer it with their own `400` or `431`. Characters that could disguise a line in a log viewer are written as `\uXXXX` escapes, as in the audit lines. A stack's first line, the error's message, which can quote a caller's value (one PostgreSQL refused, for example), is escaped completely and cut to 256 characters; only the frames below it keep their line breaks. `DatabaseService` logs the stacks of PostgreSQL errors the same way. That PostgreSQL's message stays in the log, rather than only its SQLSTATE, is [ADR 0003](../architecture/adr-0003-postgresql-message-in-logs.md); a failed `ROLLBACK` and the connection check after a certificate reload are not yet logged this way ([#88](https://github.com/SynArch-NL/HealthyData/issues/88)).
 
 ### Swagger And OpenAPI
 

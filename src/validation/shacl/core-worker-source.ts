@@ -1,21 +1,62 @@
+import { SHACL_CORE_PARAMETERS, SHACL_EXTENSION_ROOTS, SHACL_REFUSED_CLASSES } from './shacl-core-parameters';
+
 /** Plain JS keeps native ESM imports intact in the CommonJS build. No user code is executed. */
 export const coreWorkerSource = String.raw`
 const { parentPort } = require('node:worker_threads');
 const { createHash } = require('node:crypto');
-let cachedHash, cachedValidator, factory;
+let cachedHash, cachedValidator, factory, parseRegex;
+// The IRI of a term as the caller knows it: a node of the shapes' lists and paths is a blank node to
+// the engine, labelled by a hash of its IRI (see structuralNodes); reports and filters use the IRI.
+let nameOf = term => term.value;
 const SH = 'http://www.w3.org/ns/shacl#';
 const RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
-const allowed = new Set(('targetClass targetNode targetSubjectsOf targetObjectsOf path property class datatype nodeKind minCount maxCount minExclusive minInclusive maxExclusive maxInclusive minLength maxLength pattern flags languageIn uniqueLang equals disjoint lessThan lessThanOrEquals not and or xone node qualifiedValueShape qualifiedMinCount qualifiedMaxCount qualifiedValueShapesDisjoint closed ignoredProperties hasValue in deactivated severity message name description order group defaultValue inversePath alternativePath zeroOrMorePath oneOrMorePath zeroOrOnePath').split(' '));
+const allowed = new Set(${JSON.stringify(SHACL_CORE_PARAMETERS)});
 function fail(message) { const error = new Error(message); error.code = 'InvalidShapesGraph'; throw error; }
+// Whether a pattern can backtrack exponentially (ADR 0006). A JavaScript expression backtracks when a
+// part that repeats (a quantifier with a maximum above one) holds a quantifier whose count varies, as in
+// ^(a+)+$ or ^(a?){25}a{25}$: the repetitions can split a value in exponentially many ways. A part
+// that is only optional (?), or a fixed count ({2}), cannot. More than 25 varying quantifiers in one
+// pattern, and syntax the parser (ret, as safe-regex2 uses it) cannot read, such as lookbehind, which
+// the XPath patterns of SHACL lack too, are refused as well. Overlapping alternatives (^(a|a)*$) and
+// polynomial patterns (.*.*=.*) are not caught; the mutation timeout bounds them.
+function riskyPattern(source) {
+  let tree;
+  try { tree = parseRegex(source); } catch { return true; }
+  const types = parseRegex.types;
+  let varying = 0;
+  const work = [[tree, false]];
+  while (work.length) {
+    const [node, repeated] = work.pop();
+    let inside = repeated;
+    if (node.type === types.REPETITION) {
+      if (node.min !== node.max) {
+        if (repeated) return true;
+        varying++;
+      }
+      if (node.max > 1) inside = true;
+    }
+    const body = node.type === types.REPETITION ? node.value : node;
+    for (const option of body.options || []) for (const child of option) work.push([child, inside]);
+    for (const child of body.stack || []) work.push([child, inside]);
+  }
+  return varying > 25;
+}
+// Whether a quad types its subject with the class IRI; a literal object of that spelling does not.
+const isType = (q, iri) => q.predicate.value === RDF+'type' && q.object.termType === 'NamedNode' && q.object.value === iri;
+// The identity of a term, as termKey in core-incremental.ts gives it: kind and value, and a literal's
+// language or else its datatype. A node of the shapes' lists and paths counts by its IRI.
+const keyOf = t => JSON.stringify(t.termType === 'Literal' ? ['literal', t.value, t.language ? '@'+t.language : t.datatype.value] : ['iri', nameOf(t)]);
 function checkShapes(dataset) {
   const all = [...dataset];
   const bySubject = new Map();
   for (const q of all) { const a = bySubject.get(q.subject.value) || []; a.push(q); bySubject.set(q.subject.value, a); }
-  const roots = new Set(all.filter(q => (q.predicate.value.startsWith(SH) && (allowed.has(q.predicate.value.slice(SH.length)) || ['sparql','js','rule','target','expression','values'].some(name => q.predicate.value === SH+name))) || (q.predicate.value === RDF+'type' && [SH+'NodeShape', SH+'PropertyShape'].includes(q.object.value))).map(q => q.subject.value));
+  const roots = new Set(all.filter(q => (q.predicate.value.startsWith(SH) && (allowed.has(q.predicate.value.slice(SH.length)) || ${JSON.stringify(SHACL_EXTENSION_ROOTS)}.some(name => q.predicate.value === SH+name))) || (q.predicate.value === RDF+'type' && q.object.termType === 'NamedNode' && [SH+'NodeShape', SH+'PropertyShape'].includes(q.object.value))).map(q => q.subject.value));
   const shapeNodes = new Set(), shapeQuads = new Set(), dependencies = new Map();
   function list(term) {
     const result = [], seen = new Set();
     while (term.value !== RDF+'nil') {
+      // A literal that spells the IRI of a list node is not that node.
+      if (term.termType === 'Literal') fail('Malformed RDF list at the literal '+term.value);
       if (seen.has(term.value)) fail('Cyclic RDF list'); seen.add(term.value);
       const qs = bySubject.get(term.value) || [];
       const first = qs.filter(q => q.predicate.value === RDF+'first');
@@ -25,20 +66,40 @@ function checkShapes(dataset) {
     }
     return result;
   }
-  function path(term, seen = new Set()) {
+  // The path forms that shacl-engine evaluates (its parsePath): one step, or a sequence of two or more
+  // steps; a step is a predicate, one operator around a predicate (sh:inversePath, sh:zeroOrOnePath,
+  // sh:zeroOrMorePath, sh:oneOrMorePath), or sh:alternativePath of predicates. The engine reads any
+  // other operand as a predicate and finds no or too few values, so a constraint on such a path would
+  // not be checked: an operator around another operator, a sequence inside a step, an alternative with
+  // a member that is not a predicate. Those are refused (ADR 0006, #116). within: undefined for the
+  // path itself, 'step' for a member of a sequence, 'operand' where only a predicate is evaluated.
+  function path(term, within, seen = new Set()) {
+    // An IRI is a predicate path; only a path node of the shapes (see structuralNodes) is a blank node.
+    if (term.termType === 'Literal') fail('Invalid SHACL path: the literal '+term.value);
+    if (term.termType === 'NamedNode') {
+      // The engine reads rdf:nil as an empty sequence, whose value is the focus node itself.
+      if (within === undefined && term.value === RDF+'nil') fail('Unsupported SHACL path: rdf:nil, which the engine reads as an empty sequence');
+      return;
+    }
     const qs = bySubject.get(term.value) || [];
     const definitions = qs.filter(q => [SH+'inversePath', SH+'alternativePath', SH+'zeroOrMorePath', SH+'oneOrMorePath', SH+'zeroOrOnePath', RDF+'first'].includes(q.predicate.value));
-    if (!definitions.length) { if (term.termType !== 'NamedNode') fail('Invalid SHACL path'); return; }
+    if (!definitions.length) fail('Invalid SHACL path');
     if (seen.has(term.value)) fail('Cyclic SHACL path');
     const next = new Set([...seen, term.value]);
     if (definitions.length !== 1) fail('Ambiguous SHACL path');
+    if (within === 'operand') fail('Unsupported SHACL path: a path operator or sequence where the engine evaluates only a predicate');
     qs.forEach(q => shapeQuads.add(q));
     const def = definitions[0];
-    if ([RDF+'first', SH+'alternativePath'].includes(def.predicate.value)) {
-      const members = list(def.predicate.value === RDF+'first' ? term : def.object);
+    if (def.predicate.value === RDF+'first') {
+      if (within === 'step') fail('Unsupported SHACL path: a sequence inside a sequence');
+      const members = list(term);
       if (members.length < 2) fail('SHACL sequence/alternative path requires at least two members');
-      members.forEach(member => path(member, next));
-    } else path(def.object, next);
+      members.forEach(member => path(member, 'step', next));
+    } else if (def.predicate.value === SH+'alternativePath') {
+      const members = list(def.object);
+      if (members.length < 2) fail('SHACL sequence/alternative path requires at least two members');
+      members.forEach(member => path(member, 'operand', next));
+    } else path(def.object, 'operand', next);
   }
   function visit(id, stack = new Set()) {
     if (stack.has(id)) fail('Recursive shape dependency at '+id);
@@ -55,6 +116,9 @@ function checkShapes(dataset) {
       if (['class','datatype','nodeKind','targetClass','targetSubjectsOf','targetObjectsOf'].includes(name) && q.object.termType !== 'NamedNode') fail('SHACL '+name+' requires an IRI');
       if (name === 'nodeKind' && !['IRI','Literal','BlankNode','BlankNodeOrIRI','BlankNodeOrLiteral','IRIOrLiteral'].some(kind => q.object.value === SH+kind)) fail('Unknown SHACL node kind');
       if (['pattern','flags'].includes(name) && q.object.datatype?.value !== 'http://www.w3.org/2001/XMLSchema#string') fail('SHACL '+name+' requires a string');
+      // The flags that SHACL defines and JavaScript shares. The engine compiles a pattern once per shape
+      // and reuses it, so a stateful flag (g, y) would make the verdict depend on the order of the values.
+      if (name === 'flags' && !/^[ims]*$/.test(q.object.value)) fail('SHACL flags support only i, m and s');
       if (['minCount','maxCount','minLength','maxLength','qualifiedMinCount','qualifiedMaxCount'].includes(name) && (!/^\d+$/.test(q.object.value) || q.object.datatype?.value !== 'http://www.w3.org/2001/XMLSchema#integer')) fail('Invalid SHACL count '+name);
       if (['deactivated','closed','uniqueLang','qualifiedValueShapesDisjoint'].includes(name) && (q.object.datatype?.value !== 'http://www.w3.org/2001/XMLSchema#boolean' || !['true','false','1','0'].includes(q.object.value))) fail('Invalid SHACL boolean '+name);
       // Until shacl-engine's result cache stops replaying a nested failure as conforming, a disjoint
@@ -65,6 +129,10 @@ function checkShapes(dataset) {
       if (['and','or','xone','in','languageIn','ignoredProperties'].includes(name)) {
         const members = list(q.object);
         if (name === 'languageIn' && members.some(t => t.datatype?.value !== 'http://www.w3.org/2001/XMLSchema#string')) fail('languageIn requires string list members');
+        // HD stores language tags in lower case, and the engine compares them by case: an upper-case
+        // member could never match. Nor could the wildcard, which the engine compares as a prefix.
+        if (name === 'languageIn' && members.some(t => t.value !== t.value.toLowerCase())) fail('languageIn requires lower-case language tags');
+        if (name === 'languageIn' && members.some(t => t.value === '*')) fail('languageIn does not support the wildcard *');
         if (name === 'ignoredProperties' && members.some(t => t.termType !== 'NamedNode')) fail('ignoredProperties requires IRI list members');
         if (['and','or','xone'].includes(name) && members.some(t => t.termType === 'Literal')) fail('Logical shape list members must be resources');
         if (['and','or','xone'].includes(name)) refs.push(...members.map(t => t.value));
@@ -80,20 +148,23 @@ function checkShapes(dataset) {
     for (const predicate of new Set(qs.filter(q => q.predicate.value.startsWith(SH)).map(q => q.predicate.value))) {
       if (['path','datatype','nodeKind','minCount','maxCount','minExclusive','minInclusive','maxExclusive','maxInclusive','minLength','maxLength','pattern','flags','uniqueLang','qualifiedValueShape','qualifiedMinCount','qualifiedMaxCount','qualifiedValueShapesDisjoint','closed','ignoredProperties','deactivated','severity'].some(name => predicate === SH+name) && qs.filter(q => q.predicate.value === predicate).length > 1) fail('Multiple SHACL parameter values for '+predicate);
     }
-    if (qs.some(q => q.predicate.value === RDF+'type' && q.object.value === SH+'PropertyShape') && paths.length !== 1) fail('Property shape requires exactly one path');
-    if (qs.some(q => q.predicate.value === RDF+'type' && q.object.value === SH+'NodeShape') && paths.length) fail('Node shape cannot have a path');
+    // A type is an IRI: a literal that spells a SHACL class is data, as everywhere in this check.
+    if (qs.some(q => isType(q, SH+'PropertyShape')) && paths.length !== 1) fail('Property shape requires exactly one path');
+    if (qs.some(q => isType(q, SH+'NodeShape')) && paths.length) fail('Node shape cannot have a path');
     if (!paths.length && qs.some(q => ['minCount','maxCount','uniqueLang','lessThan','lessThanOrEquals','qualifiedValueShape','qualifiedMinCount','qualifiedMaxCount'].some(name => q.predicate.value === SH+name))) fail('Property-only constraint on a node shape');
     if (qs.some(q => [SH+'qualifiedMinCount',SH+'qualifiedMaxCount'].includes(q.predicate.value)) && !qs.some(q => q.predicate.value === SH+'qualifiedValueShape')) fail('Qualified count requires qualifiedValueShape');
     for (const pattern of qs.filter(q => q.predicate.value === SH+'pattern')) {
       const flags = qs.find(q => q.predicate.value === SH+'flags')?.object.value || '';
       try { new RegExp(pattern.object.value,flags); } catch { fail('Invalid SHACL pattern or flags'); }
+      // Such a pattern could hold the validation lock for the whole mutation timeout.
+      if (riskyPattern(pattern.object.value)) fail('SHACL pattern refused: a repeated part with a varying quantifier, more than 25 varying quantifiers, or syntax outside the supported dialect');
     }
     dependencies.set(id, refs);
     refs.forEach(ref => visit(ref, next));
   }
   roots.forEach(root => visit(root));
   // Reject extension declarations even if they have no conventional target.
-  for (const q of all) if ((shapeNodes.has(q.subject.value) && q.predicate.value.startsWith(SH) && !allowed.has(q.predicate.value.slice(SH.length))) || q.predicate.value === 'http://www.w3.org/2002/07/owl#imports' || (q.predicate.value === RDF+'type' && [SH+'ConstraintComponent', SH+'JSConstraint', SH+'SPARQLConstraint', SH+'SPARQLTarget'].includes(q.object.value))) fail('Unsupported SHACL/import construct '+q.predicate.value);
+  for (const q of all) if ((shapeNodes.has(q.subject.value) && q.predicate.value.startsWith(SH) && !allowed.has(q.predicate.value.slice(SH.length))) || q.predicate.value === 'http://www.w3.org/2002/07/owl#imports' || ${JSON.stringify(SHACL_REFUSED_CLASSES)}.some(name => isType(q, SH+name))) fail('Unsupported SHACL/import construct '+q.predicate.value);
   // sh:class includes rdfs:subClassOf semantics; preserve ontology triples for compilation.
   all.filter(q => q.predicate.value === 'http://www.w3.org/2000/01/rdf-schema#subClassOf').forEach(q => shapeQuads.add(q));
   return { quads: [...shapeQuads], roots: [...roots] };
@@ -109,16 +180,56 @@ function serialize(result) {
   if (name === 'Class') extras.expectedClass = parameter('class');
   if (name === 'Datatype') { extras.expectedDatatype = parameter('datatype')?.replace('http://www.w3.org/2001/XMLSchema#','xsd:').replace(RDF,'rdf:'); extras.actualDatatype = result.value?.term.datatype?.value.replace('http://www.w3.org/2001/XMLSchema#','xsd:').replace(RDF,'rdf:'); }
   if (name === 'NodeKind') { extras.expectedNodeKind = parameter('nodeKind')?.replace(SH,'sh:'); extras.actualNodeKind = result.value?.term.termType === 'NamedNode' ? 'iri' : result.value?.term.termType === 'BlankNode' ? 'blank' : 'literal'; }
-  return { code: codes[name] || name+'Violation', shapeId: result.shape.ptr.term.value, sourceShape: result.shape.ptr.term.value, subject: result.focusNode.term.value, focusNode: result.focusNode.term.value, constraintComponent: component, severity: result.severity.value, ...(path ? {path} : {}), ...extras, message: result.message.map(m => m.value).join('; ') || 'SHACL '+name+' constraint failed', details: result.results.map(serialize) };
+  return { code: codes[name] || name+'Violation', shapeId: result.shape.ptr.term.value, sourceShape: result.shape.ptr.term.value, subject: nameOf(result.focusNode.term), focusNode: nameOf(result.focusNode.term), constraintComponent: component, severity: result.severity.value, ...(path ? {path} : {}), ...extras, message: result.message.map(m => m.value).join('; ') || 'SHACL '+name+' constraint failed', details: result.results.map(serialize) };
+}
+// OneDB has no blank nodes, so the RDF lists and paths of the shapes are stored under IRIs. These are the
+// nodes the worker turns back into blank nodes: the nodes of the lists that sh:in, sh:and, sh:or, sh:xone,
+// sh:languageIn and sh:ignoredProperties name, and the path nodes that sh:path reaches (sequence and
+// alternative lists, inverse and repeated paths). An RDF list in the data stays an IRI, and so does an
+// IRI with list triples that no shape names: a triple outside the shapes cannot change what they mean.
+// Such a node may not occur as a predicate, where a blank node cannot stand.
+const LIST_PARAMETERS = ['in','and','or','xone','languageIn','ignoredProperties'].map(name => SH+name);
+const PATH_OPERATORS = ['inversePath','alternativePath','zeroOrMorePath','oneOrMorePath','zeroOrOnePath'].map(name => SH+name);
+function shapeStructure(triples) {
+  const bySubject = new Map();
+  for (const t of triples) { const a = bySubject.get(t.subject.value) || []; a.push(t); bySubject.set(t.subject.value, a); }
+  const structural = new Set();
+  const one = (node, predicate) => (bySubject.get(node) || []).find(t => t.predicate.value === predicate)?.object;
+  function list(head, member) {
+    for (let node = head; node.type === 'iri' && node.value !== RDF+'nil' && !structural.has(node.value); node = one(node.value, RDF+'rest') || { type: 'literal' }) {
+      structural.add(node.value);
+      const first = one(node.value, RDF+'first');
+      if (first && member) member(first);
+    }
+  }
+  function path(node) {
+    if (node.type !== 'iri' || structural.has(node.value)) return;
+    const qs = bySubject.get(node.value) || [];
+    if (qs.some(t => t.predicate.value === RDF+'first')) return list(node, path);
+    const operator = qs.find(t => PATH_OPERATORS.includes(t.predicate.value));
+    if (!operator) return;
+    structural.add(node.value);
+    if (operator.predicate.value === SH+'alternativePath') list(operator.object, path); else path(operator.object);
+  }
+  // Paths first: a list that a path and a list parameter both name must have its members walked,
+  // whatever the order of the triples.
+  for (const t of triples) if (t.predicate.value === SH+'path') path(t.object);
+  for (const t of triples) if (LIST_PARAMETERS.includes(t.predicate.value)) list(t.object);
+  const predicate = triples.find(t => structural.has(t.predicate.value));
+  if (predicate) fail('A node of an RDF list or path of the shapes is used as a predicate: '+predicate.predicate.value);
+  return structural;
 }
 parentPort.on('message', async ({ triples, explicitShapes, subject, inspect, focus }) => {
   try {
     if (!factory) {
-      const [model, datasets] = await Promise.all([import('@rdfjs/data-model'), import('@rdfjs/dataset')]);
+      const [model, datasets, regex] = await Promise.all([import('@rdfjs/data-model'), import('@rdfjs/dataset'), import('ret')]);
       factory = Object.create(model.default);
       factory.dataset = datasets.default.dataset.bind(datasets.default);
+      parseRegex = regex.default;
     }
-    const structuralNodes = new Set([...triples,...(explicitShapes || [])].filter(t => [RDF+'first',RDF+'rest',SH+'inversePath',SH+'alternativePath',SH+'zeroOrMorePath',SH+'oneOrMorePath',SH+'zeroOrOnePath'].includes(t.predicate.value)).map(t => t.subject.value));
+    const structuralNodes = shapeStructure([...triples,...(explicitShapes || [])]);
+    const labels = new Map([...structuralNodes].map(iri => [createHash('sha256').update(iri).digest('hex'), iri]));
+    nameOf = t => t.termType === 'BlankNode' ? labels.get(t.value) ?? t.value : t.value;
     function term(t) { return t.type === 'iri' ? (structuralNodes.has(t.value) ? factory.blankNode(createHash('sha256').update(t.value).digest('hex')) : factory.namedNode(t.value)) : t.language ? factory.literal(t.value, t.language) : factory.literal(t.value, factory.namedNode(t.datatype || 'http://www.w3.org/2001/XMLSchema#string')); }
     const data = factory.dataset(triples.map(t => factory.quad(term(t.subject), term(t.predicate), term(t.object))));
     const source = explicitShapes ? factory.dataset(explicitShapes.map(t => factory.quad(term(t.subject), term(t.predicate), term(t.object)))) : data;
@@ -133,9 +244,10 @@ parentPort.on('message', async ({ triples, explicitShapes, subject, inspect, foc
     const targetContext = { focusNode: new PathList({dataset:data,factory}) };
     // With focus nodes (incremental validation), the data is a subgraph around them. Each shape
     // validates only its targets among them, with everything that follows from them, such as the
-    // results of nested shapes, which name a value node as focus node.
-    const focusSet = focus ? new Set(focus) : undefined;
-    const counts = term => (!subject || term.value === subject) && (!focusSet || focusSet.has(term.value));
+    // results of nested shapes, which name a value node as focus node. A focus node is a term: a
+    // literal target is validated when that literal is a focus node, not an IRI of its spelling.
+    const focusSet = focus ? new Set(focus.map(t => keyOf(term(t)))) : undefined;
+    const counts = t => (!subject || nameOf(t) === subject) && (!focusSet || focusSet.has(keyOf(t)));
     const appliedShapeIds = [];
     const reportResults = [];
     for (const shape of [...cachedValidator.shapes.values()]) {

@@ -14,8 +14,11 @@ import {
   TRIPLE_DEFAULT_LIMIT,
   TRIPLE_DEFAULT_OFFSET,
   TRIPLE_MAX_LIMIT,
+  TRIPLE_MAX_OFFSET,
 } from '../../infrastructure/onedb-triples/triple.types';
 import { defaultRdfSemanticsForDatatype, parsePrimitiveValue, parseTripleBodyComponent } from './triple-rdf-term';
+import { assertNoNullCharacter } from './triple-rdf-term-parser';
+import { DATABASE_ID_MAX, isDatabaseId } from '../../validation/database-id.validator';
 import {
   CreateTripleBatchDto,
   CreateTripleDto,
@@ -42,6 +45,11 @@ export function toTripleFilterInput(dto: TripleQueryDto): TripleFilterInput {
   const predicate = toOptionalQueryValueInput(dto.predicateType, dto.predicateValue, 'predicate');
   const object = toOptionalQueryValueInput(dto.objectType, dto.objectValue, 'object');
   const cursor = resolveCursor(dto.cursor);
+  for (const name of ['tripleId', 'subjectId', 'predicateId', 'objectId'] as const) {
+    if (dto[name] !== undefined && !isDatabaseId(dto[name])) {
+      throw new BadRequestException(`${name} must be a positive database id, at most ${DATABASE_ID_MAX}`);
+    }
+  }
 
   return {
     ...(dto.tripleId ? { tripleId: dto.tripleId } : {}),
@@ -72,7 +80,21 @@ export function toCreateTripleBatchInput(dto: CreateTripleBatchDto): TripleBatch
   };
 }
 
-export function toSubjectGraphSearchInput(dto: SubjectGraphSearchDto): TripleSubjectGraphSearchInput {
+/** The maxima of a subject graph search: patterns (`TRIPLE_SEARCH_MAX_PATTERNS`), and objects over all patterns (`TRIPLE_SEARCH_MAX_OBJECTS`). */
+export interface SubjectGraphSearchLimits {
+  maxPatterns: number;
+  maxObjects: number;
+}
+
+export function toSubjectGraphSearchInput(dto: SubjectGraphSearchDto, limits: SubjectGraphSearchLimits): TripleSubjectGraphSearchInput {
+  // Counted before any term is parsed or looked up, every pattern and object as sent. The global
+  // ValidationPipe has validated the whole body before; only HTTP_BODY_LIMIT_BYTES bounds that.
+  if (dto.patterns.length > limits.maxPatterns) {
+    throw new BadRequestException(`patterns must contain at most ${limits.maxPatterns} patterns`);
+  }
+  if (dto.patterns.reduce((total, pattern) => total + pattern.objects.length, 0) > limits.maxObjects) {
+    throw new BadRequestException(`the patterns must contain at most ${limits.maxObjects} objects together`);
+  }
   const cursor = resolveCursor(dto.cursor);
 
   return {
@@ -94,8 +116,8 @@ function resolveCursor(value: string | undefined): string | undefined {
     return undefined;
   }
 
-  if (!/^[1-9]\d*$/.test(value)) {
-    throw new BadRequestException('cursor must be a positive numeric database id');
+  if (!isDatabaseId(value)) {
+    throw new BadRequestException(`cursor must be a positive database id, at most ${DATABASE_ID_MAX}`);
   }
 
   return value;
@@ -138,6 +160,7 @@ function toOptionalQueryValueInput(
     );
   }
 
+  assertNoNullCharacter(value, `${fieldName}Value`);
   return {
     type,
     value: parsePrimitiveValue(type, value, `${fieldName}Value`, 'query'),
@@ -167,8 +190,9 @@ function resolveOffset(value: number | string | undefined): number {
 
   const parsedValue = parseQueryInteger(value, 'offset');
 
-  if (parsedValue < 0) {
-    throw new BadRequestException('offset must be an integer greater than or equal to 0');
+  // parseInt rounds a string above the bound, so the comparison also catches the rounded value.
+  if (parsedValue < 0 || parsedValue > TRIPLE_MAX_OFFSET) {
+    throw new BadRequestException(`offset must be an integer between 0 and ${TRIPLE_MAX_OFFSET}`);
   }
 
   return parsedValue;
@@ -187,13 +211,12 @@ function parseQueryInteger(value: unknown, fieldName: 'limit' | 'offset'): numbe
     throw new BadRequestException(`${fieldName} must be an integer`);
   }
 
-  const normalizedValue = value.trim();
-
-  if (!/^-?\d+$/.test(normalizedValue)) {
+  // Decimal digits only, as the DTO takes them (#187): no spaces, sign, exponent, prefix or fraction.
+  if (!/^\d+$/.test(value)) {
     throw new BadRequestException(`${fieldName} must be an integer`);
   }
 
-  return Number.parseInt(normalizedValue, 10);
+  return Number.parseInt(value, 10);
 }
 
 function toTripleBatchItemError(error: unknown): TripleBatchItemError {

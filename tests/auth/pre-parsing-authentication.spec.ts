@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Logger, Param, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Logger, Param, Post, Req } from '@nestjs/common';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
 import { Test } from '@nestjs/testing';
@@ -6,6 +6,7 @@ import { request as httpRequest } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { auditLog } from '../../src/auth/audit-line';
 import { AuditInterceptor } from '../../src/auth/audit.interceptor';
 import { ClientAuthGuard } from '../../src/auth/client-auth.guard';
 import { ClientAuthenticator } from '../../src/auth/client-authenticator';
@@ -27,6 +28,11 @@ class ProbeController {
   @RequireScopes('triples:read') @Get('read/:id') readOne(@Param('id') id: string) { return { length: id.length }; }
   @RequireScopes('triples:write') @Post('write') @HttpCode(200) write(@Body() body: unknown) { return { body }; }
   @RequireScopes('triples:transaction') @Post('transaction') @HttpCode(200) transaction(@Body() body: unknown) { return { body }; }
+  // Answers only after its caller has hung up, as a slow write whose caller gave up.
+  @RequireScopes('triples:write') @Post('after-hang-up') @HttpCode(200) async afterHangUp(@Req() request: { raw: { socket: { destroyed: boolean; once: (event: string, listener: () => void) => void } } }) {
+    if (!request.raw.socket.destroyed) await new Promise<void>((resolve) => request.raw.socket.once('close', resolve));
+    return { done: true };
+  }
 }
 
 describe('authentication before the body is parsed', () => {
@@ -67,9 +73,10 @@ describe('authentication before the body is parsed', () => {
     return rest;
   };
 
-  it('answers a route parameter longer than 100 characters without credentials with the 401', async () => {
-    // Fastify 5's router answers a parameter above maxParamLength with its own 414, before any hook;
-    // HD's adapter raises the limit, so the hook still refuses an anonymous request first.
+  it('lets an authenticated request with a route parameter longer than 100 characters reach its route', async () => {
+    // Fastify 5's router refuses a parameter above maxParamLength (default 100) with a 414, which
+    // frameworkErrors answers with HD's 401 or payload; HD's adapter raises the limit, so an
+    // authenticated request reaches its route.
     await start({}, { adapter: createHttpAdapter({ HTTP_BODY_LIMIT_BYTES: 1024 }) });
     const id = 'a'.repeat(4096);
     const anonymous = await send('GET', `/read/${id}`);
@@ -77,6 +84,28 @@ describe('authentication before the body is parsed', () => {
     expect(withoutTimestamp(anonymous.body)).toMatchObject({ statusCode: 401, message: 'Authentication required' });
     const authenticated = await send('GET', `/read/${id}`, { authorization: bearer(TEST_CLIENT) });
     expect([authenticated.statusCode, authenticated.json()]).toEqual([200, { length: 4096 }]);
+  });
+
+  it('answers a path the router cannot decode as any other request: the 401, or HD\'s payload and a log line', async () => {
+    // Fastify's router refuses an invalid percent-encoding before any hook; frameworkErrors hands it to HD.
+    await start({}, { adapter: createHttpAdapter({ HTTP_BODY_LIMIT_BYTES: 1024 }) });
+    const warnings = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const lines = (context: string) => warnings.mock.calls.filter((_, index) => (warnings.mock.contexts[index] as { context?: string }).context === context).map(([line]) => String(line));
+    // The refusal is an audit line, on the audit channel.
+    const audit = vi.spyOn(auditLog, 'warn').mockImplementation(() => undefined);
+
+    const anonymous = await send('GET', '/read/%zz');
+    expect(anonymous.statusCode).toBe(401);
+    expect(anonymous.headers['www-authenticate']).toBe('Bearer');
+    expect(withoutTimestamp(anonymous.body)).toEqual({ statusCode: 401, message: 'Authentication required', method: 'GET', path: '/read/%zz' });
+    expect(audit.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual([expect.objectContaining({ event: 'refused', status: 401, reason: 'missing', peer: '127.0.0.1' })]);
+
+    const authenticated = await send('GET', '/read/%zz', { authorization: bearer(TEST_CLIENT) });
+    expect(authenticated.statusCode).toBe(400);
+    // The status text, not Fastify's message, which quotes the caller's path.
+    expect(withoutTimestamp(authenticated.body)).toEqual({ statusCode: 400, message: 'Bad Request', method: 'GET', path: '/read/%zz' });
+    expect(lines('AllExceptionsFilter')).toEqual(['Refused request 400 on GET /read/%zz: FST_ERR_BAD_URL']);
+    vi.restoreAllMocks();
   });
 
   it('answers broken JSON without credentials with the 401, without parsing it', async () => {
@@ -189,8 +218,8 @@ describe('the audit line of a write that fails before the guard', () => {
     app.useGlobalFilters(new AllExceptionsFilter());
     await app.init();
     await app.getHttpAdapter().getInstance().ready();
-    const info = vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
-    const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const info = vi.spyOn(auditLog, 'log').mockImplementation(() => undefined);
+    const warn = vi.spyOn(auditLog, 'warn').mockImplementation(() => undefined);
     const lines = (spy: typeof info) => spy.mock.calls
       .filter((_, index) => (spy.mock.contexts[index] as { context?: string }).context === 'Audit')
       .map(([line]) => JSON.parse(String(line)) as Record<string, unknown>);
@@ -203,7 +232,7 @@ describe('the audit line of a write that fails before the guard', () => {
   it('writes exactly one line for a body Fastify cannot parse (400), with the client and end user', async () => {
     const { requests } = await start();
     expect((await post('/write', { authorization: bearer(TEST_CLIENT), 'x-on-behalf-of': 'urn:user:7' }, '{broken')).statusCode).toBe(400);
-    expect(requests()).toEqual([{ event: 'request', client: 'hd-test', credential: 'bearer', onBehalfOf: 'urn:user:7', method: 'POST', route: '/write', status: 400, durationMs: expect.any(Number) }]);
+    expect(requests()).toEqual([{ event: 'request', client: 'hd-test', credential: 'bearer', onBehalfOf: 'urn:user:7', peer: '127.0.0.1', method: 'POST', route: '/write', status: 400, durationMs: expect.any(Number), committed: false }]);
   });
 
   it('writes exactly one line for a body above the limit (413)', async () => {
@@ -224,6 +253,20 @@ describe('the audit line of a write that fails before the guard', () => {
     expect((await post('/write', {}, '{broken')).statusCode).toBe(401);
     expect(requests()).toHaveLength(1);
     expect(refusals().map((line) => line.status)).toEqual([403, 401]);
+  });
+
+  it('names the peer of a caller that hung up before its line was written', async () => {
+    const { requests } = await start();
+    await app!.listen(0, '127.0.0.1');
+    const port = (app!.getHttpServer().address() as AddressInfo).port;
+    await new Promise<void>((resolve) => {
+      const request = httpRequest({ agent: false, host: '127.0.0.1', port, method: 'POST', path: '/after-hang-up', headers: { authorization: bearer(TEST_CLIENT), 'content-type': 'application/json' } });
+      request.on('error', () => resolve());
+      request.end('{}');
+      setTimeout(() => request.destroy(), 100);
+    });
+    for (let attempt = 0; attempt < 100 && requests().length === 0; attempt++) await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(requests()).toEqual([expect.objectContaining({ route: '/after-hang-up', peer: '127.0.0.1' })]);
   });
 
   it('writes no request line for a route that does not exist', async () => {

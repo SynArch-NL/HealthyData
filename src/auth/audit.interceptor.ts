@@ -3,7 +3,6 @@ import {
   type ExecutionContext,
   Inject,
   Injectable,
-  Logger,
   type NestInterceptor,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
@@ -13,9 +12,9 @@ import { type Observable, tap } from 'rxjs';
 import { resolveStatusCode } from '../common/filters/all-exceptions.filter';
 import { APP_CONFIG } from '../infrastructure/db/database.constants';
 import type { AppConfig } from '../validation/env.schema';
-import { auditJson, auditRoute } from './audit-line';
+import { auditJson, auditLog, auditPeer, auditRoute } from './audit-line';
 import type { Scope } from './auth.config';
-import { getRequestClient, markAudited, type RequestClient } from './request-context';
+import { getRequestClient, markAudited, type RequestClient, wasAudited, wasCommitted } from './request-context';
 import { REQUIRED_SCOPES } from './require-scopes.decorator';
 
 /** Routes with one of these scopes change data; the others are reads. */
@@ -57,13 +56,12 @@ export function auditCounts(body: unknown): AuditCounts {
 /**
  * One structured log line per write request (ADR 0001, decision 4), and per read request with
  * `AUDIT_LOG_READS=true`: the client, its credential type, `x-on-behalf-of`, method, route
- * pattern, status, duration and the counts of the write. Logger context `Audit`; requests the guard
- * refuses are logged by the guard.
+ * pattern, status, duration, the counts of the write and whether it committed. Logger context
+ * `Audit`, on the audit channel that every LOG_LEVEL writes; requests the guard refuses are logged by
+ * the guard.
  */
 @Injectable()
 export class AuditInterceptor implements NestInterceptor {
-  private readonly logger = new Logger('Audit');
-
   constructor(
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     @Inject(Reflector) private readonly reflector: Reflector,
@@ -88,15 +86,18 @@ export class AuditInterceptor implements NestInterceptor {
     const started = performance.now();
     return next.handle().pipe(
       tap({
-        next: (body) => this.write(client, request, reply.statusCode, started, mutating ? auditCounts(body) : {}),
-        error: (error: unknown) => this.write(client, request, resolveStatusCode(error), started, {}),
+        next: (body) => writeAuditLine(client, request, reply.statusCode, elapsed(started), mutating ? auditCounts(body) : {}, mutating),
+        // A handler that refused the request itself has written its refusal line already.
+        error: (error: unknown) => {
+          if (!wasAudited(request)) writeAuditLine(client, request, resolveStatusCode(error), elapsed(started), {}, mutating);
+        },
       }),
     );
   }
+}
 
-  private write(client: RequestClient, request: FastifyRequest, status: number, started: number, counts: AuditCounts): void {
-    writeAuditLine(this.logger, client, request, status, Math.round(performance.now() - started), counts);
-  }
+function elapsed(started: number): number {
+  return Math.round(performance.now() - started);
 }
 
 /** Whether a route with these scopes changes data. */
@@ -118,18 +119,26 @@ export function clientFields(client: RequestClient): Record<string, unknown> {
   };
 }
 
-/** The audit line of a request (`event: request`); marks the request as audited. */
-export function writeAuditLine(logger: Logger, client: RequestClient, request: FastifyRequest, status: number, durationMs: number, counts: AuditCounts = {}): void {
+/**
+ * The audit line of a request (`event: request`) on the audit channel; marks the request as
+ * audited. A write's line says whether it committed, which its status cannot tell: a write that
+ * committed and then failed to answer (a failed read-back, a lost connection) has a `5xx` status
+ * and `committed: true`.
+ */
+export function writeAuditLine(client: RequestClient, request: FastifyRequest, status: number, durationMs: number, counts: AuditCounts = {}, mutating = false): void {
   markAudited(request);
-  logger.log(
+  const peer = auditPeer(request);
+  auditLog.log(
     auditJson({
       event: 'request',
       ...clientFields(client),
       ...(client.onBehalfOf !== undefined ? { onBehalfOf: client.onBehalfOf } : {}),
+      ...(peer !== undefined ? { peer } : {}),
       method: request.method,
       route: auditRoute(request),
       status,
       durationMs,
+      ...(mutating ? { committed: wasCommitted(client) } : {}),
       ...counts,
     }),
   );

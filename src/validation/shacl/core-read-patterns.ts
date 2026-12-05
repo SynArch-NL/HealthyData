@@ -43,7 +43,8 @@ class Unbounded extends Error {}
  * A nested shape reads only what its constraints read at the node it applies to, since targets do
  * not apply there: all of that node's triples only for `sh:closed` and the pair constraints, so a
  * change to a node that is checked only with `sh:class` affects its referrers only through `rdf:type`.
- * One read follows from how the worker runs, not from SHACL: whether that node is an RDF list node.
+ * The term kind of a node does not depend on its own triples: the worker turns only the RDF lists and
+ * paths of the shapes into blank nodes, and those are part of the shape triples.
  */
 export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
   const bySubject = new Map<string, CoreTriple[]>();
@@ -107,14 +108,12 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
   const collect = (shape: string, prefix: readonly PathStep[], stack: ReadonlySet<string>) => {
     if (stack.has(shape)) throw new Unbounded('a recursive shape');
     const inner = new Set([...stack, shape]);
-    // The worker gives an RDF list node the term kind of a blank node, which it sees from the node's
-    // rdf:first and rdf:rest, so a nested shape reads those at its node. A change to them is a shape
-    // change, which validates in full; this read only puts the node's triples in the subgraph.
-    if (prefix.length > 0) add(prefix, RDF + 'first', false);
     const constraints = bySubject.get(shape) ?? [];
     for (const triple of constraints) {
       const name = triple.predicate.value.startsWith(SH) ? triple.predicate.value.slice(SH.length) : undefined;
-      if (name === 'qualifiedValueShapesDisjoint') throw new Unbounded('sh:qualifiedValueShapesDisjoint');
+      // false counts every qualified value, as without the parameter; true compares each value with the
+      // sibling shapes, which the analysis does not model (the worker refuses it while ADR 0004 stands).
+      if (name === 'qualifiedValueShapesDisjoint' && ['true', '1'].includes(triple.object.value)) throw new Unbounded('sh:qualifiedValueShapesDisjoint');
       // Apart from the paths below and the rdf:type of sh:class, these are the only constraints that
       // read triples of the node the shape applies to; the others look only at the value node's term.
       if (name === 'closed' || name === 'equals' || name === 'disjoint' || name === 'lessThan' || name === 'lessThanOrEquals') {
@@ -151,7 +150,7 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
 
   try {
     const roots = [...bySubject.keys()].filter((subject) => (bySubject.get(subject) ?? []).some((t) =>
-      (t.predicate.value === RDF_TYPE && (t.object.value === SH + 'NodeShape' || t.object.value === SH + 'PropertyShape'))
+      (t.predicate.value === RDF_TYPE && t.object.type === 'iri' && (t.object.value === SH + 'NodeShape' || t.object.value === SH + 'PropertyShape'))
       || ['targetClass', 'targetNode', 'targetSubjectsOf', 'targetObjectsOf', 'property', 'path'].some((name) => t.predicate.value === SH + name)));
     add([], undefined, false);
     for (const root of roots) collect(root, [], new Set());
@@ -190,8 +189,9 @@ export function listNodeSubjects(triples: readonly CoreTriple[]): string[] {
 
 /**
  * Whether a changed triple changes the shapes or their ontology, so that only a full validation
- * can judge the write: SHACL terms, RDF lists, `rdfs:subClassOf`, `owl:imports`, or a triple of a
- * subject of the shape triples.
+ * can judge the write: SHACL terms, RDF lists, `rdfs:subClassOf`, `owl:imports`, or a triple with a
+ * subject of the shape triples as subject or predicate (the worker refuses a node of the shapes' lists
+ * and paths as a predicate, and only a full validation sees every predicate).
  */
 export function isShapeChange(triple: CoreTriple, model: ReadModel): boolean {
   const predicate = triple.predicate.value;
@@ -201,5 +201,6 @@ export function isShapeChange(triple: CoreTriple, model: ReadModel): boolean {
     || predicate === RDF + 'rest'
     || predicate === RDFS_SUBCLASS_OF
     || predicate === OWL_IMPORTS
-    || model.shapeSubjects.has(triple.subject.value);
+    || model.shapeSubjects.has(triple.subject.value)
+    || model.shapeSubjects.has(predicate);
 }

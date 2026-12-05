@@ -203,6 +203,11 @@ export class TripleRepository {
       return [];
     }
 
+    // One EXISTS per pattern: the plan walks the subjects in order and stops at the limit, which a
+    // single join over all patterns cannot (it groups every matching triple first, minutes on a
+    // frequent predicate). Its planning time grows faster than the number of patterns, which is why
+    // the search takes at most TRIPLE_SEARCH_MAX_PATTERNS. The objects of a pattern are one array
+    // parameter, so they do not add to the statement.
     const params: unknown[] = [];
     const basePattern = patterns[0]!;
     const baseClause = appendSubjectGraphPatternClause('base', basePattern, params);

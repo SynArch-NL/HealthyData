@@ -26,7 +26,7 @@ src/
   api/                    HTTP controllers, DTOs and request mappers
   auth/                   client authentication, scopes, request context and audit line
   application/services/   health use case
-  domain/                 RDF and XSD lexical helpers, without Nest or database code
+  domain/                 RDF and XSD lexical helpers, without SQL (not yet free of Nest, infrastructure types and table names: #143)
   infrastructure/db/      PostgreSQL connection and transactions
   infrastructure/tls/     the HTTPS listener's certificate and its reload
   infrastructure/onedb-values/   typed-value mapping, storage and reads
@@ -68,7 +68,7 @@ Persistent schema objects in use:
 
 The core API adds no storage structures beyond a typed value table or lookup table for a new RDF term kind or datatype ([ADR 0002](./docs/architecture/adr-0002-one-table-per-rdf-term-kind.md)). New logic is handled in services, mapping and validation.
 
-Each value is stored once per `dt*` table and reused. Fixed-size values are unique through a btree constraint (`uq_<table>_value`). Variable-length values (`dtDecimal`, `dtInteger`, `dtString`, `dtBinary`, `dtIri`) are unique through an exclusion constraint over a hash index (`ex_<table>_value`); a typed literal is unique within its datatype through a unique index on `("datatypeId", md5("value"))`, and a language-tagged literal within its language through one on `("languageTagId", md5("value"))`. The hash and the digest serve the same purpose: a btree index entry in PostgreSQL is limited to 2704 bytes, which caused longer texts and binary values to be rejected with `500`. A hash index stores only a hash code and compares the values themselves, so long values are now limited only by the request body limit. Re-applying the schema converts existing databases; the values are preserved.
+Each value is stored once per `dt*` table and reused. Fixed-size values are unique through a btree constraint (`uq_<table>_value`). Variable-length values (`dtDecimal`, `dtInteger`, `dtString`, `dtBinary`, `dtIri`) are unique through an exclusion constraint over a hash index (`ex_<table>_value`); a typed literal is unique within its datatype through a unique index on `("datatypeId", md5("value"))`, and a language-tagged literal within its language through one on `("languageTagId", md5("value"))`. The hash and the digest serve the same purpose: a btree index entry in PostgreSQL is limited to 2704 bytes, which caused longer texts and binary values to be rejected with `500`. A hash index stores only a hash code and compares the values themselves, so long values are now limited only by the request body limit, and an `xsd:decimal` or `xsd:integer` also by PostgreSQL's `numeric` limits (see `docs/api/api-layer.md`). Re-applying the schema converts existing databases; the values are preserved.
 
 ## Typed values
 
@@ -104,7 +104,7 @@ Key choices:
 - `integer` no longer routes to the smallest fitting integer table; explicit `short`, `int` and `long` now exist alongside `integer`.
 - `decimal` and legacy `numeric` both land in `dtDecimal`.
 - Each RDF term kind has its own table ([ADR 0002](./docs/architecture/adr-0002-one-table-per-rdf-term-kind.md)): an IRI is never confused with a string that looks like one, and `"x"`, `<x>` and `"x"^^xsd:anyURI` on one subject and predicate are three triples. A database from before the split is migrated once by `sql/OneDB Postgres.sql`.
-- `dateTime` is normalized to UTC before the value is stored in `dtDateTime`.
+- `dateTime` is normalized to UTC before the value is stored in `dtDateTime`, to the millisecond; see [docs/api/api-layer.md](./docs/api/api-layer.md#dates-and-times) for the accepted forms.
 - `time` is stored without a time zone, matching `time` in PostgreSQL.
 
 ## Generic triples
@@ -114,17 +114,17 @@ The core API deliberately exposes triples only through generic routes:
 - `POST /triples`: store one triple
 - `POST /triples/batch`: store several triples, `all-or-nothing` or `best-effort`
 - `POST /triples/transaction`: delete and insert exact triples atomically (see SHACL Core validation)
-- `GET /triples`: query by IDs or exact values, with `limit` (`1` to `1000`, default `50`) and `cursor` or `offset`
+- `GET /triples`: query by IDs or exact values, with `limit` (`1` to `1000`, default `50`) and `cursor` or `offset`, each in decimal digits
 - `GET /triples/:tripleId`
 - `GET /triples/subjects/:subjectValueListId`
 - `GET /triples/subjects/:subjectValueListId/predicates/:predicateValueListId`
-- `POST /triples/subjects/search`: subjects matching all given predicate/object patterns, each with its complete graph, paged by `cursor` and `limit` (`1` to `1000` subjects, default `50`)
+- `POST /triples/subjects/search`: subjects matching all given predicate/object patterns, each with its complete graph, paged by `cursor` and `limit` (`1` to `1000` subjects, default `50`); at most `TRIPLE_SEARCH_MAX_PATTERNS` patterns (default `20`, at most `50`) and `TRIPLE_SEARCH_MAX_OBJECTS` objects over all patterns (default `10000`), above which it answers `400`
 
 [docs/api/api-layer.md](./docs/api/api-layer.md) describes the input forms, filters and responses.
 
 Every route except `GET /health` and the OpenAPI document requires a client credential and a scope; see [Authentication, scopes and TLS](#authentication-scopes-and-tls).
 
-The HTTP request body limit is configurable through `HTTP_BODY_LIMIT_BYTES` (default `8388608`, i.e. 8 MiB; at most 64 MiB). It applies to all routes, including the transactional `POST /triples/batch`; a body above the configured limit returns `413` before any processing or storage starts.
+The HTTP request body limit is configurable through `HTTP_BODY_LIMIT_BYTES` (default `8388608`, i.e. 8 MiB; at most 64 MiB). It applies to all routes, including the transactional `POST /triples/batch`; a body above the configured limit returns `413` before any processing or storage starts. A JSON body may nest at most 32 levels of objects and arrays; a deeper one returns `400` before it is validated.
 
 All triple storage uses only:
 
@@ -139,7 +139,7 @@ All triple storage uses only:
 
 The production write path runs `shacl-engine@1.1.3` directly on RDF from
 OneDB. A single snapshot contains the data and the stored shapes, including RDF lists,
-nested shapes, logical combinations, Core targets, property paths and
+nested shapes, logical combinations, Core targets, the property paths the engine evaluates (see [Storing shapes](#storing-shapes)) and
 `rdfs:subClassOf` semantics. There is no schema registry, extra table or default
 domain content. Install a complete shape set in one atomic batch.
 
@@ -149,7 +149,8 @@ write validates only the focus nodes whose verdict the write can change, togethe
 everything their validation reads; a write that touches the shapes still validates in full
 (see `docs/architecture/incremental-validation.md`). It is off by default. All-or-nothing commits everything or nothing;
 best-effort judges each individual write as its own transaction.
-A PostgreSQL transaction lock serializes these writes. Direct SQL writes
+A PostgreSQL transaction lock serializes these writes, with a limit on the wait
+(see [Limits on waiting](#limits-on-waiting)). Direct SQL writes
 outside the API must respect the same lock; they are not covered by API validation.
 
 Routes:
@@ -163,7 +164,8 @@ Routes:
   Use that hash for the commit. Missing delete IDs or a stale hash
   return 409. A commit writes within the transaction and then validates
   the dataset as written once; a violation returns 400 and rolls back the whole
-  transaction. A dry run validates the intended end state in memory. Only exactly designated triples are
+  transaction. A dry run validates the intended end state in memory, with the inserted values as
+  storage will hold them, so it gives the verdict of the commit. Only exactly designated triples are
   deleted; shared values and other graphs are preserved.
 
 The subject routes under `/validation/subjects` are legacy adapters to the same engine (see
@@ -176,12 +178,19 @@ Only Violation blocks; Warning/Info are listed separately in `warnings`.
 SPARQL, scripts, AF, imports and recursive shapes are rejected, and so is
 `sh:qualifiedValueShapesDisjoint true` until the engine counts disjoint qualified values correctly
 ([ADR 0004](docs/architecture/adr-0004-refuse-disjoint-qualified-value-shapes.md),
-[#102](https://github.com/SynArch-NL/HealthyData/issues/102)). A dataset that already holds such a shape answers
-400 to every validated write until a write with `shapes:write` deletes the triple or sets it to `false`.
+[#102](https://github.com/SynArch-NL/HealthyData/issues/102)). So are a property path that nests path operators, `sh:flags` other than `i`, `m` and `s`,
+a `sh:pattern` that can backtrack exponentially, and a `sh:languageIn` member with an upper-case letter or the
+wildcard `*`, where the engine's verdict would be wrong or costly
+([ADR 0006](docs/architecture/adr-0006-deviations-from-shacl-core.md); see [Storing shapes](#storing-shapes)
+for the rules and for the deviations that are documented instead). A dataset that already holds such a shape answers
+400 to every validated write until a write with `shapes:write` removes or corrects the refused triple: it sets
+`sh:qualifiedValueShapesDisjoint` to `false`, or changes the path, the pattern or the flags. A `sh:languageIn` member is replaced
+in the same transaction, or the `sh:languageIn` triple is deleted; deleting only the member's `rdf:first` leaves a
+malformed list.
 `InvalidShapesGraph` (400) distinguishes schema errors from data violations.
 Worker errors, timeouts and the triple limit return recognizable 503 codes and a rollback,
 never a bypass. The error response carries the code in `code` (`ValidationEngineFailure`,
-`ValidationTimeout`, `ValidationResourceLimit`) and `retryable`. The worker caches compiled shapes by content hash, never data.
+`ValidationTimeout`, `ValidationResourceLimit`) and, except for an engine failure that the worker reports, `retryable`, which is `false` for now (#129). The worker caches compiled shapes by content hash, never data.
 Defaults: 30 seconds of engine execution per mutation, 5 minutes for an audit,
 250,000 stored triples and a worker heap limit of 512 MiB.
 All four are configurable through the SHACL environment variables; the heap through
@@ -193,20 +202,31 @@ higher `SHACL_MAX_DATA_TRIPLES` needs a larger heap.
 
 Storage limits remain: no native blank nodes, no
 arbitrary literal datatypes, and OneDB may normalize numeric/date lexical
-forms. Skolemized RDF lists and path nodes are treated as structural
-blank nodes in the adapter. Shapes must follow the concrete storage contract.
+forms. The nodes of the shapes' RDF lists and paths are treated as blank
+nodes by the validator ([ADR 0005](docs/architecture/adr-0005-blank-nodes-of-the-shapes-only.md));
+an RDF list in data stays a list of IRIs. Shapes must follow the concrete storage contract.
 
 ## Storing shapes
 
 Shapes are ordinary triples in the same store as the data, written through the same routes. Because they follow the OneDB storage contract, a few rules apply:
 
 - Write a complete shape set in one `all-or-nothing` batch or one `POST /triples/transaction`, so validation never sees half a shape set. A write that touches the shapes validates the whole dataset against the new shapes.
-- OneDB has no blank nodes. Give node shapes, property shapes, RDF list nodes and path nodes an IRI. The adapter treats the subjects of `rdf:first`, `rdf:rest` and the path operators (`sh:inversePath`, `sh:alternativePath`, `sh:zeroOrMorePath`, `sh:oneOrMorePath`, `sh:zeroOrOnePath`) as blank nodes.
+- OneDB has no blank nodes. Give node shapes, property shapes, RDF list nodes and path nodes an IRI of their own. The validator treats as blank nodes exactly the nodes of the shapes' lists and paths: the nodes of the lists that `sh:in`, `sh:and`, `sh:or`, `sh:xone`, `sh:languageIn` and `sh:ignoredProperties` name, and the path nodes that `sh:path` reaches (`rdf:first`/`rdf:rest` sequences, `sh:inversePath`, `sh:alternativePath`, `sh:zeroOrMorePath`, `sh:oneOrMorePath`, `sh:zeroOrOnePath`). Any other IRI stays an IRI, also an RDF list in data, and a report names it by its IRI. Such a node of the shapes may not be used as a predicate (`InvalidShapesGraph`), and a literal may not stand in for one. Check that the predicates of a new shape carry no `rdf:first` or `rdf:rest`: a list written on a predicate before a shape names it as its path turns the path into that list, until data uses the predicate and the write is refused ([ADR 0005](docs/architecture/adr-0005-blank-nodes-of-the-shapes-only.md), [#163](https://github.com/SynArch-NL/HealthyData/issues/163)).
 - `sh:in`, `sh:and`, `sh:or`, `sh:xone`, `sh:languageIn`, `sh:ignoredProperties` and sequence and alternative paths take an RDF list: an `rdf:first`/`rdf:rest` chain that ends in `rdf:nil`. A repeated `sh:in` without a list is rejected with `InvalidShapesGraph`.
+- A property path is one step, or a sequence of two or more steps. A step is a predicate; `sh:inversePath`, `sh:zeroOrOnePath`, `sh:zeroOrMorePath` or `sh:oneOrMorePath` around a predicate; or `sh:alternativePath` of predicates. For example `(ex:id [sh:inversePath ex:id])` and `([sh:alternativePath (ex:p ex:q)] ex:r)` are supported. The engine reads the operand of an operator as a predicate, so a path that nests operators finds no or too few values, and a constraint on it would not be checked. HD refuses such a path with `InvalidShapesGraph`: an operator around another operator (`[sh:inversePath [sh:alternativePath (ex:p ex:q)]]`), an alternative with a member that is not a predicate, an operator around a sequence, a sequence inside a sequence (write it as one sequence instead), and `rdf:nil` (`()`) as the whole path, which the engine reads as an empty sequence ([ADR 0006](docs/architecture/adr-0006-deviations-from-shacl-core.md), [#116](https://github.com/SynArch-NL/HealthyData/issues/116)).
 - Counts and lengths (`sh:minCount`, `sh:maxCount`, `sh:minLength`, `sh:maxLength`, `sh:qualifiedMinCount`, `sh:qualifiedMaxCount`) are `xsd:integer` literals, `sh:pattern` and `sh:flags` are `xsd:string`, and `sh:closed`, `sh:deactivated`, `sh:uniqueLang` and `sh:qualifiedValueShapesDisjoint` are `xsd:boolean`. `sh:class`, `sh:datatype`, `sh:nodeKind`, `sh:targetClass`, `sh:targetSubjectsOf` and `sh:targetObjectsOf` take an IRI.
 - `rdfs:subClassOf` triples in the store count for `sh:targetClass` and `sh:class`, as SHACL Core defines.
 - Literal values in shapes (`sh:in`, `sh:hasValue`, the range constraints) must match how OneDB stores values; OneDB normalizes some lexical forms, for example `xsd:dateTime` to UTC.
-- The members of `sh:languageIn` are `xsd:string` literals (`"nl"`). `sh:message`, `sh:name` and `sh:description` may be language-tagged; a validation report joins all messages of a result with `; `, whatever their language.
+- The members of `sh:languageIn` are `xsd:string` literals in lower case (`"nl"`, `"en-us"`): HD stores language tags in lower case, so an upper-case member is refused with `InvalidShapesGraph`. So is the wildcard `"*"`, which the engine would match against no tag at all; to allow any language, leave `sh:languageIn` out. `sh:message`, `sh:name` and `sh:description` may be language-tagged; a validation report joins all messages of a result with `; `, whatever their language.
+- `sh:pattern` runs as a JavaScript regular expression, not in the XPath dialect that SHACL names. Character class subtraction and the classes `\i` and `\c` do not exist, and `\p{Lu}` is not a Unicode class, because the `u` flag is not accepted. `sh:flags` takes only `i`, `m` and `s`. A pattern that can take exponential time on some values is refused with `InvalidShapesGraph`: one in which a part that repeats (`*`, `+`, `{2,}`, `{25}`) holds a quantifier whose count varies (`*`, `+`, `?`, `{1,3}`), as `^(a+)+$` and `^(a?){25}a{25}$` do; one with more than 25 varying quantifiers; and one with syntax the check cannot read, such as lookbehind. An optional part and a fixed count are fine: `^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$` and `^[1-9][0-9]{3}( ?[A-Z]{2})?$` are accepted. The check is a heuristic. It also refuses `^[a-z]+(-[a-z]+)*$`, which runs in linear time; `^[a-z](-[a-z]|[a-z])*$` matches the same values and is accepted. It lets `^(a|a)*$` and polynomial patterns such as `.*.*=.*` through, which the mutation timeout then bounds ([ADR 0006](docs/architecture/adr-0006-deviations-from-shacl-core.md)).
+
+The engine deviates from SHACL Core in a few places that HD does not refuse. A shape that relies on SHACL Core there gets another verdict:
+
+- **Closed shapes.** A closed shape (`sh:closed true`) allows the first predicate of every property shape's path, where SHACL Core allows only the paths that are IRIs. A forward `ex:p` is therefore allowed by `[sh:inversePath ex:p]`, a sequence `(ex:p ex:q)`, `[sh:zeroOrMorePath ex:p]`, `[sh:oneOrMorePath ex:p]` and `[sh:zeroOrOnePath ex:p]`, and by `[sh:alternativePath (ex:p ex:q)]`, which does not allow `ex:q`. The path of a deactivated property shape is not allowed.
+- **Implicit class targets.** Every `sh:NodeShape` is an implicit class target, also when it is not an `rdfs:Class`, so data typed with the IRI of a node shape is validated against it. A `sh:PropertyShape` that is also an `rdfs:Class` is not one, so data typed with its IRI is not validated against it.
+- **`sh:languageIn` prefixes.** It matches a prefix without a hyphen boundary: `("en")` also accepts `@eng`, not only `@en` and `@en-us`.
+
+A run of the W3C SHACL Core test suite is recorded in [ADR 0006](docs/architecture/adr-0006-deviations-from-shacl-core.md#conformance-run).
 
 For example, an observation must have exactly one status, `final` or `amended`. In Turtle, with every node an IRI:
 
@@ -236,9 +256,78 @@ Three older routes remain for existing clients. They run on the same SHACL Core 
 
 - `POST /validation/subjects/:subjectValueListId` validates an existing subject against a JSON shape in the request. The shape is converted to RDF with the subject as `sh:targetNode`; a subject without the shape's `targetClass` as `rdf:type` returns a `TargetClassMismatch` error in the report.
 - `POST /validation/subjects/:subjectValueListId/resolved` validates the whole dataset against the stored shapes and returns the results for this subject.
-- `GET /validation/subjects/:subjectValueListId/shapes` returns summaries of the stored shapes whose `sh:targetClass` matches an `rdf:type` of the subject, in the JSON shape format. Constructs the format cannot express are left out, so the summaries are not the validation source. With `includeGraph=true` the response also contains the subject graph and the complete stored shape graph (`shapeTriples`).
+- `GET /validation/subjects/:subjectValueListId/shapes` returns summaries of the stored shapes whose `sh:targetClass` matches an `rdf:type` of the subject, in the JSON shape format. Constructs the format cannot express are left out, so the summaries are not the validation source. With `includeGraph=true` the response also contains the subject graph and the complete stored shape graph (`shapeTriples`), read without a validation run; the client then needs `triples:read` as well, since the subject graph is data.
 
 The summaries come from `ShapeRepository`, behind the `ShapeCatalog` port, and the subject graphs from `OneDbSubjectGraphRepository`, behind the `SubjectGraphRepository` port.
+
+## Limits on waiting
+
+A request waits for a pooled connection, for the validation lock, for PostgreSQL and for the
+client's own data, and each of these waits has a limit while PostgreSQL answers. The four `DB_*` and
+`HTTP_*` limits below are environment variables in milliseconds, from 1 to 86,400,000 (a day):
+
+| Variable | Default | Bounds | When exceeded |
+| --- | --- | --- | --- |
+| `DB_POOL_ACQUIRE_TIMEOUT_MS` | `10000` | the wait for a pooled connection, connecting included | `503` `DatabaseUnavailable`, `retryable: true`; also when PostgreSQL cannot be reached or refuses the connection |
+| `DB_LOCK_TIMEOUT_MS` | `60000` | the wait of a write, a dry run or an audit for the validation lock, in the process and in PostgreSQL together; a connection that the pool gives only after that limit adds up to `DB_POOL_ACQUIRE_TIMEOUT_MS` | `503` `LockTimeout`, `retryable: true`; nothing is written |
+| `DB_STATEMENT_TIMEOUT_MS` | `60000` | one SQL statement (PostgreSQL's `statement_timeout`; not the work of `COMMIT`, which PostgreSQL does not cancel) | PostgreSQL cancels the statement, also when its caller has gone; `503` `StatementTimeout`, `retryable: false` |
+| `HTTP_REQUEST_TIMEOUT_MS` | `60000` | the time a client takes to send a whole request, headers and body (also Node's `headersTimeout`, which is no longer) | Node answers `408` and closes the connection; it checks every 30 seconds, so the answer can come up to 30 seconds later |
+| `SHACL_MUTATION_TIMEOUT_MS`, `SHACL_AUDIT_TIMEOUT_MS` | `30000`, `300000` | the validation of a write and of an audit | `503` `ValidationTimeout` (see [SHACL Core validation](#shacl-core-validation)) |
+
+The validation lock serializes the writes, dry runs and audits of every HD instance on one
+database. Within one process they wait for it in a queue, first come first served, without a
+database connection; only the first of them waits in PostgreSQL. So writers that wait cannot take
+the pool from reads. `GET /health` checks the database over a connection of its own, so it answers
+while the pool is busy. PostgreSQL sees up to `DB_POOL_MAX` + 1 connections per instance, plus those
+of the previous pool while a renewed client certificate replaces it. The limit on the validation lock
+applies to that lock only: the rest of the write's transaction has the database's own
+`lock_timeout`, and another lock that is not free in time answers `503` `LockTimeout` "Timed out
+waiting for a database lock".
+
+An audit (`POST /validation/dataset`) holds the validation lock for its whole validation, up to
+`SHACL_AUDIT_TIMEOUT_MS`: writes that arrive meanwhile wait, and answer `503` `LockTimeout` after
+`DB_LOCK_TIMEOUT_MS`. An audit therefore validates a state that no write changes while it runs.
+Reading a snapshot instead would not let writes through sooner: the validator runs one validation at
+a time, so they would wait behind the audit there, without a limit.
+
+HD's connections to PostgreSQL use TCP keepalive, first probing after 10 seconds without traffic, so
+an idle connection that goes silent without being closed is given up after the operating system's
+keepalive probes fail, not after its default idle time of hours.
+
+A statement whose reply does not come within `DB_STATEMENT_TIMEOUT_MS` plus five seconds ends its
+connection. PostgreSQL cancels a statement that runs longer than `DB_STATEMENT_TIMEOUT_MS` itself and
+answers, so this limit is for a reply that never comes: a server or proxy that keeps the connection
+open without answering acknowledges HD's data and its keepalive probes, so TCP never gives up on it,
+and a host that has gone while HD's data is unacknowledged, TCP gives up on only after minutes. The
+limit applies to every statement of a transaction (`BEGIN`, the attribution, `COMMIT` and `ROLLBACK`
+included), to a read, and to the database check of `GET /health`. The request answers `503`
+`Database connection lost` (`GET /health`: `Database is unavailable`), and the pool drops the
+connection. Whether a `COMMIT` that got no reply took effect is unknown, and HD logs that.
+
+The writes behind it in the process go on once PostgreSQL sees that HD ended the connection: the
+backend's transaction ends, and with it the validation lock. Writes that waited for the lock longer
+than `DB_LOCK_TIMEOUT_MS` meanwhile (60 seconds by default, less than the 65 seconds of the reply
+limit) have answered `503` `LockTimeout` before that. When PostgreSQL does not see the connection end,
+because the network between them dropped its state without a word, the backend keeps the validation
+lock, for the writes of every instance, until the limit on a session idle in a transaction below ends
+it. When the backend is blocked sending a large reply, it does not act on that limit or on
+`statement_timeout`, and keeps the lock until its own TCP gives up on the connection.
+
+PostgreSQL ends a session of HD that stays idle in a transaction for longer than
+`SHACL_AUDIT_TIMEOUT_MS` plus `SHACL_MUTATION_TIMEOUT_MS` plus five seconds
+(`idle_in_transaction_session_timeout`, set when the connection starts; 335 seconds by default, and at
+most 2,147,483,647 milliseconds, the largest value PostgreSQL takes). A transaction of HD is idle
+while the SHACL worker validates. This ends a transaction that an HD process left behind when it
+went, or that HD can no longer reach, which releases the validation lock it held. It can also end a
+live transaction whose validation waited too long in the validator (below).
+
+Not bounded yet:
+
+- the wait of a validation for the ones before it in the validator. Writes never wait there behind
+  one another, but they can wait behind the legacy subject routes, which validate without the lock
+  and with the audit's time limit ([#165](https://github.com/SynArch-NL/HealthyData/issues/165)). A
+  write, a dry run or an audit that waits there for longer than the limit on a session idle in a
+  transaction above answers `503` `Database connection lost`, an audit after doing its work.
 
 ## Reliability and consistency
 
@@ -246,6 +335,8 @@ The summaries come from `ShapeRepository`, behind the `ShapeCatalog` port, and t
 - RDF metadata resolution for triple reads and subject graph reads lives in one place, so semantic interpretation stays consistent
 - batch error mapping uses one shared helper, so request mapping and runtime processing follow the same status and message rules
 - explicit shape input guards that `minCount` may not exceed `maxCount`
+- a transaction whose PostgreSQL connection ends (PostgreSQL restarts or fails over, its backend is terminated, the network connection is reset) answers `503` `Database connection lost`, and the process keeps serving with new connections; an idle connection that goes silent without being closed is noticed by TCP keepalive, one with a statement in flight when its reply has not come within `DB_STATEMENT_TIMEOUT_MS` plus five seconds (see [Limits on waiting](#limits-on-waiting))
+- any other uncaught exception ends the process, as Node does by default: run HD under a supervisor that restarts it, such as systemd or a container restart policy (`npm run dev` starts it again only after a file changes)
 
 Remaining risk inherent to the existing OneDB schema:
 
@@ -277,7 +368,7 @@ Supported RDF literal datatypes:
 - `xsd:hexBinary`
 - `rdf:langString`, only with a language tag, and only as object
 
-A language-tagged literal is stored with its tag in lower case (RDF compares tags case-insensitively), so `"x"@nl`, `"x"@en` and the plain `"x"` are three values and three triples on one subject and predicate. Reads return the lexical form as `rawValue` and the tag as `language`, with or without metadata. SHACL validation sees the literal with its language, so `sh:languageIn`, `sh:uniqueLang`, `sh:datatype rdf:langString` and `sh:pattern` work as specified. See `docs/api/api-layer.md` for the input rules.
+A language-tagged literal is stored with its tag in lower case (RDF compares tags case-insensitively), so `"x"@nl`, `"x"@en` and the plain `"x"` are three values and three triples on one subject and predicate. Reads return the lexical form as `rawValue` and the tag as `language`, with or without metadata. SHACL validation sees the literal with its language, so `sh:languageIn`, `sh:uniqueLang`, `sh:datatype rdf:langString` and `sh:pattern` apply to it; see [Storing shapes](#storing-shapes) for where `sh:languageIn` and `sh:pattern` deviate from SHACL Core. See `docs/api/api-layer.md` for the input rules.
 
 ## Examples
 
@@ -354,9 +445,9 @@ Expanded output:
 HD authenticates services, not people ([ADR 0001](docs/architecture/adr-0001-authentication-and-authorization.md)); the application on top of it authenticates and authorizes its end users. [docs/api/api-layer.md](docs/api/api-layer.md#authentication-scopes-and-tls) describes the contract, including the exact `401`, `403` and `400` answers.
 
 - **Credential:** `Authorization: Bearer <clientId>.<secret>`, or a TLS client certificate of the environment's CA whose CN is the client's `certificateSubject` (`TLS_CLIENT_CERT`, below). `GET /health`, `GET /docs` and `GET /docs/openapi.json` are public.
-- **Scopes:** `triples:read` (all `GET /triples*` routes and `POST /triples/subjects/search`), `triples:write` (`POST /triples`, `POST /triples/batch`), `triples:transaction` (`POST /triples/transaction`), `shapes:write` (in addition, for any write that inserts or deletes SHACL shape triples), `validation:read` (`GET /validation/capabilities`, `GET /validation/subjects/:id/shapes`), `validation:audit` (the `POST /validation/*` routes). Give each caller its own client with the fewest scopes it needs.
+- **Scopes:** `triples:read` (all `GET /triples*` routes and `POST /triples/subjects/search`), `triples:write` (`POST /triples`, `POST /triples/batch`), `triples:transaction` (`POST /triples/transaction`), `shapes:write` (in addition, for any write that inserts or deletes SHACL shape triples), `validation:read` (`GET /validation/capabilities`, `GET /validation/subjects/:id/shapes`, which with `includeGraph=true` needs `triples:read` too), `validation:audit` (the `POST /validation/*` routes). Give each caller its own client with the fewest scopes it needs.
 - **End user:** an optional `x-on-behalf-of` header (at most 256 printable characters) is written to the audit line and set as `hd.on_behalf_of` in the transaction; HD does not interpret it.
-- **Audit:** one JSON log line with logger context `Audit` per write (and per read with `AUDIT_LOG_READS=true`), and one per refused request. A request authenticated by a client certificate names its fingerprint (lowercase hex, as `step certificate fingerprint` prints it) and expiry. Texts a caller chooses are cut to 256 characters, and characters that could disguise a line in a log viewer are written as `\uXXXX` escapes. Under `TLS_CLIENT_CERT=optional` also a warning `certificate-ignored`, once per connection, when a client certificate did not authenticate a request and the bearer credential did. Each transaction of a request sets `hd.client`, `hd.on_behalf_of` and `application_name = hd:<clientId>` in PostgreSQL.
+- **Audit:** one JSON log line with logger context `Audit` per write (and per read with `AUDIT_LOG_READS=true`), and one per refused request, written at every `LOG_LEVEL`: the audit lines have a logger of their own. A write's line says whether the write committed (`committed`), also when its response failed afterwards, and every line names the TCP peer of the connection (`peer`), taken when the request arrives. A request authenticated by a client certificate names its fingerprint (lowercase hex, as `step certificate fingerprint` prints it) and expiry. Texts a caller chooses are cut to 256 characters, and characters that could disguise a line in a log viewer are written as `\uXXXX` escapes. Under `TLS_CLIENT_CERT=optional` also a warning `certificate-ignored`, once per connection, when a client certificate did not authenticate a request and the bearer credential did. Each transaction of a request sets `hd.client`, `hd.on_behalf_of` and `application_name = hd:<clientId>` in PostgreSQL.
 
 Clients are configured in `AUTH_CLIENTS`, a JSON array; HD holds only the SHA-256 hash of each secret:
 
@@ -406,7 +497,18 @@ Install:
 npm install
 ```
 
-Development server (`.env` from `.env.example`: plain HTTP with `TLS_MODE=off`, a database connection without TLS with `DB_SSL_MODE=disable`, and the development client `hd-dev`, see [Local Docker workflow](#local-docker-workflow); the warnings about `TLS_MODE=off` and `DB_SSL_MODE=disable` in the log are expected):
+A database for the development server: `.env` from `.env.example` points at the database `onedb` as `onedb`/`change-me` on `127.0.0.1:5432`, without TLS. Outside the Docker stack, a PostgreSQL container gives it; apply the schema file, then the generic fixtures:
+
+```bash
+docker run -d --name hd-devdb -p 127.0.0.1:5432:5432 -e POSTGRES_USER=onedb -e POSTGRES_PASSWORD=change-me -e POSTGRES_DB=onedb postgres:16-alpine
+until docker exec hd-devdb pg_isready -h 127.0.0.1 -U onedb >/dev/null; do sleep 1; done
+docker exec -i hd-devdb psql -v ON_ERROR_STOP=1 -q -U onedb -d onedb < "sql/OneDB Postgres.sql"
+npm run seed
+```
+
+Here HD connects as the container's bootstrap superuser, not as `onedb_api` as in the Docker stack. `docker stop hd-devdb` and `docker start hd-devdb` keep the data; `docker rm -f hd-devdb` removes it. After a pull, apply the schema file again: it is an idempotent migration.
+
+Development server (`.env` from `.env.example`: plain HTTP on `127.0.0.1` only with `TLS_MODE=off`, a database connection without TLS with `DB_SSL_MODE=disable`, and the development client `hd-dev`, see [Local Docker workflow](#local-docker-workflow); the warnings about `TLS_MODE=off` and `DB_SSL_MODE=disable` in the log are expected):
 
 ```bash
 npm run start:dev
@@ -431,17 +533,21 @@ Typecheck:
 npm run typecheck
 ```
 
-Tests:
+Tests, unit and e2e, against a disposable PostgreSQL (`npm test` is the one test command; CI runs it too):
 
 ```bash
-npm run test
+docker run -d --rm --name hd-testdb -p 127.0.0.1::5432 -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres postgres:16-alpine
+until docker exec hd-testdb pg_isready -h 127.0.0.1 -U postgres >/dev/null; do sleep 1; done
+DB_PORT=$(docker port hd-testdb 5432/tcp | head -1 | sed 's/.*://') npm test
+docker stop hd-testdb
 ```
 
-Integration tests against a local PostgreSQL instance:
+What the tests need:
 
-```bash
-npm run test:integration
-```
+- A PostgreSQL whose contents may be lost, and a superuser on it. The e2e suites create their database, apply the schema file, empty the OneDB tables, drop and alter objects, create the roles `onedb_owner` and `onedb_api` and hand the database to `onedb_owner`. That is also why they do not run inside the Docker stack, whose HD connects as `onedb_api`. Without `DB_*` they connect to `onedb_schema_test_codex` on `127.0.0.1:5432` as `postgres`/`postgres`, and create that database if it is missing.
+- The `openssl` command: four spec files create test certificates with it.
+
+The tests do not load `.env`, which holds the settings of `npm run dev`; set `DB_*` in the shell. The test database guard refuses every database but `onedb_schema_test_codex` before the suites connect, unless `TEST_DB_DISPOSABLE` names it (`DB_NAME=onedb_ci TEST_DB_DISPOSABLE=onedb_ci npm test`); see [Test bootstrap](#test-bootstrap).
 
 Reload the generic fixtures:
 
@@ -454,9 +560,9 @@ Continuous integration:
 - GitHub Actions (`.github/workflows/ci.yml`) runs on every pull request and on pushes to `main`.
 - A pull request against `main` that only changes documentation (`docs/**` and Markdown files in the root) skips the tests and the TLS smoke test: the job `changes` classifies the changed files, renames under both names. When that job fails, the tests run anyway, as a skipped required check counts as passed.
 - It runs on the repository's configured runner: the Actions variable `CI_RUNS_ON` (one runner label), by default the self-hosted runner with the labels `self-hosted`, `Linux` and `X64`. A pull request from a fork goes to a GitHub-hosted runner, unless it changes the workflow, so this is no security boundary. On the self-hosted runner a job cannot install a system package, as it has no `sudo`.
-- On Node 22 it runs `npm ci`, `npm run typecheck`, `npm run build`, `npm run check:build` and the full Vitest suite (`npx vitest run tests`).
+- On Node 22 it runs `npm ci`, `npm run typecheck`, `npm run build`, `npm run check:build` and the full Vitest suite (`npm test`).
 - The e2e suites run against a disposable `postgres:16-alpine` service container; `DB_*` is set in the workflow, as there is no `.env` in CI, with `DB_SSL_MODE=disable` because the container has no CA. The container gets a free host port of Docker's choice on `127.0.0.1` only (`DB_PORT` on the test step), because the runner shares the host with other Docker stacks and the container's password is a fixed test value.
-- A second job, `tls-smoke`, starts a disposable copy of the Docker stack (its own Compose project `hd-ci-<run>`, a free published port, `net-db` on `10.231.9.0/24` through `HD_NET_DB_SUBNET`), exports the CA's root and the development client's certificate, and runs `npm run smoke:tls` with client certificates `optional` (forced renewals of HD's certificate and of its database client certificate, the database checks inside HD's host group, the CA's refusal of a name outside its policy), then recreates HD with `required` and runs it again; the stack is removed with its volumes afterwards, also when the job fails.
+- A second job, `tls-smoke`, writes a `.env` with development settings that the stack's HD must not load, starts a disposable copy of the Docker stack (its own Compose project `hd-ci-<run>`, a free published port, `net-db` on `10.231.9.0/24` through `HD_NET_DB_SUBNET`), exports the CA's root and the development client's certificate, and runs `npm run smoke:tls` with client certificates `optional` (forced renewals of HD's certificate and of its database client certificate, the database checks inside HD's host group, the CA's refusal of a name outside its policy), then recreates HD with `required` and runs it again; the stack is removed with its volumes afterwards, also when the job fails.
 
 TLS smoke test against a running stack (`docker compose up` first, and the root and the client certificate copied out as in [Local Docker workflow](#local-docker-workflow); the default credential is the development client's):
 
@@ -480,7 +586,7 @@ Swagger:
 
 For a reproducible development start from a clean environment:
 
-1. Set `CA_PROVISIONER_PASSWORD` and `POSTGRES_PASSWORD` in `.env` (see `.env.example`); Compose reads them from there and refuses to start without them. Generate a value for each with:
+1. Set `CA_PROVISIONER_PASSWORD` and `POSTGRES_PASSWORD` in `.env` (see `.env.example`); Compose reads them from there and refuses to start without them. The stack's HD is configured by `docker-compose.yml` alone: its container sees the repository, `.env` included, but HD and the seed script do not load it (`DOTENV_PATH=/dev/null`), so the settings for `npm run dev`, such as `AUTH_DISABLED`, and the passwords stay out of HD's process. Generate a value for each with:
 
 ```bash
 openssl rand -hex 32
@@ -621,15 +727,6 @@ curl --cacert .pki/root_ca.crt -X POST https://localhost:3000/triples \
   }'
 ```
 
-4. The integration tests do not run inside the stack: they create their database, apply the schema and empty the tables, which `onedb_api` may not do (phase 2). Run them as CI does, against a disposable PostgreSQL:
-
-```bash
-docker run -d --rm --name hd-testdb -p 127.0.0.1::5432 -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres postgres:16-alpine
-DB_HOST=127.0.0.1 DB_PORT=$(docker port hd-testdb 5432/tcp | head -1 | sed 's/.*://') DB_NAME=onedb_schema_test_codex \
-  DB_USER=postgres DB_PASSWORD=postgres DB_SSL_MODE=disable npx vitest run tests
-docker stop hd-testdb
-```
-
 ## Test bootstrap
 
 The e2e tests stay Linux- and CI-friendly:
@@ -639,7 +736,9 @@ The e2e tests stay Linux- and CI-friendly:
 - they reset only the mutable OneDB tables between tests
 - they rely exclusively on `dataTypes`, `valueList`, `Triples` and the active `dt*` tables with their lookup tables
 
-They run over `app.inject()` without a socket: `tests/auth/test-client.helper.ts` sets `TLS_MODE=off` and an all-scope test client whatever `.env` says, and the suites send its bearer credential. It also sets `DB_SSL_MODE=disable` unless `DB_SSL_MODE` is set, and drops a `DB_SSL` left in `.env`; the test bootstrap's own connection uses the same TLS settings as HD (`src/infrastructure/db/pg-ssl-options.ts`), so inside the Docker stack the suites connect with `verify-full` and the client certificate. Run them only against a disposable database: they empty the mutable OneDB tables of the database that `DB_*` points to. The database name defaults to `onedb_schema_test_codex` and is created if it is missing, but values from `.env` take precedence. Without a reachable PostgreSQL every e2e suite that needs it fails; only `tests/health.e2e-spec.ts` runs without it.
+They run over `app.inject()` without a socket: `tests/auth/test-client.helper.ts` sets `TLS_MODE=off` and an all-scope test client whatever the environment says, and the suites send its bearer credential. It also sets `DB_SSL_MODE=disable` unless `DB_SSL_MODE` is set, and drops a `DB_SSL` left in the environment; the test bootstrap's own connection uses the same TLS settings as HD (`src/infrastructure/db/pg-ssl-options.ts`), so `DB_SSL_MODE` and the other `DB_SSL_*` variables apply to it as they do to HD.
+
+The tests do not load `.env`: `DB_*` come from the shell or from the defaults in `tests/onedb-test-db.ts` (`onedb_schema_test_codex` on `127.0.0.1:5432` as `postgres`/`postgres`; the database is created if it is missing). Run them only against a disposable database: besides emptying the OneDB tables, some suites drop and alter objects, create roles and hand the database to `onedb_owner`. The test database guard (`assertDisposableTestDatabase` in `tests/onedb-test-db.ts`) enforces that: every e2e suite stops before its first connection when `DB_NAME` is not `onedb_schema_test_codex` and `TEST_DB_DISPOSABLE` does not name it, and the bootstrap checks the database a connection is on (`current_database()`) again before it applies the schema and before it empties the tables. Without a reachable PostgreSQL every e2e suite that needs it fails; only `tests/health.e2e-spec.ts` runs without it.
 
 ## Out of scope
 

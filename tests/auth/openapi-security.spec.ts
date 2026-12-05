@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AppModule } from '../../src/app.module';
 import { configureHttpApp } from '../../src/app.setup';
 import { DatabaseService } from '../../src/infrastructure/db/database.service';
-import { configureTestAuthEnv } from './test-client.helper';
+import { bearer, configureTestAuthEnv } from './test-client.helper';
 
 type Operation = {
   description?: string;
@@ -42,6 +42,11 @@ describe('OpenAPI document', () => {
   it('is public, like the UI and /health', async () => {
     expect((await app.inject({ method: 'GET', url: '/docs' })).statusCode).toBeLessThan(400);
     expect((await app.inject({ method: 'GET', url: '/health' })).statusCode).toBe(200);
+  });
+
+  it('serves no YAML document: /docs-yaml is not a route', async () => {
+    expect((await app.inject({ method: 'GET', url: '/docs-yaml', headers: { authorization: bearer() } })).statusCode).toBe(404);
+    expect((await app.inject({ method: 'GET', url: '/docs-yaml' })).statusCode).toBe(401);
   });
 
   it('serves the assets of the UI, which @fastify/static serves', async () => {

@@ -1,6 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 
-import { normalizeDateTimeForOneDbStorage } from '../../domain/lexical/date-time';
+import { isCalendarDate, normalizeDateTimeForOneDbStorage } from '../../domain/lexical/date-time';
 import { normalizeAndValidateAbsoluteUri } from '../../domain/lexical/uri';
 import { normalizeLanguageTag } from '../../domain/rdf/rdf-language-tag';
 import {
@@ -128,9 +128,15 @@ export function resolveOneDbWriteMapping(input: ValueStorageInput): ResolvedValu
   }
 
   if (isFloatValueInput(input)) {
+    // A double beyond the float range rounds to infinity, which HD does not store (#182).
+    const rawValue = Math.fround(normalizeFloatingPointValue(input.value, 'xsd:float'));
+    if (!Number.isFinite(rawValue)) {
+      throw new BadRequestException('xsd:float values must be finite numeric literals');
+    }
+
     return {
       mapping: requireMapping(6),
-      rawValue: Math.fround(normalizeFloatingPointValue(input.value, 'xsd:float')),
+      rawValue,
     };
   }
 
@@ -211,8 +217,31 @@ function requireMapping(dataTypeId: number): OneDbValueMapping {
   return mapping;
 }
 
+/**
+ * The digits that PostgreSQL's unconstrained `numeric` holds before the decimal point and after it.
+ * The canonical value is checked, so leading and trailing zeros do not count; a value beyond the limits
+ * would fail in PostgreSQL (SQLSTATE 22003), after a dry run had accepted it (#178).
+ */
+export const NUMERIC_MAX_INTEGER_DIGITS = 131072;
+const NUMERIC_MAX_FRACTION_DIGITS = 16383;
+
+/**
+ * The digits of a whole-number token without its sign and leading zeros. Counted before `BigInt`, whose
+ * parse of a token of the body's size takes seconds, so a value beyond the limit costs no more than its
+ * length (#178).
+ */
+export function integerDigitCount(token: string): number {
+  let start = token.startsWith('+') || token.startsWith('-') ? 1 : 0;
+  while (start < token.length - 1 && token.charCodeAt(start) === 48) start++;
+  return token.length - start;
+}
+
 function normalizeCanonicalIntegerValue(value: string | number | bigint, datatype: string): string {
   const normalized = normalizeIntegerToken(value, datatype);
+
+  if (integerDigitCount(normalized) > NUMERIC_MAX_INTEGER_DIGITS) {
+    throw new BadRequestException(`${datatype} values must have at most ${NUMERIC_MAX_INTEGER_DIGITS} digits, as PostgreSQL's numeric holds`);
+  }
 
   return BigInt(normalized).toString();
 }
@@ -294,7 +323,16 @@ function normalizeDecimalStorageValue(value: string | number | bigint): string {
     );
   }
 
-  return canonicalizeDecimalString(normalizedValue);
+  const canonical = canonicalizeDecimalString(normalizedValue);
+  const [integerPart = '', fractionPart = ''] = canonical.replace(/^-/, '').split('.');
+
+  if (integerPart.length > NUMERIC_MAX_INTEGER_DIGITS || fractionPart.length > NUMERIC_MAX_FRACTION_DIGITS) {
+    throw new BadRequestException(
+      `xsd:decimal values must have at most ${NUMERIC_MAX_INTEGER_DIGITS} digits before the decimal point and ${NUMERIC_MAX_FRACTION_DIGITS} after it, as PostgreSQL's numeric holds`,
+    );
+  }
+
+  return canonical;
 }
 
 function canonicalizeDecimalString(value: string): string {
@@ -302,7 +340,7 @@ function canonicalizeDecimalString(value: string): string {
   const unsignedValue = value.startsWith('+') || value.startsWith('-') ? value.slice(1) : value;
   const [integerPartRaw, fractionalPartRaw] = unsignedValue.split('.');
   const integerPart = (integerPartRaw ?? '0').replace(/^0+(?=\d)/, '') || '0';
-  const fractionalPart = (fractionalPartRaw ?? '').replace(/0+$/, '');
+  const fractionalPart = withoutTrailingZeros(fractionalPartRaw ?? '');
   const isZero = integerPart === '0' && fractionalPart.length === 0;
   const sign = isNegative && !isZero ? '-' : '';
 
@@ -311,6 +349,16 @@ function canonicalizeDecimalString(value: string): string {
   }
 
   return `${sign}${integerPart}.${fractionalPart}`;
+}
+
+/**
+ * Digits without their trailing zeros. A scan, not `replace(/0+$/, '')`: that regex tries every
+ * position of a run of zeros that a non-zero digit ends, which takes quadratic time (#178).
+ */
+function withoutTrailingZeros(digits: string): string {
+  let end = digits.length;
+  while (end > 0 && digits.charCodeAt(end - 1) === 48) end--;
+  return digits.slice(0, end);
 }
 
 function normalizeFloatingPointValue(value: string | number, datatype: 'xsd:double' | 'xsd:float'): number {
@@ -346,14 +394,7 @@ function normalizeDateStorageValue(value: string): string {
   const year = Number.parseInt(yearToken ?? '', 10);
   const month = Number.parseInt(monthToken ?? '', 10);
   const day = Number.parseInt(dayToken ?? '', 10);
-  const parsedDate = new Date(Date.UTC(year, month - 1, day));
-
-  if (
-    Number.isNaN(parsedDate.getTime()) ||
-    parsedDate.getUTCFullYear() !== year ||
-    parsedDate.getUTCMonth() + 1 !== month ||
-    parsedDate.getUTCDate() !== day
-  ) {
+  if (!isCalendarDate(year, month, day)) {
     throw new BadRequestException('xsd:date values must be valid calendar dates');
   }
 
@@ -377,7 +418,9 @@ function normalizeTimeStorageValue(value: string): string {
     throw new BadRequestException('xsd:time values must represent valid clock times without timezone');
   }
 
-  return normalizedValue;
+  // The canonical form, as PostgreSQL writes a time back: no trailing zeros in the fraction, and no
+  // fraction of zero. Two spellings of one time are then one value before the database sees them.
+  return normalizedValue.replace(/\.(\d*?)0+$/, (_, digits: string) => (digits ? `.${digits}` : ''));
 }
 
 function normalizeHexBinaryStorageValue(value: string): Buffer {

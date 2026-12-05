@@ -151,6 +151,22 @@ export class OneDbValueRepository {
     return mapStoredRows(mapping, values.length, result.rows);
   }
 
+  /**
+   * The values that PostgreSQL reads back for these floats once they are stored as `real`: its own
+   * text form of each, as node-postgres parses it. Only the database knows that form exactly (it
+   * depends on its float output rules and `extra_float_digits`), so a dry run asks it (#121).
+   */
+  async readBackReals(executor: QueryExecutor, values: readonly number[]): Promise<number[]> {
+    if (values.length === 0) return [];
+    const result = await executor.query<{ value: number }>(
+      `SELECT "input"."value"
+       FROM unnest($1::real[]) WITH ORDINALITY AS "input"("value", "position")
+       ORDER BY "input"."position"`,
+      [[...values]],
+    );
+    return result.rows.map((row) => row.value);
+  }
+
   async insertValueList(
     executor: QueryExecutor,
     dataTypeId: number,
@@ -174,6 +190,11 @@ export class OneDbValueRepository {
     valueIds: readonly string[],
   ): Promise<Array<{ id: string; valueId: string }>> {
     if (valueIds.length === 0) return [];
+    // Two inputs can resolve to one stored value that only the database decides, such as strings
+    // that differ only in a lone surrogate, which PostgreSQL stores as U+FFFD. Naming that row twice
+    // would make the upsert affect it twice in one statement (SQLSTATE 21000), so each value id goes
+    // in once.
+    const distinctValueIds = [...new Set(valueIds)];
     const result = await executor.query<{ id: string | number | bigint; valueId: string | number | bigint }>(
       `INSERT INTO "valueList" ("dataTypeId", "valueId")
        SELECT $1::bigint, "input"."valueId"
@@ -181,7 +202,7 @@ export class OneDbValueRepository {
        ORDER BY "input"."position"
        ON CONFLICT ("dataTypeId", "valueId") DO UPDATE SET "valueId" = EXCLUDED."valueId"
        RETURNING "id", "valueId"`,
-      [dataTypeId, [...valueIds]],
+      [dataTypeId, distinctValueIds],
     );
     return result.rows.map((row) => ({
       id: normalizeOneDbId(row.id, 'valueList.id'),
@@ -300,6 +321,46 @@ export class OneDbValueRepository {
     );
 
     return result.rows.map((row) => normalizeOneDbId(row.id, 'valueList.id'));
+  }
+
+  /**
+   * The valueList IDs of many values of one table, per input position (an empty list for a value that
+   * is not stored), in one statement with one array parameter per column: its shape does not depend on
+   * the number of values.
+   */
+  async findValueListIdsByExactValues(
+    mapping: OneDbValueMapping,
+    values: readonly TypedValueWrite[],
+    executor: QueryExecutor = this.databaseService,
+  ): Promise<string[][]> {
+    if (values.length === 0) return [];
+    const columnType = valueColumnType(mapping.tableName);
+    const rawValues = values.map((value) => value.rawValue);
+    const qualifier = mapping.qualifier;
+    const result = qualifier
+      ? await executor.query<{ position: string; id: string | number | bigint }>(
+        `SELECT "input"."position"::text AS "position", "valueList"."id"
+         FROM unnest($2::${columnType}[], $3::text[]) WITH ORDINALITY AS "input"("value", "qualifier", "position")
+         INNER JOIN "${qualifier.lookupTable}" AS "lookup" ON "lookup"."value" = "input"."qualifier"
+         INNER JOIN "${mapping.tableName}" AS "stored"
+           ON "stored"."${qualifier.column}" = "lookup"."id" AND ${valueMatch('stored', '"input"."value"', mapping)}
+         INNER JOIN "valueList" ON "valueList"."valueId" = "stored"."id" AND "valueList"."dataTypeId" = $1
+         ORDER BY "input"."position", "valueList"."id"`,
+        [mapping.dataTypeId, rawValues, values.map((value) => value.qualifier ?? null)],
+      )
+      : await executor.query<{ position: string; id: string | number | bigint }>(
+        `SELECT "input"."position"::text AS "position", "valueList"."id"
+         FROM unnest($2::${columnType}[]) WITH ORDINALITY AS "input"("value", "position")
+         INNER JOIN "${mapping.tableName}" AS "stored" ON ${valueMatch('stored', '"input"."value"', mapping)}
+         INNER JOIN "valueList" ON "valueList"."valueId" = "stored"."id" AND "valueList"."dataTypeId" = $1
+         ORDER BY "input"."position", "valueList"."id"`,
+        [mapping.dataTypeId, rawValues],
+      );
+    const ids = values.map((): string[] => []);
+    for (const row of result.rows) {
+      ids[Number(row.position) - 1]?.push(normalizeOneDbId(row.id, 'valueList.id'));
+    }
+    return ids;
   }
 
   async findStoredValueIdsByExactValue(

@@ -3,7 +3,7 @@ import { plainToInstance } from 'class-transformer';
 import { validateSync } from 'class-validator';
 import { describe, expect, it } from 'vitest';
 
-import { SubjectGraphSearchDto, TripleQueryDto } from '../src/api/triples/triples.contracts';
+import { SubjectGraphSearchDto, TripleComponentDto, TripleQueryDto } from '../src/api/triples/triples.contracts';
 import {
   toCreateTripleBatchInput,
   toCreateTripleInput,
@@ -12,9 +12,12 @@ import {
 } from '../src/api/triples/triples.request-mapper';
 import { TRIPLE_DEFAULT_LIMIT, TRIPLE_MAX_LIMIT } from '../src/infrastructure/onedb-triples/triple.types';
 
+/** The mapper with the default maxima of `TRIPLE_SEARCH_MAX_PATTERNS` and `TRIPLE_SEARCH_MAX_OBJECTS`. */
+const searchInput = (dto: Parameters<typeof toSubjectGraphSearchInput>[0]) => toSubjectGraphSearchInput(dto, { maxPatterns: 20, maxObjects: 10000 });
+
 describe('triples request mapper', () => {
   it('maps generic subject graph patterns with an any-of object set', () => {
-    expect(toSubjectGraphSearchInput({
+    expect(searchInput({
       patterns: [
         {
           predicate: { term: '<https://example.org/type>' },
@@ -202,7 +205,7 @@ describe('triples request mapper', () => {
   });
 
   it('maps language-tagged objects in subject graph patterns', () => {
-    const input = toSubjectGraphSearchInput(plainToInstance(SubjectGraphSearchDto, {
+    const input = searchInput(plainToInstance(SubjectGraphSearchDto, {
       patterns: [{ predicate: { term: '<http://www.w3.org/2000/01/rdf-schema#label>' }, objects: [{ term: '"Alert"@EN' }, { term: '"Alert"' }] }],
     }));
 
@@ -378,12 +381,12 @@ describe('triples request mapper', () => {
         objects: [{ term: '<https://example.org/Type/A>' }],
       },
     ];
-    expect(toSubjectGraphSearchInput({ patterns })).toMatchObject({ limit: TRIPLE_DEFAULT_LIMIT });
-    expect(toSubjectGraphSearchInput({ patterns, limit: 1000 })).toMatchObject({ limit: 1000 });
-    expect(() => toSubjectGraphSearchInput({ patterns, limit: 1001 })).toThrow(
+    expect(searchInput({ patterns })).toMatchObject({ limit: TRIPLE_DEFAULT_LIMIT });
+    expect(searchInput({ patterns, limit: 1000 })).toMatchObject({ limit: 1000 });
+    expect(() => searchInput({ patterns, limit: 1001 })).toThrow(
       'limit must be an integer between 1 and 1000',
     );
-    expect(() => toSubjectGraphSearchInput({ patterns, limit: 0 })).toThrow(BadRequestException);
+    expect(() => searchInput({ patterns, limit: 0 })).toThrow(BadRequestException);
   });
 
   it('gives the default page for a null limit in a body and refuses a limit that is not an integer', () => {
@@ -393,12 +396,12 @@ describe('triples request mapper', () => {
         objects: [{ term: '<https://example.org/Type/A>' }],
       },
     ];
-    expect(toSubjectGraphSearchInput({ patterns, limit: null as never })).toMatchObject({
+    expect(searchInput({ patterns, limit: null as never })).toMatchObject({
       limit: TRIPLE_DEFAULT_LIMIT,
     });
-    expect(toSubjectGraphSearchInput({ patterns, limit: '1000' as never })).toMatchObject({ limit: 1000 });
+    expect(searchInput({ patterns, limit: '1000' as never })).toMatchObject({ limit: 1000 });
     for (const limit of [true, {}, [], 1.5, '1.5', 'many']) {
-      expect(() => toSubjectGraphSearchInput({ patterns, limit: limit as never })).toThrow(BadRequestException);
+      expect(() => searchInput({ patterns, limit: limit as never })).toThrow(BadRequestException);
     }
   });
 
@@ -420,5 +423,76 @@ describe('triples request mapper', () => {
     expect(limitErrors(SubjectGraphSearchDto, { patterns })).toEqual([]);
     expect(limitErrors(SubjectGraphSearchDto, { patterns, limit: 1000 })).toEqual([]);
     expect(limitErrors(SubjectGraphSearchDto, { patterns, limit: 1001 })).toEqual(['max']);
+  });
+
+  describe('without the ValidationPipe', () => {
+    const base = { subject: { term: '<https://example.org/s>' }, predicate: { term: '<https://example.org/p>' } };
+
+    it.each([
+      ['a missing component', { ...base }, 'object must be an object'],
+      ['a component that is not an object', { ...base, object: 'text' }, 'object must be an object'],
+      ['a value that is not a scalar', { ...base, object: { termType: 'literal', value: { a: 1 } } }, 'object.value must be a string, a number or a boolean'],
+      ['U+0000 in a term', { ...base, object: { term: '"a\u0000b"' } }, 'object.term must not contain U+0000'],
+    ])('answers %s with 400 naming the field', (_case, dto, message) => {
+      expect(() => toCreateTripleInput(dto as never)).toThrow(BadRequestException);
+      expect(() => toCreateTripleInput(dto as never)).toThrow(message);
+    });
+
+    // An offset beyond what PostgreSQL and JavaScript take answered 500 (#173).
+    it.each([
+      ['a number above the largest safe integer', 1e21],
+      ['a string above it', '9223372036854775808'],
+    ])('refuses an offset that is %s', (_case, offset) => {
+      expect(() => toTripleFilterInput({ offset } as never)).toThrow(`offset must be an integer between 0 and ${Number.MAX_SAFE_INTEGER}`);
+    });
+
+    // Only decimal digits, as the DTO takes them (#187).
+    it.each(['0x10', '1e3', ' 5 ', '+5', '1.5', ''])('refuses a limit or offset of %j', (value) => {
+      expect(() => toTripleFilterInput({ limit: value } as never)).toThrow('limit must be an integer');
+      expect(() => toTripleFilterInput({ offset: value } as never)).toThrow('offset must be an integer');
+    });
+
+    it('answers a query id that is not a bigint with 400', () => {
+      expect(() => toTripleFilterInput({ subjectId: '9223372036854775808' } as never)).toThrow('subjectId must be a positive database id');
+      expect(() => toTripleFilterInput({ cursor: 'abc' } as never)).toThrow('cursor must be a positive database id');
+    });
+  });
+
+  describe('the DTO rules, before the mapper', () => {
+    const errorsOf = <T extends object>(type: new () => T, plain: object) =>
+      validateSync(plainToInstance(type, plain)).flatMap((error) => Object.keys(error.constraints ?? {}));
+
+    it.each([
+      ['a value that is an object', { value: { a: 1 } }, 'isScalar'],
+      ['a value that is null', { value: null }, 'isScalar'],
+    ])('refuses %s in a component', (_case, component, constraint) => {
+      expect(errorsOf(TripleComponentDto, component)).toContain(constraint);
+    });
+
+    it.each(['tripleId', 'subjectId', 'predicateId', 'objectId', 'cursor'])('refuses a %s outside bigint or with a leading zero in the query', (name) => {
+      for (const value of ['9223372036854775808', '01', 'abc']) expect(errorsOf(TripleQueryDto, { [name]: value })).toContain('isDatabaseId');
+      expect(errorsOf(TripleQueryDto, { [name]: '9223372036854775807' })).not.toContain('isDatabaseId');
+    });
+
+    it.each(['0x10', '0b11', '1e3', ' 5 ', '+5', '1.0000000000000001', '9007199254740991.4', ''])('refuses a limit or offset of %j, which Number() would take', (value) => {
+      expect(errorsOf(TripleQueryDto, { limit: value })).toContain('isInt');
+      expect(errorsOf(TripleQueryDto, { offset: value })).toContain('isInt');
+    });
+
+    it('takes decimal digits with leading zeros as a limit and an offset', () => {
+      expect(errorsOf(TripleQueryDto, { limit: '010', offset: '000' })).toEqual([]);
+      expect(plainToInstance(TripleQueryDto, { limit: '010', offset: '000' })).toMatchObject({ limit: 10, offset: 0 });
+    });
+
+    it('refuses an offset above the largest safe integer', () => {
+      expect(errorsOf(TripleQueryDto, { offset: String(Number.MAX_SAFE_INTEGER) })).not.toContain('max');
+      expect(errorsOf(TripleQueryDto, { offset: '9007199254740992' })).toContain('max');
+    });
+
+    it('refuses a subject search cursor outside bigint, in the DTO and in the mapper', () => {
+      const search = { patterns: [{ predicate: { term: '<https://example.org/p>' }, objects: [{ term: '"o"' }] }] };
+      expect(errorsOf(SubjectGraphSearchDto, { ...search, cursor: '9223372036854775808' })).toContain('isDatabaseId');
+      expect(() => searchInput({ ...search, cursor: '9223372036854775808' } as never)).toThrow('cursor must be a positive database id');
+    });
   });
 });

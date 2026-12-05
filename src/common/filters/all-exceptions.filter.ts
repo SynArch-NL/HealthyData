@@ -90,14 +90,20 @@ function resolveErrorMessage(exception: unknown, statusCode: number): string {
  * `FastifyError` counts, so no request is logged twice. The line names the code, not the message.
  */
 export function logRefusedRequests(fastify: FastifyInstance): void {
-  const logger = new Logger(AllExceptionsFilter.name);
   fastify.addHook('onError', async (request, _reply, error) => {
     const statusCode = (error as { statusCode?: unknown }).statusCode;
     if (error instanceof Error && error.name === 'FastifyError' && typeof statusCode === 'number'
       && statusCode >= HttpStatus.BAD_REQUEST && statusCode < HttpStatus.INTERNAL_SERVER_ERROR) {
-      logger.warn(`Refused request ${statusCode} on ${request.method} ${routeForLog(request)}: ${errorCode(error)}`);
+      logRefusedRequest(request, statusCode, error);
     }
   });
+}
+
+const refusedRequestLogger = new Logger(AllExceptionsFilter.name);
+
+/** The warning line of a request that Fastify refused before HD's handler; it names the error code only. */
+export function logRefusedRequest(request: FastifyRequest, statusCode: number, error: unknown): void {
+  refusedRequestLogger.warn(`Refused request ${statusCode} on ${request.method} ${routeForLog(request)}: ${errorCode(error)}`);
 }
 
 /** The error code of a refused request, such as `FST_ERR_CTP_INVALID_MEDIA_TYPE`, when it has a plain one. */

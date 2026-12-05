@@ -1,11 +1,14 @@
-import { Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
+import { Inject, Injectable, type OnModuleInit } from '@nestjs/common';
 import { HttpAdapterHost } from '@nestjs/core';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 
+import { logRefusedRequest } from '../common/filters/all-exceptions.filter';
+import { routerErrorPayload, setRouterErrorHandler } from '../http-adapter';
 import { APP_CONFIG } from '../infrastructure/db/database.constants';
 import type { AppConfig } from '../validation/env.schema';
+import { rememberPeer } from './audit-line';
 import { isMutating, writeAuditLine } from './audit.interceptor';
-import { AUTHENTICATION_REQUIRED_MESSAGE, ClientAuthenticator, ON_BEHALF_OF_HEADER, parseOnBehalfOf, refusalDetails } from './client-authenticator';
+import { AUTHENTICATION_REQUIRED_MESSAGE, type Authentication, ClientAuthenticator, ON_BEHALF_OF_HEADER, parseOnBehalfOf, refusalDetails } from './client-authenticator';
 import { getAuthenticatedBeforeParsing, setAuthenticatedBeforeParsing, wasAudited } from './request-context';
 import { ROUTE_CONFIG_SCOPES } from './require-scopes.decorator';
 
@@ -32,8 +35,6 @@ export function isPublicRoute(routeUrl: string | undefined): boolean {
  */
 @Injectable()
 export class PreParsingAuthentication implements OnModuleInit {
-  private readonly auditLogger = new Logger('Audit');
-
   constructor(
     @Inject(HttpAdapterHost) private readonly adapterHost: HttpAdapterHost,
     @Inject(ClientAuthenticator) private readonly authenticator: ClientAuthenticator,
@@ -47,22 +48,13 @@ export class PreParsingAuthentication implements OnModuleInit {
     }
 
     fastify.addHook('onRequest', async (request: FastifyRequest, reply: FastifyReply) => {
+      rememberPeer(request);
       if (isPublicRoute(request.routeOptions?.url)) {
         return;
       }
 
-      const authentication = this.authenticator.authenticate(request.headers, request.raw.socket);
-      if (authentication.certificateExpired) {
-        // The connection outlived its client certificate; the next one presents the renewed one.
-        void reply.header('Connection', 'close');
-      }
+      const authentication = this.authenticate(request, reply);
       if ('client' in authentication) {
-        // Here too, not only in the guard: Fastify answers some requests before the guard runs
-        // (a body it cannot parse, one above the limit, a route that does not exist). One line per
-        // connection, whichever logs first.
-        if (authentication.ignoredCertificate) {
-          this.authenticator.logIgnoredCertificate(request, authentication.client, authentication.ignoredCertificate);
-        }
         // The guard checks x-on-behalf-of and answers 400; here a bad value is just left out.
         let onBehalfOf: string | undefined;
         try {
@@ -74,12 +66,21 @@ export class PreParsingAuthentication implements OnModuleInit {
         return;
       }
 
-      this.authenticator.logRefusal(request, 401, refusalDetails(authentication));
-      void reply
-        .code(401)
-        .header('WWW-Authenticate', 'Bearer')
-        .send({ statusCode: 401, message: AUTHENTICATION_REQUIRED_MESSAGE, method: request.method, path: request.url, timestamp: new Date().toISOString() });
+      this.refuse(request, reply, authentication);
       return reply;
+    });
+
+    // Fastify's router answers a path it cannot decode before this hook runs; such a request gets
+    // the same 401 without credentials, and HD's error payload and log line with them.
+    setRouterErrorHandler(fastify, (error, request, reply) => {
+      const authentication = this.authenticate(request, reply);
+      if (!('client' in authentication)) {
+        this.refuse(request, reply, authentication);
+        return;
+      }
+      const statusCode = error.statusCode ?? 400;
+      logRefusedRequest(request, statusCode, error);
+      void reply.code(statusCode).send(routerErrorPayload(error, request));
     });
 
     fastify.addHook('onResponse', async (request: FastifyRequest, reply: FastifyReply) => {
@@ -91,7 +92,34 @@ export class PreParsingAuthentication implements OnModuleInit {
       if (!isMutating(scopes) && !(scopes && this.config.AUDIT_LOG_READS)) {
         return;
       }
-      writeAuditLine(this.auditLogger, client, request, reply.statusCode, Math.round(reply.elapsedTime));
+      writeAuditLine(client, request, reply.statusCode, Math.round(reply.elapsedTime), {}, isMutating(scopes));
     });
+  }
+
+  /**
+   * Authenticates a request before the guard, for the hook and for a request the router refused.
+   * Closes a connection that outlived its client certificate, and writes the `certificate-ignored`
+   * line for a client that authenticated otherwise: here too, not only in the guard, because Fastify
+   * answers some requests before the guard runs. One line per connection, whichever logs first.
+   */
+  private authenticate(request: FastifyRequest, reply: FastifyReply): Authentication {
+    const authentication = this.authenticator.authenticate(request.headers, request.raw.socket);
+    if (authentication.certificateExpired) {
+      // The connection outlived its client certificate; the next one presents the renewed one.
+      void reply.header('Connection', 'close');
+    }
+    if ('client' in authentication && authentication.ignoredCertificate) {
+      this.authenticator.logIgnoredCertificate(request, authentication.client, authentication.ignoredCertificate);
+    }
+    return authentication;
+  }
+
+  /** The 401 of a request without valid credentials, with its refusal line: the guard's answer. */
+  private refuse(request: FastifyRequest, reply: FastifyReply, authentication: Extract<Authentication, { refusal: unknown }>): void {
+    this.authenticator.logRefusal(request, 401, refusalDetails(authentication));
+    void reply
+      .code(401)
+      .header('WWW-Authenticate', 'Bearer')
+      .send({ statusCode: 401, message: AUTHENTICATION_REQUIRED_MESSAGE, method: request.method, path: request.url, timestamp: new Date().toISOString() });
   }
 }

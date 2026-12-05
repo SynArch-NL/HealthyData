@@ -2,9 +2,10 @@ import { Inject, Injectable, InternalServerErrorException, NotFoundException } f
 
 import { DatabaseService, type QueryExecutor } from '../db/database.service';
 import { normalizeOneDbId } from './one-db-value.db.util';
-import { getOneDbValueMappingByDataTypeId } from './one-db-value.mapping';
+import { getOneDbValueMappingByDataTypeId, type ResolvedValueWrite } from './one-db-value.mapping';
 import { OneDbValueRepository, type StoredValueRow } from './one-db-value.repository';
 import type { OneDbValueMapping, StoredPrimitiveValue, SupportedPrimitiveValue, ValueReadResult } from './one-db-value.types';
+import { dateFromStoredDate, dateTimeFromStoredTimestamp } from '../../domain/lexical/date-time';
 
 @Injectable()
 export class ValueReadService {
@@ -47,6 +48,17 @@ export class ValueReadService {
     }
 
     return toValueReadResult(valueListId, mapping, stored);
+  }
+
+  /**
+   * `plannedReadValue` for several values, with each float as PostgreSQL reads it back: one query on
+   * `executor` for all of them, none without a float.
+   */
+  async plannedReadValues(resolved: readonly ResolvedValueWrite[], executor: QueryExecutor): Promise<ValueReadResult[]> {
+    const floats = resolved.flatMap((value, index) => (value.mapping.dataType === 'dtFloat' && typeof value.rawValue === 'number' ? [{ index, value: value.rawValue }] : []));
+    const readBack = await this.valueRepository.readBackReals(executor, floats.map((float) => float.value));
+    const asReadBack = new Map(floats.map((float, position) => [float.index, readBack[position]!]));
+    return resolved.map((value, index) => plannedReadValue(asReadBack.has(index) ? { ...value, rawValue: asReadBack.get(index)! } : value));
   }
 
   async readValues(
@@ -107,6 +119,24 @@ export class ValueReadService {
   }
 }
 
+/**
+ * What reading a value back gives once it is stored, computed from what the mapping writes
+ * (`resolveOneDbWriteMapping`). A dry run of a transaction validates these, so that it judges what
+ * the commit stores and reads back (#121). Every column returns what was written, apart from a
+ * `real`, whose read-back `plannedReadValues` asks the database for, and text with a lone surrogate:
+ * node-postgres encodes it as UTF-8 with U+FFFD in its place (#176), as `asStoredText` does.
+ */
+export function plannedReadValue(resolved: ResolvedValueWrite): ValueReadResult {
+  const { mapping, qualifier } = resolved;
+  const rawValue = typeof resolved.rawValue === 'string' ? asStoredText(resolved.rawValue) : resolved.rawValue;
+  return toValueReadResult('planned', mapping, { value: rawValue as StoredPrimitiveValue, ...(qualifier !== undefined ? { qualifier: asStoredText(qualifier) } : {}) } as StoredValueRow);
+}
+
+/** Text as PostgreSQL receives it from node-postgres: UTF-8, with U+FFFD for a lone surrogate. */
+function asStoredText(text: string): string {
+  return Buffer.from(text, 'utf8').toString('utf8');
+}
+
 function toValueReadResult(valueListId: string, mapping: OneDbValueMapping, stored: StoredValueRow): ValueReadResult {
   return {
     valueListId,
@@ -130,6 +160,9 @@ function normalizeReadValue(
       return normalizeDateTimeReadValue(rawValue);
     case 'dtBinary':
       return normalizeBinaryReadValue(rawValue);
+    case 'dtFloat':
+    case 'dtDouble':
+      return normalizeFloatingPointReadValue(rawValue);
     default:
       if (rawValue instanceof Date) {
         return rawValue.toISOString();
@@ -143,24 +176,29 @@ function normalizeReadValue(
   }
 }
 
+/**
+ * A stored float or double. HD stores finite values only, but a value that an earlier version stored
+ * as infinity (#182) reads back in the canonical XSD form, `INF` or `-INF`, not as JavaScript's
+ * `Infinity`, which is no XSD lexical form.
+ */
+function normalizeFloatingPointReadValue(rawValue: StoredPrimitiveValue): SupportedPrimitiveValue {
+  if (rawValue === Number.POSITIVE_INFINITY) return 'INF';
+  if (rawValue === Number.NEGATIVE_INFINITY) return '-INF';
+  if (rawValue instanceof Date || Buffer.isBuffer(rawValue)) {
+    throw new InternalServerErrorException('Floating-point values must round-trip as numbers');
+  }
+
+  return rawValue;
+}
+
 function normalizeDateReadValue(rawValue: StoredPrimitiveValue): string {
-  if (typeof rawValue === 'string') {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(rawValue)) {
-      throw new InternalServerErrorException('dtDate values must round-trip as YYYY-MM-DD strings');
-    }
+  const date = typeof rawValue === 'string' ? dateFromStoredDate(rawValue) : undefined;
 
-    return rawValue;
+  if (date !== undefined) {
+    return date;
   }
 
-  if (!(rawValue instanceof Date)) {
-    throw new InternalServerErrorException('dtDate values must round-trip as string or Date');
-  }
-
-  const year = String(rawValue.getFullYear()).padStart(4, '0');
-  const month = String(rawValue.getMonth() + 1).padStart(2, '0');
-  const day = String(rawValue.getDate()).padStart(2, '0');
-
-  return `${year}-${month}-${day}`;
+  throw new InternalServerErrorException('dtDate values must round-trip as YYYY-MM-DD strings');
 }
 
 function normalizeTimeReadValue(rawValue: StoredPrimitiveValue): string {
@@ -177,33 +215,19 @@ function normalizeTimeReadValue(rawValue: StoredPrimitiveValue): string {
   return normalizedValue;
 }
 
+/**
+ * The stored `timestamp`, in UTC, as an `xsd:dateTime`. `DatabaseService` reads it as PostgreSQL's
+ * text: a `Date` that node-postgres would build from it goes through the process's local time, which
+ * moves the instants in a daylight-saving gap and loses the microseconds.
+ */
 function normalizeDateTimeReadValue(rawValue: StoredPrimitiveValue): string {
-  if (rawValue instanceof Date) {
-    return new Date(
-      Date.UTC(
-        rawValue.getFullYear(),
-        rawValue.getMonth(),
-        rawValue.getDate(),
-        rawValue.getHours(),
-        rawValue.getMinutes(),
-        rawValue.getSeconds(),
-        rawValue.getMilliseconds(),
-      ),
-    ).toISOString();
+  const dateTime = typeof rawValue === 'string' ? dateTimeFromStoredTimestamp(rawValue) : undefined;
+
+  if (dateTime === undefined) {
+    throw new InternalServerErrorException('dtDateTime values must round-trip as timestamp text in UTC');
   }
 
-  if (typeof rawValue !== 'string') {
-    throw new InternalServerErrorException('dtDateTime values must round-trip as string or Date');
-  }
-
-  const normalizedSource = rawValue.includes('T') ? rawValue : rawValue.replace(' ', 'T');
-  const parsed = new Date(`${normalizedSource}Z`);
-
-  if (Number.isNaN(parsed.getTime())) {
-    throw new InternalServerErrorException('dtDateTime values must be parseable as UTC date-time values');
-  }
-
-  return parsed.toISOString();
+  return dateTime;
 }
 
 function normalizeBinaryReadValue(rawValue: StoredPrimitiveValue): string {

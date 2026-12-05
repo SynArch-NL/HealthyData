@@ -1,8 +1,9 @@
 import { BadRequestException } from '@nestjs/common';
 
-import { normalizeAndValidateDateTimeLiteral, looksLikeDateTimeLexicalForm } from '../../domain/lexical/date-time';
+import { isCalendarDate, normalizeAndValidateDateTimeLiteral, looksLikeDateTimeLexicalForm } from '../../domain/lexical/date-time';
 import { normalizeAndValidateAbsoluteUri, looksLikeAbsoluteUri } from '../../domain/lexical/uri';
 import type { TripleRawDatatype } from '../../infrastructure/onedb-triples/triple.types';
+import { integerDigitCount, NUMERIC_MAX_INTEGER_DIGITS } from '../../infrastructure/onedb-values/one-db-value.mapping';
 
 const SHORT_MIN = -32768n;
 const SHORT_MAX = 32767n;
@@ -197,6 +198,14 @@ function parseCanonicalIntegerString(
     throw new BadRequestException(`${fieldName} must be a whole-number string`);
   }
 
+  // No integer type holds more digits than PostgreSQL's numeric, and `BigInt` takes seconds to parse a
+  // token of the body's size, so a longer one is refused first (#178).
+  if (integerDigitCount(normalized) > NUMERIC_MAX_INTEGER_DIGITS) {
+    throw new BadRequestException(datatype === 'xsd:integer'
+      ? `${datatype} values must have at most ${NUMERIC_MAX_INTEGER_DIGITS} digits, as PostgreSQL's numeric holds`
+      : `${fieldName} must fit the ${datatype} lexical range`);
+  }
+
   return BigInt(normalized).toString();
 }
 
@@ -251,8 +260,11 @@ function parseFiniteNumberValue(
   fieldName: string,
   datatype: 'float' | 'double',
 ): number {
+  // A float is stored as a 32-bit value: a double beyond its range rounds to infinity (#182).
+  const finite = (value: number) => Number.isFinite(datatype === 'float' ? Math.fround(value) : value);
+
   if (typeof rawValue === 'number') {
-    if (!Number.isFinite(rawValue)) {
+    if (!finite(rawValue)) {
       throw new BadRequestException(`${fieldName} must be a finite ${datatype} value`);
     }
 
@@ -271,7 +283,7 @@ function parseFiniteNumberValue(
 
   const parsed = Number(normalized);
 
-  if (!Number.isFinite(parsed)) {
+  if (!finite(parsed)) {
     throw new BadRequestException(`${fieldName} must be a finite ${datatype} lexical form`);
   }
 
@@ -293,14 +305,7 @@ function parseDateValue(rawValue: boolean | number | string, fieldName: string):
   const year = Number.parseInt(yearToken ?? '', 10);
   const month = Number.parseInt(monthToken ?? '', 10);
   const day = Number.parseInt(dayToken ?? '', 10);
-  const parsedDate = new Date(Date.UTC(year, month - 1, day));
-
-  if (
-    Number.isNaN(parsedDate.getTime()) ||
-    parsedDate.getUTCFullYear() !== year ||
-    parsedDate.getUTCMonth() + 1 !== month ||
-    parsedDate.getUTCDate() !== day
-  ) {
+  if (!isCalendarDate(year, month, day)) {
     throw new BadRequestException(`${fieldName} must be a valid xsd:date lexical form`);
   }
 

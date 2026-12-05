@@ -1,10 +1,12 @@
 import { ApiHideProperty, ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Transform, Type } from 'class-transformer';
+import { Transform, Type, type TransformFnParams } from 'class-transformer';
 import {
   ArrayMinSize,
   IsArray,
   IsBoolean,
+  IsDefined,
   IsIn,
+  IsObject,
   IsInt,
   Matches,
   IsNotEmpty,
@@ -26,9 +28,11 @@ import {
   TRIPLE_BATCH_MODES,
   TRIPLE_DEFAULT_LIMIT,
   TRIPLE_MAX_LIMIT,
+  TRIPLE_MAX_OFFSET,
   TRIPLE_RAW_DATATYPES,
 } from '../../infrastructure/onedb-triples/triple.types';
 import type { OneDbDataTypeName, SupportedPrimitiveValue } from '../../infrastructure/onedb-values/one-db-value.types';
+import { IsDatabaseId, IsScalar } from '../../validation/database-id.validator';
 import { AreFieldsMutuallyExclusive } from '../../validation/mutually-exclusive-fields.validator';
 import { IsOptionalFieldPairComplete } from '../../validation/optional-field-pair.validator';
 import { RDF_TERM_TYPES, SUPPORTED_RDF_LITERAL_DATATYPES, type RdfTermType } from './triple-rdf-term';
@@ -54,7 +58,8 @@ export class TripleComponentDto {
     description:
       'Legacy value field or structured RDF lexical form. For explicit RDF typed literals this can be used together with termType="literal" and datatype.',
   })
-  @IsOptional()
+  @IfPresent()
+  @IsScalar()
   value?: boolean | number | string;
 
   @ApiPropertyOptional({
@@ -93,16 +98,22 @@ export class TripleComponentDto {
 
 export class CreateTripleDto {
   @ApiProperty({ type: TripleComponentDto })
+  @IsDefined()
+  @IsObject()
   @ValidateNested()
   @Type(() => TripleComponentDto)
   subject!: TripleComponentDto;
 
   @ApiProperty({ type: TripleComponentDto })
+  @IsDefined()
+  @IsObject()
   @ValidateNested()
   @Type(() => TripleComponentDto)
   predicate!: TripleComponentDto;
 
   @ApiProperty({ type: TripleComponentDto })
+  @IsDefined()
+  @IsObject()
   @ValidateNested()
   @Type(() => TripleComponentDto)
   object!: TripleComponentDto;
@@ -131,6 +142,8 @@ export class CreateTripleBatchDto {
   @ApiProperty({ type: CreateTripleDto, isArray: true })
   @IsArray()
   @ArrayMinSize(1)
+  @IsDefined()
+  @IsObject({ each: true })
   @ValidateNested({ each: true })
   @Type(() => CreateTripleDto)
   items!: CreateTripleDto[];
@@ -138,6 +151,8 @@ export class CreateTripleBatchDto {
 
 export class SubjectGraphPatternDto {
   @ApiProperty({ type: TripleComponentDto, description: 'Predicate that must occur on the same subject.' })
+  @IsDefined()
+  @IsObject()
   @ValidateNested()
   @Type(() => TripleComponentDto)
   predicate!: TripleComponentDto;
@@ -145,6 +160,8 @@ export class SubjectGraphPatternDto {
   @ApiProperty({ type: TripleComponentDto, isArray: true, description: 'One or more allowed object values for this predicate.' })
   @IsArray()
   @ArrayMinSize(1)
+  @IsDefined()
+  @IsObject({ each: true })
   @ValidateNested({ each: true })
   @Type(() => TripleComponentDto)
   objects!: TripleComponentDto[];
@@ -154,6 +171,8 @@ export class SubjectGraphSearchDto {
   @ApiProperty({ type: SubjectGraphPatternDto, isArray: true, description: 'All patterns must match on the same subject.' })
   @IsArray()
   @ArrayMinSize(1)
+  @IsDefined()
+  @IsObject({ each: true })
   @ValidateNested({ each: true })
   @Type(() => SubjectGraphPatternDto)
   patterns!: SubjectGraphPatternDto[];
@@ -168,9 +187,7 @@ export class SubjectGraphSearchDto {
 
   @ApiPropertyOptional({ description: 'Cursor from the previous subject graph page.' })
   @IsOptional()
-  @IsString()
-  @IsNotEmpty()
-  @Matches(/^[1-9]\d*$/, { message: 'cursor must be a positive numeric database id' })
+  @IsDatabaseId()
   cursor?: string;
 
   @ApiPropertyOptional({ default: false, description: 'Include RDF term metadata when the client needs it.' })
@@ -179,29 +196,34 @@ export class SubjectGraphSearchDto {
   includeMetadata?: boolean;
 }
 
+/**
+ * A query integer from its decimal digits, leading zeros allowed. `Number()`, which `@Type(() => Number)`
+ * calls, also takes `0x10`, `1e3`, `" 5 "`, `+5` and fractions, and an empty value as 0 (#187); any value
+ * that is not decimal digits stays as sent, so that `@IsInt()` refuses it.
+ */
+function decimalDigits({ value }: TransformFnParams): unknown {
+  return typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value;
+}
+
 export class TripleQueryDto {
   @ApiPropertyOptional({ description: 'Exact Triple.id filter.' })
   @IsOptional()
-  @IsString()
-  @IsNotEmpty()
+  @IsDatabaseId()
   tripleId?: string;
 
   @ApiPropertyOptional({ description: 'Exact valueList.id filter for subject.' })
   @IsOptional()
-  @IsString()
-  @IsNotEmpty()
+  @IsDatabaseId()
   subjectId?: string;
 
   @ApiPropertyOptional({ description: 'Exact valueList.id filter for predicate.' })
   @IsOptional()
-  @IsString()
-  @IsNotEmpty()
+  @IsDatabaseId()
   predicateId?: string;
 
   @ApiPropertyOptional({ description: 'Exact valueList.id filter for object.' })
   @IsOptional()
-  @IsString()
-  @IsNotEmpty()
+  @IsDatabaseId()
   objectId?: string;
 
   @ApiPropertyOptional({
@@ -246,19 +268,20 @@ export class TripleQueryDto {
   @IsString()
   objectValue?: string;
 
-  @ApiPropertyOptional({ default: TRIPLE_DEFAULT_LIMIT, minimum: 1, maximum: TRIPLE_MAX_LIMIT })
+  @ApiPropertyOptional({ type: 'integer', default: TRIPLE_DEFAULT_LIMIT, minimum: 1, maximum: TRIPLE_MAX_LIMIT })
   @IsOptional()
-  @Type(() => Number)
+  @Transform(decimalDigits)
   @IsInt()
   @Min(1)
   @Max(TRIPLE_MAX_LIMIT)
   limit?: number;
 
-  @ApiPropertyOptional({ default: 0, minimum: 0 })
+  @ApiPropertyOptional({ type: 'integer', default: 0, minimum: 0, maximum: TRIPLE_MAX_OFFSET })
   @IsOptional()
-  @Type(() => Number)
+  @Transform(decimalDigits)
   @IsInt()
   @Min(0)
+  @Max(TRIPLE_MAX_OFFSET)
   offset?: number;
 
   @ApiPropertyOptional({
@@ -266,9 +289,7 @@ export class TripleQueryDto {
       'Cursor variant for ascending Triple.id paging. Returns records with a higher Triple.id than the given cursor. Do not use together with offset.',
   })
   @IsOptional()
-  @IsString()
-  @IsNotEmpty()
-  @Matches(/^[1-9]\d*$/, { message: 'cursor must be a positive numeric database id' })
+  @IsDatabaseId()
   cursor?: string;
 
   @ApiPropertyOptional({

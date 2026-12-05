@@ -1,6 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import { describe, expect, it } from 'vitest';
 
+import { parsePrimitiveValue } from '../../src/api/triples/triple-rdf-lexical-parsers';
 import {
   getOneDbValueMappingByDataTypeId,
   ONE_DB_VALUE_MAPPINGS,
@@ -101,6 +102,42 @@ describe('OneDB value mapping', () => {
     });
   });
 
+  // PostgreSQL's numeric holds at most 131,072 digits before the decimal point and 16,383 after it (#178).
+  it('refuses a decimal or integer beyond the limits of PostgreSQL numeric, counted on the canonical value', () => {
+    const decimal = (value: string) => () => resolveOneDbWriteMapping({ type: 'decimal', value });
+    const integer = (value: string) => () => resolveOneDbWriteMapping({ type: 'integer', value });
+    const decimalLimit = 'xsd:decimal values must have at most 131072 digits before the decimal point and 16383 after it';
+    const integerLimit = 'xsd:integer values must have at most 131072 digits';
+
+    expect(decimal(`-${'9'.repeat(131_072)}.${'9'.repeat(16_383)}`)).not.toThrow();
+    expect(decimal(`0.${'9'.repeat(16_384)}`)).toThrow(decimalLimit);
+    expect(decimal('9'.repeat(131_073))).toThrow(decimalLimit);
+    expect(() => resolveOneDbWriteMapping({ type: 'numeric', value: `0.${'9'.repeat(16_384)}` })).toThrow(decimalLimit);
+    // Leading and trailing zeros are not stored, so they do not count.
+    expect(decimal(`${'0'.repeat(10)}${'9'.repeat(131_072)}.${'9'.repeat(16_383)}${'0'.repeat(10)}`)).not.toThrow();
+
+    expect(integer('9'.repeat(131_072))).not.toThrow();
+    expect(integer(`-${'9'.repeat(131_072)}`)).not.toThrow();
+    expect(integer(`${'0'.repeat(10)}${'9'.repeat(131_072)}`)).not.toThrow();
+    expect(integer('9'.repeat(131_073))).toThrow(integerLimit);
+  });
+
+  // Stripping the trailing zeros with a regex took quadratic time on many zeros that a non-zero digit
+  // ends, and BigInt took seconds on a body-sized integer; both ran before the limit was checked (#178).
+  it('refuses a decimal with very many fraction zeros and a very long integer in linear time', () => {
+    let started = performance.now();
+    expect(() => resolveOneDbWriteMapping({ type: 'decimal', value: `0.${'0'.repeat(200_000)}1` })).toThrow('xsd:decimal values must have at most');
+    expect(performance.now() - started).toBeLessThan(1000);
+    // BigInt takes about half a second for four million digits; counting them takes a few milliseconds.
+    started = performance.now();
+    expect(() => resolveOneDbWriteMapping({ type: 'integer', value: '9'.repeat(4_000_000) })).toThrow('xsd:integer values must have at most');
+    expect(() => parsePrimitiveValue('integer', '9'.repeat(4_000_000), 'object.value', 'body')).toThrow('xsd:integer values must have at most');
+    expect(() => parsePrimitiveValue('long', '9'.repeat(4_000_000), 'object.value', 'body')).toThrow('object.value must fit the xsd:long lexical range');
+    expect(performance.now() - started).toBeLessThan(200);
+    // Trailing zeros alone are still stripped, also many of them.
+    expect(resolveOneDbWriteMapping({ type: 'decimal', value: `1.5${'0'.repeat(200_000)}` }).rawValue).toBe('1.5');
+  });
+
   it('maps explicit double and float inputs to the active floating-point dt tables', () => {
     expect(resolveOneDbWriteMapping({ type: 'double', value: '12.5' }).mapping.dataTypeId).toBe(7);
     expect(resolveOneDbWriteMapping({ type: 'double', value: '12.5' }).rawValue).toBe(12.5);
@@ -172,8 +209,27 @@ describe('OneDB value mapping', () => {
     );
   });
 
+  // A float is stored as a 32-bit value: a double beyond its range rounds to infinity, which HD does not store (#182).
+  it('refuses a float whose 32-bit value is not finite, and keeps the largest float', () => {
+    for (const value of ['1e39', '-1e39', '3.5e38', 1e39]) {
+      expect(() => resolveOneDbWriteMapping({ type: 'float', value })).toThrow('xsd:float values must be finite numeric literals');
+    }
+    expect(resolveOneDbWriteMapping({ type: 'float', value: '3.4028235e38' }).rawValue).toBe(Math.fround(3.4028235e38));
+    expect(resolveOneDbWriteMapping({ type: 'double', value: '1e39' }).rawValue).toBe(1e39);
+  });
+
   it('returns undefined for unsupported storage ids at read time', () => {
     expect(getOneDbValueMappingByDataTypeId(17)).toBeUndefined();
     expect(getOneDbValueMappingByDataTypeId(999)).toBeUndefined();
+  });
+
+  it.each([
+    ['13:45:00.10', '13:45:00.1'],
+    ['13:45:00.100000', '13:45:00.1'],
+    ['13:45:00.000', '13:45:00'],
+    ['13:45:00', '13:45:00'],
+    ['13:45:00.120300', '13:45:00.1203'],
+  ])('writes the time %s in its canonical form %s, as PostgreSQL does (#122)', (value, canonical) => {
+    expect(resolveOneDbWriteMapping({ type: 'time', value })).toMatchObject({ rawValue: canonical });
   });
 });

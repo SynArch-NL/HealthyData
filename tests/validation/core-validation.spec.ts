@@ -36,6 +36,11 @@ describe('generic SHACL Core adapter', () => {
     const source = 'ex:Child rdfs:subClassOf ex:Person. ex:Nested sh:class ex:Person. ex:S a sh:NodeShape;sh:targetObjectsOf ex:link;sh:node ex:Nested;sh:property [sh:path [sh:inversePath ex:link];sh:minCount 1].ex:p a ex:Child. ex:a ex:link ex:p.';
     expect(await service().validate(dataset(source))).toMatchObject({valid:true,errors:[]});
   });
+  it('takes a subject typed with an IRI as a shape, not one typed with a literal that spells a shape class',async () => {
+    const result = await service().validate(dataset('ex:S a sh:NodeShape; sh:targetNode ex:a. ex:x a "http://www.w3.org/ns/shacl#NodeShape"; ex:note "data".'), false, undefined, undefined, true);
+    expect(result.valid).toBe(true);
+    expect(new Set(result.shapeTriples?.map((triple) => triple.subject.value))).toEqual(new Set(['https://generic.test/S']));
+  });
   it('reports warnings without blocking writes',async () => {
     const result = await service().validate(dataset('ex:S a sh:NodeShape;sh:targetNode ex:a;sh:severity sh:Warning;sh:class ex:Person.'));
     expect(result.valid).toBe(true); expect(result.warnings).toHaveLength(1); expect(result.conforms).toBe(false);
@@ -128,13 +133,21 @@ describe('generic SHACL Core adapter', () => {
   });
   it('hashes only exact touched subject graphs and detects changes',() => {
     const data = dataset('ex:a ex:p "old".ex:b ex:p "other".');
-    const hash = stateHash(data,['https://generic.test/a']);
-    expect(stateHash(data.slice(0,1),['https://generic.test/a'])).toBe(hash);
-    expect(stateHash([],['https://generic.test/a'])).not.toBe(hash);
+    const hash = stateHash(data,[{type:'iri',value:'https://generic.test/a'}]);
+    expect(stateHash(data.slice(0,1),[{type:'iri',value:'https://generic.test/a'}])).toBe(hash);
+    expect(stateHash([],[{type:'iri',value:'https://generic.test/a'}])).not.toBe(hash);
     // A change of only the language of a literal is a change.
     const tagged = dataset('ex:a ex:p "old"@nl.');
-    expect(stateHash(dataset('ex:a ex:p "old"@en.'),['https://generic.test/a'])).not.toBe(stateHash(tagged,['https://generic.test/a']));
-    expect(stateHash(tagged,['https://generic.test/a'])).not.toBe(hash);
+    expect(stateHash(dataset('ex:a ex:p "old"@en.'),[{type:'iri',value:'https://generic.test/a'}])).not.toBe(stateHash(tagged,[{type:'iri',value:'https://generic.test/a'}]));
+    expect(stateHash(tagged,[{type:'iri',value:'https://generic.test/a'}])).not.toBe(hash);
+  });
+  it('hashes the graph of a subject term, not of a literal or an IRI of the same spelling',() => {
+    const subject = (value: string): CoreTriple['subject'] => ({type:'iri',value});
+    const literalSubject = (value: string): CoreTriple['subject'] => ({type:'literal',value,datatype:'http://www.w3.org/2001/XMLSchema#string'});
+    const data = dataset('ex:a ex:p "old".');
+    const both = [...data, {id:'9',subject:literalSubject('https://generic.test/a'),predicate:subject('https://generic.test/p'),object:{type:'literal' as const,value:'x'}}];
+    expect(stateHash(both,[subject('https://generic.test/a')])).toBe(stateHash(data,[subject('https://generic.test/a')]));
+    expect(stateHash(both,[literalSubject('https://generic.test/a')])).not.toBe(stateHash(data,[literalSubject('https://generic.test/a')]));
   });
   it('reports the datatype of a language-tagged literal with its rdf: prefix',async () => {
     const result = await service().validate(dataset('ex:S a sh:NodeShape;sh:targetNode ex:a;sh:property [sh:path ex:p;sh:datatype xsd:string]. ex:a ex:p "hallo"@nl.'));
@@ -170,5 +183,108 @@ describe('sh:datatype on large literal values', () => {
     const result = await service().validate([...shape(datatype), value(lexical, datatype)]);
     expect(result.valid).toBe(valid);
     if (!valid) expect(result.errors[0]).toMatchObject({code:'DatatypeMismatch',expectedDatatype:'xsd:'+datatype,actualDatatype:'xsd:'+datatype});
+  });
+});
+
+// OneDB has no blank nodes: the worker turns the RDF lists and paths of the shapes back into blank nodes,
+// and nothing else. A triple outside the shapes cannot change what they mean (#115).
+describe('the blank nodes of the shapes', () => {
+  const rdf = '@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>. ';
+  const shape = 'ex:ObservationShape a sh:NodeShape; sh:targetClass ex:Observation; sh:property ex:status. ex:status sh:path ex:hasStatus; sh:minCount 1; sh:maxCount 1; sh:in ex:in1. ex:in1 rdf:first "final"; rdf:rest ex:in2. ex:in2 rdf:first "amended"; rdf:rest rdf:nil. ';
+  const bogus = 'ex:obs1 a ex:Observation; ex:hasStatus "bogus". ';
+
+  it.each([
+    ['rdf:type', bogus],
+    // A subclass triple in the data, so that a list on rdfs:subClassOf would change what reaches the engine.
+    ['rdfs:subClassOf', 'ex:Lab rdfs:subClassOf ex:Observation. ex:obs1 a ex:Lab; ex:hasStatus "bogus". '],
+  ])('keeps the shapes in force after a list triple on %s that no shape names', async (node, data) => {
+    const result = await service().validate(dataset(rdf + shape + data + node + ' rdf:first "x".'));
+    expect(result.appliedShapeIds).toEqual(['https://generic.test/ObservationShape']);
+    expect(result.errors.map((error) => error.code)).toEqual(['InViolation']);
+  });
+
+  it('names an RDF list node of the data by its IRI', async () => {
+    const result = await service().validate(dataset(rdf + 'ex:S a sh:NodeShape; sh:targetClass ex:A; sh:property [sh:path ex:name; sh:minCount 1]. ex:item rdf:first ex:x; rdf:rest rdf:nil; a ex:A.'));
+    expect(result.errors.map((error) => [error.code, error.focusNode])).toEqual([['MinCountViolation', 'https://generic.test/item']]);
+  });
+
+  it('refuses a node of a list of the shapes as a predicate', async () => {
+    await expect(service().validate(dataset(rdf + shape + 'ex:a ex:in1 "x".'))).rejects.toMatchObject({response:{code:'InvalidShapesGraph'}});
+  });
+
+  // Every node of the list, not only its head, for each of the six parameters that take one.
+  it.each([
+    ['sh:in', 'sh:targetNode ex:t; sh:in ex:l1', '"a"', '"b"'],
+    ['sh:and', 'sh:targetNode ex:t; sh:and ex:l1', 'ex:M1', 'ex:M2'],
+    ['sh:or', 'sh:targetNode ex:t; sh:or ex:l1', 'ex:M1', 'ex:M2'],
+    ['sh:xone', 'sh:targetNode ex:t; sh:xone ex:l1', 'ex:M1', 'ex:M2'],
+    ['sh:languageIn', 'sh:targetNode ex:t; sh:languageIn ex:l1', '"en"', '"nl"'],
+    ['sh:ignoredProperties', 'sh:targetNode ex:t; sh:closed true; sh:ignoredProperties ex:l1', 'ex:p1', 'ex:p2'],
+  ])('refuses the second node of the list of %s as a predicate', async (_name, constraints, first, second) => {
+    const shapes = `ex:S a sh:NodeShape; ${constraints}. ex:M1 sh:class ex:C. ex:M2 sh:class ex:D. ex:l1 rdf:first ${first}; rdf:rest ex:l2. ex:l2 rdf:first ${second}; rdf:rest rdf:nil. `;
+    await expect(service().validate(dataset(rdf + shapes + 'ex:z ex:l2 "x".'))).rejects.toMatchObject({response:{code:'InvalidShapesGraph'}});
+  });
+
+  it.each([
+    ['in a sequence', 'ex:P sh:path ex:seq. ex:seq rdf:first ex:inner; rdf:rest ex:seq2. ex:seq2 rdf:first ex:q; rdf:rest rdf:nil.'],
+    ['in an alternative', 'ex:P sh:path ex:alt. ex:alt sh:alternativePath ex:al1. ex:al1 rdf:first ex:inner; rdf:rest ex:al2. ex:al2 rdf:first ex:q; rdf:rest rdf:nil.'],
+  ])('refuses a path node %s as a predicate', async (_where, path) => {
+    const shapes = `ex:S a sh:NodeShape; sh:targetClass ex:A; sh:property ex:P. ${path} ex:inner sh:inversePath ex:p. `;
+    await expect(service().validate(dataset(rdf + shapes + 'ex:z ex:inner "x".'))).rejects.toMatchObject({response:{code:'InvalidShapesGraph'}});
+  });
+
+  it.each([
+    ['sh:minCount 1', true],
+    ['sh:maxCount 0', false],
+  ])('follows a complex path inside a sequence path, with %s', async (constraint, valid) => {
+    const shapes = `ex:S a sh:NodeShape; sh:targetClass ex:A; sh:property ex:P. ex:P sh:path ex:seq; ${constraint}. ex:seq rdf:first ex:inv; rdf:rest ex:seq2. ex:seq2 rdf:first ex:q; rdf:rest rdf:nil. ex:inv sh:inversePath ex:p. `;
+    expect((await service().validate(dataset(rdf + shapes + 'ex:a a ex:A. ex:b ex:p ex:a; ex:q ex:c.'))).valid).toBe(valid);
+  });
+
+  // A list that a path and sh:in both name: whichever triple comes first, the path's members are walked.
+  it('treats a list that a path and a list parameter both name the same, in either order', async () => {
+    const path = 'ex:P sh:path ex:L; sh:minCount 1. ';
+    const inList = 'ex:T a sh:NodeShape; sh:targetClass ex:Nothing; sh:in ex:L. ';
+    const rest = 'ex:S a sh:NodeShape; sh:targetClass ex:A; sh:property ex:P. ex:L rdf:first ex:inv; rdf:rest ex:L2. ex:L2 rdf:first ex:q; rdf:rest rdf:nil. ex:inv sh:inversePath ex:p. ex:a a ex:A. ex:b ex:p ex:a; ex:q ex:c. ';
+    expect((await service().validate(dataset(rdf + path + inList + rest))).valid).toBe(true);
+    expect((await service().validate(dataset(rdf + inList + path + rest))).valid).toBe(true);
+  });
+
+  // A literal that spells the IRI of a list or path node, such as an xsd:anyURI written by mistake.
+  it.each([
+    ['sh:in', 'ex:S a sh:NodeShape; sh:targetNode ex:t; sh:in "https://generic.test/l1"^^xsd:anyURI. ex:l1 rdf:first "a"; rdf:rest rdf:nil.'],
+    ['sh:path', 'ex:S a sh:NodeShape; sh:targetClass ex:A; sh:property ex:P. ex:P sh:path "https://generic.test/inv"; sh:maxCount 0. ex:inv sh:inversePath ex:p.'],
+    ['rdf:rest', 'ex:S a sh:NodeShape; sh:targetNode ex:t; sh:in ex:l1. ex:l1 rdf:first "a"; rdf:rest "https://generic.test/l2". ex:l2 rdf:first "b"; rdf:rest rdf:nil.'],
+  ])('refuses a literal in place of a list or path node (%s)', async (_where, shapes) => {
+    await expect(service().validate(dataset(rdf + shapes))).rejects.toMatchObject({response:{code:'InvalidShapesGraph'}});
+  });
+
+  it.each([
+    ['a path', 'ex:S a sh:NodeShape; sh:targetClass ex:A; sh:property ex:P. ex:P sh:path ex:i. ex:i sh:inversePath ex:i.'],
+    ['a list', 'ex:S a sh:NodeShape; sh:targetNode ex:t; sh:in ex:l1. ex:l1 rdf:first "a"; rdf:rest ex:l2. ex:l2 rdf:first "b"; rdf:rest ex:l1.'],
+  ])('refuses a cycle in %s of the shapes quickly', async (_what, shapes) => {
+    await expect(service(2000).validate(dataset(rdf + shapes))).rejects.toMatchObject({response:{code:'InvalidShapesGraph'}});
+  });
+
+  // A list written on a predicate before a shape names it as its path turns the path into a sequence;
+  // that cannot pass unseen, since the predicate then occurs as a predicate as soon as data uses it.
+  it('refuses a predicate with list triples as the path of a shape once data uses the predicate', async () => {
+    const planted = 'ex:hasStatus rdf:first ex:a; rdf:rest ex:l2. ex:l2 rdf:first ex:b; rdf:rest rdf:nil. ';
+    await expect(service().validate(dataset(rdf + shape + planted + bogus))).rejects.toMatchObject({response:{code:'InvalidShapesGraph'}});
+  });
+});
+
+// A type is an IRI: a literal that spells a SHACL class is data, in the shape check too (#124).
+describe('the shape check compares rdf:type objects by term kind', () => {
+  const SH = 'http://www.w3.org/ns/shacl#';
+  const typed = (cls: string, literal: boolean) => `rdf:type ${literal ? JSON.stringify(SH + cls) : 'sh:' + cls}`;
+  const rdf = '@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>. ';
+  it.each([
+    ['sh:PropertyShape on a shape without a path', (literal: boolean) => `ex:S a sh:NodeShape; sh:targetClass ex:A; sh:node ex:T. ex:T ${typed('PropertyShape', literal)}; sh:nodeKind sh:IRI.`],
+    ['sh:NodeShape on a property shape', (literal: boolean) => `ex:S a sh:NodeShape; sh:targetClass ex:A; sh:property ex:P. ex:P sh:path ex:p; ${typed('NodeShape', literal)}.`],
+    ...['ConstraintComponent', 'JSConstraint', 'SPARQLConstraint', 'SPARQLTarget'].map((cls) => [`sh:${cls} on a data node`, (literal: boolean) => `ex:x ${typed(cls, literal)}.`] as const),
+  ] as const)('accepts a literal that spells %s, and refuses the IRI', async (_case, shapes) => {
+    expect((await service().validate(dataset(rdf + shapes(true) + ' ex:a a ex:A.'))).valid).toBe(true);
+    await expect(service().validate(dataset(rdf + shapes(false) + ' ex:a a ex:A.'))).rejects.toMatchObject({ response: { code: 'InvalidShapesGraph' } });
   });
 });

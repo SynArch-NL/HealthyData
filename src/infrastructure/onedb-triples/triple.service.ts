@@ -9,7 +9,7 @@ import {
 } from '@nestjs/common';
 
 import { scopeRequiredMessage } from '../../auth/auth.config';
-import { currentRequestClient } from '../../auth/request-context';
+import { currentRequestClient, markCommitted } from '../../auth/request-context';
 import { buildRdfTerm } from '../../domain/rdf/rdf-term-renderer';
 import {
   defaultRdfSemanticsForDatatype,
@@ -27,7 +27,8 @@ import { ValueStorageService } from '../onedb-values/value-storage.service';
 import { SubjectShapeValidationService } from '../../validation/shacl/subject-shape-validation.service';
 import type { SubjectValidationGraph, ValidationGraphTriple, ValidationGraphValue } from '../../validation/shacl/validation.types';
 import { TripleRepository } from './triple.repository';
-import { validationLock, inputTriple, stateHash, type CoreTriple } from '../../validation/shacl/core-dataset';
+import { validationLock, inputTriple, stateHash, storedTerm, type CoreTriple } from '../../validation/shacl/core-dataset';
+import { UnreadableNode, uniqueTerms } from '../../validation/shacl/core-incremental';
 import { CoreValidationService } from '../../validation/shacl/core-validation.service';
 import { containsShapeTriples, listNodeSubjects } from '../../validation/shacl/core-read-patterns';
 import { ValidationFailedException } from '../../validation/shacl/validation.exception';
@@ -79,21 +80,27 @@ export class TripleService {
     if (!this.core) throw new InternalServerErrorException('Core validator unavailable');
     const core = this.core;
     assertNotReserved(request.insert);
-    return this.databaseService.transaction(async executor => {
-      await executor.query(validationLock);
+    const result = await this.databaseService.exclusiveTransaction(validationLock, async executor => {
       // With incremental validation, only the triples that the change touches are read: the deleted
       // ones and the graphs of the touched subjects. Otherwise the whole dataset, once.
       const before = core.config.SHACL_INCREMENTAL_VALIDATION ? undefined : await core.datasets.read(executor,core.config.SHACL_MAX_DATA_TRIPLES);
       const deleted = new Set(request.deleteTripleIds);
       const deletedTriples = before ? before.filter(t => deleted.has(t.id)) : await core.datasets.readByIds(executor,[...deleted]);
       if (deleted.size !== request.deleteTripleIds.length || deletedTriples.length !== deleted.size) throw new ConflictException('Deleted triples are missing or duplicated');
-      const inserts = request.insert.map((input,index) => inputTriple(input,'pending-'+index));
+      // The terms as the commit stores and reads them back, so the dry run judges the same forms,
+      // refuses what storage refuses, and hashes the subjects as stored.
+      const inserts = await this.planInserts(request.insert, executor);
       // HD's reserved namespace is not for the API to delete from either.
       if (deletedTriples.some(triple => isReservedMetadataTriple(triple.subject.value, triple.predicate.value))) throw new BadRequestException(RESERVED_NAMESPACE_MESSAGE);
       await this.assertShapeScope(executor, inserts, deletedTriples);
-      const subjects = [...deletedTriples.map(t => t.subject.value), ...inserts.map(t => t.subject.value)];
-      const reader = core.datasets.reader(executor);
-      const hash = stateHash(before ?? await reader.triplesOfSubjects([...new Set(subjects)]),subjects);
+      const subjects = uniqueTerms([...deletedTriples.map(t => t.subject), ...inserts.map(t => t.subject)]);
+      // The graphs of the touched subjects, read by term. A literal subject that cannot be looked up
+      // by its value (UnreadableNode) is found in the whole dataset, as full validation reads it.
+      const graphs = before ?? await core.datasets.reader(executor).triplesOfSubjects(subjects).catch(async (error: unknown) => {
+        if (!(error instanceof UnreadableNode)) throw error;
+        return core.datasets.read(executor,core.config.SHACL_MAX_DATA_TRIPLES);
+      });
+      const hash = stateHash(graphs,subjects);
       if (request.expectedStateHash && request.expectedStateHash !== hash) throw new ConflictException('Touched subject graphs have changed');
       if (!request.dryRun && !request.expectedStateHash) throw new BadRequestException('expectedStateHash is required; obtain it with dryRun first');
       const counts = {dryRun:request.dryRun,expectedStateHash:hash,deletedCount:deleted.size,insertedCount:inserts.length};
@@ -109,6 +116,20 @@ export class TripleService {
       const validation = await core.assertWritten(executor,async () => ({deleted:deletedTriples,inserted:await core.datasets.readByIds(executor,insertedIds)}));
       return {...counts,validation};
     });
+    // A dry run commits nothing; a commit is recorded for the request's audit line.
+    if (!request.dryRun) markCommitted();
+    return result;
+  }
+
+  /**
+   * Triples to insert, with the terms the commit will store and read back (#121): each value goes
+   * through the storage mapping, which refuses what storage refuses, and is read back as stored.
+   */
+  async planInserts(inputs: readonly TripleCreateInput[], executor: QueryExecutor): Promise<CoreTriple[]> {
+    const positions = ['subject', 'predicate', 'object'] as const;
+    const resolved = inputs.flatMap((input) => positions.map((position) => resolveOneDbWriteMapping(toStoredValueInput(input[position], position))));
+    const terms = (await this.valueReadService.plannedReadValues(resolved, executor)).map(storedTerm);
+    return inputs.map((_, index) => ({ id: `pending-${index}`, subject: terms[3 * index]!, predicate: terms[3 * index + 1]!, object: terms[3 * index + 2]! }));
   }
 
   async createTriple(input: TripleCreateInput): Promise<ExpandedTriple> {
@@ -228,28 +249,36 @@ export class TripleService {
     items: SubjectValidationGraph[];
     nextCursor?: string;
   }> {
-    const patterns = await Promise.all(input.patterns.map(async (pattern) => {
-      const predicateValueListIds = await this.resolveValueListFilter(undefined, pattern.predicate, 'predicate') ?? [];
-      const objectValueListIds = uniqueValueListIds((await Promise.all(
-        pattern.objects.map(async (object) => (await this.resolveValueListFilter(undefined, object, 'object')) ?? []),
-      )).flat());
-
-      if (predicateValueListIds.length === 0 || objectValueListIds.length === 0) {
-        return undefined;
-      }
-
-      return {
-        predicateValueListIds,
-        objectValueListIds,
-      } satisfies TripleRepositorySubjectGraphPattern;
+    // Every predicate and object of the search once, resolved with one statement per value table.
+    const terms = new Map<string, ValueStorageInput>();
+    const termKey = (value: TripleValueInput, position: 'predicate' | 'object'): string => {
+      const stored = toStoredValueInput(value, position);
+      const key = storageInputKey(stored);
+      terms.set(key, stored);
+      return key;
+    };
+    const searched = input.patterns.map((pattern) => ({
+      predicate: termKey(pattern.predicate, 'predicate'),
+      objects: [...new Set(pattern.objects.map((object) => termKey(object, 'object')))],
     }));
+    const keys = [...terms.keys()];
+    const found = await this.valueLookupService.findMatchingValueListIdsOfEach(keys.map((key) => terms.get(key)!));
+    const idsByKey = new Map(keys.map((key, index) => [key, found[index] ?? []]));
 
-    if (patterns.some((pattern) => pattern === undefined)) {
-      return { items: [] };
+    // Equal patterns ask the same; one of them is enough.
+    const patterns = new Map<string, TripleRepositorySubjectGraphPattern>();
+    for (const pattern of searched) {
+      const predicateValueListIds = idsByKey.get(pattern.predicate) ?? [];
+      const objectValueListIds = uniqueValueListIds(pattern.objects.flatMap((key) => idsByKey.get(key) ?? []));
+      if (predicateValueListIds.length === 0 || objectValueListIds.length === 0) {
+        return { items: [] };
+      }
+      const identity = JSON.stringify([[...predicateValueListIds].sort(), [...objectValueListIds].sort()]);
+      patterns.set(identity, { predicateValueListIds, objectValueListIds });
     }
 
     const subjectValueListIds = await this.tripleRepository.findSubjectIdsMatchingPatterns(
-      patterns as TripleRepositorySubjectGraphPattern[],
+      [...patterns.values()],
       input.limit + 1,
       input.cursor,
     );
@@ -338,9 +367,11 @@ export class TripleService {
   }
 
   private async createValidatedTriple(input: TripleCreateInput): Promise<string> {
-    return this.databaseService.transaction((executor) =>
+    const tripleId = await this.databaseService.exclusiveTransaction(validationLock, (executor) =>
       this.createValidatedTripleInTransaction(input, executor),
     );
+    markCommitted();
+    return tripleId;
   }
 
   private async createAllOrNothingBatch(
@@ -354,8 +385,7 @@ export class TripleService {
     }
 
     const preparedInputs = items.map((item) => (item as TripleBatchPreparedSuccessItem).input);
-    const tripleIds = await this.databaseService.transaction(async (executor) => {
-      await executor.query(validationLock);
+    const tripleIds = await this.databaseService.exclusiveTransaction(validationLock, async (executor) => {
       await this.assertShapeScope(executor, preparedInputs.map((input, index) => inputTriple(input, `pending-${index}`)));
       const createdTripleIds: string[] = [];
       const affectedSubjectValueListIds = new Set<string>();
@@ -441,6 +471,7 @@ export class TripleService {
 
       return createdTripleIds;
     });
+    markCommitted();
     const resultItems: TripleBatchResultSuccessItem[] = includeItems
       ? (await this.readExpandedTriplesByIdsInOrder(tripleIds)).map((triple, index) => ({
           index,
@@ -514,7 +545,7 @@ export class TripleService {
     input: TripleCreateInput,
     executor: QueryExecutor,
   ): Promise<string> {
-    await executor.query(validationLock);
+    // The caller holds the validation lock (createValidatedTriple).
     await this.assertShapeScope(executor, [inputTriple(input, 'pending-0')]);
     const createdTriple = await this.createTripleInTransaction(input, executor);
 

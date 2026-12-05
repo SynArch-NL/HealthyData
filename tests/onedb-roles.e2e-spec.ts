@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { pgSslOptions } from '../src/infrastructure/db/pg-ssl-options';
 import { parseEnv } from '../src/validation/env.schema';
-import { configureOneDbTestEnv, ensureOneDbTestDatabase } from './onedb-test-db';
+import { assertDisposableTestConnection, configureOneDbTestEnv, ensureOneDbTestDatabase } from './onedb-test-db';
 
 // Phase 2 of docs/architecture/authentication-implementation-plan.md: HD connects as onedb_api,
 // which reads and writes rows and nothing else; onedb_owner owns the database and applies the
@@ -47,6 +47,8 @@ describe('database roles onedb_owner and onedb_api', () => {
       ssl: pgSslOptions(parseEnv(process.env)),
     });
     await client.connect();
+    // This client creates roles and hands the database to onedb_owner: the guard checks its target.
+    await assertDisposableTestConnection((statement) => client!.query(statement));
     await client.query(sql('OneDB Postgres.sql'));
   });
 

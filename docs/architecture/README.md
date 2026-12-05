@@ -6,10 +6,12 @@ The one entry point for the decisions of this repository. A new decision that to
 
 | ADR | Decision | Status |
 | --- | --- | --- |
-| [ADR 0001](adr-0001-authentication-and-authorization.md) | Authentication, authorization and transport security | accepted (2026-10-19) |
+| [ADR 0001](adr-0001-authentication-and-authorization.md) | Authentication, authorization and transport security | accepted (2026-10-19; decision 4 amended 2026-11-24) |
 | [ADR 0002](adr-0002-one-table-per-rdf-term-kind.md) | One typed value table per RDF term kind | accepted (2026-10-26) |
 | [ADR 0003](adr-0003-postgresql-message-in-logs.md) | PostgreSQL's message stays in HD's logs | accepted (2026-11-14) |
 | [ADR 0004](adr-0004-refuse-disjoint-qualified-value-shapes.md) | HD refuses `sh:qualifiedValueShapesDisjoint true` until the engine counts it correctly | accepted (2026-11-15) |
+| [ADR 0005](adr-0005-blank-nodes-of-the-shapes-only.md) | The validator turns only the RDF lists and paths of the shapes into blank nodes | accepted (2026-11-24) |
+| [ADR 0006](adr-0006-deviations-from-shacl-core.md) | HD refuses where the engine's verdict on SHACL Core is wrong or costly, and lists the other deviations | accepted (2026-11-25; amended the same day for nested property paths, #116) |
 
 ## Other decisions and decision sections
 
@@ -30,3 +32,6 @@ The one entry point for the decisions of this repository. A new decision that to
 | The legacy JSON shape routes stay for existing clients, on the SHACL Core engine | [README, "Legacy JSON shape adapters"](../../README.md#legacy-json-shape-adapters) |
 | Incremental validation is optional and off by default, and falls back to a full validation | [Incremental SHACL validation, "When to validate in full after all"](incremental-validation.md#when-to-validate-in-full-after-all) |
 | `@swc/core` stays pinned to 1.16.2 | [Commit note](../commits/2026-10-11-dto-validation-in-tests.md) |
+| Writes, dry runs and audits wait for the validation lock in a queue in the process, without a database connection, and every wait of a request has a limit; an audit holds the validation lock for its whole validation rather than reading a snapshot (2026-11-24) | [README, "Limits on waiting"](../../README.md#limits-on-waiting) |
+| An uncaught exception ends HD's process (Node's default) and a supervisor restarts it; a lost database connection of a transaction is not one, it answers `503` (2026-11-24) | [README, "Reliability and consistency"](../../README.md#reliability-and-consistency) |
+| HD stores finite floats only, and refuses a float beyond the float range with `400`; a float or double that an earlier version stored as infinity reads back as `INF` or `-INF`, the canonical XSD form, which shacl-engine compares as an infinity through rdf-literal 2.1.0 (2026-11-25) | [API layer, "Floating-point values"](../api/api-layer.md#floating-point-values) |

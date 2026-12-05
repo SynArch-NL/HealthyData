@@ -3,8 +3,8 @@ import { Worker } from 'node:worker_threads';
 import { APP_CONFIG } from '../../infrastructure/db/database.constants';
 import { DatabaseService, type QueryExecutor } from '../../infrastructure/db/database.service';
 import type { AppConfig } from '../env.schema';
-import { CoreDatasetRepository, validationLock, type CoreTriple } from './core-dataset';
-import { affectedFocusNodes, focusSubgraph, plannedReader, type DatasetChange } from './core-incremental';
+import { CoreDatasetRepository, validationLock, type CoreTerm, type CoreTriple } from './core-dataset';
+import { affectedFocusNodes, focusSubgraph, plannedReader, UnreadableNode, type DatasetChange } from './core-incremental';
 import { analyzeShapes, isShapeChange, type ReadModel } from './core-read-patterns';
 import { coreWorkerSource } from './core-worker-source';
 import type { ShapeDefinition } from './shape-definition';
@@ -20,14 +20,12 @@ export class CoreValidationService implements OnModuleDestroy {
   constructor(@Inject(CoreDatasetRepository) readonly datasets: CoreDatasetRepository, @Inject(DatabaseService) private readonly database: DatabaseService, @Inject(APP_CONFIG) readonly config: AppConfig) {}
 
   capabilities() {
-    return { engine: 'shacl-engine', engineVersion: '1.1.3', profile: 'SHACL Core 1.0', storage: 'OneDB triples', unsupported: ['SHACL-SPARQL', 'SHACL-JS', 'SHACL-AF', 'network imports', 'recursive shapes', 'sh:qualifiedValueShapesDisjoint true'], incrementalValidation: this.config.SHACL_INCREMENTAL_VALIDATION, limits: { mutationTimeoutMs: this.config.SHACL_MUTATION_TIMEOUT_MS, auditTimeoutMs: this.config.SHACL_AUDIT_TIMEOUT_MS, maxDataTriples: this.config.SHACL_MAX_DATA_TRIPLES, workerMaxOldGenerationMb: this.config.SHACL_WORKER_MAX_OLD_GENERATION_MB } };
+    return { engine: 'shacl-engine', engineVersion: '1.1.3', profile: 'SHACL Core 1.0', storage: 'OneDB triples', unsupported: ['SHACL-SPARQL', 'SHACL-JS', 'SHACL-AF', 'network imports', 'recursive shapes', 'sh:qualifiedValueShapesDisjoint true', 'sh:flags other than i, m and s', 'sh:pattern with a repeated part that holds a varying quantifier, more than 25 varying quantifiers, or lookbehind', 'sh:languageIn tags with upper-case letters', 'sh:languageIn wildcard *', 'property paths with an operator around another operator or a sequence, a sequence inside a sequence, or rdf:nil as the whole path'], incrementalValidation: this.config.SHACL_INCREMENTAL_VALIDATION, limits: { mutationTimeoutMs: this.config.SHACL_MUTATION_TIMEOUT_MS, auditTimeoutMs: this.config.SHACL_AUDIT_TIMEOUT_MS, maxDataTriples: this.config.SHACL_MAX_DATA_TRIPLES, workerMaxOldGenerationMb: this.config.SHACL_WORKER_MAX_OLD_GENERATION_MB } };
   }
 
   async audit(): Promise<ShapeValidationResult> {
-    return this.database.transaction(async executor => {
-      await executor.query(validationLock);
-      return this.validateStored(executor, true);
-    });
+    // Holds the validation lock for the whole audit, so writes wait for it (README, "Limits on waiting").
+    return this.database.exclusiveTransaction(validationLock, executor => this.validateStored(executor, true));
   }
 
   async assertDatabase(executor?: QueryExecutor): Promise<void> {
@@ -64,7 +62,7 @@ export class CoreValidationService implements OnModuleDestroy {
    * Incremental validation (core-incremental.ts). It relies on the stored dataset conforming before
    * the change, which every validated write keeps. It falls back to a full validation when the
    * shapes are not known yet, changed since they were read, are changed by this change, or can
-   * read without bound.
+   * read without bound, and when a literal node has no stored form to look it up by.
    */
   private async validateChange(executor: QueryExecutor, change: DatasetChange, planned: boolean): Promise<ShapeValidationResult> {
     const fingerprint = await this.datasets.shapeFingerprint(executor);
@@ -79,9 +77,17 @@ export class CoreValidationService implements OnModuleDestroy {
     if (count > this.config.SHACL_MAX_DATA_TRIPLES) throw new ServiceUnavailableException({ code:'ValidationResourceLimit',message:'SHACL dataset triple limit exceeded',retryable:false });
     const stored = this.datasets.reader(executor);
     const reader = planned ? plannedReader(stored, change) : stored;
-    const focus = await affectedFocusNodes(shapes.model, change, reader);
-    if (focus.size === 0) return { valid: true, conforms: true, errors: [], warnings: [], appliedShapeIds: [] };
-    return this.validate(await focusSubgraph(shapes.model, focus, reader), false, shapes.triples, undefined, false, [...focus]);
+    let focus: CoreTerm[], subgraph: CoreTriple[];
+    try {
+      focus = await affectedFocusNodes(shapes.model, change, reader);
+      subgraph = focus.length === 0 ? [] : await focusSubgraph(shapes.model, focus, reader);
+    } catch (error) {
+      // A literal that the store cannot be asked for: a full validation needs no lookup.
+      if (!(error instanceof UnreadableNode)) throw error;
+      return planned ? this.validatePlannedFully(executor, change, fingerprint) : this.validateStored(executor, false, fingerprint);
+    }
+    if (focus.length === 0) return { valid: true, conforms: true, errors: [], warnings: [], appliedShapeIds: [] };
+    return this.validate(subgraph, false, shapes.triples, undefined, false, focus);
   }
 
   /** Validates the stored dataset; with incremental validation on, it keeps the shapes it found. */
@@ -106,10 +112,6 @@ export class CoreValidationService implements OnModuleDestroy {
       if (!changed.some(triple => isShapeChange(triple, model))) this.shapes = { fingerprint, triples: shapeTriples, model };
     }
     return rest;
-  }
-
-  async inspectShapes() {
-    return this.validate(await this.datasets.read(this.database, this.config.SHACL_MAX_DATA_TRIPLES), true, undefined, undefined, true);
   }
 
   async resolved(subject: string, executor?: QueryExecutor): Promise<ShapeValidationResult> {
@@ -138,7 +140,7 @@ export class CoreValidationService implements OnModuleDestroy {
     return this.validate(data, true, shapes);
   }
 
-  validate(triples: CoreTriple[], audit = false, explicitShapes?: CoreTriple[], subject?: string, inspect = false, focus?: readonly string[]): Promise<ShapeValidationResult> {
+  validate(triples: CoreTriple[], audit = false, explicitShapes?: CoreTriple[], subject?: string, inspect = false, focus?: readonly CoreTerm[]): Promise<ShapeValidationResult> {
     if (triples.length > this.config.SHACL_MAX_DATA_TRIPLES) return Promise.reject(new ServiceUnavailableException({ code:'ValidationResourceLimit',message:'SHACL dataset triple limit exceeded',retryable:false }));
     const run = () => new Promise<ShapeValidationResult>((resolve,reject) => {
       const worker = this.worker ??= new Worker(coreWorkerSource, { eval: true, resourceLimits: { maxOldGenerationSizeMb: this.config.SHACL_WORKER_MAX_OLD_GENERATION_MB } });

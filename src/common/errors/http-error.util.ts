@@ -1,4 +1,8 @@
-import { HttpException } from '@nestjs/common';
+import { HttpException, Logger } from '@nestjs/common';
+
+import { boundedText, escapeLogText, stackForLog } from '../log-text';
+
+const unexpectedErrorLogger = new Logger('BatchItem');
 
 export interface HttpErrorSummary {
   statusCode: number;
@@ -40,13 +44,9 @@ export function toHttpErrorSummary(
     };
   }
 
-  if (error instanceof Error) {
-    return {
-      statusCode: 500,
-      message: error.message,
-    };
-  }
-
+  // An unexpected error is HD's, not the caller's: its text stays in the log, as the exception
+  // filter does for a whole request, and the item gets the fixed message.
+  unexpectedErrorLogger.error(`${fallbackMessage}: ${escapeLogText(boundedText(error instanceof Error ? error.message : String(error)))}`, stackForLog(error));
   return {
     statusCode: 500,
     message: fallbackMessage,

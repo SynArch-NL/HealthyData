@@ -123,7 +123,7 @@ jobs:
       - name: Test (unit and e2e)
         env:
           DB_PORT: ${{ job.services.postgres.ports['5432'] }}
-        run: npx vitest run tests
+        run: npm test
 
   tls-smoke:
     name: TLS smoke test of the Docker stack
@@ -166,6 +166,12 @@ jobs:
           for project in $(docker compose ls --all --quiet --filter name=hd-ci-); do
             docker compose -p "$project" down -v --remove-orphans
           done
+
+      # The stack's HD must be configured by docker-compose.yml alone. A developer's .env holds
+      # settings for npm run dev. If HD loads this file, the job fails: with the second line the
+      # stack does not start, and with the first the smoke test gets answers without credentials.
+      - name: Put development settings in .env
+        run: printf 'AUTH_DISABLED=true\nTRIPLE_MUTATION_TOKEN=left-over-from-an-old-env\n' > .env
 
       - name: Start the stack
         run: docker compose up -d --build --wait --wait-timeout 420

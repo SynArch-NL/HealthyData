@@ -15,14 +15,18 @@ const iri = (value: string) => ({ term: '<' + value + '>' });
 const t = (s: string, p: string, o: string) => ({ subject: iri(s), predicate: iri(p), object: iri(o) });
 const content = (subject: string, value: string, datatype: string) => ({ subject: iri(subject), predicate: iri(base + 'content'), object: { termType: 'literal', value, datatype } });
 
-// Every image's content is an xsd:hexBinary.
-const shape = [
-  t(base + 'ImageShape', RDF + 'type', SH + 'NodeShape'),
-  t(base + 'ImageShape', SH + 'targetClass', base + 'Image'),
-  t(base + 'ImageShape', SH + 'property', base + 'ImageShape/content'),
-  t(base + 'ImageShape/content', SH + 'path', base + 'content'),
-  t(base + 'ImageShape/content', SH + 'datatype', XSD + 'hexBinary'),
+// Every image's content is an xsd:hexBinary, every text's content an xsd:string.
+const shapeOf = (cls: string, datatype: string) => [
+  t(base + cls + 'Shape', RDF + 'type', SH + 'NodeShape'),
+  t(base + cls + 'Shape', SH + 'targetClass', base + cls),
+  t(base + cls + 'Shape', SH + 'property', base + cls + 'Shape/content'),
+  t(base + cls + 'Shape/content', SH + 'path', base + 'content'),
+  t(base + cls + 'Shape/content', SH + 'datatype', XSD + datatype),
 ];
+const shape = [...shapeOf('Image', 'hexBinary'), ...shapeOf('Text', 'string')];
+// A string of 8,388,608 code points with one character above U+00FF: from 8,388,575 code points, the
+// xsd:string check of rdf-validation 0.1.2 fails with "Maximum call stack size exceeded".
+const text = 'a'.repeat(8 * 1024 * 1024 - 1) + '€';
 // 16 MiB of hex digits, an image of 8 MiB: far above the size from which the datatype check of
 // rdf-validation 0.1.1 and 0.1.2 fails with "Maximum call stack size exceeded" (about 8.4 million
 // hex digits), and below the body limit of these tests.
@@ -75,9 +79,14 @@ describe.each(['full', 'incremental'] as const)('Large literal values through HT
     expect(await storedContent(base + 'image/2')).toBe(hex.toUpperCase());
   }, timeout);
 
-  it('refuses a large string of another datatype with a violation, not an engine failure', async () => {
-    // A string of 8,388,608 code points with one character above U+00FF.
-    const text = 'a'.repeat(8 * 1024 * 1024 - 1) + '€';
+  it('stores and validates a text of 8,388,608 code points', async () => {
+    const response = await batch([t(base + 'text/1', RDF + 'type', base + 'Text'), content(base + 'text/1', text, 'xsd:string')]);
+    expect(response.statusCode, response.body.slice(0, 500)).toBe(201);
+    expect(await storedContent(base + 'text/1')).toBe(text);
+  }, timeout);
+
+  it('refuses a large string where an xsd:hexBinary is required', async () => {
+    // shacl-engine compares the datatypes before it checks the lexical form, so this guards the error, not rdf-validation.
     const response = await batch([t(base + 'image/3', RDF + 'type', base + 'Image'), content(base + 'image/3', text, 'xsd:string')]);
     expect(response.statusCode, response.body.slice(0, 500)).toBe(400);
     expect(response.json().errors).toEqual([expect.objectContaining({ code: 'DatatypeMismatch', expectedDatatype: 'xsd:hexBinary', actualDatatype: 'xsd:string' })]);

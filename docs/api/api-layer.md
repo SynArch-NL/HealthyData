@@ -141,7 +141,7 @@ An `xsd:decimal` or `xsd:integer` is stored in PostgreSQL's `numeric`, which hol
 ### Large values and characters outside the BMP
 
 - The size of an `xsd:hexBinary`, `xsd:string` or `xsd:anyURI` value is bounded by `HTTP_BODY_LIMIT_BYTES` and the validation limits, not by `sh:datatype`: SHACL checks the lexical form of these datatypes in linear time (`rdf-validation` 0.1.3, pinned in `package.json`). An image of 8 MiB, sent as 16,777,216 hex digits, needs a body limit above the default 8 MiB.
-- `sh:datatype xsd:string` and `sh:datatype xsd:anyURI` accept every Unicode character, also those above U+FFFF such as emoji, and refuse a lone surrogate and U+FFFE and U+FFFF with `DatatypeMismatch`.
+- `sh:datatype xsd:string` and `sh:datatype xsd:anyURI` accept the characters above U+FFFF, such as emoji, and refuse U+FFFE and U+FFFF with `DatatypeMismatch`. A lone surrogate does not reach them: it is stored as U+FFFD, and a dry run validates that replacement as well.
 
 ### Language-tagged literals
 

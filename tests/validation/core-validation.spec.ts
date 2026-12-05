@@ -179,6 +179,10 @@ describe('sh:datatype on large literal values', () => {
     ['8,388,608 code points with one above U+00FF', 'string', 'a'.repeat(8 * 1024 * 1024 - 1) + '€', true],
     ['a character above U+FFFF', 'string', 'Zoë 😀', true],
     ['a lone surrogate', 'string', 'a\ud800b', false],
+    ['U+FFFE', 'string', 'a\ufffeb', false],
+    ['U+FFFF', 'string', 'a\uffffb', false],
+    ['an xsd:anyURI with a character above U+FFFF', 'anyURI', 'https://generic.test/😀', true],
+    ['an xsd:anyURI with U+FFFF', 'anyURI', 'https://generic.test/\uffff', false],
   ])('checks a value of %s', async (_label, datatype, lexical, valid) => {
     const result = await service().validate([...shape(datatype), value(lexical, datatype)]);
     expect(result.valid).toBe(valid);

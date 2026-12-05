@@ -368,6 +368,8 @@ Supported RDF literal datatypes:
 - `xsd:hexBinary`
 - `rdf:langString`, only with a language tag, and only as object
 
+SHACL checks the lexical form of `xsd:hexBinary`, `xsd:string` and `xsd:anyURI` in linear time, so their size is bounded by `HTTP_BODY_LIMIT_BYTES` and the validation limits only: an image of 8 MiB, sent as 16,777,216 hex digits, validates once the body limit is above its default. `sh:datatype xsd:string` and `xsd:anyURI` accept characters above U+FFFF, such as emoji. See `docs/api/api-layer.md`, "Large values and characters outside the BMP".
+
 A language-tagged literal is stored with its tag in lower case (RDF compares tags case-insensitively), so `"x"@nl`, `"x"@en` and the plain `"x"` are three values and three triples on one subject and predicate. Reads return the lexical form as `rawValue` and the tag as `language`, with or without metadata. SHACL validation sees the literal with its language, so `sh:languageIn`, `sh:uniqueLang`, `sh:datatype rdf:langString` and `sh:pattern` apply to it; see [Storing shapes](#storing-shapes) for where `sh:languageIn` and `sh:pattern` deviate from SHACL Core. See `docs/api/api-layer.md` for the input rules.
 
 ## Examples

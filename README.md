@@ -768,3 +768,7 @@ What falls outside it:
 - separate endpoint families for substantive interpretations such as datasets, specifications or mappings
 
 Authentication and authorization follow [ADR 0001](docs/architecture/adr-0001-authentication-and-authorization.md): the API authenticates service clients and enforces coarse scopes; end-user authorization belongs to the application API that owns the data model. The implementation plan is in [`docs/architecture/authentication-implementation-plan.md`](docs/architecture/authentication-implementation-plan.md).
+
+## Licence
+
+HealthyData is free software, licensed under the GNU Affero General Public License, version 3 only (`AGPL-3.0-only`); the text is in [`LICENSE`](./LICENSE). Whoever offers a modified version to users over a network has to offer them its source. The decision is [ADR 0007](docs/architecture/adr-0007-agpl-3-0-only.md).

@@ -2,6 +2,7 @@
   "name": "healthydata-onedb-api",
   "version": "0.1.0",
   "private": true,
+  "license": "AGPL-3.0-only",
   "description": "MVP backend API for a OneDB-based EPD concept on PostgreSQL using NestJS and Fastify.",
   "scarfSettings": {
     "enabled": false

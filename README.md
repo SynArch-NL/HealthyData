@@ -771,4 +771,6 @@ Authentication and authorization follow [ADR 0001](docs/architecture/adr-0001-au
 
 ## Licence
 
+Copyright (C) 2026 SynArch
+
 HealthyData is free software, licensed under the GNU Affero General Public License, version 3 only (`AGPL-3.0-only`); the text is in [`LICENSE`](./LICENSE). Whoever offers a modified version to users over a network has to offer them its source. The decision is [ADR 0007](docs/architecture/adr-0007-agpl-3-0-only.md).

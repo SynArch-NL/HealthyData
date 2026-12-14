@@ -23,6 +23,7 @@ Each rule names what enforces it. "Review only" means that no test or check does
 | A whole `@Body()` or `@Query()` parameter is a DTO class, and the build, the tests and `npm run dev` emit the decorator metadata the `ValidationPipe` needs. | `tests/dto-validation-metadata.spec.ts`, `npm run check:build` and `npm run smoke:tls` (in CI). |
 | The development switches (`TLS_MODE=off`, `AUTH_DISABLED=true`, a `DB_SSL_MODE` other than `verify-full`, the development client's secret) are refused when `NODE_ENV=production`. | `tests/auth/auth-config.spec.ts`, `tests/db/pg-ssl-options.spec.ts`. Without `NODE_ENV` they are allowed (#131). |
 | `package.json` declares the packages that `src/` imports under `dependencies`. | `tests/package-dependencies.spec.ts`. |
+| A new production dependency has a licence compatible with `AGPL-3.0-only` (ADR 0007). | Review only. |
 | Constructor injection uses an explicit `@Inject(Token)`. | Review only. |
 | The `pg` `ssl` option is built only in `src/infrastructure/db/pg-ssl-options.ts`, and database work goes through `DatabaseService.query()` and `transaction()`. | Review only. |
 | A new environment variable goes into `src/validation/env.schema.ts` and `.env.example`. | Review only. |

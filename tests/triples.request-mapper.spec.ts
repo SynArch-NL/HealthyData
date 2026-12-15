@@ -495,6 +495,21 @@ describe('triples request mapper', () => {
       expect(errorsOf(TripleQueryDto, { offset: '9007199254740992' })).toContain('max');
     });
 
+    // The body limit of the subject search follows the query's rule (#193): Number() took "0x10" as 16 and true as 1.
+    it.each([['0x10'], ['0b11'], ['1e3'], [' 5 '], ['+5'], ['1.5'], [''], [true], [false], [[5]], [{}], [1.5]])('refuses a subject search limit of %j, in the DTO and in the mapper', (limit) => {
+      const search = { patterns: [{ predicate: { term: '<https://example.org/p>' }, objects: [{ term: '"o"' }] }] };
+      expect(errorsOf(SubjectGraphSearchDto, { ...search, limit })).toContain('isInt');
+      expect(() => searchInput({ ...search, limit } as never)).toThrow('limit must be an integer');
+    });
+
+    it('takes a JSON integer or decimal digits as a subject search limit', () => {
+      const search = { patterns: [{ predicate: { term: '<https://example.org/p>' }, objects: [{ term: '"o"' }] }] };
+      for (const [limit, expected] of [[10, 10], ['010', 10], [undefined, undefined]] as const) {
+        expect(errorsOf(SubjectGraphSearchDto, { ...search, limit })).toEqual([]);
+        expect(plainToInstance(SubjectGraphSearchDto, { ...search, limit }).limit).toBe(expected);
+      }
+    });
+
     it('refuses a subject search cursor outside bigint, in the DTO and in the mapper', () => {
       const search = { patterns: [{ predicate: { term: '<https://example.org/p>' }, objects: [{ term: '"o"' }] }] };
       expect(errorsOf(SubjectGraphSearchDto, { ...search, cursor: '9223372036854775808' })).toContain('isDatabaseId');

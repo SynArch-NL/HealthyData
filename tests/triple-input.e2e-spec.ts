@@ -122,6 +122,17 @@ describe('Triple input that the API refuses with 400', () => {
     }
   });
 
+  // The kinds of an sh:in value are those of a triple component: an unknown one gave an InViolation with 200 (#174).
+  it.each([
+    ['type', { type: 'foo', value: 'final' }],
+    ['termType', { termType: 'blank', value: 'final' }],
+  ])('refuses an unknown %s of an sh:in value in the legacy shape route', async (name, value) => {
+    const shape = (member: object) => ({ shape: { id: 'https://input.e2e/S', targetClass: 'https://input.e2e/C', properties: [{ path: 'https://input.e2e/status', in: [member] }] } });
+    await expect400(await send('POST', '/validation/subjects/1', shape(value)), name);
+    const known = await send('POST', '/validation/subjects/1', shape(name === 'type' ? { type: 'string', value: 'final' } : { termType: 'literal', value: 'final' }));
+    expect(known.statusCode, known.body).not.toBe(400);
+  });
+
   it('refuses U+0000 in a filter value of the query', async () => {
     await expect400(await send('GET', `/triples?subjectType=string&subjectValue=${encodeURIComponent('a\u0000b')}`), 'U+0000');
   });

@@ -11,7 +11,7 @@ import { configureOneDbTestEnv, ensureOneDbTestDatabase, ensureOneDbTestSchema, 
 const EX = 'https://triples-offset.test/';
 
 // An offset beyond what PostgreSQL and JavaScript take reached PostgreSQL and answered 500 (#173).
-describe('The offset of GET /triples', () => {
+describe('The offset of GET /triples and the limit of the subject search', () => {
   let app: NestFastifyApplication;
   let db: DatabaseService;
 
@@ -35,6 +35,10 @@ describe('The offset of GET /triples', () => {
   });
 
   const list = (query: string) => app.inject({ method: 'GET', url: `/triples?${query}` });
+  const search = (limit: unknown) => app.inject({
+    method: 'POST', url: '/triples/subjects/search',
+    payload: { patterns: [{ predicate: { term: `<${EX}p>` }, objects: [{ term: '"o"' }] }], ...(limit === undefined ? {} : { limit }) },
+  });
 
   it.each([
     ['above PostgreSQL\'s bigint (the steps of the issue)', '9223372036854775808', `offset must not be greater than ${Number.MAX_SAFE_INTEGER}`],
@@ -65,6 +69,30 @@ describe('The offset of GET /triples', () => {
       const response = await list(`${name}=${value}`);
       expect(response.statusCode, `${name}=${value}: ${response.body}`).toBe(400);
       expect(response.json().message).toContain(`${name} must be an integer number`);
+    }
+  });
+
+  // The body limit of the subject search took what Number() takes: "0x10" as 16, true as 1 (#193).
+  it.each([
+    ['hexadecimal (the steps of the issue)', '0x10'],
+    ['true (the steps of the issue)', true],
+    ['in exponent notation', '1e3'],
+    ['with spaces around it', ' 5 '],
+    ['with a plus sign', '+5'],
+    ['a fraction', 1.5],
+  ])('answers 400 naming limit for a subject search limit that is %s', async (_case, limit) => {
+    const response = await search(limit);
+    expect(response.statusCode, response.body).toBe(400);
+    expect(response.json().message).toContain('limit must be an integer number');
+  });
+
+  it('pages the subject search as before with an integer, decimal digits or no limit', async () => {
+    const triples = ['a', 'b'].map((name) => ({ subject: { term: `<${EX}${name}>` }, predicate: { term: `<${EX}p>` }, object: { term: '"o"' } }));
+    expect((await app.inject({ method: 'POST', url: '/triples/batch', payload: { mode: 'all-or-nothing', items: triples } })).statusCode).toBe(201);
+    for (const [limit, size] of [[1, 1], ['01', 1], [undefined, 2]] as const) {
+      const page = await search(limit);
+      expect(page.statusCode, page.body).toBe(200);
+      expect(page.json().items, String(limit)).toHaveLength(size);
     }
   });
 

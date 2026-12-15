@@ -50,7 +50,7 @@ function toAllowedValueDefinition(
   try {
     const parsed = parseTripleBodyComponent(
       {
-        ...(dto.type ? { type: dto.type as never } : {}),
+        ...(dto.type ? { type: dto.type } : {}),
         ...(dto.value !== undefined ? { value: dto.value } : {}),
         ...(dto.term ? { term: dto.term } : {}),
         ...(dto.termType ? { termType: dto.termType } : {}),
@@ -67,7 +67,9 @@ function toAllowedValueDefinition(
       ...(parsed.language !== undefined ? { language: parsed.language } : {}),
     };
   } catch (error: unknown) {
-    if (error instanceof Error) {
+    // Only the parser's refusal of the input is the client's error; anything else is HD's, and the
+    // exception filter answers it with 500 and without its text (#174).
+    if (error instanceof BadRequestException) {
       throw new BadRequestException(error.message.replaceAll('object', 'shape property in-value'));
     }
 

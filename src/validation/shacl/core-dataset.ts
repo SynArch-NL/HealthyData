@@ -151,6 +151,16 @@ export class CoreDatasetRepository {
     return Number(rows[0]?.count ?? 0);
   }
 
+  /**
+   * The last value of the identity of `Triples`: a write's new triples get higher IDs, so a write
+   * that reads it under the validation lock before it inserts can tell its new triples from stored
+   * ones that it sent again (the insert returns the stored ID of a triple that exists).
+   */
+  async lastTripleId(executor: QueryExecutor): Promise<string> {
+    const { rows } = await executor.query<{ id: string }>(`SELECT coalesce(pg_sequence_last_value(pg_get_serial_sequence('"Triples"', 'id')::regclass), 0)::text AS "id"`);
+    return rows[0]?.id ?? '0';
+  }
+
   /** The stored triples with the given IDs. */
   async readByIds(executor: QueryExecutor, ids: readonly string[]): Promise<CoreTriple[]> {
     if (ids.length === 0) return [];

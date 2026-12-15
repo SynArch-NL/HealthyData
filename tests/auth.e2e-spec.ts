@@ -286,13 +286,13 @@ describe('Client authentication and scopes against PostgreSQL', () => {
   it('keeps the clients of concurrent writes apart inside their transactions', async () => {
     const seen = new Map<string, Record<string, string | null>>();
     const assertWritten = core.assertWritten.bind(core);
-    vi.spyOn(core, 'assertWritten').mockImplementation(async (executor: QueryExecutor, change) => {
-      const { inserted } = await change();
+    vi.spyOn(core, 'assertWritten').mockImplementation(async (executor: QueryExecutor, written) => {
+      const inserted = await core.datasets.readByIds(executor, written.insertedIds);
       const { rows } = await executor.query<Record<string, string | null>>(
         "SELECT current_setting('hd.client', true) AS client, current_setting('hd.on_behalf_of', true) AS \"onBehalfOf\"",
       );
       for (const triple of inserted) seen.set(triple.subject.value, rows[0]!);
-      return assertWritten(executor, async () => ({ deleted: [], inserted }));
+      return assertWritten(executor, written);
     });
 
     // The writes wait for each other on the validation lock, each on its own pooled connection.
@@ -334,12 +334,12 @@ describe('Client authentication and scopes against PostgreSQL', () => {
     const seen: Record<string, string | null>[] = [];
     // Runs inside the write's transaction, after the triples are written and before the commit.
     const assertWritten = core.assertWritten.bind(core);
-    vi.spyOn(core, 'assertWritten').mockImplementation(async (executor: QueryExecutor, change) => {
+    vi.spyOn(core, 'assertWritten').mockImplementation(async (executor: QueryExecutor, written) => {
       const { rows } = await executor.query<Record<string, string | null>>(
         "SELECT current_setting('hd.client', true) AS client, current_setting('hd.on_behalf_of', true) AS \"onBehalfOf\", current_setting('application_name') AS application, (SELECT application_name FROM pg_stat_activity WHERE pid = pg_backend_pid()) AS activity",
       );
       seen.push(rows[0]!);
-      return assertWritten(executor, change);
+      return assertWritten(executor, written);
     });
 
     const response = await as(writer, 'POST', '/triples/batch', { mode: 'all-or-nothing', items: [t(base + 'a', base + 'name', 'A', true), t(base + 'b', base + 'name', 'B', true)] }, { 'x-on-behalf-of': 'urn:user:jane' });
@@ -585,9 +585,47 @@ describe.each([['full', 'false'], ['incremental', 'true']])('The structure of th
     expect(replaced.statusCode, replaced.body).toBe(200);
   });
 
-  it('accepts a shape write that sends a stored list again as its own', async () => {
+  it('accepts a shape write that sends a stored list again as its own, in a dry run and in a commit', async () => {
     expect((await batch(writer, planted)).statusCode).toBe(201);
+    // In the dry run the sent triples are planned beside the stored ones; they still count as sent.
+    const dryRun = await as(admin, 'POST', '/triples/transaction', { deleteTripleIds: [], insert: [...shape, ...planted], dryRun: true });
+    expect(dryRun.statusCode, dryRun.body).toBe(200);
     expect((await batch(admin, [...shape, ...planted])).statusCode).toBe(201);
+  });
+
+  it('refuses a takeover of a list planted on the node that sh:in names, also on POST /triples', async () => {
+    const list = [t(ex + 'plantedList', RDF + 'first', 'bogus', true), t(ex + 'plantedList', RDF + 'rest', RDF + 'nil')];
+    expect((await batch(writer, list)).statusCode).toBe(201);
+    const withoutIn = shape.filter((triple) => triple.predicate.term !== `<${SH}in>` && !triple.subject.term.includes('status-in-'));
+    takeover(await batch(admin, [...withoutIn, t(ex + 'ObservationShape-status', SH + 'in', ex + 'plantedList')]), 'plantedList');
+    expect((await batch(admin, withoutIn)).statusCode).toBe(201);
+    takeover(await as(admin, 'POST', '/triples', t(ex + 'ObservationShape-status', SH + 'in', ex + 'plantedList')), 'plantedList');
+  });
+
+  // A stored triple sent again was there before the write: the list it names was already part of the
+  // shapes, and its triples are not taken over (the insert returns the stored triple's ID).
+  it('accepts a write that sends only the triple naming a stored list again, on every route', async () => {
+    expect((await batch(admin, shape)).statusCode).toBe(201);
+    const inTriple = t(ex + 'ObservationShape-status', SH + 'in', ex + 'ObservationShape-status-in-1');
+    const again = await batch(admin, [inTriple, count('ObservationShape-status maxCount 1')]);
+    expect(again.statusCode, again.body).toBe(201);
+    expect((await as(admin, 'POST', '/triples', inTriple)).statusCode).toBe(201);
+    const dryRun = await as(admin, 'POST', '/triples/transaction', { deleteTripleIds: [], insert: [inTriple], dryRun: true });
+    expect(dryRun.statusCode, dryRun.body).toBe(200);
+    const commit = await as(admin, 'POST', '/triples/transaction', { deleteTripleIds: [], insert: [inTriple], dryRun: false, expectedStateHash: dryRun.json().expectedStateHash });
+    expect(commit.statusCode, commit.body).toBe(200);
+  });
+
+  it('accepts a transaction that deletes the triple naming a list and inserts it again, as a dry run and as a commit', async () => {
+    expect((await batch(admin, shape)).statusCode).toBe(201);
+    const listed = await as(admin, 'GET', `/triples?subjectType=uri&subjectValue=${encodeURIComponent(ex + 'ObservationShape-status')}&limit=100`);
+    const inId = (listed.json().items as Array<{ tripleId: string; predicate: { rawValue: string } }>).find((item) => item.predicate.rawValue === SH + 'in')!.tripleId;
+    const body = { deleteTripleIds: [inId], insert: [t(ex + 'ObservationShape-status', SH + 'in', ex + 'ObservationShape-status-in-1')] };
+    const dryRun = await as(admin, 'POST', '/triples/transaction', { ...body, dryRun: true });
+    expect(dryRun.statusCode, dryRun.body).toBe(200);
+    const commit = await as(admin, 'POST', '/triples/transaction', { ...body, dryRun: false, expectedStateHash: dryRun.json().expectedStateHash });
+    expect(commit.statusCode, commit.body).toBe(200);
+    expect((await batch(writer, bogus)).statusCode).toBe(400);
   });
 
   it('refuses data that uses a node of a list of the shapes as a predicate', async () => {

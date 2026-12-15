@@ -225,14 +225,18 @@ const NODE_STRUCTURE_PREDICATES = [RDF+'first', RDF+'rest', ...PATH_OPERATORS];
 const tripleKey = t => JSON.stringify([t.subject.value, t.predicate.value, t.object.type, t.object.value, t.object.datatype, t.object.language]);
 // A write must not make a node part of the shapes' lists or paths while that node carries list or path
 // triples that the write did not send itself (#163): a client without shapes:write could have planted
-// them before any shape named the node. The structure before the write is that of the triples without
-// the inserted ones and with the deleted ones; triples are compared by content, so a write that sends
-// stored triples again counts as sending them.
+// them before any shape named the node. The structure before the write is that of the validated
+// triples without those the write created, and with the deleted ones; a stored triple that the write
+// sent again was there before. A triple counts as sent when the write inserted a triple with its
+// content, so sending planted triples with the shape makes them part of it.
 function refuseTakeover(triples, after, change) {
-  const inserted = new Set(change.inserted.map(tripleKey));
-  const before = shapeStructure([...triples.filter(t => STRUCTURE_PREDICATES.includes(t.predicate.value) && !inserted.has(tripleKey(t))), ...change.deleted], false);
-  const taken = triples.find(t => after.has(t.subject.value) && !before.has(t.subject.value) && NODE_STRUCTURE_PREDICATES.includes(t.predicate.value) && !inserted.has(tripleKey(t)));
-  if (taken) fail('The shapes would take over RDF list or path triples that this write did not send, stored on '+taken.subject.value+': send them with the shape in one write, or delete them first');
+  const inserted = new Set(change.inserted), created = new Set(change.created);
+  const sentTriples = triples.filter(t => inserted.has(t.id));
+  if (!change.deleted.length && !sentTriples.some(t => STRUCTURE_PREDICATES.includes(t.predicate.value))) return;
+  const sent = new Set(sentTriples.map(tripleKey));
+  const before = shapeStructure([...triples.filter(t => STRUCTURE_PREDICATES.includes(t.predicate.value) && !created.has(t.id)), ...change.deleted], false);
+  const taken = triples.find(t => after.has(t.subject.value) && !before.has(t.subject.value) && NODE_STRUCTURE_PREDICATES.includes(t.predicate.value) && !sent.has(tripleKey(t)));
+  if (taken) fail('The shapes would take over RDF list or path triples that this write did not send, stored on '+taken.subject.value+': delete them, or, if they belong to the shape, send them with it in one write');
 }
 parentPort.on('message', async ({ triples, explicitShapes, subject, inspect, focus, change }) => {
   try {

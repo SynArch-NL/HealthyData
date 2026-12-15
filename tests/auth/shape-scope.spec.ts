@@ -81,7 +81,7 @@ describe('the shapes:write scope in TripleService', () => {
     // not on a missing method.
     const transaction = vi.fn(async (callback: (executor: QueryExecutor) => Promise<unknown>) => callback(executor));
     const touchesStoredShapes = vi.fn().mockResolvedValue(storedShapes);
-    const datasets = { read: vi.fn().mockResolvedValue(stored), readByIds: vi.fn().mockResolvedValue(stored), reader: vi.fn(), touchesStoredShapes };
+    const datasets = { read: vi.fn().mockResolvedValue(stored), readByIds: vi.fn().mockResolvedValue(stored), lastTripleId: vi.fn().mockResolvedValue('0'), reader: vi.fn(), touchesStoredShapes };
     const core = {
       config: { SHACL_INCREMENTAL_VALIDATION: false, SHACL_MAX_DATA_TRIPLES: 1000 },
       datasets,

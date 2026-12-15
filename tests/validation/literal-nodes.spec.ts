@@ -56,6 +56,7 @@ describe('incremental validation with a node that cannot be looked up', () => {
       shapeFingerprint: async () => '3:3',
       count: async () => stored.length,
       read: vi.fn(async () => stored),
+      readByIds: async (_executor: unknown, ids: readonly string[]) => stored.filter((t) => ids.includes(t.id)),
       reader: () => ({ triplesOfSubjects: unreadable, triplesWithObjects: unreadable }),
     };
     const config = parseEnv({ DB_HOST: 'test', DB_NAME: 'test', DB_USER: 'test', DB_SSL_MODE: 'disable', TLS_MODE: 'off', AUTH_DISABLED: 'true', SHACL_INCREMENTAL_VALIDATION: 'true' });
@@ -69,16 +70,16 @@ describe('incremental validation with a node that cannot be looked up', () => {
     const { service, datasets } = setup(stored);
     const executor = {} as QueryExecutor;
     // The first write learns the shapes from a full validation.
-    expect((await service.assertWritten(executor, async () => ({ deleted: [], inserted: [valid] }))).valid).toBe(true);
+    expect((await service.assertWritten(executor, { deleted: [], insertedIds: [valid.id], since: '0' })).valid).toBe(true);
     stored.push(invalid);
-    await expect(service.assertWritten(executor, async () => ({ deleted: [], inserted: [invalid] }))).rejects.toMatchObject({ response: { message: 'SHACL validation failed' } });
+    await expect(service.assertWritten(executor, { deleted: [], insertedIds: [invalid.id], since: '0' })).rejects.toMatchObject({ response: { message: 'SHACL validation failed' } });
     expect(datasets.read).toHaveBeenCalledTimes(2);
   });
 
   it('validates a planned change in full', async () => {
     const { service, datasets } = setup([...shape, valid]);
     const executor = {} as QueryExecutor;
-    expect((await service.assertWritten(executor, async () => ({ deleted: [], inserted: [valid] }))).valid).toBe(true);
+    expect((await service.assertWritten(executor, { deleted: [], insertedIds: [valid.id], since: '0' })).valid).toBe(true);
     expect(await service.validatePlanned(executor, { deleted: [], inserted: [invalid] })).toMatchObject({ valid: false, errors: [expect.objectContaining({ code: 'PatternViolation' })] });
     expect(datasets.read).toHaveBeenCalledTimes(2);
   });

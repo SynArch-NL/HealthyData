@@ -452,6 +452,12 @@ describe('triples request mapper', () => {
       expect(() => toTripleFilterInput({ offset: value } as never)).toThrow('offset must be an integer');
     });
 
+    // PostgreSQL's driver would look for U+FFFD in place of the surrogate (#176).
+    it.each(['a\uD800', '\uDC00a'])('refuses a filter value %j with a lone surrogate', (value) => {
+      expect(() => toTripleFilterInput({ subjectType: 'string', subjectValue: value } as never)).toThrow('subjectValue must be well-formed Unicode');
+      expect(() => toTripleFilterInput({ objectType: 'string', objectValue: value } as never)).toThrow('objectValue must be well-formed Unicode');
+    });
+
     it('answers a query id that is not a bigint with 400', () => {
       expect(() => toTripleFilterInput({ subjectId: '9223372036854775808' } as never)).toThrow('subjectId must be a positive database id');
       expect(() => toTripleFilterInput({ cursor: 'abc' } as never)).toThrow('cursor must be a positive database id');

@@ -6,7 +6,7 @@ Issue [#193](https://github.com/SynArch-NL/HealthyData/issues/193). The body `li
 
 ## Changes included
 
-- `src/api/triples/triples.contracts.ts`: `SubjectGraphSearchDto.limit` uses the `decimalDigits` transform of `TripleQueryDto` instead of `@Type(() => Number)`, and its OpenAPI type is `integer`. The request mapper already refused these values; it stays the second line.
+- `src/api/triples/triples.contracts.ts`: `SubjectGraphSearchDto.limit` uses the `decimalDigits` transform of `TripleQueryDto` instead of `@Type(() => Number)`, and its OpenAPI schema is an `integer` with a description that names the accepted string form. The request mapper already refused these values; it stays the second line.
 - `tests/triples.request-mapper.spec.ts`: the DTO and the mapper refuse the inputs of the issue and further non-integers (booleans, an array, an object, a fraction), and take `10`, `"010"` and a missing limit.
 - `tests/triples-offset.e2e-spec.ts`: the same through HTTP, `400` naming `limit`, and paging with `1`, `"01"` and no limit as before.
 - `README.md`, `docs/api/api-layer.md`: the form of the limit.
@@ -17,5 +17,7 @@ Issue [#193](https://github.com/SynArch-NL/HealthyData/issues/193). The body `li
 - On Node 22 against a temporary PostgreSQL 16: `npm run typecheck`, `npm run build`, `npm run check:build` and the full suite.
 
 ## Remarks
+
+- Own review (one reviewer per lens: correctness and edge cases, security, tests and documentation; then a separate refutation): the OpenAPI schema did not say that a string of decimal digits is accepted, fixed with a description. The same defect on `minCount` and `maxCount` of the legacy shape route predates this change and is [#200](https://github.com/SynArch-NL/HealthyData/issues/200).
 
 - Decision of the issue: a string of decimal digits stays accepted, as it was before and as `GET /triples` takes it, so a client that sends `"10"` is not broken; only what is not decimal digits is refused.

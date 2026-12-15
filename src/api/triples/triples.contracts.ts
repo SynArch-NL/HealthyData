@@ -177,7 +177,13 @@ export class SubjectGraphSearchDto {
   @Type(() => SubjectGraphPatternDto)
   patterns!: SubjectGraphPatternDto[];
 
-  @ApiPropertyOptional({ type: 'integer', default: TRIPLE_DEFAULT_LIMIT, minimum: 1, maximum: TRIPLE_MAX_LIMIT })
+  @ApiPropertyOptional({
+    type: 'integer',
+    default: TRIPLE_DEFAULT_LIMIT,
+    minimum: 1,
+    maximum: TRIPLE_MAX_LIMIT,
+    description: 'Subjects per page: a JSON integer, or a string of decimal digits such as "10".',
+  })
   @IsOptional()
   // A JSON integer, or a string of decimal digits as GET /triples takes it (#193): a boolean, a hexadecimal
   // or exponent string, a sign or spaces stay as sent, so that @IsInt() refuses them.

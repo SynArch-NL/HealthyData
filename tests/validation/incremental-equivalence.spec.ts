@@ -113,6 +113,7 @@ class MemoryDataset {
   triples: CoreTriple[] = [];
   async read(): Promise<CoreTriple[]> { return [...this.triples]; }
   async count(): Promise<number> { return this.triples.length; }
+  async readByIds(_executor: unknown, ids: readonly string[]): Promise<CoreTriple[]> { const wanted = new Set(ids); return this.triples.filter((t) => wanted.has(t.id)); }
   reader(): GraphReader { return memoryReader(this.triples); }
   async shapeFingerprint(): Promise<string> {
     const shapeTerm = (term: CoreTriple['object']) => term.type === 'iri' && (term.value.startsWith(SH) || STRUCTURE.includes(term.value));
@@ -164,8 +165,10 @@ describe('incremental validation is equivalent to full validation', () => {
     const audited = await incremental.audit();
     const planned = await incremental.validatePlanned(executor, change);
     memory.triples = after;
-    const written = await outcome(() => incremental.assertWritten(executor, async () => change));
-    const inFull = await outcome(() => full.assertWritten(executor, async () => change));
+    // Every inserted triple is new: its ID is above `since`.
+    const write = { deleted: change.deleted, insertedIds: change.inserted.map((t) => t.id), since: '0' };
+    const written = await outcome(() => incremental.assertWritten(executor, write));
+    const inFull = await outcome(() => full.assertWritten(executor, write));
     return { audited, full: inFull, written, planned };
   }
 

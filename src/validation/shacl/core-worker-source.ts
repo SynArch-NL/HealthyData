@@ -190,9 +190,10 @@ function serialize(result) {
 // Such a node may not occur as a predicate, where a blank node cannot stand.
 const LIST_PARAMETERS = ['in','and','or','xone','languageIn','ignoredProperties'].map(name => SH+name);
 const PATH_OPERATORS = ['inversePath','alternativePath','zeroOrMorePath','oneOrMorePath','zeroOrOnePath'].map(name => SH+name);
-function shapeStructure(triples) {
+function shapeStructure(triples, refusePredicates = true) {
   const bySubject = new Map();
-  for (const t of triples) { const a = bySubject.get(t.subject.value) || []; a.push(t); bySubject.set(t.subject.value, a); }
+  // Only an IRI is a node of a list or path: a triple with the literal subject "L" is not about the IRI L.
+  for (const t of triples) { if (t.subject.type !== 'iri') continue; const a = bySubject.get(t.subject.value) || []; a.push(t); bySubject.set(t.subject.value, a); }
   const structural = new Set();
   const one = (node, predicate) => (bySubject.get(node) || []).find(t => t.predicate.value === predicate)?.object;
   function list(head, member) {
@@ -215,11 +216,32 @@ function shapeStructure(triples) {
   // whatever the order of the triples.
   for (const t of triples) if (t.predicate.value === SH+'path') path(t.object);
   for (const t of triples) if (LIST_PARAMETERS.includes(t.predicate.value)) list(t.object);
-  const predicate = triples.find(t => structural.has(t.predicate.value));
+  const predicate = refusePredicates && triples.find(t => structural.has(t.predicate.value));
   if (predicate) fail('A node of an RDF list or path of the shapes is used as a predicate: '+predicate.predicate.value);
   return structural;
 }
-parentPort.on('message', async ({ triples, explicitShapes, subject, inspect, focus }) => {
+// The triples that make a node part of the shapes' structure, and those that extend the structure from it.
+const STRUCTURE_PREDICATES = [SH+'path', ...LIST_PARAMETERS, RDF+'first', RDF+'rest', ...PATH_OPERATORS];
+const NODE_STRUCTURE_PREDICATES = [RDF+'first', RDF+'rest', ...PATH_OPERATORS];
+// A triple by its three complete terms: a literal subject "L" is not the IRI L.
+const termOf = t => [t.type, t.value, t.datatype, t.language];
+const tripleKey = t => JSON.stringify([termOf(t.subject), termOf(t.predicate), termOf(t.object)]);
+// A write must not make a node part of the shapes' lists or paths while that node carries list or path
+// triples that the write did not send itself (#163): a client without shapes:write could have planted
+// them before any shape named the node. The structure before the write is that of the validated
+// triples without those the write created, and with the deleted ones; a stored triple that the write
+// sent again was there before. A triple counts as sent when the write inserted a triple with its
+// content, so sending planted triples with the shape makes them part of it.
+function refuseTakeover(triples, after, change) {
+  const inserted = new Set(change.inserted), created = new Set(change.created);
+  const sentTriples = triples.filter(t => inserted.has(t.id));
+  if (!change.deleted.length && !sentTriples.some(t => STRUCTURE_PREDICATES.includes(t.predicate.value))) return;
+  const sent = new Set(sentTriples.map(tripleKey));
+  const before = shapeStructure([...triples.filter(t => STRUCTURE_PREDICATES.includes(t.predicate.value) && !created.has(t.id)), ...change.deleted], false);
+  const taken = triples.find(t => t.subject.type === 'iri' && after.has(t.subject.value) && !before.has(t.subject.value) && NODE_STRUCTURE_PREDICATES.includes(t.predicate.value) && !sent.has(tripleKey(t)));
+  if (taken) fail('The shapes would take over RDF list or path triples that this write did not send, stored on '+taken.subject.value+': delete them, or, if they belong to the shape, send them with it in one write');
+}
+parentPort.on('message', async ({ triples, explicitShapes, subject, inspect, focus, change }) => {
   try {
     if (!factory) {
       const [model, datasets, regex] = await Promise.all([import('@rdfjs/data-model'), import('@rdfjs/dataset'), import('ret')]);
@@ -228,6 +250,7 @@ parentPort.on('message', async ({ triples, explicitShapes, subject, inspect, foc
       parseRegex = regex.default;
     }
     const structuralNodes = shapeStructure([...triples,...(explicitShapes || [])]);
+    if (change) refuseTakeover(triples, structuralNodes, change);
     const labels = new Map([...structuralNodes].map(iri => [createHash('sha256').update(iri).digest('hex'), iri]));
     nameOf = t => t.termType === 'BlankNode' ? labels.get(t.value) ?? t.value : t.value;
     function term(t) { return t.type === 'iri' ? (structuralNodes.has(t.value) ? factory.blankNode(createHash('sha256').update(t.value).digest('hex')) : factory.namedNode(t.value)) : t.language ? factory.literal(t.value, t.language) : factory.literal(t.value, factory.namedNode(t.datatype || 'http://www.w3.org/2001/XMLSchema#string')); }

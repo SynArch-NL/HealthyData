@@ -107,13 +107,14 @@ export class TripleService {
       if (request.dryRun) {
         return {...counts,validation:await core.validatePlanned(executor,{deleted:deletedTriples,inserted:inserts},before)};
       }
+      const since = await core.datasets.lastTripleId(executor);
       if (deleted.size) await executor.query('DELETE FROM "Triples" WHERE "id" = ANY($1::bigint[])',[request.deleteTripleIds]);
       const valueCache = new Map<string,string>();
       const insertedIds: string[] = [];
       for (const input of request.insert) insertedIds.push((await this.createTripleInTransaction(input,executor,valueCache)).tripleId);
       // A commit validates once: the dataset as written, inside the transaction. A violation throws,
       // which rolls the whole transaction back.
-      const validation = await core.assertWritten(executor,async () => ({deleted:deletedTriples,inserted:await core.datasets.readByIds(executor,insertedIds)}));
+      const validation = await core.assertWritten(executor,{deleted:deletedTriples,insertedIds,since});
       return {...counts,validation};
     });
     // A dry run commits nothing; a commit is recorded for the request's audit line.
@@ -426,6 +427,7 @@ export class TripleService {
       for (const { values } of resolvedInputs) {
         uniqueValuesByKey.set(tripleValueListKey(values), values);
       }
+      const since = this.core ? await this.core.datasets.lastTripleId(executor) : '0';
       const createdTriples = await this.tripleRepository.insertTriples(
         [...uniqueValuesByKey.values()],
         executor,
@@ -452,7 +454,7 @@ export class TripleService {
 
       if (this.core) {
         const core = this.core;
-        await core.assertWritten(executor, async () => ({ deleted: [], inserted: await core.datasets.readByIds(executor, [...new Set(createdTripleIds)]) }));
+        await core.assertWritten(executor, { deleted: [], insertedIds: [...new Set(createdTripleIds)], since });
       } else {
         const graphs: SubjectValidationGraph[] = [];
         for (const subjectValueListId of affectedSubjectValueListIds) {
@@ -547,11 +549,11 @@ export class TripleService {
   ): Promise<string> {
     // The caller holds the validation lock (createValidatedTriple).
     await this.assertShapeScope(executor, [inputTriple(input, 'pending-0')]);
+    const since = this.core ? await this.core.datasets.lastTripleId(executor) : '0';
     const createdTriple = await this.createTripleInTransaction(input, executor);
 
     if (this.core) {
-      const core = this.core;
-      await core.assertWritten(executor, async () => ({ deleted: [], inserted: await core.datasets.readByIds(executor, [createdTriple.tripleId]) }));
+      await this.core.assertWritten(executor, { deleted: [], insertedIds: [createdTriple.tripleId], since });
     } else {
       await this.subjectShapeValidationService.assertRelevantShapesForSubject(
         createdTriple.subjectValueListId,

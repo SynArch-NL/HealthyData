@@ -124,14 +124,13 @@ describe('A dry run of POST /triples/transaction', () => {
     expect(commit.statusCode, commit.body).toBe(200);
   });
 
-  it('hashes a subject IRI with a lone surrogate as stored, so a dry run that has gone stale answers 409', async () => {
-    // PostgreSQL stores the IRI with U+FFFD in place of the surrogate.
+  // PostgreSQL would store the IRI with U+FFFD in place of the surrogate, another string than the one
+  // validated and hashed; the API refuses it before anything is planned (#176).
+  it('refuses a subject IRI with a lone surrogate in the dry run, before a hash is made', async () => {
     const insert = [triple(`${EX}s\uD800`, `${EX}p`, { term: '"a"' })];
     const dryRun = await send({ deleteTripleIds: [], insert, dryRun: true });
-    expect(dryRun.statusCode, dryRun.body).toBe(200);
-    expect((await app.inject({ method: 'POST', url: '/triples', payload: triple(`${EX}s\uDBFF`, `${EX}q`, { term: '"b"' }) })).statusCode).toBe(201);
-    const commit = await send({ deleteTripleIds: [], insert, dryRun: false, expectedStateHash: dryRun.json().expectedStateHash });
-    expect(commit.statusCode).toBe(409);
+    expect(dryRun.statusCode, dryRun.body).toBe(400);
+    expect(dryRun.json().message).toContain('subject.term must be well-formed Unicode');
   });
 
   it('hashes a literal subject as stored, so a dry run that has gone stale answers 409', async () => {
@@ -169,11 +168,14 @@ describe('A dry run of POST /triples/transaction', () => {
     ['rdf:langString', '"tekst"@NL'],
     ['xsd:anyURI', '"https://dry-run.e2e/x"^^xsd:anyURI'],
     ['an IRI', '<https://dry-run.e2e/o>'],
-    ['a string with a lone surrogate', '"a\uD800b"'],
-    ['an IRI with a lone surrogate', '<https://dry-run.e2e/o\uD800>'],
-    ['an anyURI with a lone surrogate', '"https://dry-run.e2e/x\uD800"^^xsd:anyURI'],
-  ])('plans for %s the term that is read back after storing it', async (_datatype, term) => {
+    // The API refuses a lone surrogate (#176); a caller below it, such as a script, still gets the term
+    // PostgreSQL stores, U+FFFD in its place. The input is parsed without it and then given it.
+    ['a string with a lone surrogate', '"a_b"', 'a\uD800b'],
+    ['an IRI with a lone surrogate', '<https://dry-run.e2e/o_>', 'https://dry-run.e2e/o\uD800'],
+    ['an anyURI with a lone surrogate', '"https://dry-run.e2e/x_"^^xsd:anyURI', 'https://dry-run.e2e/x\uD800'],
+  ])('plans for %s the term that is read back after storing it', async (_datatype, term, value?: string) => {
     const input = toCreateTripleInput(triple(`${EX}s`, `${EX}p`, { term }) as never);
+    if (value !== undefined) input.object.value = value;
     const [planned] = await triples.planInserts([input], db);
     const stored = await triples.createTriple(input);
     const [readBack] = await datasets.readByIds(db, [stored.tripleId]);

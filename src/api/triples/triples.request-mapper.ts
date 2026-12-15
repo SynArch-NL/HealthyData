@@ -17,7 +17,7 @@ import {
   TRIPLE_MAX_OFFSET,
 } from '../../infrastructure/onedb-triples/triple.types';
 import { defaultRdfSemanticsForDatatype, parsePrimitiveValue, parseTripleBodyComponent } from './triple-rdf-term';
-import { assertNoNullCharacter } from './triple-rdf-term-parser';
+import { assertStorableText } from './triple-rdf-term-parser';
 import { DATABASE_ID_MAX, isDatabaseId } from '../../validation/database-id.validator';
 import {
   CreateTripleBatchDto,
@@ -160,7 +160,7 @@ function toOptionalQueryValueInput(
     );
   }
 
-  assertNoNullCharacter(value, `${fieldName}Value`);
+  assertStorableText(value, `${fieldName}Value`);
   return {
     type,
     value: parsePrimitiveValue(type, value, `${fieldName}Value`, 'query'),

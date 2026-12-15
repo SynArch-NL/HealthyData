@@ -42,7 +42,7 @@ export function parseTripleBodyComponent(
     throw new BadRequestException(`${fieldName}.value must be a string, a number or a boolean`);
   }
   for (const field of ['type', 'value', 'term', 'termType', 'datatype', 'language'] as const) {
-    assertNoNullCharacter(component[field], `${fieldName}.${field}`);
+    assertStorableText(component[field], `${fieldName}.${field}`);
   }
 
   if (component.term !== undefined) {
@@ -382,7 +382,7 @@ function parseQuotedLexicalForm(token: string, fieldName: string): string {
   } catch {
     throw new BadRequestException(`${fieldName}.term contains an invalid quoted lexical form`);
   }
-  assertNoNullCharacter(lexicalForm, `${fieldName}.term`);
+  assertStorableText(lexicalForm, `${fieldName}.term`);
   return lexicalForm;
 }
 
@@ -406,12 +406,22 @@ function findClosingQuoteIndex(value: string): number {
   return -1;
 }
 
+// A high surrogate without a low one after it, or a low surrogate without a high one before it.
+const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+
 /**
- * PostgreSQL's text types cannot hold U+0000 (SQLSTATE 22021); a value with it is the caller's
- * mistake, refused here with a 400.
+ * Text that PostgreSQL stores as sent, or a 400 that names the field. Its text types cannot hold
+ * U+0000 (SQLSTATE 22021), and the driver encodes a lone surrogate, which is not well-formed Unicode,
+ * as U+FFFD, so HD would store another string than the one it validated (#176).
  */
-export function assertNoNullCharacter(value: unknown, fieldName: string): void {
-  if (typeof value === 'string' && value.includes('\u0000')) {
+export function assertStorableText(value: unknown, fieldName: string): void {
+  if (typeof value !== 'string') {
+    return;
+  }
+  if (value.includes('\u0000')) {
     throw new BadRequestException(`${fieldName} must not contain U+0000`);
+  }
+  if (LONE_SURROGATE.test(value)) {
+    throw new BadRequestException(`${fieldName} must be well-formed Unicode: it contains a lone surrogate`);
   }
 }

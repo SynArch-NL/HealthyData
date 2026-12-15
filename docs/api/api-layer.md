@@ -141,7 +141,7 @@ An `xsd:decimal` or `xsd:integer` is stored in PostgreSQL's `numeric`, which hol
 ### Large values and characters outside the BMP
 
 - The size of an `xsd:hexBinary`, `xsd:string` or `xsd:anyURI` value is bounded by `HTTP_BODY_LIMIT_BYTES` and the validation limits, not by `sh:datatype`: SHACL checks the lexical form of these datatypes in linear time (`rdf-validation` 0.1.3, pinned in `package.json`). An image of 8 MiB, sent as 16,777,216 hex digits, needs a body limit above the default 8 MiB.
-- `sh:datatype xsd:string` and `sh:datatype xsd:anyURI` accept the characters above U+FFFF, such as emoji, and refuse U+FFFE and U+FFFF with `DatatypeMismatch`. A lone surrogate does not reach them: it is stored as U+FFFD, and a dry run validates that replacement as well.
+- `sh:datatype xsd:string` and `sh:datatype xsd:anyURI` accept the characters above U+FFFF, such as emoji, and refuse U+FFFE and U+FFFF with `DatatypeMismatch`. A lone surrogate does not reach them: the API refuses it (see "DTO validation").
 
 ### Language-tagged literals
 
@@ -372,7 +372,7 @@ Consequences for clients:
 
   These refuse the whole request, a best-effort batch too.
 
-The request mappers then refuse a string with U+0000, which PostgreSQL's text types cannot hold, also when a quoted term writes it as an escape (`\u0000`). In a best-effort batch that fails only its item. An unexpected error of a batch item is answered as `Unexpected batch mapping error` or `Unexpected batch processing error`, never with its internal text, which goes to the log.
+The request mappers then refuse a string with U+0000, which PostgreSQL's text types cannot hold, and a string that is not well-formed Unicode, with a lone surrogate (`\uD800`), which PostgreSQL's driver would store as U+FFFD, another string than the one validated. Both are refused in every part of a component, in the subject search and in a filter value of the query, also when a quoted term writes them as an escape (`\u0000`, `\uD800`); the message names the field. In a best-effort batch that fails only its item. An unexpected error of a batch item is answered as `Unexpected batch mapping error` or `Unexpected batch processing error`, never with its internal text, which goes to the log.
 
 The pipe finds the DTO of a route through decorator metadata. The `tsc` build (`npm run build`, `npm start`), `npm run dev` (`@swc-node/register`) and the tests (SWC through `unplugin-swc`) all emit it, so the same rules apply everywhere. An invalid DTO is rejected before a request mapper runs. What guards this, per runner:
 

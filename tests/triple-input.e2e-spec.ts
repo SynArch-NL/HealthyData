@@ -87,6 +87,36 @@ describe('Triple input that the API refuses with 400', () => {
     await expect400(await send('POST', '/validation/subjects/1', { shape: { id: 'https://input.e2e/S', targetClass: 'https://input.e2e/C', properties: [[{ path: 'https://input.e2e/q', minCount: 1 }]] } }), 'properties');
   });
 
+  // PostgreSQL's driver stores a lone surrogate as U+FFFD, another string than the one validated (#176).
+  // Every part of a component, in both input styles, a quoted lexical form escaped inside the term included.
+  it.each([
+    ['term', 'object.term', { term: '"a\uD800b"' }],
+    ['term, escaped in its quoted form', 'object.term', { term: '"a\\uDC00b"' }],
+    ['IRI term', 'object.term', { term: '<https://input.e2e/o\uDBFF>' }],
+    ['legacy value', 'object.value', { type: 'string', value: 'a\uDFFF' }],
+    ['structured value', 'object.value', { termType: 'literal', value: '\uD800' }],
+    ['datatype', 'object.datatype', { termType: 'literal', value: 'a', datatype: 'https://input.e2e/type\uD800' }],
+    ['language', 'object.language', { termType: 'literal', value: 'a', language: 'en\uD800' }],
+  ])('refuses a lone surrogate in the %s of a component, on every write route', async (_case, field, object) => {
+    const triple = { ...valid, object };
+    const mentions = `${field} must be well-formed Unicode`;
+    await expect400(await send('POST', '/triples', triple), mentions);
+    await expect400(await send('POST', '/triples/batch', { mode: 'all-or-nothing', items: [valid, triple] }), mentions);
+    await expect400(await send('POST', '/triples/transaction', { deleteTripleIds: [], insert: [triple], dryRun: true }), mentions);
+  });
+
+  // A URL cannot carry a lone surrogate in UTF-8; the query's filter values are covered in tests/triples.request-mapper.spec.ts.
+  it('refuses a lone surrogate in the subject search', async () => {
+    await expect400(await send('POST', '/triples/subjects/search', { patterns: [{ predicate: { term: '<https://input.e2e/p>' }, objects: [{ term: '"a\uD800"' }] }] }), 'object.term must be well-formed Unicode');
+  });
+
+  it('takes well-formed text with characters above U+FFFF and U+FFFD itself', async () => {
+    for (const term of ['"Zoë 😀"', '"a\uFFFDb"', '<https://input.e2e/😀>']) {
+      const response = await send('POST', '/triples', { ...valid, object: { term } });
+      expect(response.statusCode, `${term}: ${response.body}`).toBe(201);
+    }
+  });
+
   it('refuses U+0000 in a filter value of the query', async () => {
     await expect400(await send('GET', `/triples?subjectType=string&subjectValue=${encodeURIComponent('a\u0000b')}`), 'U+0000');
   });

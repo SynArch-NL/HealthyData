@@ -222,7 +222,9 @@ function shapeStructure(triples, refusePredicates = true) {
 // The triples that make a node part of the shapes' structure, and those that extend the structure from it.
 const STRUCTURE_PREDICATES = [SH+'path', ...LIST_PARAMETERS, RDF+'first', RDF+'rest', ...PATH_OPERATORS];
 const NODE_STRUCTURE_PREDICATES = [RDF+'first', RDF+'rest', ...PATH_OPERATORS];
-const tripleKey = t => JSON.stringify([t.subject.value, t.predicate.value, t.object.type, t.object.value, t.object.datatype, t.object.language]);
+// A triple by its three complete terms: a literal subject "L" is not the IRI L.
+const termOf = t => [t.type, t.value, t.datatype, t.language];
+const tripleKey = t => JSON.stringify([termOf(t.subject), termOf(t.predicate), termOf(t.object)]);
 // A write must not make a node part of the shapes' lists or paths while that node carries list or path
 // triples that the write did not send itself (#163): a client without shapes:write could have planted
 // them before any shape named the node. The structure before the write is that of the validated

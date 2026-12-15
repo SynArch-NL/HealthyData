@@ -600,6 +600,12 @@ describe.each([['full', 'false'], ['incremental', 'true']])('The structure of th
     takeover(await batch(admin, [...withoutIn, t(ex + 'ObservationShape-status', SH + 'in', ex + 'plantedList')]), 'plantedList');
     expect((await batch(admin, withoutIn)).statusCode).toBe(201);
     takeover(await as(admin, 'POST', '/triples', t(ex + 'ObservationShape-status', SH + 'in', ex + 'plantedList')), 'plantedList');
+    // Triples with the literal subject "plantedList" are other triples: sending them adopts nothing.
+    const literalCopies = [
+      { subject: { type: 'string', value: ex + 'plantedList' }, predicate: iri(RDF + 'first'), object: { term: JSON.stringify('bogus') } },
+      { subject: { type: 'string', value: ex + 'plantedList' }, predicate: iri(RDF + 'rest'), object: iri(RDF + 'nil') },
+    ];
+    takeover(await batch(admin, [t(ex + 'ObservationShape-status', SH + 'in', ex + 'plantedList'), ...literalCopies]), 'plantedList');
   });
 
   // A stored triple sent again was there before the write: the list it names was already part of the

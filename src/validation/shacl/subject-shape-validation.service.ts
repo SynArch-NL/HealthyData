@@ -45,9 +45,14 @@ export class SubjectShapeValidationService {
     shape: ShapeDefinition,
     executor?: QueryExecutor,
   ): Promise<ShapeValidationResult> {
+    const core = this.core;
+    if (core) {
+      return this.auditUnderLock(core, subjectValueListId, async (audit) => {
+        const graph = await this.subjectGraphRepository.readSubjectGraph(subjectValueListId, audit);
+        return core.explicit(String(graph.subject.rawValue), shape, audit);
+      });
+    }
     const graph = await this.subjectGraphRepository.readSubjectGraph(subjectValueListId, executor);
-
-    if (this.core) return this.core.explicit(String(graph.subject.rawValue), shape, executor);
 
     return this.validationService.validateSubjectGraph(graph, shape, {
       hasResourceClass: (objectValueListId, expectedClass) =>
@@ -59,8 +64,14 @@ export class SubjectShapeValidationService {
     subjectValueListId: string,
     executor?: QueryExecutor,
   ): Promise<ShapeValidationResult> {
+    const core = this.core;
+    if (core) {
+      return this.auditUnderLock(core, subjectValueListId, async (audit) => {
+        const graph = await this.subjectGraphRepository.readSubjectGraph(subjectValueListId, audit);
+        return core.resolved(String(graph.subject.rawValue), audit);
+      });
+    }
     const graph = await this.subjectGraphRepository.readSubjectGraph(subjectValueListId, executor);
-    if (this.core) return this.core.resolved(String(graph.subject.rawValue), executor);
     const shapes = await this.shapeResolutionService.findDefinitionsForSubjectGraph(graph, executor);
 
     if (shapes.length === 0) {
@@ -75,6 +86,18 @@ export class SubjectShapeValidationService {
       hasResourceClass: (objectValueListId, expectedClass) =>
         this.subjectGraphRepository.hasResourceClass(objectValueListId, expectedClass, executor),
     });
+  }
+
+  /**
+   * The legacy subject routes read the whole store and validate it, as an audit does, so they take the
+   * validation lock for it: a write then waits for them at most DB_LOCK_TIMEOUT_MS instead of without a
+   * limit in the validator's queue (#165). An unknown subject answers 404 before the lock is waited
+   * for; the graph is read again under it. A caller must not hold the lock already: the in-process
+   * queue of the lock would make it wait for itself until DB_LOCK_TIMEOUT_MS.
+   */
+  private async auditUnderLock<T>(core: CoreValidationService, subjectValueListId: string, audit: (executor: QueryExecutor) => Promise<T>): Promise<T> {
+    await this.subjectGraphRepository.readSubjectGraph(subjectValueListId);
+    return core.underValidationLock(audit);
   }
 
   async getSubjectValidationGraph(

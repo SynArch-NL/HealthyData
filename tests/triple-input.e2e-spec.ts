@@ -102,6 +102,11 @@ describe('Triple input that the API refuses with 400', () => {
     const mentions = `${field} must be well-formed Unicode`;
     await expect400(await send('POST', '/triples', triple), mentions);
     await expect400(await send('POST', '/triples/batch', { mode: 'all-or-nothing', items: [valid, triple] }), mentions);
+    // A best-effort batch fails only that item, as with U+0000.
+    const bestEffort = await send('POST', '/triples/batch', { mode: 'best-effort', items: [valid, triple] });
+    expect(bestEffort.statusCode, bestEffort.body).toBe(201);
+    expect(bestEffort.json().items[1]).toMatchObject({ success: false, error: { statusCode: 400 } });
+    expect(JSON.stringify(bestEffort.json().items[1])).toContain(mentions);
     await expect400(await send('POST', '/triples/transaction', { deleteTripleIds: [], insert: [triple], dryRun: true }), mentions);
   });
 

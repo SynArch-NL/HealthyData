@@ -155,7 +155,7 @@ outside the API must respect the same lock; they are not covered by API validati
 
 Routes:
 
-- `GET /validation/capabilities`: engine, supported profile, `incrementalValidation` and runtime limits (`limits`: `mutationTimeoutMs`, `auditTimeoutMs`, `maxDataTriples` and `workerMaxOldGenerationMb`).
+- `GET /validation/capabilities`: engine, supported profile, `incrementalValidation` and runtime limits (`limits`: `mutationTimeoutMs`, `auditTimeoutMs`, `maxDataTriples`, `maxReportResults` and `workerMaxOldGenerationMb`).
 - `POST /validation/dataset`: full, non-mutating audit.
 - `POST /triples/transaction`: `{deleteTripleIds, insert, expectedStateHash, dryRun}`.
   Requires the `triples:transaction` scope, and `shapes:write` when it inserts or
@@ -171,9 +171,16 @@ Routes:
 The subject routes under `/validation/subjects` are legacy adapters to the same engine (see
 [Legacy JSON shape adapters](#legacy-json-shape-adapters)); complete Core shapes are stored as RDF
 (see [Storing shapes](#storing-shapes)).
-Reports keep `errors`, `shapeId`, `subject`, `path` and `message`, with
-`focusNode`, `sourceShape`, `constraintComponent`, `severity` and nested `details`.
-Only Violation blocks; Warning/Info are listed separately in `warnings`.
+Every route that returns a report (the write's `400`, the dry run and commit of a transaction, the
+audit and the subject routes) uses one contract, listed in [docs/api/api-layer.md](docs/api/api-layer.md#validation-reports):
+`valid`, `conforms`, `errors`, `warnings`, `appliedShapeIds` and `truncated`; each result has
+`code`, `shapeId`, `subject`, `path` and `message`, with `focusNode`, `sourceShape`,
+`constraintComponent`, `severity` and nested `details`.
+Only Violation blocks; Warning/Info are listed separately in `warnings`. A report holds at most
+`SHACL_MAX_REPORT_RESULTS` results (default 1,000), nested details included, violations first; a
+report that was cut has `truncated: true`, and `valid` and `conforms` still count every result. A
+result does not return the value that failed: a report can reach clients and logs that must not hold
+the data, and the focus node and path find it.
 
 SPARQL, scripts, AF, imports and recursive shapes are rejected, and so is
 `sh:qualifiedValueShapesDisjoint true` until the engine counts disjoint qualified values correctly
@@ -190,7 +197,9 @@ malformed list.
 `InvalidShapesGraph` (400) distinguishes schema errors from data violations.
 Worker errors, timeouts and the triple limit return recognizable 503 codes and a rollback,
 never a bypass. The error response carries the code in `code` (`ValidationEngineFailure`,
-`ValidationTimeout`, `ValidationResourceLimit`) and, except for an engine failure that the worker reports, `retryable`, which is `false` for now (#129). The worker caches compiled shapes by content hash, never data.
+`ValidationTimeout`, `ValidationResourceLimit`, the last also when the worker runs out of its heap) and
+`retryable`, which is `false` for all three: the same request against the same data and shapes takes
+the same time and memory, and fails in the engine again. The worker caches compiled shapes by content hash, never data.
 Defaults: 30 seconds of engine execution per mutation, 5 minutes for an audit,
 250,000 stored triples and a worker heap limit of 512 MiB.
 All four are configurable through the SHACL environment variables; the heap through
@@ -198,7 +207,7 @@ All four are configurable through the SHACL environment variables; the heap thro
 worker's memory. With 512 MiB it fills up at around 160,000 triples, so a
 higher `SHACL_MAX_DATA_TRIPLES` needs a larger heap.
 `GET /validation/capabilities` reports all four under `limits`
-(`workerMaxOldGenerationMb` for the heap).
+(`workerMaxOldGenerationMb` for the heap), and the report limit as `maxReportResults`.
 
 Storage limits remain: no native blank nodes, no
 arbitrary literal datatypes, and OneDB may normalize numeric/date lexical

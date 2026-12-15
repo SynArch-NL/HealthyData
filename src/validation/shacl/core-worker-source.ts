@@ -1,4 +1,5 @@
 import { SHACL_CORE_PARAMETERS, SHACL_EXTENSION_ROOTS, SHACL_REFUSED_CLASSES } from './shacl-core-parameters';
+import { REPORT_CODES } from './validation-errors';
 
 /** Plain JS keeps native ESM imports intact in the CommonJS build. No user code is executed. */
 export const coreWorkerSource = String.raw`
@@ -11,6 +12,7 @@ let nameOf = term => term.value;
 const SH = 'http://www.w3.org/ns/shacl#';
 const RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
 const allowed = new Set(${JSON.stringify(SHACL_CORE_PARAMETERS)});
+const REPORT_CODES = ${JSON.stringify(REPORT_CODES)};
 function fail(message) { const error = new Error(message); error.code = 'InvalidShapesGraph'; throw error; }
 // Whether a pattern can backtrack exponentially (ADR 0006). A JavaScript expression backtracks when a
 // part that repeats (a quantifier with a maximum above one) holds a quantifier whose count varies, as in
@@ -169,18 +171,40 @@ function checkShapes(dataset) {
   all.filter(q => q.predicate.value === 'http://www.w3.org/2000/01/rdf-schema#subClassOf').forEach(q => shapeQuads.add(q));
   return { quads: [...shapeQuads], roots: [...roots] };
 }
-function serialize(result) {
+// A property path in SPARQL's property path syntax, with full IRIs: ^<p> for sh:inversePath, <p>*, <p>+
+// and <p>? for the repeated paths, (<p>|<q>) for sh:alternativePath, a sequence joined by /. A path of
+// one predicate stays the bare IRI. The engine has a step per member of a sequence (parsePath).
+function pathText(steps) {
+  if (!steps?.length) return undefined;
+  if (steps.length === 1 && steps[0].predicates.length === 1 && steps[0].quantifier === 'one' && steps[0].start === 'subject') return steps[0].predicates[0].value;
+  const quantifiers = { one: '', zeroOrMore: '*', oneOrMore: '+', zeroOrOne: '?' };
+  return steps.map(step => {
+    const predicates = step.predicates.map(p => '<'+p.value+'>');
+    const operand = predicates.length > 1 ? '('+predicates.join('|')+')' : predicates[0];
+    return (step.start === 'object' ? '^' : '')+operand+quantifiers[step.quantifier];
+  }).join('/');
+}
+// A term as the engine tells terms apart: by kind, value, language and datatype.
+function termKey(term) { return [term.termType, term.value, term.language || '', term.datatype?.value || ''].join(' '); }
+// budget.left is the number of results, nested details included, that the report may still hold; a
+// result that does not fit is left out and the report is marked truncated.
+function serialize(result, budget) {
+  budget.left--;
   const component = result.constraintComponent.value;
   const name = component.slice(SH.length).replace('ConstraintComponent','');
-  const codes = { MinCount:'MinCountViolation', MaxCount:'MaxCountViolation', Class:'ClassMismatch', Datatype:'DatatypeMismatch', NodeKind:'NodeKindMismatch', In:'InViolation' };
-  const path = result.path?.map(step => step.predicates?.map(p => p.value).join('|')).join('/');
+  const path = pathText(result.path);
   const parameter = key => result.shape.ptr.out([factory.namedNode(SH+key)]).term?.value;
   const extras = {};
-  if (['MinCount','MaxCount'].includes(name)) extras.actualCount = new Set(result.focusNode.executeAll(result.path).terms.map(term => term.termType+':'+term.value)).size;
+  if (['MinCount','MaxCount'].includes(name)) extras.actualCount = new Set(result.focusNode.executeAll(result.path).terms.map(termKey)).size;
   if (name === 'Class') extras.expectedClass = parameter('class');
   if (name === 'Datatype') { extras.expectedDatatype = parameter('datatype')?.replace('http://www.w3.org/2001/XMLSchema#','xsd:').replace(RDF,'rdf:'); extras.actualDatatype = result.value?.term.datatype?.value.replace('http://www.w3.org/2001/XMLSchema#','xsd:').replace(RDF,'rdf:'); }
   if (name === 'NodeKind') { extras.expectedNodeKind = parameter('nodeKind')?.replace(SH,'sh:'); extras.actualNodeKind = result.value?.term.termType === 'NamedNode' ? 'iri' : result.value?.term.termType === 'BlankNode' ? 'blank' : 'literal'; }
-  return { code: codes[name] || name+'Violation', shapeId: result.shape.ptr.term.value, sourceShape: result.shape.ptr.term.value, subject: nameOf(result.focusNode.term), focusNode: nameOf(result.focusNode.term), constraintComponent: component, severity: result.severity.value, ...(path ? {path} : {}), ...extras, message: result.message.map(m => m.value).join('; ') || 'SHACL '+name+' constraint failed', details: result.results.map(serialize) };
+  const details = [];
+  for (const nested of result.results) {
+    if (budget.left <= 0) { budget.truncated = true; break; }
+    details.push(serialize(nested, budget));
+  }
+  return { code: REPORT_CODES[name] || name+'Violation', shapeId: result.shape.ptr.term.value, sourceShape: result.shape.ptr.term.value, subject: nameOf(result.focusNode.term), focusNode: nameOf(result.focusNode.term), constraintComponent: component, severity: result.severity.value, ...(path ? {path} : {}), ...extras, message: result.message.map(m => m.value).join('; ') || 'SHACL '+name+' constraint failed', details };
 }
 // OneDB has no blank nodes, so the RDF lists and paths of the shapes are stored under IRIs. These are the
 // nodes the worker turns back into blank nodes: the nodes of the lists that sh:in, sh:and, sh:or, sh:xone,
@@ -219,7 +243,7 @@ function shapeStructure(triples) {
   if (predicate) fail('A node of an RDF list or path of the shapes is used as a predicate: '+predicate.predicate.value);
   return structural;
 }
-parentPort.on('message', async ({ triples, explicitShapes, subject, inspect, focus }) => {
+parentPort.on('message', async ({ triples, explicitShapes, subject, inspect, focus, maxResults }) => {
   try {
     if (!factory) {
       const [model, datasets, regex] = await Promise.all([import('@rdfjs/data-model'), import('@rdfjs/dataset'), import('ret')]);
@@ -257,10 +281,19 @@ parentPort.on('message', async ({ triples, explicitShapes, subject, inspect, foc
       if (focusSet) reportResults.push(...(await cachedValidator.validate({dataset:data,terms:targets}, [shape.ptr])).results);
     }
     if (!focusSet) reportResults.push(...(await cachedValidator.validate({dataset:data})).results);
-    const results = reportResults.map(serialize);
-    const errors = results.filter(r => r.severity === SH+'Violation');
+    // For one subject (the resolved route), the report and its verdicts are those of that subject.
+    const relevant = subject ? reportResults.filter(r => nameOf(r.focusNode.term) === subject) : reportResults;
+    const violations = relevant.filter(r => r.severity.value === SH+'Violation');
+    // Violations first: the report keeps what blocks a write when it has to leave results out.
+    const budget = { left: maxResults, truncated: false };
+    const keep = list => { const kept = []; for (const r of list) { if (budget.left <= 0) { budget.truncated = true; break; } kept.push(serialize(r, budget)); } return kept; };
+    const errors = keep(violations);
+    const warnings = keep(relevant.filter(r => r.severity.value !== SH+'Violation'));
     const shapeSubjects = new Set(shapes.quads.map(q => q.subject.value));
-    parentPort.postMessage({ result: { valid: errors.length === 0, conforms: reportResults.length === 0, errors, warnings: results.filter(r => r.severity !== SH+'Violation'), appliedShapeIds, ...(inspect ? {shapeTriples:triples.filter(t => shapeSubjects.has(term(t.subject).value))} : {}) } });
-  } catch (error) { parentPort.postMessage({ error: { code: error.code || 'ValidationEngineFailure', message: error.message } }); }
+    parentPort.postMessage({ result: { valid: violations.length === 0, conforms: relevant.length === 0, errors, warnings, appliedShapeIds, ...(budget.truncated ? {truncated:true} : {}), ...(inspect ? {shapeTriples:triples.filter(t => shapeSubjects.has(term(t.subject).value))} : {}) } });
+  } catch (error) {
+    // Only the worker's own refusal passes its code; anything else, a Node error code included, is an engine failure.
+    parentPort.postMessage({ error: { code: error.code === 'InvalidShapesGraph' ? 'InvalidShapesGraph' : 'ValidationEngineFailure', message: error.message } });
+  }
 });
 `;

@@ -19,6 +19,7 @@ interface ErrorPayload {
   timestamp: string;
   errors?: unknown;
   appliedShapeIds?: unknown;
+  truncated?: true;
   code?: string;
   retryable?: boolean;
 }
@@ -129,7 +130,7 @@ export function resolveStatusCode(exception: unknown): number {
 
 function resolveErrorDetails(
   exception: unknown,
-): Pick<ErrorPayload, 'errors' | 'appliedShapeIds' | 'code' | 'retryable'> {
+): Pick<ErrorPayload, 'errors' | 'appliedShapeIds' | 'truncated' | 'code' | 'retryable'> {
   if (!(exception instanceof HttpException)) {
     return {};
   }
@@ -143,6 +144,7 @@ function resolveErrorDetails(
   const payload = response as {
     errors?: unknown;
     appliedShapeIds?: unknown;
+    truncated?: unknown;
     code?: unknown;
     retryable?: unknown;
   };
@@ -152,6 +154,8 @@ function resolveErrorDetails(
     ...(payload.appliedShapeIds !== undefined
       ? { appliedShapeIds: payload.appliedShapeIds }
       : {}),
+    // A validation report that was cut at SHACL_MAX_REPORT_RESULTS.
+    ...(payload.truncated === true ? { truncated: true as const } : {}),
     // Machine-readable reason of an exception, such as ValidationResourceLimit or ValidationTimeout.
     ...(typeof payload.code === 'string' ? { code: payload.code } : {}),
     ...(typeof payload.retryable === 'boolean' ? { retryable: payload.retryable } : {}),

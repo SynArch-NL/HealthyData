@@ -43,7 +43,7 @@ export class ValidationController {
   @ApiOperation({
     summary: 'Report the SHACL validation engine, profile and limits',
     description:
-      'Returns the engine and its version, the supported profile, the unsupported features, whether incremental validation is on (incrementalValidation) and the runtime limits (mutationTimeoutMs, auditTimeoutMs, maxDataTriples, workerMaxOldGenerationMb).',
+      'Returns the engine and its version, the supported profile, the unsupported features, whether incremental validation is on (incrementalValidation) and the runtime limits (mutationTimeoutMs, auditTimeoutMs, maxDataTriples, maxReportResults, workerMaxOldGenerationMb).',
   })
   @ApiOkResponse({ description: 'The validation engine, profile, unsupported features and limits.' })
   capabilities() { return this.core.capabilities(); }
@@ -56,8 +56,8 @@ export class ValidationController {
     description:
       'Validates the complete stored dataset against the stored shapes without changing anything, for example after SQL writes outside the API or after a shape change.',
   })
-  @ApiOkResponse({ description: 'The validation report of the complete stored dataset.' })
-  audit() { return this.core.audit(); }
+  @ApiOkResponse({ type: ShapeValidationResponseDto, description: 'The validation report of the complete stored dataset.' })
+  async audit(): Promise<ShapeValidationResponseDto> { return toShapeValidationResponseDto(await this.core.audit()); }
 
   @Post('subjects/:subjectValueListId')
   @RequireScopes('validation:audit')

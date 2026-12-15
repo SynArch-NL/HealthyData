@@ -24,6 +24,7 @@ describe('heap of the SHACL validation worker', () => {
       mutationTimeoutMs: 30000,
       auditTimeoutMs: 300000,
       maxDataTriples: 250000,
+      maxReportResults: 1000,
       workerMaxOldGenerationMb: 1024,
     });
   });

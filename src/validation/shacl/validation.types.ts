@@ -55,6 +55,8 @@ export interface ShapeValidationResult {
   errors: ShapeValidationError[];
   warnings?: ShapeValidationError[];
   conforms?: boolean;
+  /** Set when the report was cut at SHACL_MAX_REPORT_RESULTS; valid and conforms count every result. */
+  truncated?: true;
   shapeTriples?: import('./core-dataset').CoreTriple[];
 }
 

@@ -1,0 +1,129 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import type { DatabaseService } from '../../src/infrastructure/db/database.service';
+import type { CoreDatasetRepository, CoreTriple } from '../../src/validation/shacl/core-dataset';
+import { CoreValidationService } from '../../src/validation/shacl/core-validation.service';
+import { parseEnv } from '../../src/validation/env.schema';
+import { validationUnavailable } from '../../src/validation/shacl/validation-errors';
+import { Parser, type Term } from 'n3';
+
+const SH = 'http://www.w3.org/ns/shacl#';
+const EX = 'https://generic.test/';
+const prelude = '@prefix ex: <https://generic.test/>. @prefix sh: <http://www.w3.org/ns/shacl#>. @prefix xsd: <http://www.w3.org/2001/XMLSchema#>.';
+/** Turtle as stored triples; a blank node becomes an IRI, as OneDB stores it. */
+function dataset(turtle: string): CoreTriple[] {
+  const term = (value: Term) => value.termType === 'Literal' ? { type: 'literal' as const, value: value.value, datatype: value.datatype.value, ...(value.language ? { language: value.language } : {}) } : { type: 'iri' as const, value: value.termType === 'BlankNode' ? 'urn:skolem:' + value.value : value.value };
+  return new Parser().parse(prelude + turtle).map((q, i) => ({ id: String(i + 1), subject: term(q.subject), predicate: term(q.predicate), object: term(q.object) }));
+}
+const services: CoreValidationService[] = [];
+function service(env: Record<string, string> = {}, stored: CoreTriple[] = []) {
+  const config = parseEnv({ DB_HOST: 'test', DB_NAME: 'test', DB_USER: 'test', DB_SSL_MODE: 'disable', TLS_MODE: 'off', AUTH_DISABLED: 'true', ...env });
+  const datasets = { read: vi.fn(async () => stored) } as unknown as CoreDatasetRepository;
+  const result = new CoreValidationService(datasets, {} as DatabaseService, config);
+  services.push(result);
+  return result;
+}
+afterEach(async () => { for (const each of services.splice(0)) await each.onModuleDestroy(); });
+
+describe('the validation report contract (#129)', () => {
+  describe('a bounded report', () => {
+    const shapes = 'ex:S a sh:NodeShape; sh:targetClass ex:R; sh:property [sh:path ex:a; sh:minCount 1]; sh:property [sh:path ex:b; sh:minCount 1; sh:severity sh:Warning].';
+    const records = (n: number) => Array.from({ length: n }, (_, i) => `ex:r${i} a ex:R.`).join(' ');
+
+    it('cuts the report at SHACL_MAX_REPORT_RESULTS, keeps violations before warnings, and marks it truncated', async () => {
+      const result = await service({ SHACL_MAX_REPORT_RESULTS: '5' }).validate(dataset(shapes + records(4)));
+      expect(result.valid).toBe(false);
+      expect(result.conforms).toBe(false);
+      expect(result.truncated).toBe(true);
+      expect(result.errors).toHaveLength(4);
+      expect(result.warnings).toHaveLength(1);
+    });
+
+    it('marks no report that fits, and counts every result for valid', async () => {
+      const fits = await service({ SHACL_MAX_REPORT_RESULTS: '8' }).validate(dataset(shapes + records(4)));
+      expect(fits).not.toHaveProperty('truncated');
+      expect([fits.errors.length, fits.warnings?.length]).toEqual([4, 4]);
+      // Only warnings beyond the limit: the write is valid, the report is cut.
+      const warningsOnly = await service({ SHACL_MAX_REPORT_RESULTS: '1' }).validate(dataset(shapes + Array.from({ length: 3 }, (_, i) => `ex:w${i} a ex:R; ex:a 1.`).join(' ')));
+      expect(warningsOnly).toMatchObject({ valid: true, conforms: false, truncated: true, errors: [] });
+      expect(warningsOnly.warnings).toHaveLength(1);
+    });
+
+    it('counts nested details against the limit', async () => {
+      const nested = 'ex:N a sh:NodeShape; sh:targetNode ex:x; sh:node ex:Inner. ex:Inner sh:property [sh:path ex:a; sh:minCount 1]; sh:property [sh:path ex:b; sh:minCount 1].';
+      const full = await service().validate(dataset(nested));
+      expect(full.errors[0]!.details).toHaveLength(2);
+      const cut = await service({ SHACL_MAX_REPORT_RESULTS: '2' }).validate(dataset(nested));
+      expect(cut.truncated).toBe(true);
+      expect(cut.errors[0]!.details).toHaveLength(1);
+    });
+
+    it('defaults to 1000 results, reports the limit among the capabilities, and refuses 0', () => {
+      const engine = service();
+      expect(engine.config.SHACL_MAX_REPORT_RESULTS).toBe(1000);
+      expect(engine.capabilities().limits).toMatchObject({ maxReportResults: 1000 });
+      expect(() => service({ SHACL_MAX_REPORT_RESULTS: '0' })).toThrow('SHACL_MAX_REPORT_RESULTS');
+    });
+  });
+
+  describe('the path of a result', () => {
+    it.each([
+      ['a predicate', 'ex:p', `${EX}p`],
+      ['an inverse path', '[sh:inversePath ex:p]', `^<${EX}p>`],
+      ['a zero-or-more path', '[sh:zeroOrMorePath ex:p]', `<${EX}p>*`],
+      ['a one-or-more path', '[sh:oneOrMorePath ex:p]', `<${EX}p>+`],
+      ['a zero-or-one path', '[sh:zeroOrOnePath ex:p]', `<${EX}p>?`],
+      ['an alternative path', '[sh:alternativePath (ex:p ex:q)]', `(<${EX}p>|<${EX}q>)`],
+      ['a sequence', '(ex:p [sh:inversePath ex:q])', `<${EX}p>/^<${EX}q>`],
+    ])('keeps the operators of %s', async (_name, path, text) => {
+      // sh:maxCount 0 fails on any value; a path with zero steps has the focus node itself as a value.
+      const result = await service().validate(dataset(`ex:S a sh:NodeShape; sh:targetNode ex:x; sh:property [sh:path ${path}; sh:maxCount 0]. ex:x ex:p ex:y; ex:q ex:y. ex:y ex:p ex:x; ex:q ex:x.`));
+      expect(result.errors).toEqual([expect.objectContaining({ code: 'MaxCountViolation', path: text })]);
+    });
+  });
+
+  it('counts values as terms: two language tags of one lexical form are two values', async () => {
+    const result = await service().validate(dataset('ex:S a sh:NodeShape; sh:targetNode ex:x; sh:property [sh:path ex:label; sh:maxCount 1]. ex:x ex:label "x"@nl, "x"@en.'));
+    expect(result.errors).toEqual([expect.objectContaining({ code: 'MaxCountViolation', actualCount: 2 })]);
+    const typed = await service().validate(dataset('ex:S a sh:NodeShape; sh:targetNode ex:x; sh:property [sh:path ex:n; sh:maxCount 1]. ex:x ex:n "1", 1.'));
+    expect(typed.errors).toEqual([expect.objectContaining({ actualCount: 2 })]);
+  });
+
+  it('does not return the value of a result (a recorded choice)', async () => {
+    const result = await service().validate(dataset('ex:S a sh:NodeShape; sh:targetNode ex:x; sh:property [sh:path ex:p; sh:datatype xsd:integer]. ex:x ex:p "secret".'));
+    expect(result.errors).toHaveLength(1);
+    expect(result.errors[0]).not.toHaveProperty('value');
+    expect(JSON.stringify(result)).not.toContain('secret');
+  });
+
+  it('gives the resolved route the verdicts of its subject, conforms included', async () => {
+    const stored = dataset('ex:S a sh:NodeShape; sh:targetClass ex:R; sh:property [sh:path ex:a; sh:minCount 1]. ex:good a ex:R; ex:a 1. ex:bad a ex:R.');
+    const engine = service({}, stored);
+    expect(await engine.resolved(`${EX}good`)).toMatchObject({ valid: true, conforms: true, errors: [], warnings: [] });
+    const bad = await engine.resolved(`${EX}bad`);
+    expect(bad).toMatchObject({ valid: false, conforms: false });
+    expect(bad.errors.map((error) => error.subject)).toEqual([`${EX}bad`]);
+  });
+
+  it('gives TargetClassMismatch the fields of a report result', async () => {
+    const engine = service({}, dataset('ex:x a ex:Other.'));
+    const result = await engine.explicit(`${EX}x`, { id: `${EX}Shape`, targetClass: `${EX}R`, properties: [] });
+    expect(result).toMatchObject({ valid: false, conforms: false, warnings: [] });
+    expect(result.errors).toEqual([{ code: 'TargetClassMismatch', shapeId: `${EX}Shape`, sourceShape: `${EX}Shape`, subject: `${EX}x`, focusNode: `${EX}x`, expectedClass: `${EX}R`, severity: `${SH}Violation`, message: 'Subject does not match explicit targetClass', details: [] }]);
+  });
+
+  describe('a 503 of the validation layer', () => {
+    it.each(['ValidationEngineFailure', 'ValidationTimeout', 'ValidationResourceLimit'] as const)('carries code and retryable for %s', (code) => {
+      expect(validationUnavailable(code, 'm').getResponse()).toEqual({ code, message: 'm', retryable: false });
+    });
+
+    it('sets retryable on a timeout, the triple limit and an engine failure that the worker reports', async () => {
+      const choice = 'ex:S a sh:NodeShape; sh:targetClass ex:A; sh:xone ([sh:property [sh:path ex:p; sh:minCount 1]] [sh:property [sh:path ex:q; sh:minCount 1]]). ex:a a ex:A; ex:p 1.';
+      await expect(service({ SHACL_MUTATION_TIMEOUT_MS: '1' }).validate(dataset(choice))).rejects.toMatchObject({ status: 503, response: { code: 'ValidationTimeout', retryable: false } });
+      await expect(service({ SHACL_MAX_DATA_TRIPLES: '1' }).validate(dataset('ex:a ex:p 1; ex:q 2.'))).rejects.toMatchObject({ status: 503, response: { code: 'ValidationResourceLimit', retryable: false } });
+      // A term the worker cannot read fails in the engine, not as a refusal of the shapes.
+      const broken = [{ id: '1', subject: { type: 'iri', value: `${EX}a` }, predicate: { type: 'iri', value: `${EX}p` }, object: null }] as unknown as CoreTriple[];
+      await expect(service().validate(broken)).rejects.toMatchObject({ status: 503, response: { code: 'ValidationEngineFailure', retryable: false } });
+    });
+  });
+});

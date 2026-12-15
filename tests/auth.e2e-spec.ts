@@ -546,6 +546,50 @@ describe.each([['full', 'false'], ['incremental', 'true']])('The structure of th
     expect(audit.json()).toMatchObject({ valid: true, errors: [], appliedShapeIds: [ex + 'ObservationShape'] });
   });
 
+  // A list planted on a predicate before a shape names it as its path turned the path into the planted
+  // sequence, and data that lacked the predicate passed (#163). The shape write is refused instead.
+  const planted = [t(ex + 'status', RDF + 'first', ex + 'a'), t(ex + 'status', RDF + 'rest', ex + 'l2'), t(ex + 'l2', RDF + 'first', ex + 'b'), t(ex + 'l2', RDF + 'rest', RDF + 'nil')];
+  const takeover = (response: { statusCode: number; json: () => { code?: string; message: string } }, node: string) => {
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toMatchObject({ code: 'InvalidShapesGraph' });
+    expect(response.json().message).toContain(`would take over RDF list or path triples that this write did not send, stored on ${ex}${node}`);
+  };
+
+  it('refuses a shape write that takes over a list planted on its path (the steps of the issue)', async () => {
+    expect((await batch(writer, planted)).statusCode).toBe(201);
+    takeover(await batch(admin, shape), 'status');
+    // Nothing of the shape was stored, so the planted sequence checks nothing.
+    expect((await batch(writer, [t(ex + 'obs1', RDF + 'type', ex + 'Observation'), t(ex + 'obs1', ex + 'a', ex + 'x'), t(ex + 'x', ex + 'b', 'final', true)])).statusCode).toBe(201);
+    const audit = await as(admin, 'POST', '/validation/dataset');
+    expect(audit.json()).toMatchObject({ valid: true, appliedShapeIds: [] });
+  });
+
+  it('refuses the takeover in the dry run of a transaction', async () => {
+    expect((await batch(writer, planted)).statusCode).toBe(201);
+    takeover(await as(admin, 'POST', '/triples/transaction', { deleteTripleIds: [], insert: shape, dryRun: true }), 'status');
+  });
+
+  it('refuses a takeover deeper in a path that the write builds', async () => {
+    expect((await batch(writer, planted)).statusCode).toBe(201);
+    // The write's own sequence names the planted node as its first step, which would make it a nested sequence.
+    const sequence = shape.map((triple) => (triple.predicate.term === `<${SH}path>` ? t(ex + 'ObservationShape-status', SH + 'path', ex + 'seq') : triple));
+    takeover(await batch(admin, [...sequence, t(ex + 'seq', RDF + 'first', ex + 'status'), t(ex + 'seq', RDF + 'rest', ex + 'seq2'), t(ex + 'seq2', RDF + 'first', ex + 'q'), t(ex + 'seq2', RDF + 'rest', RDF + 'nil')]), 'status');
+  });
+
+  it('accepts a shape that sends the list triples with it, a shape sent again, and a shape replaced in a transaction', async () => {
+    expect((await batch(admin, shape)).statusCode).toBe(201);
+    expect((await batch(admin, shape)).statusCode).toBe(201);
+    const listed = await as(admin, 'GET', `/triples?subjectType=uri&subjectValue=${encodeURIComponent(ex + 'ObservationShape-status')}&limit=100`);
+    const pathTriple = (listed.json().items as Array<{ tripleId: string; predicate: { rawValue: string } }>).find((item) => item.predicate.rawValue === SH + 'path')!;
+    const replaced = await as(admin, 'POST', '/triples/transaction', { deleteTripleIds: [pathTriple.tripleId], insert: [t(ex + 'ObservationShape-status', SH + 'path', ex + 'status')], dryRun: true });
+    expect(replaced.statusCode, replaced.body).toBe(200);
+  });
+
+  it('accepts a shape write that sends a stored list again as its own', async () => {
+    expect((await batch(writer, planted)).statusCode).toBe(201);
+    expect((await batch(admin, [...shape, ...planted])).statusCode).toBe(201);
+  });
+
   it('refuses data that uses a node of a list of the shapes as a predicate', async () => {
     expect((await batch(admin, shape)).statusCode).toBe(201);
     const refused = await as(writer, 'POST', '/triples', t(ex + 'a', ex + 'ObservationShape-status-in-1', 'x', true));

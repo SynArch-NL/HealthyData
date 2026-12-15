@@ -5,7 +5,7 @@ import { DatabaseService, type QueryExecutor } from '../../infrastructure/db/dat
 import type { AppConfig } from '../env.schema';
 import { CoreDatasetRepository, validationLock, type CoreTerm, type CoreTriple } from './core-dataset';
 import { affectedFocusNodes, focusSubgraph, plannedReader, UnreadableNode, type DatasetChange } from './core-incremental';
-import { analyzeShapes, isShapeChange, type ReadModel } from './core-read-patterns';
+import { analyzeShapes, isShapeChange, RDF_FIRST, RDF_REST, SHACL_NAMESPACE, type ReadModel } from './core-read-patterns';
 import { coreWorkerSource } from './core-worker-source';
 import type { ShapeDefinition } from './shape-definition';
 import type { ShapeValidationResult } from './validation.types';
@@ -40,7 +40,7 @@ export class CoreValidationService implements OnModuleDestroy {
    * stored, and is only asked for when incremental validation needs it.
    */
   async assertWritten(executor: QueryExecutor, change: () => Promise<DatasetChange>): Promise<ShapeValidationResult> {
-    const result = this.config.SHACL_INCREMENTAL_VALIDATION ? await this.validateChange(executor, await change(), false) : await this.validateStored(executor);
+    const result = this.config.SHACL_INCREMENTAL_VALIDATION ? await this.validateChange(executor, await change(), false) : await this.validateStored(executor, false, undefined, await change());
     if (!result.valid) throw new ValidationFailedException(result);
     return result;
   }
@@ -53,7 +53,7 @@ export class CoreValidationService implements OnModuleDestroy {
     if (!this.config.SHACL_INCREMENTAL_VALIDATION) {
       const deleted = new Set(change.deleted.map(triple => triple.id));
       const before = stored ?? await this.datasets.read(executor, this.config.SHACL_MAX_DATA_TRIPLES);
-      return this.validate([...before.filter(triple => !deleted.has(triple.id)), ...change.inserted]);
+      return this.validate([...before.filter(triple => !deleted.has(triple.id)), ...change.inserted], false, undefined, undefined, false, undefined, change);
     }
     return this.validateChange(executor, change, true);
   }
@@ -69,7 +69,7 @@ export class CoreValidationService implements OnModuleDestroy {
     const shapes = this.shapes;
     const changed = [...change.deleted, ...change.inserted];
     if (!shapes || shapes.fingerprint !== fingerprint || !shapes.model.incremental || changed.some(triple => isShapeChange(triple, shapes.model))) {
-      return planned ? this.validatePlannedFully(executor, change, fingerprint) : this.validateStored(executor, false, fingerprint);
+      return planned ? this.validatePlannedFully(executor, change, fingerprint) : this.validateStored(executor, false, fingerprint, change);
     }
     // A full validation refuses a dataset above the triple limit when it reads it; an incremental
     // one does not read it, so it counts. A dry run counts the dataset that the change would give.
@@ -84,16 +84,16 @@ export class CoreValidationService implements OnModuleDestroy {
     } catch (error) {
       // A literal that the store cannot be asked for: a full validation needs no lookup.
       if (!(error instanceof UnreadableNode)) throw error;
-      return planned ? this.validatePlannedFully(executor, change, fingerprint) : this.validateStored(executor, false, fingerprint);
+      return planned ? this.validatePlannedFully(executor, change, fingerprint) : this.validateStored(executor, false, fingerprint, change);
     }
     if (focus.length === 0) return { valid: true, conforms: true, errors: [], warnings: [], appliedShapeIds: [] };
     return this.validate(subgraph, false, shapes.triples, undefined, false, focus);
   }
 
   /** Validates the stored dataset; with incremental validation on, it keeps the shapes it found. */
-  private async validateStored(executor?: QueryExecutor, audit = false, knownFingerprint?: string): Promise<ShapeValidationResult> {
+  private async validateStored(executor?: QueryExecutor, audit = false, knownFingerprint?: string, change?: DatasetChange): Promise<ShapeValidationResult> {
     const fingerprint = this.config.SHACL_INCREMENTAL_VALIDATION ? knownFingerprint ?? await this.datasets.shapeFingerprint(executor) : undefined;
-    const result = await this.validate(await this.datasets.read(executor, this.config.SHACL_MAX_DATA_TRIPLES), audit, undefined, undefined, fingerprint !== undefined);
+    const result = await this.validate(await this.datasets.read(executor, this.config.SHACL_MAX_DATA_TRIPLES), audit, undefined, undefined, fingerprint !== undefined, undefined, change);
     return this.keepShapes(result, fingerprint, []);
   }
 
@@ -101,7 +101,7 @@ export class CoreValidationService implements OnModuleDestroy {
   private async validatePlannedFully(executor: QueryExecutor, change: DatasetChange, fingerprint: string): Promise<ShapeValidationResult> {
     const deleted = new Set(change.deleted.map(triple => triple.id));
     const after = [...(await this.datasets.read(executor, this.config.SHACL_MAX_DATA_TRIPLES)).filter(triple => !deleted.has(triple.id)), ...change.inserted];
-    return this.keepShapes(await this.validate(after, false, undefined, undefined, true), fingerprint, [...change.deleted, ...change.inserted]);
+    return this.keepShapes(await this.validate(after, false, undefined, undefined, true, undefined, change), fingerprint, [...change.deleted, ...change.inserted]);
   }
 
   /** Keeps the shapes that a full validation found, unless the validated change touched them. */
@@ -140,7 +140,11 @@ export class CoreValidationService implements OnModuleDestroy {
     return this.validate(data, true, shapes);
   }
 
-  validate(triples: CoreTriple[], audit = false, explicitShapes?: CoreTriple[], subject?: string, inspect = false, focus?: readonly CoreTerm[]): Promise<ShapeValidationResult> {
+  /**
+   * `change`, for a write, lets the worker refuse a write that makes stored list or path triples part
+   * of the shapes (#163); only its triples that can shape the structure are sent.
+   */
+  validate(triples: CoreTriple[], audit = false, explicitShapes?: CoreTriple[], subject?: string, inspect = false, focus?: readonly CoreTerm[], change?: DatasetChange): Promise<ShapeValidationResult> {
     if (triples.length > this.config.SHACL_MAX_DATA_TRIPLES) return Promise.reject(new ServiceUnavailableException({ code:'ValidationResourceLimit',message:'SHACL dataset triple limit exceeded',retryable:false }));
     const run = () => new Promise<ShapeValidationResult>((resolve,reject) => {
       const worker = this.worker ??= new Worker(coreWorkerSource, { eval: true, resourceLimits: { maxOldGenerationSizeMb: this.config.SHACL_WORKER_MAX_OLD_GENERATION_MB } });
@@ -154,10 +158,22 @@ export class CoreValidationService implements OnModuleDestroy {
       const onError = (error: Error) => { cleanup(); this.worker = undefined; reject(new ServiceUnavailableException({code:'ValidationEngineFailure',message:error.message,retryable:false})); };
       const onExit = (code: number) => onError(new Error('Validation worker exited: '+code));
       worker.once('message', onMessage); worker.once('error', onError); worker.once('exit',onExit);
-      worker.postMessage({triples,explicitShapes,subject,inspect,focus});
+      worker.postMessage({triples,explicitShapes,subject,inspect,focus,...(change ? {change: structureChange(change)} : {})});
     });
     const result = this.queue.then(run,run); this.queue = result.catch(() => undefined); return result;
   }
 
   async onModuleDestroy() { await this.worker?.terminate(); this.worker = undefined; }
+}
+
+// The predicates that shape the structure of the shapes' lists and paths, as the worker's STRUCTURE_PREDICATES.
+const STRUCTURE_PREDICATES = new Set([
+  RDF_FIRST, RDF_REST,
+  ...['path', 'in', 'and', 'or', 'xone', 'languageIn', 'ignoredProperties', 'inversePath', 'alternativePath', 'zeroOrMorePath', 'oneOrMorePath', 'zeroOrOnePath'].map(name => SHACL_NAMESPACE + name),
+]);
+
+/** The triples of a change that can shape the structure of the shapes: the worker needs no others. */
+function structureChange(change: DatasetChange): DatasetChange {
+  const shapes = (triples: readonly CoreTriple[]) => triples.filter(triple => STRUCTURE_PREDICATES.has(triple.predicate.value));
+  return { deleted: shapes(change.deleted), inserted: shapes(change.inserted) };
 }

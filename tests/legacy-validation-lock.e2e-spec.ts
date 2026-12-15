@@ -71,21 +71,28 @@ describe('The legacy subject routes and the validation lock', () => {
     }) as never);
 
     const legacy = app.inject({ method: 'POST', url: url(), ...(payload ? { payload } : {}) });
-    await validating;
-    const startedAt = Date.now();
-    const blocked = await write(1);
-    const waited = Date.now() - startedAt;
-    expect(blocked.statusCode, blocked.body).toBe(503);
-    expect(blocked.json()).toMatchObject({ code: 'LockTimeout', retryable: true });
-    expect(waited).toBeGreaterThanOrEqual(LOCK_TIMEOUT_MS - 100);
-    expect(waited).toBeLessThan(LOCK_TIMEOUT_MS + 1000);
-
-    release();
+    try {
+      await validating;
+      const startedAt = Date.now();
+      const blocked = await write(1);
+      const waited = Date.now() - startedAt;
+      expect(blocked.statusCode, blocked.body).toBe(503);
+      expect(blocked.json()).toMatchObject({ code: 'LockTimeout', retryable: true });
+      expect(waited).toBeGreaterThanOrEqual(LOCK_TIMEOUT_MS - 100);
+      expect(waited).toBeLessThan(LOCK_TIMEOUT_MS + 1000);
+    } finally {
+      // Also when an assertion fails, so that the lock does not stay held for the next test.
+      release();
+    }
     expect((await legacy).statusCode).toBe(200);
     expect((await write(2)).statusCode).toBe(201);
   });
 
-  it('makes the legacy route wait for a write that holds the lock, within the same limit', async () => {
+  // Another holder of the lock, here an audit of the whole store, as a write or a dry run would be.
+  it.each([
+    ['explicit', () => `/validation/subjects/${subjectId}`, shape],
+    ['resolved', () => `/validation/subjects/${subjectId}/resolved`, undefined],
+  ])('makes the %s route wait for another holder of the lock at most DB_LOCK_TIMEOUT_MS, and answer once it is free', async (_route, url, payload) => {
     let release!: () => void;
     const released = new Promise<void>((resolve) => (release = resolve));
     let locked!: () => void;
@@ -94,13 +101,43 @@ describe('The legacy subject routes and the validation lock', () => {
       locked();
       await released;
     });
-    await holding;
-    const startedAt = Date.now();
-    const response = await app.inject({ method: 'POST', url: `/validation/subjects/${subjectId}/resolved` });
-    expect(response.statusCode, response.body).toBe(503);
-    expect(response.json()).toMatchObject({ code: 'LockTimeout', retryable: true });
-    expect(Date.now() - startedAt).toBeLessThan(LOCK_TIMEOUT_MS + 1000);
-    release();
-    await audit;
+    try {
+      await holding;
+      const startedAt = Date.now();
+      const response = await app.inject({ method: 'POST', url: url(), ...(payload ? { payload } : {}) });
+      const waited = Date.now() - startedAt;
+      expect(response.statusCode, response.body).toBe(503);
+      expect(response.json()).toMatchObject({ code: 'LockTimeout', retryable: true });
+      expect(waited).toBeGreaterThanOrEqual(LOCK_TIMEOUT_MS - 100);
+      expect(waited).toBeLessThan(LOCK_TIMEOUT_MS + 1000);
+    } finally {
+      release();
+      await audit;
+    }
+    const free = await app.inject({ method: 'POST', url: url(), ...(payload ? { payload } : {}) });
+    expect(free.statusCode, free.body).toBe(200);
+  });
+
+  it('answers 404 for an unknown subject at once, also while the lock is held', async () => {
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    let locked!: () => void;
+    const holding = new Promise<void>((resolve) => (locked = resolve));
+    const audit = core.underValidationLock(async () => {
+      locked();
+      await released;
+    });
+    try {
+      await holding;
+      for (const url of ['/validation/subjects/999999999', '/validation/subjects/999999999/resolved']) {
+        const startedAt = Date.now();
+        const response = await app.inject({ method: 'POST', url, ...(url.endsWith('resolved') ? {} : { payload: shape }) });
+        expect(response.statusCode, `${url}: ${response.body}`).toBe(404);
+        expect(Date.now() - startedAt).toBeLessThan(LOCK_TIMEOUT_MS / 2);
+      }
+    } finally {
+      release();
+      await audit;
+    }
   });
 });

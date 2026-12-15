@@ -424,8 +424,8 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
         // PostgreSQL ends a session that stays idle in a transaction longer than this, so that a
         // transaction left by an HD process that has gone, or cut off from it, does not hold the
         // validation lock for hours. A transaction of HD is idle while the SHACL worker validates;
-        // this lies above an audit's validation together with a write's, but a validation that waits
-        // behind several others in the worker can still pass it (#165).
+        // this lies above an audit's validation together with a write's. Every validation holds the
+        // validation lock, so none waits behind another in the worker (#165).
         idle_in_transaction_session_timeout: this.idleInTransactionLimitMs(),
         keepAlive: true,
         keepAliveInitialDelayMillis: KEEPALIVE_INITIAL_DELAY_MS,

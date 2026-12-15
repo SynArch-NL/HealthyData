@@ -256,9 +256,9 @@ Three older routes remain for existing clients. They run on the same SHACL Core 
 
 - `POST /validation/subjects/:subjectValueListId` validates an existing subject against a JSON shape in the request. The shape is converted to RDF with the subject as `sh:targetNode`; a subject without the shape's `targetClass` as `rdf:type` returns a `TargetClassMismatch` error in the report.
 - `POST /validation/subjects/:subjectValueListId/resolved` validates the whole dataset against the stored shapes and returns the results for this subject.
-
-Both `POST` routes read the whole store and hold the validation lock for their validation, as an audit does (see [Limits on waiting](#limits-on-waiting)).
 - `GET /validation/subjects/:subjectValueListId/shapes` returns summaries of the stored shapes whose `sh:targetClass` matches an `rdf:type` of the subject, in the JSON shape format. Constructs the format cannot express are left out, so the summaries are not the validation source. With `includeGraph=true` the response also contains the subject graph and the complete stored shape graph (`shapeTriples`), read without a validation run; the client then needs `triples:read` as well, since the subject graph is data.
+
+Both `POST` routes read the whole store and hold the validation lock for their validation, as an audit does (see [Limits on waiting](#limits-on-waiting)); an unknown subject answers `404` before the lock is waited for.
 
 The summaries come from `ShapeRepository`, behind the `ShapeCatalog` port, and the subject graphs from `OneDbSubjectGraphRepository`, behind the `SubjectGraphRepository` port.
 

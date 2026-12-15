@@ -47,7 +47,7 @@ export class SubjectShapeValidationService {
   ): Promise<ShapeValidationResult> {
     const core = this.core;
     if (core) {
-      return this.auditUnderLock(core, executor, async (audit) => {
+      return this.auditUnderLock(core, subjectValueListId, async (audit) => {
         const graph = await this.subjectGraphRepository.readSubjectGraph(subjectValueListId, audit);
         return core.explicit(String(graph.subject.rawValue), shape, audit);
       });
@@ -66,7 +66,7 @@ export class SubjectShapeValidationService {
   ): Promise<ShapeValidationResult> {
     const core = this.core;
     if (core) {
-      return this.auditUnderLock(core, executor, async (audit) => {
+      return this.auditUnderLock(core, subjectValueListId, async (audit) => {
         const graph = await this.subjectGraphRepository.readSubjectGraph(subjectValueListId, audit);
         return core.resolved(String(graph.subject.rawValue), audit);
       });
@@ -91,11 +91,13 @@ export class SubjectShapeValidationService {
   /**
    * The legacy subject routes read the whole store and validate it, as an audit does, so they take the
    * validation lock for it: a write then waits for them at most DB_LOCK_TIMEOUT_MS instead of without a
-   * limit in the validator's queue (#165). A caller that passes its own executor holds the lock already
-   * or chose to read without it.
+   * limit in the validator's queue (#165). An unknown subject answers 404 before the lock is waited
+   * for; the graph is read again under it. A caller must not hold the lock already: the in-process
+   * queue of the lock would make it wait for itself until DB_LOCK_TIMEOUT_MS.
    */
-  private auditUnderLock<T>(core: CoreValidationService, executor: QueryExecutor | undefined, audit: (executor: QueryExecutor) => Promise<T>): Promise<T> {
-    return executor ? audit(executor) : core.underValidationLock(audit);
+  private async auditUnderLock<T>(core: CoreValidationService, subjectValueListId: string, audit: (executor: QueryExecutor) => Promise<T>): Promise<T> {
+    await this.subjectGraphRepository.readSubjectGraph(subjectValueListId);
+    return core.underValidationLock(audit);
   }
 
   async getSubjectValidationGraph(

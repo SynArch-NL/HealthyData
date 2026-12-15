@@ -58,6 +58,21 @@ describe('the validation report contract (#129)', () => {
       expect(cut.errors[0]!.details).toHaveLength(1);
     });
 
+    it('bounds the length of the results too: a long sh:message fills the report sooner', async () => {
+      const long = 'x'.repeat(1_500_000);
+      const result = await service().validate(dataset(`ex:S a sh:NodeShape; sh:targetClass ex:R; sh:property [sh:path ex:a; sh:minCount 1; sh:message "${long}"]. ` + records(4)));
+      expect(result).toMatchObject({ valid: false, truncated: true });
+      expect(result.errors).toHaveLength(2);
+      expect(JSON.stringify(result).length).toBeLessThan(4_100_000);
+    });
+
+    it('keeps the results in the order of their focus nodes, whatever order the engine found them in', async () => {
+      // The engine reports shape by shape: ex:S1 (about ex:c) before ex:S2 (about ex:a and ex:b).
+      const two = 'ex:S1 a sh:NodeShape; sh:targetNode ex:c; sh:property [sh:path ex:a; sh:minCount 1]. ex:S2 a sh:NodeShape; sh:targetNode ex:a, ex:b; sh:property [sh:path ex:a; sh:minCount 1].';
+      const result = await service({ SHACL_MAX_REPORT_RESULTS: '2' }).validate(dataset(two));
+      expect(result.errors.map((error) => error.focusNode)).toEqual([`${EX}a`, `${EX}b`]);
+    });
+
     it('defaults to 1000 results, reports the limit among the capabilities, and refuses 0', () => {
       const engine = service();
       expect(engine.config.SHACL_MAX_REPORT_RESULTS).toBe(1000);
@@ -123,7 +138,17 @@ describe('the validation report contract (#129)', () => {
       await expect(service({ SHACL_MAX_DATA_TRIPLES: '1' }).validate(dataset('ex:a ex:p 1; ex:q 2.'))).rejects.toMatchObject({ status: 503, response: { code: 'ValidationResourceLimit', retryable: false } });
       // A term the worker cannot read fails in the engine, not as a refusal of the shapes.
       const broken = [{ id: '1', subject: { type: 'iri', value: `${EX}a` }, predicate: { type: 'iri', value: `${EX}p` }, object: null }] as unknown as CoreTriple[];
-      await expect(service().validate(broken)).rejects.toMatchObject({ status: 503, response: { code: 'ValidationEngineFailure', retryable: false } });
+      // The engine's own message, which can name paths of the installation, stays in the log.
+      await expect(service().validate(broken)).rejects.toMatchObject({ status: 503, response: { code: 'ValidationEngineFailure', message: 'SHACL validation engine failure', retryable: false } });
+    });
+
+    it('marks a validation retryable whose worker was stopped from outside', async () => {
+      const choice = 'ex:S a sh:NodeShape; sh:targetClass ex:A; sh:xone ([sh:property [sh:path ex:p; sh:minCount 1]] [sh:property [sh:path ex:q; sh:minCount 1]]). ex:a a ex:A; ex:p 1.';
+      const engine = service();
+      const running = engine.validate(dataset(choice));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await (engine as unknown as { worker: { terminate(): Promise<number> } }).worker.terminate();
+      await expect(running).rejects.toMatchObject({ status: 503, response: { code: 'ValidationEngineFailure', retryable: true } });
     });
   });
 });

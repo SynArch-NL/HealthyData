@@ -8,7 +8,7 @@ import {
 } from '@nestjs/common';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 
-import { resolveHttpExceptionMessage } from '../errors/http-error.util';
+import { resolveErrorDetails, resolveHttpExceptionMessage } from '../errors/http-error.util';
 import { boundedText, escapeLogText, routeForLog, stackForLog } from '../log-text';
 
 interface ErrorPayload {
@@ -128,36 +128,3 @@ export function resolveStatusCode(exception: unknown): number {
     : HttpStatus.INTERNAL_SERVER_ERROR;
 }
 
-function resolveErrorDetails(
-  exception: unknown,
-): Pick<ErrorPayload, 'errors' | 'appliedShapeIds' | 'truncated' | 'code' | 'retryable'> {
-  if (!(exception instanceof HttpException)) {
-    return {};
-  }
-
-  const response = exception.getResponse();
-
-  if (typeof response !== 'object' || response === null) {
-    return {};
-  }
-
-  const payload = response as {
-    errors?: unknown;
-    appliedShapeIds?: unknown;
-    truncated?: unknown;
-    code?: unknown;
-    retryable?: unknown;
-  };
-
-  return {
-    ...(payload.errors !== undefined ? { errors: payload.errors } : {}),
-    ...(payload.appliedShapeIds !== undefined
-      ? { appliedShapeIds: payload.appliedShapeIds }
-      : {}),
-    // A validation report that was cut at SHACL_MAX_REPORT_RESULTS.
-    ...(payload.truncated === true ? { truncated: true as const } : {}),
-    // Machine-readable reason of an exception, such as ValidationResourceLimit or ValidationTimeout.
-    ...(typeof payload.code === 'string' ? { code: payload.code } : {}),
-    ...(typeof payload.retryable === 'boolean' ? { retryable: payload.retryable } : {}),
-  };
-}

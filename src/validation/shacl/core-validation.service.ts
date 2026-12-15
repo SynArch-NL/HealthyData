@@ -1,4 +1,5 @@
-import { BadRequestException, Inject, Injectable, type OnModuleDestroy } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
+import { boundedText, escapeLogText } from '../../common/log-text';
 import { Worker } from 'node:worker_threads';
 import { APP_CONFIG } from '../../infrastructure/db/database.constants';
 import { DatabaseService, type QueryExecutor } from '../../infrastructure/db/database.service';
@@ -10,10 +11,11 @@ import { coreWorkerSource } from './core-worker-source';
 import type { ShapeDefinition } from './shape-definition';
 import type { ShapeValidationResult } from './validation.types';
 import { ValidationFailedException } from './validation.exception';
-import { validationUnavailable } from './validation-errors';
+import { ENGINE_FAILURE_MESSAGE, validationUnavailable } from './validation-errors';
 
 @Injectable()
 export class CoreValidationService implements OnModuleDestroy {
+  private readonly logger = new Logger(CoreValidationService.name);
   private worker: Worker | undefined;
   private queue: Promise<unknown> = Promise.resolve();
   /** The shapes of the stored dataset as of `fingerprint`, kept for incremental validation. */
@@ -148,16 +150,23 @@ export class CoreValidationService implements OnModuleDestroy {
       const cleanup = () => { clearTimeout(timeout); worker.off('message', onMessage); worker.off('error', onError); worker.off('exit',onExit); };
       const onMessage = (response: { result?: ShapeValidationResult; error?: {code:string;message:string} }) => {
         cleanup();
-        if (response.error) reject(response.error.code === 'InvalidShapesGraph' ? new BadRequestException(response.error) : validationUnavailable('ValidationEngineFailure', response.error.message));
+        if (response.error) reject(response.error.code === 'InvalidShapesGraph' ? new BadRequestException(response.error) : this.engineFailure(response.error.message));
         else resolve(response.result!);
       };
       // A worker that runs out of its heap is a resource limit, as the triple limit is.
-      const onError = (error: Error & { code?: string }) => { cleanup(); this.worker = undefined; reject(error.code === 'ERR_WORKER_OUT_OF_MEMORY' ? validationUnavailable('ValidationResourceLimit', 'SHACL worker heap limit exceeded') : validationUnavailable('ValidationEngineFailure', error.message)); };
-      const onExit = (code: number) => onError(new Error('Validation worker exited: '+code));
+      const onError = (error: Error & { code?: string }) => { cleanup(); this.worker = undefined; reject(error.code === 'ERR_WORKER_OUT_OF_MEMORY' ? validationUnavailable('ValidationResourceLimit', 'SHACL worker heap limit exceeded') : this.engineFailure(error.message)); };
+      // An exit without an error event: the worker was stopped from outside, so a retry finds a new one.
+      const onExit = (code: number) => { cleanup(); this.worker = undefined; reject(this.engineFailure('Validation worker exited: '+code, true)); };
       worker.once('message', onMessage); worker.once('error', onError); worker.once('exit',onExit);
       worker.postMessage({triples,explicitShapes,subject,inspect,focus,maxResults:this.config.SHACL_MAX_REPORT_RESULTS});
     });
     const result = this.queue.then(run,run); this.queue = result.catch(() => undefined); return result;
+  }
+
+  /** A 503 with a fixed message; the engine's own goes to the log. */
+  private engineFailure(message: string, retryable?: boolean) {
+    this.logger.warn(`SHACL validation engine failure: ${escapeLogText(boundedText(message))}`);
+    return validationUnavailable('ValidationEngineFailure', ENGINE_FAILURE_MESSAGE, retryable);
   }
 
   async onModuleDestroy() { await this.worker?.terminate(); this.worker = undefined; }

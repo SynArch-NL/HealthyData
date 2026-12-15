@@ -1,5 +1,5 @@
 import { SHACL_CORE_PARAMETERS, SHACL_EXTENSION_ROOTS, SHACL_REFUSED_CLASSES } from './shacl-core-parameters';
-import { REPORT_CODES } from './validation-errors';
+import { REPORT_CODES, REPORT_MAX_CHARACTERS } from './validation-errors';
 
 /** Plain JS keeps native ESM imports intact in the CommonJS build. No user code is executed. */
 export const coreWorkerSource = String.raw`
@@ -186,10 +186,10 @@ function pathText(steps) {
 }
 // A term as the engine tells terms apart: by kind, value, language and datatype.
 function termKey(term) { return [term.termType, term.value, term.language || '', term.datatype?.value || ''].join(' '); }
-// budget.left is the number of results, nested details included, that the report may still hold; a
-// result that does not fit is left out and the report is marked truncated.
+// budget.left is the number of results, nested details included, that the report may still hold, and
+// budget.characters the length of their JSON: a shape's sh:message or an IRI can be long. A result that
+// does not fit is left out (undefined), and the report is marked truncated.
 function serialize(result, budget) {
-  budget.left--;
   const component = result.constraintComponent.value;
   const name = component.slice(SH.length).replace('ConstraintComponent','');
   const path = pathText(result.path);
@@ -199,12 +199,23 @@ function serialize(result, budget) {
   if (name === 'Class') extras.expectedClass = parameter('class');
   if (name === 'Datatype') { extras.expectedDatatype = parameter('datatype')?.replace('http://www.w3.org/2001/XMLSchema#','xsd:').replace(RDF,'rdf:'); extras.actualDatatype = result.value?.term.datatype?.value.replace('http://www.w3.org/2001/XMLSchema#','xsd:').replace(RDF,'rdf:'); }
   if (name === 'NodeKind') { extras.expectedNodeKind = parameter('nodeKind')?.replace(SH,'sh:'); extras.actualNodeKind = result.value?.term.termType === 'NamedNode' ? 'iri' : result.value?.term.termType === 'BlankNode' ? 'blank' : 'literal'; }
+  const own = { code: REPORT_CODES[name] || name+'Violation', shapeId: result.shape.ptr.term.value, sourceShape: result.shape.ptr.term.value, subject: nameOf(result.focusNode.term), focusNode: nameOf(result.focusNode.term), constraintComponent: component, severity: result.severity.value, ...(path ? {path} : {}), ...extras, message: result.message.map(m => m.value).join('; ') || 'SHACL '+name+' constraint failed' };
+  const size = JSON.stringify(own).length;
+  if (budget.left <= 0 || size > budget.characters) { budget.truncated = true; return undefined; }
+  budget.left--; budget.characters -= size;
   const details = [];
-  for (const nested of result.results) {
-    if (budget.left <= 0) { budget.truncated = true; break; }
-    details.push(serialize(nested, budget));
+  for (const nested of sortedResults(result.results)) {
+    const kept = serialize(nested, budget);
+    if (!kept) break;
+    details.push(kept);
   }
-  return { code: REPORT_CODES[name] || name+'Violation', shapeId: result.shape.ptr.term.value, sourceShape: result.shape.ptr.term.value, subject: nameOf(result.focusNode.term), focusNode: nameOf(result.focusNode.term), constraintComponent: component, severity: result.severity.value, ...(path ? {path} : {}), ...extras, message: result.message.map(m => m.value).join('; ') || 'SHACL '+name+' constraint failed', details };
+  return { ...own, details };
+}
+// Results in a fixed order (focus node, shape, path, component), so that a cut report keeps the same
+// results whichever order the engine found them in, in full and in incremental validation.
+function sortedResults(results) {
+  const key = r => [nameOf(r.focusNode.term), r.shape.ptr.term.value, pathText(r.path) || '', r.constraintComponent.value].join(' ');
+  return results.map(r => [key(r), r]).sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0).map(([, r]) => r);
 }
 // OneDB has no blank nodes, so the RDF lists and paths of the shapes are stored under IRIs. These are the
 // nodes the worker turns back into blank nodes: the nodes of the lists that sh:in, sh:and, sh:or, sh:xone,
@@ -285,8 +296,8 @@ parentPort.on('message', async ({ triples, explicitShapes, subject, inspect, foc
     const relevant = subject ? reportResults.filter(r => nameOf(r.focusNode.term) === subject) : reportResults;
     const violations = relevant.filter(r => r.severity.value === SH+'Violation');
     // Violations first: the report keeps what blocks a write when it has to leave results out.
-    const budget = { left: maxResults, truncated: false };
-    const keep = list => { const kept = []; for (const r of list) { if (budget.left <= 0) { budget.truncated = true; break; } kept.push(serialize(r, budget)); } return kept; };
+    const budget = { left: maxResults, characters: ${REPORT_MAX_CHARACTERS}, truncated: false };
+    const keep = list => { const kept = []; for (const r of sortedResults(list)) { const one = serialize(r, budget); if (!one) break; kept.push(one); } return kept; };
     const errors = keep(violations);
     const warnings = keep(relevant.filter(r => r.severity.value !== SH+'Violation'));
     const shapeSubjects = new Set(shapes.quads.map(q => q.subject.value));

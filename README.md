@@ -171,14 +171,16 @@ Routes:
 The subject routes under `/validation/subjects` are legacy adapters to the same engine (see
 [Legacy JSON shape adapters](#legacy-json-shape-adapters)); complete Core shapes are stored as RDF
 (see [Storing shapes](#storing-shapes)).
-Every route that returns a report (the write's `400`, the dry run and commit of a transaction, the
-audit and the subject routes) uses one contract, listed in [docs/api/api-layer.md](docs/api/api-layer.md#validation-reports):
-`valid`, `conforms`, `errors`, `warnings`, `appliedShapeIds` and `truncated`; each result has
+Every route that returns a report (the dry run and commit of a transaction, the audit and the
+subject routes) uses one contract, listed in [docs/api/api-layer.md](docs/api/api-layer.md#validation-reports):
+`valid`, `conforms`, `errors`, `warnings`, `appliedShapeIds` and `truncated`. The `400` of a write, and
+the error of a best-effort batch item, carry `errors`, `appliedShapeIds` and `truncated`. Each result has
 `code`, `shapeId`, `subject`, `path` and `message`, with `focusNode`, `sourceShape`,
 `constraintComponent`, `severity` and nested `details`.
 Only Violation blocks; Warning/Info are listed separately in `warnings`. A report holds at most
-`SHACL_MAX_REPORT_RESULTS` results (default 1,000), nested details included, violations first; a
-report that was cut has `truncated: true`, and `valid` and `conforms` still count every result. A
+`SHACL_MAX_REPORT_RESULTS` results (default 1,000) and 4,000,000 characters of results, nested details
+included, violations first and in the order of their focus nodes; a report that was cut has
+`truncated: true`, and `valid` and `conforms` still count every result. A
 result does not return the value that failed: a report can reach clients and logs that must not hold
 the data, and the focus node and path find it.
 
@@ -199,7 +201,9 @@ Worker errors, timeouts and the triple limit return recognizable 503 codes and a
 never a bypass. The error response carries the code in `code` (`ValidationEngineFailure`,
 `ValidationTimeout`, `ValidationResourceLimit`, the last also when the worker runs out of its heap) and
 `retryable`, which is `false` for all three: the same request against the same data and shapes takes
-the same time and memory, and fails in the engine again. The worker caches compiled shapes by content hash, never data.
+the same time and memory, and fails in the engine again. Only a validation whose worker was stopped
+from outside, as at shutdown, is a retryable `ValidationEngineFailure`. An engine failure answers with a
+fixed message; the engine's own goes to the log. The worker caches compiled shapes by content hash, never data.
 Defaults: 30 seconds of engine execution per mutation, 5 minutes for an audit,
 250,000 stored triples and a worker heap limit of 512 MiB.
 All four are configurable through the SHACL environment variables; the heap through

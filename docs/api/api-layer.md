@@ -252,7 +252,7 @@ OneDB has no blank nodes, so the validator treats the nodes of the shapes' RDF l
 
 ### Validation reports
 
-One contract (`ShapeValidationResponseDto`) serves every route that returns a report: the `400` of a write that violates a shape (`errors`, `appliedShapeIds` and `truncated` beside `message`), the `validation` of a transaction's dry run and commit, `POST /validation/dataset` and the subject routes.
+One contract (`ShapeValidationResponseDto`) serves every route that returns a report: the `validation` of a transaction's dry run and commit, `POST /validation/dataset` and the subject routes. The `400` of a write that violates a shape, and the `error` of such an item in a best-effort batch, carry `errors`, `appliedShapeIds` and `truncated` beside `message`; a best-effort item's `503` carries `code` and `retryable` as a whole request's does.
 
 | Field | Meaning |
 | --- | --- |
@@ -260,7 +260,7 @@ One contract (`ShapeValidationResponseDto`) serves every route that returns a re
 | `conforms` | There is no result of any severity. On `POST /validation/subjects/:id/resolved`, `valid`, `conforms`, `errors` and `warnings` are those of the subject. |
 | `errors`, `warnings` | The results with severity Violation, and those with Warning or Info. |
 | `appliedShapeIds` | The shapes that had a target. |
-| `truncated` | Present and `true` when the report was cut at `SHACL_MAX_REPORT_RESULTS` (default 1,000), nested `details` included, violations before warnings. `valid` and `conforms` count every result. |
+| `truncated` | Present and `true` when the report was cut: at `SHACL_MAX_REPORT_RESULTS` results (default 1,000) or at 4,000,000 characters of results as JSON, nested `details` included. Violations come before warnings, and results in the order of their focus node, shape and path, so full and incremental validation keep the same ones. `valid` and `conforms` count every result. |
 
 A result has `code`, `shapeId` and `sourceShape` (the shape), `subject` and `focusNode` (the focus node, by its IRI), `constraintComponent`, `severity`, `message`, `details` (the results of nested shapes, such as `sh:node`), and where they apply:
 
@@ -279,9 +279,9 @@ The errors of the validation layer:
 | `400` | `InvalidShapesGraph` | | The shapes are malformed or use a refused construct. |
 | `503` | `ValidationTimeout` | `false` | The engine ran longer than `SHACL_MUTATION_TIMEOUT_MS` (`SHACL_AUDIT_TIMEOUT_MS` for the audit and the subject routes). |
 | `503` | `ValidationResourceLimit` | `false` | The dataset is above `SHACL_MAX_DATA_TRIPLES`, or the worker ran out of its heap (`SHACL_WORKER_MAX_OLD_GENERATION_MB`). |
-| `503` | `ValidationEngineFailure` | `false` | The engine failed or its worker ended. |
+| `503` | `ValidationEngineFailure` | `false`; `true` when the worker was stopped from outside | The engine failed or its worker ended. The message is fixed (`SHACL validation engine failure`); the engine's own goes to HD's log. |
 
-None of the three `503` codes is retryable: the same request against the same data and shapes takes the same time and memory, and a request's time starts when the worker takes it, not while it waits for the worker. The waits of the database layer (`DatabaseUnavailable`, `LockTimeout`) are retryable; see "Error handling".
+None of the three `503` codes is retryable: the same request against the same data and shapes takes the same time and memory, and a request's time starts when the worker takes it, not while it waits for the worker. The exception is a worker stopped from outside, as at shutdown, which another worker or instance can replace. The waits of the database layer (`DatabaseUnavailable`, `LockTimeout`) are retryable; see "Error handling".
 
 The routes under `/validation/subjects/:subjectValueListId` are legacy adapters to the same engine. Their JSON shape format can only express `sh:targetClass`, `sh:path`, `sh:class`, `sh:nodeKind`, `sh:datatype`, `sh:in`, `sh:minCount` and `sh:maxCount`, and the shape summaries they return are not the validation source.
 

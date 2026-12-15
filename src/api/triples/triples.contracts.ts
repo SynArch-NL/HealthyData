@@ -177,9 +177,11 @@ export class SubjectGraphSearchDto {
   @Type(() => SubjectGraphPatternDto)
   patterns!: SubjectGraphPatternDto[];
 
-  @ApiPropertyOptional({ default: TRIPLE_DEFAULT_LIMIT, minimum: 1, maximum: TRIPLE_MAX_LIMIT })
+  @ApiPropertyOptional({ type: 'integer', default: TRIPLE_DEFAULT_LIMIT, minimum: 1, maximum: TRIPLE_MAX_LIMIT })
   @IsOptional()
-  @Type(() => Number)
+  // A JSON integer, or a string of decimal digits as GET /triples takes it (#193): a boolean, a hexadecimal
+  // or exponent string, a sign or spaces stay as sent, so that @IsInt() refuses them.
+  @Transform(decimalDigits)
   @IsInt()
   @Min(1)
   @Max(TRIPLE_MAX_LIMIT)
@@ -197,7 +199,8 @@ export class SubjectGraphSearchDto {
 }
 
 /**
- * A query integer from its decimal digits, leading zeros allowed. `Number()`, which `@Type(() => Number)`
+ * An integer from its decimal digits, leading zeros allowed: the query's limit and offset, and the
+ * subject search's limit in a JSON body (#193), where a JSON integer passes unchanged. `Number()`, which `@Type(() => Number)`
  * calls, also takes `0x10`, `1e3`, `" 5 "`, `+5` and fractions, and an empty value as 0 (#187); any value
  * that is not decimal digits stays as sent, so that `@IsInt()` refuses it.
  */

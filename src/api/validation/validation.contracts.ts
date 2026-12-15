@@ -5,6 +5,7 @@ import {
   IsBoolean,
   IsInt,
   IsDefined,
+  IsIn,
   IsObject,
   IsOptional,
   IsString,
@@ -14,6 +15,7 @@ import {
 } from 'class-validator';
 
 import { SUPPORTED_RDF_LITERAL_DATATYPES } from '../../domain/rdf/rdf-datatype-registry';
+import { RDF_TERM_TYPES, TRIPLE_RAW_DATATYPES, type RdfTermType, type TripleRawDatatype } from '../../infrastructure/onedb-triples/triple.types';
 import type { ShapeDefinition } from '../../validation/shacl/shape-definition';
 import { SUPPORTED_SHACL_NODE_KINDS } from '../../validation/shacl/shacl-node-kind';
 import type {
@@ -94,12 +96,13 @@ export class ShapeAllowedValueDto {
   term?: string;
 
   @ApiPropertyOptional({
-    enum: ['iri', 'literal'],
+    enum: RDF_TERM_TYPES,
     description: 'Structured RDF form for an allowed sh:in value.',
   })
   @IsOptional()
-  @IsString()
-  termType?: 'iri' | 'literal';
+  // The kinds of a triple component (TripleComponentDto): an unknown one is refused, not compared (#174).
+  @IsIn(RDF_TERM_TYPES)
+  termType?: RdfTermType;
 
   @ApiPropertyOptional({
     description: 'Optional RDF datatype for structured literal input within sh:in.',
@@ -116,29 +119,13 @@ export class ShapeAllowedValueDto {
   language?: string;
 
   @ApiPropertyOptional({
-    enum: [
-      'boolean',
-      'short',
-      'int',
-      'long',
-      'integer',
-      'decimal',
-      'numeric',
-      'double',
-      'float',
-      'date',
-      'time',
-      'dateTime',
-      'hexBinary',
-      'string',
-      'uri',
-    ],
+    enum: TRIPLE_RAW_DATATYPES,
     description:
       'Legacy datatype field for an allowed sh:in value. For new clients, RDF term input through term or termType is preferred.',
   })
   @IsOptional()
-  @IsString()
-  type?: string;
+  @IsIn(TRIPLE_RAW_DATATYPES)
+  type?: TripleRawDatatype;
 }
 
 export class ShapeDefinitionDto {

@@ -177,7 +177,7 @@ Key rules:
 - `limit` and `offset` are decimal digits, leading zeros allowed; any other form, such as `0x10`, `1e3`, `+5`, `" 5 "` (with spaces), `1.5` or an empty value, answers `400`
 - `limit` is between `1` and `1000`; without `limit` a page contains `50` triples
 - `offset` is between `0` and `9007199254740991` (JavaScript's largest safe integer); a larger integer, such as `9223372036854775808`, answers `400`
-- `POST /triples/subjects/search` paginates the same way with `cursor` and `limit` (between `1` and `1000`, default `50`); there `limit` counts subjects, each with all of its triples. A search takes at most `TRIPLE_SEARCH_MAX_PATTERNS` patterns (default `20`, configurable up to `50`) and at most `TRIPLE_SEARCH_MAX_OBJECTS` objects over all its patterns (default `10000`); every pattern and object counts as sent, repeated ones too, and more answers `400` before any value is looked up. HD looks the values of all patterns up together and searches patterns that resolve to the same values once
+- `POST /triples/subjects/search` paginates the same way with `cursor` and `limit` (between `1` and `1000`, default `50`); there `limit` is a JSON integer or a string of decimal digits, as in the query of `GET /triples`, so `"0x10"`, `"+5"` and `true` answer `400`, and it counts subjects, each with all of its triples. A search takes at most `TRIPLE_SEARCH_MAX_PATTERNS` patterns (default `20`, configurable up to `50`) and at most `TRIPLE_SEARCH_MAX_OBJECTS` objects over all its patterns (default `10000`); every pattern and object counts as sent, repeated ones too, and more answers `400` before any value is looked up. HD looks the values of all patterns up together and searches patterns that resolve to the same values once
 - `includeMetadata=false` leaves the RDF term fields out of collection reads
 - the semantic filters name a table through the legacy `type`: `objectType=string&objectValue=x` finds the `xsd:string` literal `"x"` in `dtString`, not `"x"@nl` in `dtLangString`; `POST /triples/subjects/search` takes language-tagged terms
 
@@ -283,7 +283,7 @@ The errors of the validation layer:
 
 None of the three `503` codes is retryable: the same request against the same data and shapes takes the same time and memory, and a request's time starts when the worker takes it, not while it waits for the worker. The exception is a worker stopped from outside, as at shutdown, which another worker or instance can replace. The waits of the database layer (`DatabaseUnavailable`, `LockTimeout`) are retryable; see "Error handling".
 
-The routes under `/validation/subjects/:subjectValueListId` are legacy adapters to the same engine. Their JSON shape format can only express `sh:targetClass`, `sh:path`, `sh:class`, `sh:nodeKind`, `sh:datatype`, `sh:in`, `sh:minCount` and `sh:maxCount`, and the shape summaries they return are not the validation source.
+The routes under `/validation/subjects/:subjectValueListId` are legacy adapters to the same engine. Their JSON shape format can only express `sh:targetClass`, `sh:path`, `sh:class`, `sh:nodeKind`, `sh:datatype`, `sh:in`, `sh:minCount` and `sh:maxCount`, and the shape summaries they return are not the validation source. A member of their `sh:in` takes the input forms of a triple component, with the same kinds: an unknown `type` or `termType` answers `400`.
 
 ## Cross-cutting Behavior
 

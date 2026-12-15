@@ -118,7 +118,7 @@ The core API deliberately exposes triples only through generic routes:
 - `GET /triples/:tripleId`
 - `GET /triples/subjects/:subjectValueListId`
 - `GET /triples/subjects/:subjectValueListId/predicates/:predicateValueListId`
-- `POST /triples/subjects/search`: subjects matching all given predicate/object patterns, each with its complete graph, paged by `cursor` and `limit` (`1` to `1000` subjects, default `50`); at most `TRIPLE_SEARCH_MAX_PATTERNS` patterns (default `20`, at most `50`) and `TRIPLE_SEARCH_MAX_OBJECTS` objects over all patterns (default `10000`), above which it answers `400`
+- `POST /triples/subjects/search`: subjects matching all given predicate/object patterns, each with its complete graph, paged by `cursor` and `limit` (`1` to `1000` subjects, default `50`, a JSON integer or a string of decimal digits); at most `TRIPLE_SEARCH_MAX_PATTERNS` patterns (default `20`, at most `50`) and `TRIPLE_SEARCH_MAX_OBJECTS` objects over all patterns (default `10000`), above which it answers `400`
 
 [docs/api/api-layer.md](./docs/api/api-layer.md) describes the input forms, filters and responses.
 

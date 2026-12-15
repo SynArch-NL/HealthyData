@@ -66,6 +66,15 @@ describe('the validation report contract (#129)', () => {
       expect(JSON.stringify(result).length).toBeLessThan(4_100_000);
     });
 
+    it('counts the keys and separators of the results against the length, so a full report is marked', async () => {
+      const message = 'x'.repeat(3_700);
+      const many = Array.from({ length: 1_100 }, (_, i) => `ex:r${i} a ex:R.`).join(' ');
+      const result = await service({ SHACL_MAX_REPORT_RESULTS: '100000' }).validate(dataset(`ex:S a sh:NodeShape; sh:targetClass ex:R; sh:property [sh:path ex:a; sh:minCount 1; sh:message "${message}"]. ` + many));
+      expect(result.truncated).toBe(true);
+      // Two lists, each with its brackets around the results.
+      expect(JSON.stringify(result.errors).length + JSON.stringify(result.warnings).length).toBeLessThanOrEqual(4_000_000 + 4);
+    });
+
     it('keeps the results in the order of their focus nodes, whatever order the engine found them in', async () => {
       // The engine reports shape by shape: ex:S1 (about ex:c) before ex:S2 (about ex:a and ex:b).
       const two = 'ex:S1 a sh:NodeShape; sh:targetNode ex:c; sh:property [sh:path ex:a; sh:minCount 1]. ex:S2 a sh:NodeShape; sh:targetNode ex:a, ex:b; sh:property [sh:path ex:a; sh:minCount 1].';

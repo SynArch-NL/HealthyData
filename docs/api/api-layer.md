@@ -141,7 +141,7 @@ An `xsd:decimal` or `xsd:integer` is stored in PostgreSQL's `numeric`, which hol
 ### Large values and characters outside the BMP
 
 - The size of an `xsd:hexBinary`, `xsd:string` or `xsd:anyURI` value is bounded by `HTTP_BODY_LIMIT_BYTES` and the validation limits, not by `sh:datatype`: SHACL checks the lexical form of these datatypes in linear time (`rdf-validation` 0.1.3, pinned in `package.json`). An image of 8 MiB, sent as 16,777,216 hex digits, needs a body limit above the default 8 MiB.
-- `sh:datatype xsd:string` and `sh:datatype xsd:anyURI` accept the characters above U+FFFF, such as emoji, and refuse U+FFFE and U+FFFF with `DatatypeMismatch`. A lone surrogate does not reach them: it is stored as U+FFFD, and a dry run validates that replacement as well.
+- `sh:datatype xsd:string` and `sh:datatype xsd:anyURI` accept the characters above U+FFFF, such as emoji, and refuse U+FFFE and U+FFFF with `DatatypeMismatch`. A lone surrogate does not reach them: the API refuses it (see "DTO validation").
 
 ### Language-tagged literals
 
@@ -245,7 +245,7 @@ Only the designated triples are deleted; shared values and other graphs stay.
 
 Writes are validated with SHACL Core (`shacl-engine`) against shapes that are stored as triples in the same store; see the README for the supported constructs and how to store shapes. The validation routes are:
 
-OneDB has no blank nodes, so the validator treats the nodes of the shapes' RDF lists and paths (the lists of `sh:in`, `sh:and`, `sh:or`, `sh:xone`, `sh:languageIn`, `sh:ignoredProperties`, and the path nodes `sh:path` reaches) as blank nodes, and every other IRI as an IRI, also an RDF list in data. Reports name every node by its IRI. A write whose data uses such a node of the shapes as a predicate answers `400` `InvalidShapesGraph` ([ADR 0005](../architecture/adr-0005-blank-nodes-of-the-shapes-only.md)).
+OneDB has no blank nodes, so the validator treats the nodes of the shapes' RDF lists and paths (the lists of `sh:in`, `sh:and`, `sh:or`, `sh:xone`, `sh:languageIn`, `sh:ignoredProperties`, and the path nodes `sh:path` reaches) as blank nodes, and every other IRI as an IRI, also an RDF list in data. Reports name every node by its IRI. A write whose data uses such a node of the shapes as a predicate answers `400` `InvalidShapesGraph`, and so does a write that makes a node part of the shapes' lists or paths while that node carries stored `rdf:first`, `rdf:rest` or path-operator triples that the write does not send (#163; the message names the node) ([ADR 0005](../architecture/adr-0005-blank-nodes-of-the-shapes-only.md)).
 
 - `GET /validation/capabilities`: the engine, the profile, the unsupported features, whether incremental validation is on, and the limits (`mutationTimeoutMs`, `auditTimeoutMs`, `maxDataTriples`, `maxReportResults`, `workerMaxOldGenerationMb`).
 - `POST /validation/dataset`: validates the complete stored dataset without changing anything. Use it after SQL writes outside the API, or to check a dataset that predates a shape change. It holds the validation lock for its whole validation, up to `SHACL_AUDIT_TIMEOUT_MS`, so writes wait for it and answer `503` `LockTimeout` after `DB_LOCK_TIMEOUT_MS`.
@@ -283,7 +283,7 @@ The errors of the validation layer:
 
 None of the three `503` codes is retryable: the same request against the same data and shapes takes the same time and memory, and a request's time starts when the worker takes it, not while it waits for the worker. The exception is a worker stopped from outside, as at shutdown, which another worker or instance can replace. The waits of the database layer (`DatabaseUnavailable`, `LockTimeout`) are retryable; see "Error handling".
 
-The routes under `/validation/subjects/:subjectValueListId` are legacy adapters to the same engine. Their JSON shape format can only express `sh:targetClass`, `sh:path`, `sh:class`, `sh:nodeKind`, `sh:datatype`, `sh:in`, `sh:minCount` and `sh:maxCount`, and the shape summaries they return are not the validation source. A member of their `sh:in` takes the input forms of a triple component, with the same kinds: an unknown `type` or `termType` answers `400`.
+The routes under `/validation/subjects/:subjectValueListId` are legacy adapters to the same engine. Their JSON shape format can only express `sh:targetClass`, `sh:path`, `sh:class`, `sh:nodeKind`, `sh:datatype`, `sh:in`, `sh:minCount` and `sh:maxCount`, and the shape summaries they return are not the validation source. A member of their `sh:in` takes the input forms of a triple component, with the same kinds: an unknown `type` or `termType` answers `400`. The two `POST` routes read the whole store and hold the validation lock for their validation, as `POST /validation/dataset` does, so a write waits for them at most `DB_LOCK_TIMEOUT_MS`, and they wait for a write within the same limit (`503` `LockTimeout`, `retryable: true`).
 
 ## Cross-cutting Behavior
 
@@ -403,7 +403,7 @@ Consequences for clients:
 
   These refuse the whole request, a best-effort batch too.
 
-The request mappers then refuse a string with U+0000, which PostgreSQL's text types cannot hold, also when a quoted term writes it as an escape (`\u0000`). In a best-effort batch that fails only its item. An unexpected error of a batch item is answered as `Unexpected batch mapping error` or `Unexpected batch processing error`, never with its internal text, which goes to the log.
+The request mappers then refuse a string with U+0000, which PostgreSQL's text types cannot hold, and a string that is not well-formed Unicode, with a lone surrogate (`\uD800`), which PostgreSQL's driver would store as U+FFFD, another string than the one validated. Both are refused in every part of a component, in the subject search and in a filter value of the query, also when a quoted term writes them as an escape (`\u0000`, `\uD800`); the message names the field. In a best-effort batch that fails only its item. An unexpected error of a batch item is answered as `Unexpected batch mapping error` or `Unexpected batch processing error`, never with its internal text, which goes to the log.
 
 The pipe finds the DTO of a route through decorator metadata. The `tsc` build (`npm run build`, `npm start`), `npm run dev` (`@swc-node/register`) and the tests (SWC through `unplugin-swc`) all emit it, so the same rules apply everywhere. An invalid DTO is rejected before a request mapper runs. What guards this, per runner:
 

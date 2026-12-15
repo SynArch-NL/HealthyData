@@ -286,13 +286,13 @@ describe('Client authentication and scopes against PostgreSQL', () => {
   it('keeps the clients of concurrent writes apart inside their transactions', async () => {
     const seen = new Map<string, Record<string, string | null>>();
     const assertWritten = core.assertWritten.bind(core);
-    vi.spyOn(core, 'assertWritten').mockImplementation(async (executor: QueryExecutor, change) => {
-      const { inserted } = await change();
+    vi.spyOn(core, 'assertWritten').mockImplementation(async (executor: QueryExecutor, written) => {
+      const inserted = await core.datasets.readByIds(executor, written.insertedIds);
       const { rows } = await executor.query<Record<string, string | null>>(
         "SELECT current_setting('hd.client', true) AS client, current_setting('hd.on_behalf_of', true) AS \"onBehalfOf\"",
       );
       for (const triple of inserted) seen.set(triple.subject.value, rows[0]!);
-      return assertWritten(executor, async () => ({ deleted: [], inserted }));
+      return assertWritten(executor, written);
     });
 
     // The writes wait for each other on the validation lock, each on its own pooled connection.
@@ -334,12 +334,12 @@ describe('Client authentication and scopes against PostgreSQL', () => {
     const seen: Record<string, string | null>[] = [];
     // Runs inside the write's transaction, after the triples are written and before the commit.
     const assertWritten = core.assertWritten.bind(core);
-    vi.spyOn(core, 'assertWritten').mockImplementation(async (executor: QueryExecutor, change) => {
+    vi.spyOn(core, 'assertWritten').mockImplementation(async (executor: QueryExecutor, written) => {
       const { rows } = await executor.query<Record<string, string | null>>(
         "SELECT current_setting('hd.client', true) AS client, current_setting('hd.on_behalf_of', true) AS \"onBehalfOf\", current_setting('application_name') AS application, (SELECT application_name FROM pg_stat_activity WHERE pid = pg_backend_pid()) AS activity",
       );
       seen.push(rows[0]!);
-      return assertWritten(executor, change);
+      return assertWritten(executor, written);
     });
 
     const response = await as(writer, 'POST', '/triples/batch', { mode: 'all-or-nothing', items: [t(base + 'a', base + 'name', 'A', true), t(base + 'b', base + 'name', 'B', true)] }, { 'x-on-behalf-of': 'urn:user:jane' });
@@ -544,6 +544,107 @@ describe.each([['full', 'false'], ['incremental', 'true']])('The structure of th
     }
     const audit = await as(admin, 'POST', '/validation/dataset');
     expect(audit.json()).toMatchObject({ valid: true, errors: [], appliedShapeIds: [ex + 'ObservationShape'] });
+  });
+
+  // A list planted on a predicate before a shape names it as its path turned the path into the planted
+  // sequence, and data that lacked the predicate passed (#163). The shape write is refused instead.
+  const planted = [t(ex + 'status', RDF + 'first', ex + 'a'), t(ex + 'status', RDF + 'rest', ex + 'l2'), t(ex + 'l2', RDF + 'first', ex + 'b'), t(ex + 'l2', RDF + 'rest', RDF + 'nil')];
+  const takeover = (response: { statusCode: number; json: () => { code?: string; message: string } }, node: string) => {
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toMatchObject({ code: 'InvalidShapesGraph' });
+    expect(response.json().message).toContain(`would take over RDF list or path triples that this write did not send, stored on ${ex}${node}`);
+  };
+
+  it('refuses a shape write that takes over a list planted on its path (the steps of the issue)', async () => {
+    expect((await batch(writer, planted)).statusCode).toBe(201);
+    takeover(await batch(admin, shape), 'status');
+    // Nothing of the shape was stored, so the planted sequence checks nothing.
+    expect((await batch(writer, [t(ex + 'obs1', RDF + 'type', ex + 'Observation'), t(ex + 'obs1', ex + 'a', ex + 'x'), t(ex + 'x', ex + 'b', 'final', true)])).statusCode).toBe(201);
+    const audit = await as(admin, 'POST', '/validation/dataset');
+    expect(audit.json()).toMatchObject({ valid: true, appliedShapeIds: [] });
+  });
+
+  it('refuses the takeover in the dry run of a transaction', async () => {
+    expect((await batch(writer, planted)).statusCode).toBe(201);
+    takeover(await as(admin, 'POST', '/triples/transaction', { deleteTripleIds: [], insert: shape, dryRun: true }), 'status');
+  });
+
+  it('refuses a takeover deeper in a path that the write builds', async () => {
+    expect((await batch(writer, planted)).statusCode).toBe(201);
+    // The write's own sequence names the planted node as its first step, which would make it a nested sequence.
+    const sequence = shape.map((triple) => (triple.predicate.term === `<${SH}path>` ? t(ex + 'ObservationShape-status', SH + 'path', ex + 'seq') : triple));
+    takeover(await batch(admin, [...sequence, t(ex + 'seq', RDF + 'first', ex + 'status'), t(ex + 'seq', RDF + 'rest', ex + 'seq2'), t(ex + 'seq2', RDF + 'first', ex + 'q'), t(ex + 'seq2', RDF + 'rest', RDF + 'nil')]), 'status');
+  });
+
+  it('accepts a shape that sends the list triples with it, a shape sent again, and a shape replaced in a transaction', async () => {
+    expect((await batch(admin, shape)).statusCode).toBe(201);
+    expect((await batch(admin, shape)).statusCode).toBe(201);
+    const listed = await as(admin, 'GET', `/triples?subjectType=uri&subjectValue=${encodeURIComponent(ex + 'ObservationShape-status')}&limit=100`);
+    const pathTriple = (listed.json().items as Array<{ tripleId: string; predicate: { rawValue: string } }>).find((item) => item.predicate.rawValue === SH + 'path')!;
+    const replaced = await as(admin, 'POST', '/triples/transaction', { deleteTripleIds: [pathTriple.tripleId], insert: [t(ex + 'ObservationShape-status', SH + 'path', ex + 'status')], dryRun: true });
+    expect(replaced.statusCode, replaced.body).toBe(200);
+  });
+
+  it('accepts a shape write that sends a stored list again as its own, in a dry run and in a commit', async () => {
+    expect((await batch(writer, planted)).statusCode).toBe(201);
+    // In the dry run the sent triples are planned beside the stored ones; they still count as sent.
+    const dryRun = await as(admin, 'POST', '/triples/transaction', { deleteTripleIds: [], insert: [...shape, ...planted], dryRun: true });
+    expect(dryRun.statusCode, dryRun.body).toBe(200);
+    expect((await batch(admin, [...shape, ...planted])).statusCode).toBe(201);
+  });
+
+  it('refuses a takeover of a list planted on the node that sh:in names, also on POST /triples', async () => {
+    const list = [t(ex + 'plantedList', RDF + 'first', 'bogus', true), t(ex + 'plantedList', RDF + 'rest', RDF + 'nil')];
+    expect((await batch(writer, list)).statusCode).toBe(201);
+    const withoutIn = shape.filter((triple) => triple.predicate.term !== `<${SH}in>` && !triple.subject.term.includes('status-in-'));
+    takeover(await batch(admin, [...withoutIn, t(ex + 'ObservationShape-status', SH + 'in', ex + 'plantedList')]), 'plantedList');
+    expect((await batch(admin, withoutIn)).statusCode).toBe(201);
+    takeover(await as(admin, 'POST', '/triples', t(ex + 'ObservationShape-status', SH + 'in', ex + 'plantedList')), 'plantedList');
+    // Triples with the literal subject "plantedList" are other triples: sending them adopts nothing.
+    const literalCopies = [
+      { subject: { type: 'string', value: ex + 'plantedList' }, predicate: iri(RDF + 'first'), object: { term: JSON.stringify('bogus') } },
+      { subject: { type: 'string', value: ex + 'plantedList' }, predicate: iri(RDF + 'rest'), object: iri(RDF + 'nil') },
+    ];
+    takeover(await batch(admin, [t(ex + 'ObservationShape-status', SH + 'in', ex + 'plantedList'), ...literalCopies]), 'plantedList');
+  });
+
+  it('accepts a shape write with its own list beside list triples of a literal subject with the same text', async () => {
+    const literal = [
+      { subject: { type: 'string', value: ex + 'ownList' }, predicate: iri(RDF + 'first'), object: { term: JSON.stringify('bogus') } },
+      { subject: { type: 'string', value: ex + 'ownList' }, predicate: iri(RDF + 'rest'), object: iri(RDF + 'nil') },
+    ];
+    expect((await batch(writer, literal)).statusCode).toBe(201);
+    const withoutIn = shape.filter((triple) => triple.predicate.term !== `<${SH}in>` && !triple.subject.term.includes('status-in-'));
+    const own = [t(ex + 'ObservationShape-status', SH + 'in', ex + 'ownList'), t(ex + 'ownList', RDF + 'first', 'final', true), t(ex + 'ownList', RDF + 'rest', RDF + 'nil')];
+    const response = await batch(admin, [...withoutIn, ...own]);
+    expect(response.statusCode, response.body).toBe(201);
+    expect((await batch(writer, bogus)).statusCode).toBe(400);
+  });
+
+  // A stored triple sent again was there before the write: the list it names was already part of the
+  // shapes, and its triples are not taken over (the insert returns the stored triple's ID).
+  it('accepts a write that sends only the triple naming a stored list again, on every route', async () => {
+    expect((await batch(admin, shape)).statusCode).toBe(201);
+    const inTriple = t(ex + 'ObservationShape-status', SH + 'in', ex + 'ObservationShape-status-in-1');
+    const again = await batch(admin, [inTriple, count('ObservationShape-status maxCount 1')]);
+    expect(again.statusCode, again.body).toBe(201);
+    expect((await as(admin, 'POST', '/triples', inTriple)).statusCode).toBe(201);
+    const dryRun = await as(admin, 'POST', '/triples/transaction', { deleteTripleIds: [], insert: [inTriple], dryRun: true });
+    expect(dryRun.statusCode, dryRun.body).toBe(200);
+    const commit = await as(admin, 'POST', '/triples/transaction', { deleteTripleIds: [], insert: [inTriple], dryRun: false, expectedStateHash: dryRun.json().expectedStateHash });
+    expect(commit.statusCode, commit.body).toBe(200);
+  });
+
+  it('accepts a transaction that deletes the triple naming a list and inserts it again, as a dry run and as a commit', async () => {
+    expect((await batch(admin, shape)).statusCode).toBe(201);
+    const listed = await as(admin, 'GET', `/triples?subjectType=uri&subjectValue=${encodeURIComponent(ex + 'ObservationShape-status')}&limit=100`);
+    const inId = (listed.json().items as Array<{ tripleId: string; predicate: { rawValue: string } }>).find((item) => item.predicate.rawValue === SH + 'in')!.tripleId;
+    const body = { deleteTripleIds: [inId], insert: [t(ex + 'ObservationShape-status', SH + 'in', ex + 'ObservationShape-status-in-1')] };
+    const dryRun = await as(admin, 'POST', '/triples/transaction', { ...body, dryRun: true });
+    expect(dryRun.statusCode, dryRun.body).toBe(200);
+    const commit = await as(admin, 'POST', '/triples/transaction', { ...body, dryRun: false, expectedStateHash: dryRun.json().expectedStateHash });
+    expect(commit.statusCode, commit.body).toBe(200);
+    expect((await batch(writer, bogus)).statusCode).toBe(400);
   });
 
   it('refuses data that uses a node of a list of the shapes as a predicate', async () => {

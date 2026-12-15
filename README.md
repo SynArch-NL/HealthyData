@@ -224,7 +224,7 @@ an RDF list in data stays a list of IRIs. Shapes must follow the concrete storag
 Shapes are ordinary triples in the same store as the data, written through the same routes. Because they follow the OneDB storage contract, a few rules apply:
 
 - Write a complete shape set in one `all-or-nothing` batch or one `POST /triples/transaction`, so validation never sees half a shape set. A write that touches the shapes validates the whole dataset against the new shapes.
-- OneDB has no blank nodes. Give node shapes, property shapes, RDF list nodes and path nodes an IRI of their own. The validator treats as blank nodes exactly the nodes of the shapes' lists and paths: the nodes of the lists that `sh:in`, `sh:and`, `sh:or`, `sh:xone`, `sh:languageIn` and `sh:ignoredProperties` name, and the path nodes that `sh:path` reaches (`rdf:first`/`rdf:rest` sequences, `sh:inversePath`, `sh:alternativePath`, `sh:zeroOrMorePath`, `sh:oneOrMorePath`, `sh:zeroOrOnePath`). Any other IRI stays an IRI, also an RDF list in data, and a report names it by its IRI. Such a node of the shapes may not be used as a predicate (`InvalidShapesGraph`), and a literal may not stand in for one. Check that the predicates of a new shape carry no `rdf:first` or `rdf:rest`: a list written on a predicate before a shape names it as its path turns the path into that list, until data uses the predicate and the write is refused ([ADR 0005](docs/architecture/adr-0005-blank-nodes-of-the-shapes-only.md), [#163](https://github.com/SynArch-NL/HealthyData/issues/163)).
+- OneDB has no blank nodes. Give node shapes, property shapes, RDF list nodes and path nodes an IRI of their own. The validator treats as blank nodes exactly the nodes of the shapes' lists and paths: the nodes of the lists that `sh:in`, `sh:and`, `sh:or`, `sh:xone`, `sh:languageIn` and `sh:ignoredProperties` name, and the path nodes that `sh:path` reaches (`rdf:first`/`rdf:rest` sequences, `sh:inversePath`, `sh:alternativePath`, `sh:zeroOrMorePath`, `sh:oneOrMorePath`, `sh:zeroOrOnePath`). Any other IRI stays an IRI, also an RDF list in data, and a report names it by its IRI. Such a node of the shapes may not be used as a predicate (`InvalidShapesGraph`), and a literal may not stand in for one. A write that makes a node part of the shapes' lists or paths is refused with `InvalidShapesGraph`, naming the node, when that node carries stored `rdf:first`, `rdf:rest` or path-operator triples that the write does not send itself: such triples may have been written, without `shapes:write`, before any shape named the node. Send a shape with the nodes of its lists and paths in one write, in an all-or-nothing batch or a transaction: in a best-effort batch each item is a write of its own. A stored triple that a write sends again was there before it, so sending only the triple that names a stored list again is no takeover. Sending planted triples with the shape makes them part of it, so do that only for triples that belong to it. Otherwise delete them and write the shape in one transaction: a deletion in a write of its own leaves a gap in which they can be written again. A takeover stored before this check is not found by the audit ([ADR 0005](docs/architecture/adr-0005-blank-nodes-of-the-shapes-only.md), [#163](https://github.com/SynArch-NL/HealthyData/issues/163)).
 - `sh:in`, `sh:and`, `sh:or`, `sh:xone`, `sh:languageIn`, `sh:ignoredProperties` and sequence and alternative paths take an RDF list: an `rdf:first`/`rdf:rest` chain that ends in `rdf:nil`. A repeated `sh:in` without a list is rejected with `InvalidShapesGraph`.
 - A property path is one step, or a sequence of two or more steps. A step is a predicate; `sh:inversePath`, `sh:zeroOrOnePath`, `sh:zeroOrMorePath` or `sh:oneOrMorePath` around a predicate; or `sh:alternativePath` of predicates. For example `(ex:id [sh:inversePath ex:id])` and `([sh:alternativePath (ex:p ex:q)] ex:r)` are supported. The engine reads the operand of an operator as a predicate, so a path that nests operators finds no or too few values, and a constraint on it would not be checked. HD refuses such a path with `InvalidShapesGraph`: an operator around another operator (`[sh:inversePath [sh:alternativePath (ex:p ex:q)]]`), an alternative with a member that is not a predicate, an operator around a sequence, a sequence inside a sequence (write it as one sequence instead), and `rdf:nil` (`()`) as the whole path, which the engine reads as an empty sequence ([ADR 0006](docs/architecture/adr-0006-deviations-from-shacl-core.md), [#116](https://github.com/SynArch-NL/HealthyData/issues/116)).
 - Counts and lengths (`sh:minCount`, `sh:maxCount`, `sh:minLength`, `sh:maxLength`, `sh:qualifiedMinCount`, `sh:qualifiedMaxCount`) are `xsd:integer` literals, `sh:pattern` and `sh:flags` are `xsd:string`, and `sh:closed`, `sh:deactivated`, `sh:uniqueLang` and `sh:qualifiedValueShapesDisjoint` are `xsd:boolean`. `sh:class`, `sh:datatype`, `sh:nodeKind`, `sh:targetClass`, `sh:targetSubjectsOf` and `sh:targetObjectsOf` take an IRI.
@@ -271,6 +271,8 @@ Three older routes remain for existing clients. They run on the same SHACL Core 
 - `POST /validation/subjects/:subjectValueListId/resolved` validates the whole dataset against the stored shapes and returns the results for this subject.
 - `GET /validation/subjects/:subjectValueListId/shapes` returns summaries of the stored shapes whose `sh:targetClass` matches an `rdf:type` of the subject, in the JSON shape format. Constructs the format cannot express are left out, so the summaries are not the validation source. With `includeGraph=true` the response also contains the subject graph and the complete stored shape graph (`shapeTriples`), read without a validation run; the client then needs `triples:read` as well, since the subject graph is data.
 
+Both `POST` routes read the whole store and hold the validation lock for their validation, as an audit does (see [Limits on waiting](#limits-on-waiting)); an unknown subject answers `404` before the lock is waited for.
+
 The summaries come from `ShapeRepository`, behind the `ShapeCatalog` port, and the subject graphs from `OneDbSubjectGraphRepository`, behind the `SubjectGraphRepository` port.
 
 ## Limits on waiting
@@ -282,13 +284,13 @@ client's own data, and each of these waits has a limit while PostgreSQL answers.
 | Variable | Default | Bounds | When exceeded |
 | --- | --- | --- | --- |
 | `DB_POOL_ACQUIRE_TIMEOUT_MS` | `10000` | the wait for a pooled connection, connecting included | `503` `DatabaseUnavailable`, `retryable: true`; also when PostgreSQL cannot be reached or refuses the connection |
-| `DB_LOCK_TIMEOUT_MS` | `60000` | the wait of a write, a dry run or an audit for the validation lock, in the process and in PostgreSQL together; a connection that the pool gives only after that limit adds up to `DB_POOL_ACQUIRE_TIMEOUT_MS` | `503` `LockTimeout`, `retryable: true`; nothing is written |
+| `DB_LOCK_TIMEOUT_MS` | `60000` | the wait of a write, a dry run, an audit or a legacy subject validation for the validation lock, in the process and in PostgreSQL together; a connection that the pool gives only after that limit adds up to `DB_POOL_ACQUIRE_TIMEOUT_MS` | `503` `LockTimeout`, `retryable: true`; nothing is written |
 | `DB_STATEMENT_TIMEOUT_MS` | `60000` | one SQL statement (PostgreSQL's `statement_timeout`; not the work of `COMMIT`, which PostgreSQL does not cancel) | PostgreSQL cancels the statement, also when its caller has gone; `503` `StatementTimeout`, `retryable: false` |
 | `HTTP_REQUEST_TIMEOUT_MS` | `60000` | the time a client takes to send a whole request, headers and body (also Node's `headersTimeout`, which is no longer) | Node answers `408` and closes the connection; it checks every 30 seconds, so the answer can come up to 30 seconds later |
 | `SHACL_MUTATION_TIMEOUT_MS`, `SHACL_AUDIT_TIMEOUT_MS` | `30000`, `300000` | the validation of a write and of an audit | `503` `ValidationTimeout` (see [SHACL Core validation](#shacl-core-validation)) |
 
-The validation lock serializes the writes, dry runs and audits of every HD instance on one
-database. Within one process they wait for it in a queue, first come first served, without a
+The validation lock serializes the writes, dry runs and audits (the legacy subject validations
+included) of every HD instance on one database. Within one process they wait for it in a queue, first come first served, without a
 database connection; only the first of them waits in PostgreSQL. So writers that wait cannot take
 the pool from reads. `GET /health` checks the database over a connection of its own, so it answers
 while the pool is busy. PostgreSQL sees up to `DB_POOL_MAX` + 1 connections per instance, plus those
@@ -297,11 +299,14 @@ applies to that lock only: the rest of the write's transaction has the database'
 `lock_timeout`, and another lock that is not free in time answers `503` `LockTimeout` "Timed out
 waiting for a database lock".
 
-An audit (`POST /validation/dataset`) holds the validation lock for its whole validation, up to
+An audit (`POST /validation/dataset`, and the legacy `POST /validation/subjects/:subjectValueListId`
+and `.../resolved`) holds the validation lock for its whole validation, up to
 `SHACL_AUDIT_TIMEOUT_MS`: writes that arrive meanwhile wait, and answer `503` `LockTimeout` after
 `DB_LOCK_TIMEOUT_MS`. An audit therefore validates a state that no write changes while it runs.
 Reading a snapshot instead would not let writes through sooner: the validator runs one validation at
-a time, so they would wait behind the audit there, without a limit.
+a time, so they would wait behind the audit there, without a limit. Since every validation in a
+process holds the validation lock, none waits in the validator's queue behind another
+([#165](https://github.com/SynArch-NL/HealthyData/issues/165)).
 
 HD's connections to PostgreSQL use TCP keepalive, first probing after 10 seconds without traffic, so
 an idle connection that goes silent without being closed is given up after the operating system's
@@ -331,16 +336,7 @@ PostgreSQL ends a session of HD that stays idle in a transaction for longer than
 (`idle_in_transaction_session_timeout`, set when the connection starts; 335 seconds by default, and at
 most 2,147,483,647 milliseconds, the largest value PostgreSQL takes). A transaction of HD is idle
 while the SHACL worker validates. This ends a transaction that an HD process left behind when it
-went, or that HD can no longer reach, which releases the validation lock it held. It can also end a
-live transaction whose validation waited too long in the validator (below).
-
-Not bounded yet:
-
-- the wait of a validation for the ones before it in the validator. Writes never wait there behind
-  one another, but they can wait behind the legacy subject routes, which validate without the lock
-  and with the audit's time limit ([#165](https://github.com/SynArch-NL/HealthyData/issues/165)). A
-  write, a dry run or an audit that waits there for longer than the limit on a session idle in a
-  transaction above answers `503` `Database connection lost`, an audit after doing its work.
+went, or that HD can no longer reach, which releases the validation lock it held.
 
 ## Reliability and consistency
 

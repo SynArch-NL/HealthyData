@@ -252,7 +252,7 @@ OneDB has no blank nodes, so the validator treats the nodes of the shapes' RDF l
 
 Validation reports contain `valid`, `errors` and `warnings` (`shapeId`, `subject`, `path`, `message`, `focusNode`, `sourceShape`, `constraintComponent`, `severity` and nested `details`) and `appliedShapeIds`. Only results with severity Violation block a write.
 
-The routes under `/validation/subjects/:subjectValueListId` are legacy adapters to the same engine. Their JSON shape format can only express `sh:targetClass`, `sh:path`, `sh:class`, `sh:nodeKind`, `sh:datatype`, `sh:in`, `sh:minCount` and `sh:maxCount`, and the shape summaries they return are not the validation source.
+The routes under `/validation/subjects/:subjectValueListId` are legacy adapters to the same engine. Their JSON shape format can only express `sh:targetClass`, `sh:path`, `sh:class`, `sh:nodeKind`, `sh:datatype`, `sh:in`, `sh:minCount` and `sh:maxCount`, and the shape summaries they return are not the validation source. A member of their `sh:in` takes the input forms of a triple component, with the same kinds: an unknown `type` or `termType` answers `400`.
 
 ## Cross-cutting Behavior
 

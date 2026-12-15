@@ -192,7 +192,8 @@ const LIST_PARAMETERS = ['in','and','or','xone','languageIn','ignoredProperties'
 const PATH_OPERATORS = ['inversePath','alternativePath','zeroOrMorePath','oneOrMorePath','zeroOrOnePath'].map(name => SH+name);
 function shapeStructure(triples, refusePredicates = true) {
   const bySubject = new Map();
-  for (const t of triples) { const a = bySubject.get(t.subject.value) || []; a.push(t); bySubject.set(t.subject.value, a); }
+  // Only an IRI is a node of a list or path: a triple with the literal subject "L" is not about the IRI L.
+  for (const t of triples) { if (t.subject.type !== 'iri') continue; const a = bySubject.get(t.subject.value) || []; a.push(t); bySubject.set(t.subject.value, a); }
   const structural = new Set();
   const one = (node, predicate) => (bySubject.get(node) || []).find(t => t.predicate.value === predicate)?.object;
   function list(head, member) {
@@ -237,7 +238,7 @@ function refuseTakeover(triples, after, change) {
   if (!change.deleted.length && !sentTriples.some(t => STRUCTURE_PREDICATES.includes(t.predicate.value))) return;
   const sent = new Set(sentTriples.map(tripleKey));
   const before = shapeStructure([...triples.filter(t => STRUCTURE_PREDICATES.includes(t.predicate.value) && !created.has(t.id)), ...change.deleted], false);
-  const taken = triples.find(t => after.has(t.subject.value) && !before.has(t.subject.value) && NODE_STRUCTURE_PREDICATES.includes(t.predicate.value) && !sent.has(tripleKey(t)));
+  const taken = triples.find(t => t.subject.type === 'iri' && after.has(t.subject.value) && !before.has(t.subject.value) && NODE_STRUCTURE_PREDICATES.includes(t.predicate.value) && !sent.has(tripleKey(t)));
   if (taken) fail('The shapes would take over RDF list or path triples that this write did not send, stored on '+taken.subject.value+': delete them, or, if they belong to the shape, send them with it in one write');
 }
 parentPort.on('message', async ({ triples, explicitShapes, subject, inspect, focus, change }) => {

@@ -608,6 +608,19 @@ describe.each([['full', 'false'], ['incremental', 'true']])('The structure of th
     takeover(await batch(admin, [t(ex + 'ObservationShape-status', SH + 'in', ex + 'plantedList'), ...literalCopies]), 'plantedList');
   });
 
+  it('accepts a shape write with its own list beside list triples of a literal subject with the same text', async () => {
+    const literal = [
+      { subject: { type: 'string', value: ex + 'ownList' }, predicate: iri(RDF + 'first'), object: { term: JSON.stringify('bogus') } },
+      { subject: { type: 'string', value: ex + 'ownList' }, predicate: iri(RDF + 'rest'), object: iri(RDF + 'nil') },
+    ];
+    expect((await batch(writer, literal)).statusCode).toBe(201);
+    const withoutIn = shape.filter((triple) => triple.predicate.term !== `<${SH}in>` && !triple.subject.term.includes('status-in-'));
+    const own = [t(ex + 'ObservationShape-status', SH + 'in', ex + 'ownList'), t(ex + 'ownList', RDF + 'first', 'final', true), t(ex + 'ownList', RDF + 'rest', RDF + 'nil')];
+    const response = await batch(admin, [...withoutIn, ...own]);
+    expect(response.statusCode, response.body).toBe(201);
+    expect((await batch(writer, bogus)).statusCode).toBe(400);
+  });
+
   // A stored triple sent again was there before the write: the list it names was already part of the
   // shapes, and its triples are not taken over (the insert returns the stored triple's ID).
   it('accepts a write that sends only the triple naming a stored list again, on every route', async () => {

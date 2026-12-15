@@ -260,7 +260,7 @@ One contract (`ShapeValidationResponseDto`) serves every route that returns a re
 | `conforms` | There is no result of any severity. On `POST /validation/subjects/:id/resolved`, `valid`, `conforms`, `errors` and `warnings` are those of the subject. |
 | `errors`, `warnings` | The results with severity Violation, and those with Warning or Info. |
 | `appliedShapeIds` | The shapes that had a target. |
-| `truncated` | Present and `true` when the report was cut: at `SHACL_MAX_REPORT_RESULTS` results (default 1,000) or at 4,000,000 characters of results as JSON, nested `details` included. Violations come before warnings, and results in the order of their focus node, shape and path, so full and incremental validation keep the same ones. `valid` and `conforms` count every result. |
+| `truncated` | Present and `true` when the report was cut: at `SHACL_MAX_REPORT_RESULTS` results (default 1,000) or at 4,000,000 characters of results as JSON, nested `details` included. Violations come before warnings, and results in the order of their focus node, shape, path and value, so full and incremental validation keep the same ones. `valid` and `conforms` count every result. |
 
 A result has `code`, `shapeId` and `sourceShape` (the shape), `subject` and `focusNode` (the focus node, by its IRI), `constraintComponent`, `severity`, `message`, `details` (the results of nested shapes, such as `sh:node`), and where they apply:
 

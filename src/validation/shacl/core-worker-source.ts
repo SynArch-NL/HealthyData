@@ -211,10 +211,11 @@ function serialize(result, budget) {
   }
   return { ...own, details };
 }
-// Results in a fixed order (focus node, shape, path, component), so that a cut report keeps the same
-// results whichever order the engine found them in, in full and in incremental validation.
+// Results in a fixed order (focus node, shape, path, component, then the value, which only orders them
+// and is not reported), so that a cut report keeps the same results whichever order the engine found
+// them in, in full and in incremental validation.
 function sortedResults(results) {
-  const key = r => [nameOf(r.focusNode.term), r.shape.ptr.term.value, pathText(r.path) || '', r.constraintComponent.value].join(' ');
+  const key = r => [nameOf(r.focusNode.term), r.shape.ptr.term.value, pathText(r.path) || '', r.constraintComponent.value, r.value ? termKey(r.value.term) : ''].join(' ');
   return results.map(r => [key(r), r]).sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0).map(([, r]) => r);
 }
 // OneDB has no blank nodes, so the RDF lists and paths of the shapes are stored under IRIs. These are the

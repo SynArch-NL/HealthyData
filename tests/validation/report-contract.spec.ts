@@ -73,6 +73,12 @@ describe('the validation report contract (#129)', () => {
       expect(result.errors.map((error) => error.focusNode)).toEqual([`${EX}a`, `${EX}b`]);
     });
 
+    it('keeps the same result of one constraint on one focus node whatever order the values were stored in', async () => {
+      const shape = 'ex:S a sh:NodeShape; sh:targetNode ex:x; sh:property [sh:path ex:p; sh:datatype xsd:string]. ';
+      const kept = async (data: string) => (await service({ SHACL_MAX_REPORT_RESULTS: '1' }).validate(dataset(shape + data))).errors.map((error) => error.actualDatatype);
+      expect(await kept('ex:x ex:p 1. ex:x ex:p true.')).toEqual(await kept('ex:x ex:p true. ex:x ex:p 1.'));
+    });
+
     it('defaults to 1000 results, reports the limit among the capabilities, and refuses 0', () => {
       const engine = service();
       expect(engine.config.SHACL_MAX_REPORT_RESULTS).toBe(1000);

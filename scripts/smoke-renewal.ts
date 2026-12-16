@@ -18,9 +18,13 @@
 // - the daemons of postgres-cert, api-cert and api-db-cert replace their certificate before it expires;
 //   the file keeps the owner and mode its reader needs; and the process uses the renewed certificate:
 //   PostgreSQL serves it on a new connection, which takes the hook's SIGHUP, HD serves its own and
-//   reports its database client certificate in /health;
+//   reports its database client certificate in /health. The hook's log line tells a renewal from a
+//   certificate that a restarted sidecar issued;
 // - a sidecar whose pinned fingerprint is not the CA's refuses to start;
-// - a sidecar whose certificate has expired is unhealthy, exits, and issues a new one after its restart.
+// - a sidecar whose certificate has expired is unhealthy, exits, and issues a new one after its restart:
+//   this replaces the certificate and the root of client-cert, so copy them out again afterwards.
+//
+// It stops before it changes anything when the certificates are not short-lived.
 import { spawnSync } from 'node:child_process';
 import { X509Certificate } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -167,23 +171,38 @@ async function within(limitMs: number, condition: () => Promise<boolean> | boole
   return false;
 }
 
-async function checkRenewal({ service, name, access, use, inUse }: Sidecar): Promise<void> {
-  const before = readFile(service, name).certificate;
-  const expiry = Date.parse(before.validTo);
-  const remaining = expiry - Date.now();
-  console.log(`     ${service}: ${before.subject.replace(/\n/g, ', ')} until ${new Date(expiry).toISOString()}`);
-  if (remaining > MAX_WAIT_MS) {
-    check(false, `${service} has a certificate that expires within ${MAX_WAIT_MS / 60_000} minutes; start the sidecars with CERT_DURATION=4m first`);
-    return;
-  }
+/** The certificate a sidecar starts the test with, and when it was read. */
+interface Start {
+  sidecar: Sidecar;
+  since: string;
+  before: X509Certificate;
+}
 
+function start(sidecar: Sidecar): Start {
+  const since = new Date().toISOString();
+  const before = readFile(sidecar.service, sidecar.name).certificate;
+  const expiry = new Date(before.validTo);
+  console.log(`     ${sidecar.service}: ${before.subject.replace(/\n/g, ', ')} until ${expiry.toISOString()}`);
+  if (expiry.getTime() - Date.now() > MAX_WAIT_MS) {
+    throw new Error(`the certificate of ${sidecar.service} lives longer than ${MAX_WAIT_MS / 60_000} minutes; start the sidecars with CERT_DURATION=4m first`);
+  }
+  return { sidecar, since, before };
+}
+
+async function checkRenewal({ sidecar: { service, name, access, use, inUse }, since, before }: Start): Promise<void> {
+  const expiry = Date.parse(before.validTo);
   let after = before;
-  const renewed = await within(remaining, () => {
+  const renewed = await within(expiry - Date.now(), () => {
     after = readFile(service, name).certificate;
     return after.fingerprint256 !== before.fingerprint256;
   });
-  check(renewed, `${service} renewed its certificate by itself, ${Math.round((expiry - Date.now()) / 1000)} s before it expired`);
+  check(renewed, `${service} has another certificate, ${Math.round((expiry - Date.now()) / 1000)} s before the first one expired`);
   if (!renewed) return;
+  // A sidecar whose daemon stopped restarts and issues a certificate too, without the hook.
+  check(
+    await within(RELOAD_LIMIT_MS, () => compose('logs', '--no-color', '--since', since, service).stdout.includes('renewed certificate for')),
+    `${service}: its daemon renewed it and ran the after-renew hook`,
+  );
 
   check(await within(RELOAD_LIMIT_MS, () => inUse(after)), `${service}: ${use}`);
   const found = readFile(service, name).access;
@@ -231,9 +250,10 @@ async function checkExpiry(): Promise<void> {
 
 async function main(): Promise<void> {
   console.log(`HD at ${url.origin}, with the sidecars of its stack`);
+  const starts = SIDECARS.map(start);
   checkFingerprintMismatch();
   // The waits run side by side: each lasts minutes, and none disturbs another.
-  await Promise.all([checkExpiry(), ...SIDECARS.map(checkRenewal)]);
+  await Promise.all([checkExpiry(), ...starts.map(checkRenewal)]);
 
   if (failures > 0) {
     throw new Error(`${failures} check(s) failed`);

@@ -1,3 +1,4 @@
+import { Client } from 'pg';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { DatabaseService } from '../src/infrastructure/db/database.service';
@@ -28,6 +29,7 @@ function databaseOn(databaseName: string): { service: DatabaseService; statement
 describe('the test database guard', () => {
   afterEach(() => {
     vi.unstubAllEnvs();
+    vi.restoreAllMocks();
   });
 
   it('allows the default test database, with or without TEST_DB_DISPOSABLE', () => {
@@ -73,7 +75,29 @@ describe('the test database guard', () => {
     await expect(ensureOneDbTestDatabase()).rejects.toThrow('refuse database "x_dev"');
   });
 
-  it('checks the database a connection is on before it empties or migrates it, whatever DB_NAME says', async () => {
+  it('checks the database a connection is on before it migrates it, whatever DB_NAME says', async () => {
+    vi.stubEnv('DB_HOST', '127.0.0.1');
+    vi.stubEnv('DB_PORT', '1');
+    vi.stubEnv('DB_NAME', ONEDB_TEST_DATABASE);
+    vi.stubEnv('DB_SSL_MODE', 'disable');
+    vi.stubEnv('TEST_DB_DISPOSABLE', '');
+    vi.stubEnv('TLS_MODE', 'off');
+    vi.stubEnv('AUTH_DISABLED', 'true');
+    // A server that has the database by its name, and connects to another one.
+    const statements: string[] = [];
+    vi.spyOn(Client.prototype, 'connect').mockImplementation(async () => undefined);
+    vi.spyOn(Client.prototype, 'end').mockImplementation(async () => undefined);
+    vi.spyOn(Client.prototype, 'query').mockImplementation(async (sql: string) => {
+      statements.push(sql);
+      return { rows: [{ present: 1, databaseName: 'onedb' }], rowCount: 1 };
+    });
+
+    await expect(ensureOneDbTestDatabase()).rejects.toThrow('refuse database "onedb"');
+    expect(statements).toHaveLength(2);
+    expect(statements.at(-1)).toBe('SELECT current_database() AS "databaseName"');
+  });
+
+  it('checks the database a connection is on before it empties it or uses its schema, whatever DB_NAME says', async () => {
     vi.stubEnv('DB_NAME', ONEDB_TEST_DATABASE);
     vi.stubEnv('TEST_DB_DISPOSABLE', '');
 

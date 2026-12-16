@@ -11,7 +11,7 @@
 //   HD_RENEW_COMMAND    optional shell command that renews HD's certificate now, for example
 //                       docker compose exec -T api-cert step ca renew --force /certs/tls.crt /certs/tls.key
 //   HD_RENEW_WAIT_MS    without HD_RENEW_COMMAND: wait this long for the sidecar's own renewal
-//                       (CERT_DURATION=10m renews after about 6.5 minutes); default 0, no renewal check
+//                       (CERT_DURATION=10m renews after about 6 minutes); default 0, no renewal check
 //   HD_RENEW_TIMEOUT_MS how long a forced renewal may take to be served (default 60000)
 //   HD_DB_SSL_MODE      the DB_SSL_MODE /health must report (default verify-full, with both
 //                       certificates' expiry); empty skips the database part of /health

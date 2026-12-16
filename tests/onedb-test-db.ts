@@ -16,7 +16,8 @@ export const ONEDB_TEST_DATABASE = 'onedb_schema_test_codex';
  * The role HD connects as. The suites log in as a superuser, for the bootstrap, and
  * `ensureOneDbTestDatabase` makes this the current role of every later connection (`PGOPTIONS`, which
  * `pg` reads for each one). PostgreSQL checks privileges against the current role, so a statement of HD
- * that `onedb_api` may not run fails in the suite that reaches it, as it would in a stack (#138).
+ * that `onedb_api` may not run fails in the suite that reaches it, as it would in a stack (#138), except
+ * `SET ROLE`: the user that logged in is still the superuser.
  */
 const ONEDB_API_ROLE = 'onedb_api';
 
@@ -165,6 +166,15 @@ async function assertOneDbCoreSchema(databaseService: DatabaseService): Promise<
       `OneDB test schema bootstrap is incomplete; missing required tables: ${missingTables.join(', ')}`,
     );
   }
+}
+
+/**
+ * A client of the user of `DB_USER` on the test database, in that user's own role and not `onedb_api`.
+ * For what only a superuser sees or may do with other sessions: `pg_stat_activity` hides their query and
+ * state from `onedb_api`. The caller ends it.
+ */
+export function connectAsSuperuser(): Promise<Client> {
+  return connectFirst([process.env.DB_NAME?.trim() || ONEDB_TEST_DATABASE]);
 }
 
 /** A client of the user of `DB_USER` on the first of the databases that can be reached, in that user's own role. */

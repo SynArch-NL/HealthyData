@@ -159,7 +159,7 @@ jobs:
       # A pinned image, the same on every runner; nothing needs to be installed. Every finding counts,
       # down to style.
       - name: Check the shell scripts with ShellCheck
-        run: git ls-files -z '*.sh' | xargs -0 docker run --rm -v "$PWD:/mnt:ro" koalaman/shellcheck:v0.11.0
+        run: git ls-files -z '*.sh' | xargs -0 docker run --rm --network none -v "$PWD:/mnt:ro" koalaman/shellcheck:v0.11.0
 
       - name: Pick a free port for HD
         run: echo "HD_PUBLISHED_PORT=$(node -e "const s=require('net').createServer().listen(0,'127.0.0.1',()=>{console.log(s.address().port);s.close()})")" >> "$GITHUB_ENV"

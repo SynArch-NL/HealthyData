@@ -1,11 +1,12 @@
 import { ServiceUnavailableException } from '@nestjs/common';
 import { connect, createServer, type Server, type Socket } from 'node:net';
+import type { Client } from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 import { DatabaseService } from '../../src/infrastructure/db/database.service';
 import { parseEnv } from '../../src/validation/env.schema';
 import { validationLock } from '../../src/validation/shacl/core-dataset';
-import { asRole, configureOneDbTestEnv, ensureOneDbTestDatabase } from '../onedb-test-db';
+import { configureOneDbTestEnv, connectAsSuperuser, ensureOneDbTestDatabase } from '../onedb-test-db';
 
 const LOCK_KEYS = "classid = 184702 AND objid = 1 AND objsubid = 2 AND locktype = 'advisory'";
 
@@ -35,6 +36,8 @@ function gate(): { opened: Promise<void>; open: () => void } {
 describe('Limits on waiting for PostgreSQL', () => {
   const services: DatabaseService[] = [];
   let admin: DatabaseService;
+  /** Sees and ends the sessions of the others, which `onedb_api` may not. */
+  let superuser: Client;
   const make = (overrides: Record<string, string> = {}) => {
     const created = service(overrides);
     services.push(created);
@@ -45,8 +48,10 @@ describe('Limits on waiting for PostgreSQL', () => {
     configureOneDbTestEnv();
     await ensureOneDbTestDatabase();
     admin = make();
+    superuser = await connectAsSuperuser();
   });
   afterAll(async () => {
+    await superuser?.end();
     await Promise.all(services.map((created) => created.onModuleDestroy()));
   });
 
@@ -62,7 +67,7 @@ describe('Limits on waiting for PostgreSQL', () => {
       expect(inside.body).toMatchObject({ code: 'StatementTimeout' });
 
       // Nothing of it keeps running on the server.
-      const running = await admin.query<{ count: string }>("SELECT count(*)::text AS count FROM pg_stat_activity WHERE query = 'SELECT pg_sleep(5)' AND state = 'active'");
+      const running = await superuser.query<{ count: string }>("SELECT count(*)::text AS count FROM pg_stat_activity WHERE query = 'SELECT pg_sleep(5)' AND state = 'active'");
       expect(running.rows[0]!.count).toBe('0');
       expect((await database.query<{ one: number }>('SELECT 1 AS one')).rows).toEqual([{ one: 1 }]);
     });
@@ -142,7 +147,11 @@ describe('Limits on waiting for PostgreSQL', () => {
   }
 
   async function waitFor(condition: () => Promise<boolean>): Promise<void> {
-    for (let attempt = 0; attempt < 200 && !(await condition()); attempt++) await new Promise((resolve) => setTimeout(resolve, 10));
+    const deadline = Date.now() + 2000;
+    while (!(await condition())) {
+      if (Date.now() > deadline) throw new Error('timed out waiting for a condition');
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
   }
 
   const waitingInPostgres = async () =>
@@ -287,8 +296,8 @@ describe('Limits on waiting for PostgreSQL', () => {
     it('answers, keeps the process running, and does not return the dead connection to the pool', async () => {
       const database = make({ DB_POOL_MAX: '1' });
       const running = database.query("SELECT pg_sleep(3), 'bounded-waits-terminate'").then(() => 'resolved', () => 'rejected');
-      await waitFor(async () => (await admin.query("SELECT 1 FROM pg_stat_activity WHERE query LIKE '%bounded-waits-terminate%' AND pid <> pg_backend_pid()")).rowCount === 1);
-      await admin.query(asRole('none', "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query LIKE '%bounded-waits-terminate%' AND pid <> pg_backend_pid()"));
+      await waitFor(async () => (await superuser.query("SELECT 1 FROM pg_stat_activity WHERE query LIKE '%bounded-waits-terminate%' AND pid <> pg_backend_pid()")).rowCount === 1);
+      await superuser.query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query LIKE '%bounded-waits-terminate%' AND pid <> pg_backend_pid()");
       expect(await running).toBe('rejected');
       expect((await database.query<{ one: number }>('SELECT 1 AS one')).rows).toEqual([{ one: 1 }]);
     });
@@ -322,8 +331,8 @@ describe('Limits on waiting for PostgreSQL', () => {
         // PostgreSQL notices the reset only when it answers: end the backend, so that no session of
         // this test holds a snapshot while the next file runs (#136).
         const lingering = "SELECT pid FROM pg_stat_activity WHERE query LIKE '%bounded-waits-reset%' AND pid <> pg_backend_pid()";
-        await admin.query(asRole('none', `SELECT pg_terminate_backend(pid) FROM (${lingering}) AS backends`));
-        await waitFor(async () => (await admin.query(lingering)).rowCount === 0);
+        await superuser.query(`SELECT pg_terminate_backend(pid) FROM (${lingering}) AS backends`);
+        await waitFor(async () => (await superuser.query(lingering)).rowCount === 0);
       }
     });
   });

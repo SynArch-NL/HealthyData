@@ -86,6 +86,12 @@ export interface TripleCreateInput {
 export interface TripleBatchItemError {
   statusCode: number;
   message: string;
+  /** A violating item's report, and the reason of a `503`, as a whole request's error carries them. */
+  errors?: unknown;
+  appliedShapeIds?: unknown;
+  truncated?: true;
+  code?: string;
+  retryable?: boolean;
 }
 
 export interface TripleBatchPreparedSuccessItem {

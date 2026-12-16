@@ -1,15 +1,12 @@
 import type { RdfTermSemantics } from '../../domain/rdf/rdf-term-semantics';
 import type { ValueReadResult } from '../../infrastructure/onedb-values/one-db-value.types';
 import type { SupportedShaclNodeKind } from './shacl-node-kind';
+import type { REPORT_CODES } from './validation-errors';
 
+/** The codes of `REPORT_CODES`, `<Name>Violation` for any other component, and the explicit route's `TargetClassMismatch`. */
 export type ShapeValidationErrorCode =
   | 'TargetClassMismatch'
-  | 'MinCountViolation'
-  | 'MaxCountViolation'
-  | 'NodeKindMismatch'
-  | 'DatatypeMismatch'
-  | 'ClassMismatch'
-  | 'InViolation'
+  | (typeof REPORT_CODES)[keyof typeof REPORT_CODES]
   | `${string}Violation`;
 
 export interface ValidationGraphValue extends ValueReadResult, RdfTermSemantics {}
@@ -55,6 +52,8 @@ export interface ShapeValidationResult {
   errors: ShapeValidationError[];
   warnings?: ShapeValidationError[];
   conforms?: boolean;
+  /** Set when the report was cut at SHACL_MAX_REPORT_RESULTS; valid and conforms count every result. */
+  truncated?: true;
   shapeTriples?: import('./core-dataset').CoreTriple[];
 }
 

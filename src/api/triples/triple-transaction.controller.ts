@@ -7,6 +7,7 @@ import { TripleService } from '../../infrastructure/onedb-triples/triple.service
 import { IsDatabaseId } from '../../validation/database-id.validator';
 import { CreateTripleDto } from './triples.contracts';
 import { toCreateTripleInput } from './triples.request-mapper';
+import { toShapeValidationResponseDto } from '../validation/validation.contracts';
 
 export class TripleTransactionDto {
   @ApiProperty({type:[String],description:'Exact existing triple IDs to delete; no pattern deletes.'})
@@ -27,7 +28,9 @@ export class TripleTransactionController {
   @RequireScopes('triples:transaction')
   @ApiOperation({summary:'Validate and atomically replace exact triples; 409 on a stale graph or missing triple.'})
   @ApiOkResponse({description:'The transaction was validated and committed, or, with dryRun, validated only; the body reports the result and the state hash.'})
-  execute(@Body() body: TripleTransactionDto) {
-    return this.triples.mutateTriples({deleteTripleIds:body.deleteTripleIds,insert:body.insert.map(toCreateTripleInput),dryRun:body.dryRun ?? false,...(body.expectedStateHash ? {expectedStateHash:body.expectedStateHash} : {})});
+  async execute(@Body() body: TripleTransactionDto) {
+    const result = await this.triples.mutateTriples({deleteTripleIds:body.deleteTripleIds,insert:body.insert.map(toCreateTripleInput),dryRun:body.dryRun ?? false,...(body.expectedStateHash ? {expectedStateHash:body.expectedStateHash} : {})});
+    // The report in the validation report's one contract, as the validation routes give it.
+    return {...result,validation:toShapeValidationResponseDto(result.validation)};
   }
 }

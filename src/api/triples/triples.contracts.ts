@@ -513,6 +513,21 @@ export class TripleBatchItemErrorResponseDto {
 
   @ApiProperty()
   message!: string;
+
+  @ApiPropertyOptional({ description: 'The violations of an item that fails validation, as in the 400 of a write (docs/api/api-layer.md, "Validation reports").', isArray: true, type: Object })
+  errors?: unknown;
+
+  @ApiPropertyOptional({ isArray: true, type: String })
+  appliedShapeIds?: unknown;
+
+  @ApiPropertyOptional({ description: 'Present and true when the item\'s report was cut at SHACL_MAX_REPORT_RESULTS.' })
+  truncated?: true;
+
+  @ApiPropertyOptional({ description: 'The machine-readable reason, such as ValidationTimeout or LockTimeout.' })
+  code?: string;
+
+  @ApiPropertyOptional({ description: 'Set with code on a 503: whether the same item can succeed when it is sent again.' })
+  retryable?: boolean;
 }
 
 export class TripleBatchItemResponseDto {

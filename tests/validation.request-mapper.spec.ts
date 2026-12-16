@@ -75,7 +75,7 @@ describe('validation request mapper', () => {
     const errorsOf = (count: unknown) =>
       validateSync(plainToInstance(ShapePropertyDefinitionDto, { path, [name]: count })).map((error) => `${error.property}: ${Object.keys(error.constraints ?? {}).join(' ')}`);
 
-    it.each([['0x10'], ['0b11'], ['1e3'], [' 1 '], ['+1'], ['1.5'], [''], [true], [false], [[1]], [{}], [1.5]])('refuses %j, in the DTO and in the mapper', (count) => {
+    it.each([['0x10'], ['0b11'], ['1e3'], [' 1 '], ['+1'], ['1.0'], ['1.5'], [''], [true], [false], [[1]], [{}], [1.5]])('refuses %j, in the DTO and in the mapper', (count) => {
       expect(errorsOf(count)).toEqual([expect.stringMatching(new RegExp(`^${name}: .*isInt`))]);
       expect(() => mapped(count)).toThrow(`shape property ${path} has a ${name} that is not a non-negative integer`);
     });

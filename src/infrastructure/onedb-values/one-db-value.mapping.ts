@@ -1,6 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 
 import { isCalendarDate, normalizeDateTimeForOneDbStorage } from '../../domain/lexical/date-time';
+import { INT_MAX, INT_MIN, LONG_MAX, LONG_MIN, SHORT_MAX, SHORT_MIN } from '../../domain/lexical/integer-ranges';
 import { normalizeAndValidateAbsoluteUri } from '../../domain/lexical/uri';
 import { normalizeLanguageTag } from '../../domain/rdf/rdf-language-tag';
 import {
@@ -25,13 +26,6 @@ import {
   type OneDbWriteValue,
   type ValueStorageInput,
 } from './one-db-value.types';
-
-const SHORT_MIN = -32768n;
-const SHORT_MAX = 32767n;
-const INT_MIN = -2147483648n;
-const INT_MAX = 2147483647n;
-const LONG_MIN = -9223372036854775808n;
-const LONG_MAX = 9223372036854775807n;
 
 export const ONE_DB_VALUE_MAPPINGS = Object.freeze([
   { dataTypeId: 1, dataType: 'dtShort', tableName: 'dtShort' },

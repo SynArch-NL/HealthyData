@@ -1,16 +1,10 @@
 import { BadRequestException } from '@nestjs/common';
 
 import { isCalendarDate, normalizeAndValidateDateTimeLiteral, looksLikeDateTimeLexicalForm } from '../../domain/lexical/date-time';
+import { INT_MAX, INT_MIN, LONG_MAX, LONG_MIN, SHORT_MAX, SHORT_MIN } from '../../domain/lexical/integer-ranges';
 import { normalizeAndValidateAbsoluteUri, looksLikeAbsoluteUri } from '../../domain/lexical/uri';
 import type { TripleRawDatatype } from '../../infrastructure/onedb-triples/triple.types';
 import { integerDigitCount, NUMERIC_MAX_INTEGER_DIGITS } from '../../infrastructure/onedb-values/one-db-value.mapping';
-
-const SHORT_MIN = -32768n;
-const SHORT_MAX = 32767n;
-const INT_MIN = -2147483648n;
-const INT_MAX = 2147483647n;
-const LONG_MIN = -9223372036854775808n;
-const LONG_MAX = 9223372036854775807n;
 
 export function parsePrimitiveValue(
   type: TripleRawDatatype,

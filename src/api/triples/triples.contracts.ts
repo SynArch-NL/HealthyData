@@ -1,5 +1,5 @@
 import { ApiHideProperty, ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Transform, Type, type TransformFnParams } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   ArrayMinSize,
   IsArray,
@@ -33,6 +33,7 @@ import {
 } from '../../infrastructure/onedb-triples/triple.types';
 import type { OneDbDataTypeName, SupportedPrimitiveValue } from '../../infrastructure/onedb-values/one-db-value.types';
 import { IsDatabaseId, IsScalar } from '../../validation/database-id.validator';
+import { decimalDigits } from '../../validation/decimal-digits.transform';
 import { AreFieldsMutuallyExclusive } from '../../validation/mutually-exclusive-fields.validator';
 import { IsOptionalFieldPairComplete } from '../../validation/optional-field-pair.validator';
 import { RDF_TERM_TYPES, SUPPORTED_RDF_LITERAL_DATATYPES, type RdfTermType } from './triple-rdf-term';
@@ -202,16 +203,6 @@ export class SubjectGraphSearchDto {
   @IsOptional()
   @IsBoolean()
   includeMetadata?: boolean;
-}
-
-/**
- * An integer from its decimal digits, leading zeros allowed: the query's limit and offset, and the
- * subject search's limit in a JSON body (#193), where a JSON integer passes unchanged. `Number()`, which `@Type(() => Number)`
- * calls, also takes `0x10`, `1e3`, `" 5 "`, `+5` and fractions, and an empty value as 0 (#187); any value
- * that is not decimal digits stays as sent, so that `@IsInt()` refuses it.
- */
-function decimalDigits({ value }: TransformFnParams): unknown {
-  return typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value;
 }
 
 export class TripleQueryDto {
@@ -513,6 +504,21 @@ export class TripleBatchItemErrorResponseDto {
 
   @ApiProperty()
   message!: string;
+
+  @ApiPropertyOptional({ description: 'The violations of an item that fails validation, as in the 400 of a write (docs/api/api-layer.md, "Validation reports").', isArray: true, type: Object })
+  errors?: unknown;
+
+  @ApiPropertyOptional({ isArray: true, type: String })
+  appliedShapeIds?: unknown;
+
+  @ApiPropertyOptional({ description: 'Present and true when the item\'s report was cut at SHACL_MAX_REPORT_RESULTS.' })
+  truncated?: true;
+
+  @ApiPropertyOptional({ description: 'The machine-readable reason, such as ValidationTimeout or LockTimeout.' })
+  code?: string;
+
+  @ApiPropertyOptional({ description: 'Set with code on a 503: whether the same item can succeed when it is sent again.' })
+  retryable?: boolean;
 }
 
 export class TripleBatchItemResponseDto {

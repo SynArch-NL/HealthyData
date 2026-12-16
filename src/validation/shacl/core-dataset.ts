@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { Injectable, Inject, ServiceUnavailableException } from '@nestjs/common';
+import { Injectable, Inject } from '@nestjs/common';
 import { DatabaseService, type QueryExecutor } from '../../infrastructure/db/database.service';
 import { ValueReadService } from '../../infrastructure/onedb-values/value-read.service';
 import { ValueLookupService } from '../../infrastructure/onedb-values/value-lookup.service';
@@ -11,6 +11,7 @@ import { TRIPLE_RAW_DATATYPES, type TripleCreateInput, type TripleRawDatatype } 
 import { termKey, UnreadableNode, type GraphReader } from './core-incremental';
 import { RDF_FIRST, RDF_REST, SHACL_NAMESPACE } from './core-read-patterns';
 import { SHACL_CORE_PARAMETERS, SHACL_EXTENSION_ROOTS, SHACL_REFUSED_CLASSES } from './shacl-core-parameters';
+import { validationUnavailable } from './validation-errors';
 
 /** An RDF term; `language` is the lower-case tag of an `rdf:langString` literal. */
 export type CoreTerm = { type: 'iri' | 'literal'; value: string; datatype?: string; language?: string };
@@ -141,7 +142,7 @@ export class CoreDatasetRepository {
   /** The whole dataset. */
   async read(executor: QueryExecutor = this.database, limit = 250000): Promise<CoreTriple[]> {
     const { rows } = await executor.query<TripleRow>(`${SELECT_ROWS} ORDER BY "id" LIMIT $1`, [limit + 1]);
-    if (rows.length > limit) throw new ServiceUnavailableException({ code: 'ValidationResourceLimit', message: 'SHACL dataset triple limit exceeded', retryable: false });
+    if (rows.length > limit) throw validationUnavailable('ValidationResourceLimit', 'SHACL dataset triple limit exceeded');
     return this.toCoreTriples(rows, executor);
   }
 
@@ -305,7 +306,7 @@ export class CoreDatasetRepository {
       [this.iriDataTypeId, SH + '%', [...SHAPE_PREDICATES, RDF_TYPE], RDF_TYPE, [...SHAPE_CLASSES, ...REFUSED_CLASSES], limit + 1],
     );
     // Lists and class hierarchies of data are read too, so the read is bounded as a full read is.
-    if (rows.length > limit) throw new ServiceUnavailableException({ code: 'ValidationResourceLimit', message: 'SHACL dataset triple limit exceeded', retryable: false });
+    if (rows.length > limit) throw validationUnavailable('ValidationResourceLimit', 'SHACL dataset triple limit exceeded');
     const structure = await this.toCoreTriples(rows.map((row) => ({ ...row })), executor);
     const nodes = shapeNodes(structure);
     const triples = new Map<string, CoreTriple>();

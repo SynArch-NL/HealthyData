@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { configureHttpApp } from '../../src/app.setup';
 import { createHttpAdapter } from '../../src/http-adapter';
 import { AllExceptionsFilter } from '../../src/common/filters/all-exceptions.filter';
+import { ValidationFailedException } from '../../src/validation/shacl/validation.exception';
 
 /** Characters a log line must never carry raw: controls (C0 other than line feed and tab, C1), format characters, separators. */
 const RAW_DISGUISING = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\p{Cf}\p{Zl}\p{Zp}]/u;
@@ -65,6 +66,17 @@ describe('AllExceptionsFilter', () => {
         retryable: false,
       }),
     );
+  });
+
+  it('passes on the truncated marker of a validation report that was cut, and adds none to one that was not', () => {
+    vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const error = { code: 'MinCountViolation' as const, shapeId: 'urn:s', subject: 'urn:a', message: 'm' };
+    const cut = createHttpHost('POST', '/triples/batch');
+    new AllExceptionsFilter().catch(new ValidationFailedException({ valid: false, errors: [error], appliedShapeIds: ['urn:s'], truncated: true }), cut.host);
+    expect(cut.send).toHaveBeenCalledWith(expect.objectContaining({ statusCode: 400, errors: [error], appliedShapeIds: ['urn:s'], truncated: true }));
+    const whole = createHttpHost('POST', '/triples/batch');
+    new AllExceptionsFilter().catch(new ValidationFailedException({ valid: false, errors: [error], appliedShapeIds: ['urn:s'] }), whole.host);
+    expect(whole.send.mock.calls[0]?.[0]).not.toHaveProperty('truncated');
   });
 
   it('adds no code when the exception has none', () => {

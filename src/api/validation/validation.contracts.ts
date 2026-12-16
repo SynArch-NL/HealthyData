@@ -16,6 +16,7 @@ import {
 
 import { SUPPORTED_RDF_LITERAL_DATATYPES } from '../../domain/rdf/rdf-datatype-registry';
 import { RDF_TERM_TYPES, TRIPLE_RAW_DATATYPES, type RdfTermType, type TripleRawDatatype } from '../../infrastructure/onedb-triples/triple.types';
+import { decimalDigits } from '../../validation/decimal-digits.transform';
 import type { ShapeDefinition } from '../../validation/shacl/shape-definition';
 import { SUPPORTED_SHACL_NODE_KINDS } from '../../validation/shacl/shacl-node-kind';
 import type {
@@ -63,16 +64,24 @@ export class ShapePropertyDefinitionDto {
   @Type(() => ShapeAllowedValueDto)
   in?: ShapeAllowedValueDto[];
 
-  @ApiPropertyOptional({ minimum: 0, description: 'Optional sh:minCount.' })
+  @ApiPropertyOptional({
+    type: 'integer',
+    minimum: 0,
+    description: 'Optional sh:minCount: a JSON integer, or a string of decimal digits such as "1".',
+  })
   @IsOptional()
-  @Type(() => Number)
+  @Transform(decimalDigits)
   @IsInt()
   @Min(0)
   minCount?: number;
 
-  @ApiPropertyOptional({ minimum: 0, description: 'Optional sh:maxCount.' })
+  @ApiPropertyOptional({
+    type: 'integer',
+    minimum: 0,
+    description: 'Optional sh:maxCount: a JSON integer, or a string of decimal digits such as "1".',
+  })
   @IsOptional()
-  @Type(() => Number)
+  @Transform(decimalDigits)
   @IsInt()
   @Min(0)
   maxCount?: number;
@@ -177,7 +186,10 @@ export class ValidationErrorDto {
   @ApiProperty()
   subject!: string;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({
+    description:
+      'The property path: the IRI of a predicate path, or otherwise SPARQL property path syntax with full IRIs (^<p> inverse, <p>* <p>+ <p>? repeated, (<p>|<q>) alternative, / sequence).',
+  })
   path?: string;
 
   @ApiProperty()
@@ -198,7 +210,7 @@ export class ValidationErrorDto {
   @ApiPropertyOptional()
   actualDatatype?: string;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ description: 'The number of distinct value terms, telling apart language tags and datatypes.' })
   actualCount?: number;
 
   @ApiPropertyOptional()
@@ -230,8 +242,14 @@ export class ShapeValidationResponseDto {
   @ApiPropertyOptional({ type: ValidationErrorDto, isArray: true })
   warnings?: ValidationErrorDto[];
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ description: 'Whether there are no results of any severity; on the resolved route, those of the subject.' })
   conforms?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      'Present and true when the report holds fewer results than were found: at most SHACL_MAX_REPORT_RESULTS, nested details included, violations before warnings. valid and conforms count every result.',
+  })
+  truncated?: true;
 }
 
 export class ResolvedShapeQueryDto {
@@ -393,5 +411,6 @@ export function toShapeValidationResponseDto(
     errors: result.errors.map((error) => ({ ...error })),
     ...(result.warnings ? {warnings:result.warnings} : {}),
     ...(result.conforms !== undefined ? {conforms:result.conforms} : {}),
+    ...(result.truncated ? {truncated:true as const} : {}),
   };
 }

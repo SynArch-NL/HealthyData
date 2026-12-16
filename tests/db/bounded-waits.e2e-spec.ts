@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { DatabaseService } from '../../src/infrastructure/db/database.service';
 import { parseEnv } from '../../src/validation/env.schema';
 import { validationLock } from '../../src/validation/shacl/core-dataset';
-import { configureOneDbTestEnv, ensureOneDbTestDatabase } from '../onedb-test-db';
+import { asRole, configureOneDbTestEnv, ensureOneDbTestDatabase } from '../onedb-test-db';
 
 const LOCK_KEYS = "classid = 184702 AND objid = 1 AND objsubid = 2 AND locktype = 'advisory'";
 
@@ -288,7 +288,7 @@ describe('Limits on waiting for PostgreSQL', () => {
       const database = make({ DB_POOL_MAX: '1' });
       const running = database.query("SELECT pg_sleep(3), 'bounded-waits-terminate'").then(() => 'resolved', () => 'rejected');
       await waitFor(async () => (await admin.query("SELECT 1 FROM pg_stat_activity WHERE query LIKE '%bounded-waits-terminate%' AND pid <> pg_backend_pid()")).rowCount === 1);
-      await admin.query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query LIKE '%bounded-waits-terminate%' AND pid <> pg_backend_pid()");
+      await admin.query(asRole('none', "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query LIKE '%bounded-waits-terminate%' AND pid <> pg_backend_pid()"));
       expect(await running).toBe('rejected');
       expect((await database.query<{ one: number }>('SELECT 1 AS one')).rows).toEqual([{ one: 1 }]);
     });
@@ -322,7 +322,7 @@ describe('Limits on waiting for PostgreSQL', () => {
         // PostgreSQL notices the reset only when it answers: end the backend, so that no session of
         // this test holds a snapshot while the next file runs (#136).
         const lingering = "SELECT pid FROM pg_stat_activity WHERE query LIKE '%bounded-waits-reset%' AND pid <> pg_backend_pid()";
-        await admin.query(`SELECT pg_terminate_backend(pid) FROM (${lingering}) AS backends`);
+        await admin.query(asRole('none', `SELECT pg_terminate_backend(pid) FROM (${lingering}) AS backends`));
         await waitFor(async () => (await admin.query(lingering)).rowCount === 0);
       }
     });

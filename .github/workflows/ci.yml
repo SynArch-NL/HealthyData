@@ -156,6 +156,11 @@ jobs:
 
       - run: npm ci
 
+      # A pinned image, the same on every runner; nothing needs to be installed. Every finding counts,
+      # down to style.
+      - name: Check the shell scripts with ShellCheck
+        run: git ls-files -z '*.sh' | xargs -0 docker run --rm -v "$PWD:/mnt:ro" koalaman/shellcheck:v0.11.0
+
       - name: Pick a free port for HD
         run: echo "HD_PUBLISHED_PORT=$(node -e "const s=require('net').createServer().listen(0,'127.0.0.1',()=>{console.log(s.address().port);s.close()})")" >> "$GITHUB_ENV"
 
@@ -185,9 +190,11 @@ jobs:
 
       # The database checks run inside HD's host group (PostgreSQL publishes no port): verify-full
       # and pg_hba method cert, then a forced renewal of HD's database client certificate while
-      # requests keep reading the database.
+      # requests keep reading the database. HD_WRITE_CHECK: HD's write paths as onedb_api, the role of
+      # its certificate.
       - name: TLS smoke test (client certificates optional), with forced renewals of HD's certificates
         env:
+          HD_WRITE_CHECK: 'true'
           HD_CA_FILE: .pki/root_ca.crt
           HD_CLIENT_CERT_FILE: .pki/hd-dev.crt
           HD_CLIENT_KEY_FILE: .pki/hd-dev.key
@@ -202,10 +209,13 @@ jobs:
             docker compose exec -T client-cert step ca certificate hd-dev /tmp/other.crt /tmp/other.key --san other-client.hd-dev.test --provisioner healthydata --provisioner-password-file /run/secrets/ca_provisioner_password --ca-url https://ca.hd-dev.test:9000 --root /certs/root_ca.crt
         run: HD_URL="https://localhost:${HD_PUBLISHED_PORT}" npm run smoke:tls
 
-      - name: Recreate HD with client certificates required
+      # The sidecars start again as well, with the shortest lifetime the CA allows, so that their daemons
+      # renew by themselves a little over two minutes later, for the last test of this job.
+      - name: Recreate HD with client certificates required, and the sidecars with short-lived certificates
         env:
           HD_TLS_CLIENT_CERT: required
-        run: docker compose up -d --wait --wait-timeout 300 api
+          CERT_DURATION: 4m
+        run: docker compose up -d --wait --wait-timeout 300 api postgres-cert
 
       - name: TLS smoke test (client certificates required)
         env:
@@ -213,8 +223,17 @@ jobs:
           HD_CLIENT_CERT_FILE: .pki/hd-dev.crt
           HD_CLIENT_KEY_FILE: .pki/hd-dev.key
           HD_CLIENT_CERT_MODE: required
+          HD_WRITE_CHECK: 'true'
           HD_DB_RENEW_COMMAND: docker compose exec -T api-db-cert step ca renew --force /certs/db-client.crt /certs/db-client.key
         run: HD_URL="https://localhost:${HD_PUBLISHED_PORT}" npm run smoke:tls
+
+      # The forced renewals above run outside the sidecar's daemon, and so without its after-renew hook.
+      # This waits for the daemons' own renewals, PostgreSQL's included, and tests the two branches that
+      # end a sidecar's run.
+      - name: Renewals by the certificate sidecars themselves
+        env:
+          HD_CA_FILE: .pki/root_ca.crt
+        run: HD_URL="https://localhost:${HD_PUBLISHED_PORT}" npm run smoke:renewal
 
       - name: Logs of the stack
         if: failure()

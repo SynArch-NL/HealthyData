@@ -16,6 +16,7 @@ import { OneDbTypedValuesModule } from '../src/infrastructure/onedb-values/onedb
 import { ValueReadService } from '../src/infrastructure/onedb-values/value-read.service';
 import { ValueStorageService } from '../src/infrastructure/onedb-values/value-storage.service';
 import {
+  asRole,
   configureOneDbTestEnv,
   ensureOneDbTestDatabase,
   ensureOneDbTestSchema,
@@ -278,10 +279,10 @@ describe('OneDB typed values integration', () => {
     createdValueListIds.push(valueListId);
     // The state of a database from before the exclusion constraints.
     await databaseService!.query(
-      'ALTER TABLE "dtString" DROP CONSTRAINT "ex_dtstring_value"; ALTER TABLE "dtString" ADD CONSTRAINT "uq_dtstring_value" UNIQUE ("value")',
+      asRole('onedb_owner', 'ALTER TABLE "dtString" DROP CONSTRAINT "ex_dtstring_value"; ALTER TABLE "dtString" ADD CONSTRAINT "uq_dtstring_value" UNIQUE ("value")'),
     );
 
-    await databaseService!.query(readFileSync(join(process.cwd(), 'sql', 'OneDB Postgres.sql'), 'utf8'));
+    await databaseService!.query(asRole('onedb_owner', readFileSync(join(process.cwd(), 'sql', 'OneDB Postgres.sql'), 'utf8')));
 
     const constraints = await databaseService!.query<{ name: string }>(
       `SELECT "conname" AS "name" FROM "pg_constraint" WHERE "conname" IN ('uq_dtstring_value', 'ex_dtstring_value')`,

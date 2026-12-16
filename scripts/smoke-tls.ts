@@ -30,6 +30,10 @@
 //                       optional shell commands, one per line, each asking the stack's CA for a
 //                       certificate with a name outside its policy; each must be refused. step-ca
 //                       checks the DNS SANs first, so a CN outside the list needs an allowed SAN
+//   HD_WRITE_CHECK      true: also write, change and delete triples through every write route, as a
+//                       client with triples:write, triples:transaction and shapes:write. Only for a
+//                       stack whose data may change: the triples are deleted again, but the values they
+//                       used stay in the value tables, as after every delete of HD
 //
 // Checks: the certificate chains to the root and matches the host name; plain HTTP is not served;
 // /health is public and reports enforced authentication, required TLS and the served certificate's
@@ -43,9 +47,12 @@
 // ignored, under required a bearer credential alone and a certificate of another CA get the 401.
 // When asked, the CA refuses a name outside its policy. In every mode, the global ValidationPipe
 // refuses a query field that TripleQueryDto does not declare, which shows that the stack's runner
-// (npm run dev) emits the decorator metadata the pipe needs (docs/api/api-layer.md).
+// (npm run dev) emits the decorator metadata the pipe needs (docs/api/api-layer.md). When asked, HD's
+// write paths run against the stack's PostgreSQL, where HD is onedb_api by its own login and grants:
+// a validated batch with a shape, a best-effort batch, a single write, and a transaction with a delete
+// and an insert, each also with a write that the shape refuses.
 import { exec, execFileSync, execSync } from 'node:child_process';
-import { X509Certificate } from 'node:crypto';
+import { randomUUID, X509Certificate } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { get as httpGet } from 'node:http';
 import { Agent, request } from 'node:https';
@@ -65,6 +72,7 @@ const expectedDbSslMode = process.env.HD_DB_SSL_MODE ?? 'verify-full';
 const dbCheckCommand = process.env.HD_DB_CHECK_COMMAND ?? '';
 const dbRenewCommand = process.env.HD_DB_RENEW_COMMAND ?? '';
 const policyRefusalCommands = (process.env.HD_CA_POLICY_REFUSAL_COMMAND ?? '').split('\n').map((line) => line.trim()).filter(Boolean);
+const writeCheck = process.env.HD_WRITE_CHECK === 'true';
 const execAsync = promisify(exec);
 
 interface ClientCertificate {
@@ -95,10 +103,12 @@ interface Response {
   localPort: number | undefined;
 }
 
-function call(path: string, headers: Record<string, string> = {}, agent: Agent | false = false, certificate?: ClientCertificate): Promise<Response> {
+/** A GET, or a POST of `body` as JSON. */
+function call(path: string, headers: Record<string, string> = {}, agent: Agent | false = false, certificate?: ClientCertificate, body?: object): Promise<Response> {
   return new Promise((resolve, reject) => {
     const tls = certificate ? { cert: certificate.cert, key: certificate.key } : {};
-    const req = request({ hostname: url.hostname, port: url.port || 443, path, headers, ca, ...tls, agent, timeout: 15_000 }, (res) => {
+    const post = body ? { method: 'POST', headers: { ...headers, 'content-type': 'application/json' } } : { headers };
+    const req = request({ hostname: url.hostname, port: url.port || 443, path, ca, ...tls, ...post, agent, timeout: 15_000 }, (res) => {
       const socket = res.socket as TLSSocket;
       const certificate = socket.getPeerCertificate();
       let body = '';
@@ -118,8 +128,15 @@ function call(path: string, headers: Record<string, string> = {}, agent: Agent |
     });
     req.on('timeout', () => req.destroy(new Error(`timeout on ${path}`)));
     req.on('error', reject);
-    req.end();
+    req.end(body ? JSON.stringify(body) : undefined);
   });
+}
+
+/** As the client under test: by its certificate when HD requires one, otherwise by its secret. */
+function callAsClient(path: string, body?: object): Promise<Response> {
+  return expectedClientCertMode === 'required' && clientCertificate
+    ? call(path, {}, false, clientCertificate, body)
+    : call(path, { authorization: `Bearer ${credential}` }, false, undefined, body);
 }
 
 let failures = 0;
@@ -267,10 +284,7 @@ function foreignCertificate(commonName: string): ClientCertificate {
  * lets the request through, and the request mapper, which reads only the fields it knows, answers 200.
  */
 async function checkDtoValidation(): Promise<void> {
-  const path = '/triples?limit=1&unknown=1';
-  const response = expectedClientCertMode === 'required' && clientCertificate
-    ? await call(path, {}, false, clientCertificate)
-    : await call(path, { authorization: `Bearer ${credential}` });
+  const response = await callAsClient('/triples?limit=1&unknown=1');
   let message: unknown;
   try {
     message = (JSON.parse(response.body) as { message?: unknown }).message;
@@ -281,6 +295,83 @@ async function checkDtoValidation(): Promise<void> {
     response.status === 400 && message === 'property unknown should not exist',
     `GET /triples with an unknown query field answers 400 from the ValidationPipe (${response.status}: ${String(message)})`,
   );
+}
+
+/**
+ * HD's write paths, with terms of their own per run: a value of each kind that storage treats in its own
+ * way, and a shape that allows one name. Each route also gets a write that the shape refuses, so the
+ * 2xx answers are those of writes that HD validated.
+ */
+async function checkWrites(): Promise<void> {
+  const run = `urn:healthydata:smoke:${randomUUID()}`;
+  const iri = (value: string) => ({ term: `<${value}>` });
+  const triple = (subject: string, predicate: string, object: { term: string }) => ({ subject: iri(subject), predicate: iri(predicate), object });
+  const name = (value: string) => triple(`${run}:subject`, `${run}:name`, { term: JSON.stringify(value) });
+  const value = (term: string) => triple(`${run}:subject`, `${run}:value`, { term });
+  const SH = 'http://www.w3.org/ns/shacl#';
+  const XSD = 'http://www.w3.org/2001/XMLSchema#';
+  const shape = [
+    triple(`${run}:shape`, 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type', iri(`${SH}NodeShape`)),
+    triple(`${run}:shape`, `${SH}targetNode`, iri(`${run}:subject`)),
+    triple(`${run}:shape`, `${SH}property`, iri(`${run}:property`)),
+    triple(`${run}:property`, `${SH}path`, iri(`${run}:name`)),
+    triple(`${run}:property`, `${SH}maxCount`, { term: `"1"^^<${XSD}integer>` }),
+  ];
+  const values = [`<${run}:other>`, '"tekst"@nl', `"https://example.org/"^^<${XSD}anyURI>`, `"1.5"^^<${XSD}decimal>`, `"2026-01-31T12:00:00Z"^^<${XSD}dateTime>`].map(value);
+
+  const post = async (path: string, body: object) => {
+    const response = await callAsClient(path, body);
+    return { status: response.status, body: JSON.parse(response.body) as Record<string, unknown>, text: response.body.slice(0, 300) };
+  };
+  /** Refused by the stored shape, and not for another reason: the answer holds the report. */
+  const violates = (response: { status: number; body: Record<string, unknown> }): boolean =>
+    response.status === 400 && Array.isArray(response.body.errors) && response.body.errors.length > 0;
+  const storedIds = async (): Promise<string[]> => {
+    const ids: string[] = [];
+    for (const subject of ['subject', 'shape', 'property']) {
+      const response = await callAsClient(`/triples?limit=100&subjectType=uri&subjectValue=${encodeURIComponent(`${run}:${subject}`)}`);
+      if (response.status !== 200) throw new Error(`GET /triples answers ${response.status}: ${response.body.slice(0, 300)}`);
+      ids.push(...(JSON.parse(response.body) as { items: { tripleId: string }[] }).items.map((item) => item.tripleId));
+    }
+    return ids;
+  };
+  /** The dry run, then the commit with the hash it returned. */
+  const transaction = async (change: { deleteTripleIds: string[]; insert: object[] }) => {
+    const preview = await post('/triples/transaction', { ...change, dryRun: true });
+    if (preview.status !== 200) return preview;
+    return post('/triples/transaction', { ...change, dryRun: false, expectedStateHash: preview.body.expectedStateHash });
+  };
+
+  try {
+    const batch = await post('/triples/batch', { mode: 'all-or-nothing', items: [...shape, name('first'), ...values] });
+    check(batch.status === 201 && batch.body.succeeded === shape.length + 1 + values.length, `POST /triples/batch stores a shape and data that conforms (${batch.status}${batch.status === 201 ? '' : `: ${batch.text}`})`);
+    const refusedBatch = await post('/triples/batch', { mode: 'all-or-nothing', items: [name('second'), value('"not stored"')] });
+    check(violates(refusedBatch), `POST /triples/batch refuses data that violates the stored shape (${refusedBatch.status})`);
+
+    const bestEffort = await post('/triples/batch', { mode: 'best-effort', items: [name('second'), value('"best effort"')] });
+    check(bestEffort.body.succeeded === 1 && bestEffort.body.failed === 1, `a best-effort batch stores the item that conforms and not the other (${bestEffort.status}${bestEffort.body.succeeded === 1 ? '' : `: ${bestEffort.text}`})`);
+
+    const single = await post('/triples', value('"single"'));
+    check(single.status === 201, `POST /triples stores a triple (${single.status}${single.status === 201 ? '' : `: ${single.text}`})`);
+    const refused = await post('/triples', name('second'));
+    check(violates(refused), `POST /triples refuses a triple that violates the stored shape (${refused.status})`);
+
+    const first = await callAsClient(`/triples?subjectType=uri&subjectValue=${encodeURIComponent(`${run}:subject`)}&predicateType=uri&predicateValue=${encodeURIComponent(`${run}:name`)}`);
+    const names = (JSON.parse(first.body) as { items?: { tripleId: string }[] }).items ?? [];
+    const addOnly = await transaction({ deleteTripleIds: [], insert: [name('second')] });
+    check(violates(addOnly), `POST /triples/transaction refuses a second name (${addOnly.status})`);
+    const replaced = await transaction({ deleteTripleIds: names.map((item) => item.tripleId), insert: [name('second')] });
+    check(names.length === 1 && replaced.status === 200 && replaced.body.deletedCount === 1 && replaced.body.insertedCount === 1,
+      `POST /triples/transaction replaces the name, after a dry run (${replaced.status}${replaced.status === 200 ? '' : `: ${replaced.text}`})`);
+  } finally {
+    const ids = await storedIds();
+    const removed = ids.length > 0 ? await transaction({ deleteTripleIds: ids, insert: [] }) : undefined;
+    const left = (await storedIds()).length;
+    // The shape, the second name, the values of the batch, and those of the best-effort and the single write.
+    const expected = shape.length + 1 + values.length + 2;
+    check(ids.length === expected && removed?.status === 200 && left === 0,
+      `POST /triples/transaction deletes the ${ids.length} triples of this check (expected ${expected}, ${left} left${removed && removed.status !== 200 ? `, ${removed.status}: ${removed.text}` : ''})`);
+  }
 }
 
 /** Client certificates (phase 1b.2), against the mode /health reports. */
@@ -355,6 +446,9 @@ async function main(): Promise<void> {
     await checkClientCertificates(withoutTimestamp(anonymous.body));
   }
   await checkDtoValidation();
+  if (writeCheck) {
+    await checkWrites();
+  }
   for (const command of policyRefusalCommands) {
     await checkPolicyRefusal(command);
   }

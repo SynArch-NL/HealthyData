@@ -198,7 +198,8 @@ stop() {
 }
 
 after_renew() {
-  # The daemon writes the renewed certificate with mode 0600 and its own owner.
+  # The daemon overwrites the certificate in place, which keeps its mode and owner (step-cli 0.31.0);
+  # a file it has to create gets mode 0600 and its own user. Set both, whichever it was.
   chmod 0644 "$CRT"
   fix_permissions "$CRT"
   log "renewed certificate for ${CERT_SUBJECT:-?}"

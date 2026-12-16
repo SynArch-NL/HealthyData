@@ -89,6 +89,6 @@ describe('the test database guard', () => {
   it('empties the default test database', async () => {
     const reset = databaseOn(ONEDB_TEST_DATABASE);
     await resetOneDbTestData(reset.service);
-    expect(reset.statements.at(-1)).toMatch(/^TRUNCATE TABLE "Triples"/);
+    expect(reset.statements.at(-1)).toMatch(/^SET ROLE onedb_owner; TRUNCATE TABLE "Triples"/);
   });
 });

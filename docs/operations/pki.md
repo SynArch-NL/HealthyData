@@ -136,7 +136,7 @@ What it does:
 
 1. **Bootstrap** trust with `step ca bootstrap --ca-url … --fingerprint …`, retrying while the CA starts.
 2. **Issue** a new certificate with the provisioner password, on every start. A certificate in the volume from an earlier run may have expired (a stack stopped for more than a day), may have other SANs, or may come from a CA that has been re-initialised, and a renewal cannot replace an expired certificate. The files are written next to the target and moved into place, the key with mode `0600`, and `root_ca.crt` is the root the sidecar bootstrapped.
-3. **Renew** with `step ca renew --daemon`: at two thirds of the lifetime (with jitter), authenticated by the certificate itself, so the provisioner password is used only at start. A failed renewal is retried every minute. After each renewal the script restores the file mode and owner, and reloads the process when `RELOAD_PROCESS` is set.
+3. **Renew** with `step ca renew --daemon`: at two thirds of the lifetime (with jitter), authenticated by the certificate itself, so the provisioner password is used only at start. A failed renewal is retried every minute. After each renewal the script (`after-renew`) sets the file mode and owner, and reloads the process when `RELOAD_PROCESS` is set.
 4. **Watch** the certificate every minute. When it no longer verifies (expired after the CA was unreachable for more than a third of the lifetime), the sidecar exits; the restart policy starts it again, and it issues a new certificate as soon as the CA answers.
 
 The health check passes once the certificate has been issued in this run and while it verifies against `root_ca.crt`.
@@ -330,7 +330,16 @@ docker compose exec postgres sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql \
 
 ### Testing renewal
 
-Set `CERT_DURATION=10m` for the sidecars (in HD's stack: `CERT_DURATION=10m docker compose up -d`, which recreates the sidecars only). The first renewal follows after about six and a half minutes; the sidecar logs `renewed certificate`, PostgreSQL logs `received SIGHUP, reloading configuration files`, HD logs `New database connections use the renewed TLS files` for its client certificate, and new connections get the new certificates while existing ones continue. Remove the variable and run `docker compose up -d` again to return to 24 hours. step-ca refuses a certificate shorter than its default minimum of five minutes (a `CERT_DURATION=3m` fails at issuing), so keep `CERT_DURATION` at `5m` or more. `npm run smoke:tls` forces renewals instead of waiting (README, "Continuous integration").
+HD's CI tests the sidecars' own renewal on every change (README, "Continuous integration"). On a running copy of HD's stack, with the root copied to `.pki/root_ca.crt`:
+
+```bash
+CERT_DURATION=4m docker compose up -d --wait api postgres-cert
+npm run smoke:renewal
+```
+
+It waits for the daemons' renewals without forcing one, and checks that each certificate file keeps its owner and mode, that PostgreSQL and HD serve the renewed certificates to new connections and that HD uses its renewed database client certificate. It also checks that a sidecar whose pinned fingerprint is not the CA's refuses to start, and that one whose certificate has expired becomes unhealthy, exits and issues a new one after its restart; for that it replaces the certificate of `client-cert`, so copy that certificate out again afterwards. A stack that copied `issue-and-renew.sh` can test its own sidecars the same way: a missing reload after a renewal shows there, and otherwise only when the first certificate expires, 24 hours after the start.
+
+By hand: set `CERT_DURATION` for the sidecars (in HD's stack: `CERT_DURATION=4m docker compose up -d`, which recreates the sidecars only). The first renewal follows at two thirds of the lifetime, less a random part of at most a twentieth; the sidecar logs `renewed certificate`, PostgreSQL logs `received SIGHUP, reloading configuration files`, HD logs `New database connections use the renewed TLS files` for its client certificate, and new connections get the new certificates while existing ones continue. Remove the variable and run `docker compose up -d` again to return to 24 hours. step-ca dates a certificate one minute back and counts that minute in the lifetime: `CERT_DURATION=4m` gives a certificate of five minutes, its default minimum, which is renewed after 2 minutes and 5 to 20 seconds (`10m`: after about six and a half minutes), and `3m` is refused at issuing. `npm run smoke:tls` forces renewals instead of waiting, with `step ca renew --force`; that runs outside the daemon and so without `after-renew`.
 
 ## Hosts in production
 

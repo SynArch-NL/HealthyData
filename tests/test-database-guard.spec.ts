@@ -79,6 +79,7 @@ describe('the test database guard', () => {
     vi.stubEnv('DB_HOST', '127.0.0.1');
     vi.stubEnv('DB_PORT', '1');
     vi.stubEnv('DB_NAME', ONEDB_TEST_DATABASE);
+    vi.stubEnv('DB_USER', 'postgres');
     vi.stubEnv('DB_SSL_MODE', 'disable');
     vi.stubEnv('TEST_DB_DISPOSABLE', '');
     vi.stubEnv('TLS_MODE', 'off');

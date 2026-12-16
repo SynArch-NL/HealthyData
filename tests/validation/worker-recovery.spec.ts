@@ -7,8 +7,9 @@ import type { CoreDatasetRepository, CoreTriple } from '../../src/validation/sha
 import { CoreValidationService } from '../../src/validation/shacl/core-validation.service';
 import { parseEnv } from '../../src/validation/env.schema';
 
-// After a timeout, a crash or an exit of the worker, HD answers 503 and the next validation runs in a new
-// worker (#135). Each test validates again on the same service.
+// After a timeout, a crash or an exit of the worker during a validation, HD answers 503 and the next
+// validation runs in a new worker (#135). Each test validates again on the same service. A worker that stops
+// between two validations is not covered: HD does not notice that one.
 
 const EX = 'https://recovery.test/';
 const SH = 'http://www.w3.org/ns/shacl#';

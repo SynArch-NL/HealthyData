@@ -18,7 +18,8 @@ const people = (count: number, from = 0) => Array.from({ length: count }, (_, in
 
 // SHACL_MAX_DATA_TRIPLES with full validation (#135); tests/core-incremental-limit.e2e-spec.ts has it with
 // incremental validation. A full read asks PostgreSQL for one triple more than the limit, so without its
-// check the validator would judge the first triples of a larger store as if they were all of it.
+// check a dry run that deletes and the explicit route would judge the first triples of a larger store as if
+// they were all of it. The validator's own count stops the other routes.
 describe('The triple limit of a full read of the dataset', () => {
   let app: NestFastifyApplication;
   let db: DatabaseService;

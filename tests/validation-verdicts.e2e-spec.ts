@@ -91,6 +91,8 @@ describe('The validation routes report what does not conform', () => {
     const id = `${EX}shapes/Order`;
     let subject: string;
 
+    // ex:order/2 meets none of the shapes and has another class as well: a route that judges every subject of
+    // the class, or the class of any subject, answers otherwise.
     beforeEach(async () => {
       const stored = await store([
         t(`${EX}order`, `${RDF}type`, iri(`${EX}Order`)),
@@ -99,6 +101,7 @@ describe('The validation routes report what does not conform', () => {
         t(`${EX}order`, `${EX}amount`, { term: '5' }),
         t(`${EX}order`, `${EX}customer`, iri(`${EX}customer/1`)),
         t(`${EX}customer/1`, `${RDF}type`, iri(`${EX}Customer`)),
+        t(`${EX}order/2`, `${RDF}type`, iri(`${EX}Order`)), t(`${EX}order/2`, `${RDF}type`, iri(`${EX}Invoice`)),
       ]);
       subject = stored[0]!.subjectValueListId;
     });

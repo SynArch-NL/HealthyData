@@ -8,9 +8,9 @@ import { parseEnv } from '../../src/validation/env.schema';
 
 // The worker's check of the shapes answers InvalidShapesGraph from many branches, so a test that asserts
 // only the code passes when another branch than the one meant refuses the shape (#135). Each branch has a
-// shape here that only that branch refuses, with its message. The branches of the paths the engine does
-// not follow are in property-paths.spec.ts, those of sh:flags, sh:pattern and the tags of sh:languageIn in
-// shacl-core-deviations.spec.ts.
+// shape here that it refuses, with its message, which tells it from the others. The branches of the paths
+// the engine does not follow are in property-paths.spec.ts, those of sh:flags, sh:pattern and the tags of
+// sh:languageIn in shacl-core-deviations.spec.ts, and the takeover of list triples in auth.e2e-spec.ts.
 
 const EX = 'https://refusals.test/';
 const SH = 'http://www.w3.org/ns/shacl#';
@@ -74,7 +74,8 @@ describe('the refusals of constructs outside SHACL Core', () => {
   it.each<[string, string, string]>([
     ['an unknown sh: predicate on a shape', node('sh:unknownParameter 1'), `Unsupported SHACL construct ${SH}unknownParameter`],
     ['a SPARQL constraint', node('sh:sparql ex:query'), `Unsupported SHACL construct ${SH}sparql`],
-    ['an extension predicate on a node that nothing else makes a shape', 'ex:x sh:rule ex:r.', `Unsupported SHACL construct ${SH}rule`],
+    ...['sparql', 'rule', 'js', 'target', 'expression', 'values'].map((name) =>
+      [`sh:${name} on a node that nothing else makes a shape`, `ex:x sh:${name} ex:r.`, `Unsupported SHACL construct ${SH}${name}`] as [string, string, string]),
     ['an import', 'ex:ontology owl:imports ex:other.', 'Unsupported SHACL/import construct http://www.w3.org/2002/07/owl#imports'],
     ...['ConstraintComponent', 'JSConstraint', 'SPARQLConstraint', 'SPARQLTarget'].map((name) =>
       [`an instance of sh:${name}`, `ex:x a sh:${name}.`, 'Unsupported SHACL/import construct http://www.w3.org/1999/02/22-rdf-syntax-ns#type'] as [string, string, string]),
@@ -109,11 +110,8 @@ describe('the refusals of parameter values', () => {
     await refused(property(name === 'pattern' ? `sh:pattern ${value}` : `sh:pattern "^a"; sh:flags ${value}`), `SHACL ${name} requires a string`);
   });
 
-  it.each([
-    ['a pattern that is no regular expression', 'sh:pattern "("'],
-    ['a flag given twice', 'sh:pattern "^a"; sh:flags "ii"'],
-  ])('%s', async (_case, constraints) => {
-    await refused(property(constraints), 'Invalid SHACL pattern or flags');
+  it('a pattern that is no regular expression', async () => {
+    await refused(property('sh:pattern "("'), 'Invalid SHACL pattern or flags');
   });
 
   describe.each(['minCount', 'maxCount', 'minLength', 'maxLength', 'qualifiedMinCount', 'qualifiedMaxCount'])('sh:%s', (name) => {

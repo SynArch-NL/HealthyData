@@ -20,9 +20,9 @@ const RANGES = [
   ['long', 'dtLong', { belowMin: '-9223372036854775809', min: '-9223372036854775808', max: '9223372036854775807', aboveMax: '9223372036854775808' }],
 ] as const;
 
-// No test sent an xsd:short, xsd:int, xsd:long, xsd:decimal or xsd:float value through HTTP to the edge of
-// what HD takes (#135). The limits of xsd:decimal and xsd:integer are in numeric-limits.e2e-spec.ts, the
-// range of xsd:float in float-range.e2e-spec.ts.
+// No test sent an xsd:short, xsd:int or xsd:long value through HTTP to the edge of what HD takes, or a
+// lexical form that xsd:decimal or xsd:float does not have (#135). The limits of xsd:decimal and xsd:integer
+// are in numeric-limits.e2e-spec.ts, the range of xsd:float in float-range.e2e-spec.ts.
 describe('The bounded datatypes through POST /triples', () => {
   let app: NestFastifyApplication;
   let db: DatabaseService;
@@ -120,7 +120,7 @@ describe('The bounded datatypes through POST /triples', () => {
     }
     const objects = await stored();
     expect(objects).toEqual([expect.objectContaining({ dataType: 'dtFloat' })]);
-    expect(Math.fround(Number(objects[0].rawValue))).toBe(Math.fround(read));
+    expect(objects[0].rawValue).toBe(read);
   });
 
   it.each([

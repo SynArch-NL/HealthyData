@@ -8,6 +8,7 @@ export class ValidationFailedException extends BadRequestException {
       message: 'SHACL validation failed',
       errors: result.errors,
       appliedShapeIds: result.appliedShapeIds,
+      ...(result.truncated ? { truncated: true } : {}),
     });
   }
 }

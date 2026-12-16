@@ -4,9 +4,35 @@ import { boundedText, escapeLogText, stackForLog } from '../log-text';
 
 const unexpectedErrorLogger = new Logger('BatchItem');
 
-export interface HttpErrorSummary {
+/** The fields of an error response beside its status and message: a validation report, and the reason of a `503`. */
+export interface HttpErrorDetails {
+  errors?: unknown;
+  appliedShapeIds?: unknown;
+  truncated?: true;
+  code?: string;
+  retryable?: boolean;
+}
+
+export interface HttpErrorSummary extends HttpErrorDetails {
   statusCode: number;
   message: string;
+}
+
+/** The details of an `HttpException`, as both a whole response and a batch item carry them. */
+export function resolveErrorDetails(exception: unknown): HttpErrorDetails {
+  if (!(exception instanceof HttpException)) return {};
+  const response = exception.getResponse();
+  if (typeof response !== 'object' || response === null) return {};
+  const payload = response as { errors?: unknown; appliedShapeIds?: unknown; truncated?: unknown; code?: unknown; retryable?: unknown };
+  return {
+    ...(payload.errors !== undefined ? { errors: payload.errors } : {}),
+    ...(payload.appliedShapeIds !== undefined ? { appliedShapeIds: payload.appliedShapeIds } : {}),
+    // A validation report that was cut at SHACL_MAX_REPORT_RESULTS.
+    ...(payload.truncated === true ? { truncated: true as const } : {}),
+    // Machine-readable reason of an exception, such as ValidationResourceLimit or ValidationTimeout.
+    ...(typeof payload.code === 'string' ? { code: payload.code } : {}),
+    ...(typeof payload.retryable === 'boolean' ? { retryable: payload.retryable } : {}),
+  };
 }
 
 export function resolveHttpExceptionMessage(exception: HttpException): string {
@@ -41,6 +67,7 @@ export function toHttpErrorSummary(
     return {
       statusCode: error.getStatus(),
       message: resolveHttpExceptionMessage(error),
+      ...resolveErrorDetails(error),
     };
   }
 
@@ -54,5 +81,6 @@ export function toHttpErrorSummary(
 }
 
 export function toHttpExceptionFromSummary(summary: HttpErrorSummary): HttpException {
-  return new HttpException(summary.message, summary.statusCode);
+  const { statusCode, message, ...details } = summary;
+  return new HttpException(Object.keys(details).length ? { message, ...details } : message, statusCode);
 }

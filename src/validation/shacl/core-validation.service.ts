@@ -1,4 +1,5 @@
-import { BadRequestException, Inject, Injectable, ServiceUnavailableException, type OnModuleDestroy } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
+import { boundedText, escapeLogText } from '../../common/log-text';
 import { Worker } from 'node:worker_threads';
 import { APP_CONFIG } from '../../infrastructure/db/database.constants';
 import { DatabaseService, type QueryExecutor } from '../../infrastructure/db/database.service';
@@ -10,9 +11,11 @@ import { coreWorkerSource } from './core-worker-source';
 import type { ShapeDefinition } from './shape-definition';
 import type { ShapeValidationResult } from './validation.types';
 import { ValidationFailedException } from './validation.exception';
+import { ENGINE_FAILURE_MESSAGE, validationUnavailable } from './validation-errors';
 
 @Injectable()
 export class CoreValidationService implements OnModuleDestroy {
+  private readonly logger = new Logger(CoreValidationService.name);
   private worker: Worker | undefined;
   private queue: Promise<unknown> = Promise.resolve();
   /** The shapes of the stored dataset as of `fingerprint`, kept for incremental validation. */
@@ -20,7 +23,7 @@ export class CoreValidationService implements OnModuleDestroy {
   constructor(@Inject(CoreDatasetRepository) readonly datasets: CoreDatasetRepository, @Inject(DatabaseService) private readonly database: DatabaseService, @Inject(APP_CONFIG) readonly config: AppConfig) {}
 
   capabilities() {
-    return { engine: 'shacl-engine', engineVersion: '1.1.3', profile: 'SHACL Core 1.0', storage: 'OneDB triples', unsupported: ['SHACL-SPARQL', 'SHACL-JS', 'SHACL-AF', 'network imports', 'recursive shapes', 'sh:qualifiedValueShapesDisjoint true', 'sh:flags other than i, m and s', 'sh:pattern with a repeated part that holds a varying quantifier, more than 25 varying quantifiers, or lookbehind', 'sh:languageIn tags with upper-case letters', 'sh:languageIn wildcard *', 'property paths with an operator around another operator or a sequence, a sequence inside a sequence, or rdf:nil as the whole path'], incrementalValidation: this.config.SHACL_INCREMENTAL_VALIDATION, limits: { mutationTimeoutMs: this.config.SHACL_MUTATION_TIMEOUT_MS, auditTimeoutMs: this.config.SHACL_AUDIT_TIMEOUT_MS, maxDataTriples: this.config.SHACL_MAX_DATA_TRIPLES, workerMaxOldGenerationMb: this.config.SHACL_WORKER_MAX_OLD_GENERATION_MB } };
+    return { engine: 'shacl-engine', engineVersion: '1.1.3', profile: 'SHACL Core 1.0', storage: 'OneDB triples', unsupported: ['SHACL-SPARQL', 'SHACL-JS', 'SHACL-AF', 'network imports', 'recursive shapes', 'sh:qualifiedValueShapesDisjoint true', 'sh:flags other than i, m and s', 'sh:pattern with a repeated part that holds a varying quantifier, more than 25 varying quantifiers, or lookbehind', 'sh:languageIn tags with upper-case letters', 'sh:languageIn wildcard *', 'property paths with an operator around another operator or a sequence, a sequence inside a sequence, or rdf:nil as the whole path'], incrementalValidation: this.config.SHACL_INCREMENTAL_VALIDATION, limits: { mutationTimeoutMs: this.config.SHACL_MUTATION_TIMEOUT_MS, auditTimeoutMs: this.config.SHACL_AUDIT_TIMEOUT_MS, maxDataTriples: this.config.SHACL_MAX_DATA_TRIPLES, maxReportResults: this.config.SHACL_MAX_REPORT_RESULTS, workerMaxOldGenerationMb: this.config.SHACL_WORKER_MAX_OLD_GENERATION_MB } };
   }
 
   async audit(): Promise<ShapeValidationResult> {
@@ -86,7 +89,7 @@ export class CoreValidationService implements OnModuleDestroy {
     // A full validation refuses a dataset above the triple limit when it reads it; an incremental
     // one does not read it, so it counts. A dry run counts the dataset that the change would give.
     const count = await this.datasets.count(executor) + (planned ? change.inserted.length - change.deleted.length : 0);
-    if (count > this.config.SHACL_MAX_DATA_TRIPLES) throw new ServiceUnavailableException({ code:'ValidationResourceLimit',message:'SHACL dataset triple limit exceeded',retryable:false });
+    if (count > this.config.SHACL_MAX_DATA_TRIPLES) throw validationUnavailable('ValidationResourceLimit', 'SHACL dataset triple limit exceeded');
     const stored = this.datasets.reader(executor);
     const reader = planned ? plannedReader(stored, change) : stored;
     let focus: CoreTerm[], subgraph: CoreTriple[];
@@ -127,15 +130,14 @@ export class CoreValidationService implements OnModuleDestroy {
   }
 
   async resolved(subject: string, executor?: QueryExecutor): Promise<ShapeValidationResult> {
-    const result = await this.validate(await this.datasets.read(executor, this.config.SHACL_MAX_DATA_TRIPLES), true, undefined, subject);
-    const errors = result.errors.filter(error => error.subject === subject);
-    return { ...result, valid: errors.length === 0, errors, warnings: result.warnings?.filter(error => error.subject === subject) ?? [] };
+    // The worker reports the subject's results only, and takes valid and conforms from them.
+    return this.validate(await this.datasets.read(executor, this.config.SHACL_MAX_DATA_TRIPLES), true, undefined, subject);
   }
 
   async explicit(subject: string, shape: ShapeDefinition, executor?: QueryExecutor): Promise<ShapeValidationResult> {
     const data = await this.datasets.read(executor, this.config.SHACL_MAX_DATA_TRIPLES);
     const RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#', SH = 'http://www.w3.org/ns/shacl#', XSD = 'http://www.w3.org/2001/XMLSchema#';
-    if (!data.some(t => t.subject.value === subject && t.predicate.value === RDF+'type' && t.object.value === shape.targetClass)) return { valid: false, errors: [{ code: 'TargetClassMismatch', shapeId: shape.id, subject, message: 'Subject does not match explicit targetClass' }], appliedShapeIds: [shape.id] };
+    if (!data.some(t => t.subject.value === subject && t.predicate.value === RDF+'type' && t.object.value === shape.targetClass)) return { valid: false, conforms: false, errors: [{ code: 'TargetClassMismatch', shapeId: shape.id, sourceShape: shape.id, subject, focusNode: subject, expectedClass: shape.targetClass, severity: SH+'Violation', message: 'Subject does not match explicit targetClass', details: [] }], warnings: [], appliedShapeIds: [shape.id] };
     const shapes: CoreTriple[] = [];
     const add = (s: string, p: string, o: string, literal = false, datatype = XSD+'string', language?: string) => shapes.push({ id: String(shapes.length), subject: {type:'iri',value:s}, predicate:{type:'iri',value:p}, object: literal ? {type:'literal',value:o,datatype,...(language !== undefined ? {language} : {})} : {type:'iri',value:o} });
     add(shape.id, RDF+'type', SH+'NodeShape'); add(shape.id, SH+'targetNode', subject);
@@ -157,22 +159,30 @@ export class CoreValidationService implements OnModuleDestroy {
    * of the shapes (#163); only its triples that can shape the structure are sent.
    */
   validate(triples: CoreTriple[], audit = false, explicitShapes?: CoreTriple[], subject?: string, inspect = false, focus?: readonly CoreTerm[], change?: StructureChange): Promise<ShapeValidationResult> {
-    if (triples.length > this.config.SHACL_MAX_DATA_TRIPLES) return Promise.reject(new ServiceUnavailableException({ code:'ValidationResourceLimit',message:'SHACL dataset triple limit exceeded',retryable:false }));
+    if (triples.length > this.config.SHACL_MAX_DATA_TRIPLES) return Promise.reject(validationUnavailable('ValidationResourceLimit', 'SHACL dataset triple limit exceeded'));
     const run = () => new Promise<ShapeValidationResult>((resolve,reject) => {
       const worker = this.worker ??= new Worker(coreWorkerSource, { eval: true, resourceLimits: { maxOldGenerationSizeMb: this.config.SHACL_WORKER_MAX_OLD_GENERATION_MB } });
-      const timeout = setTimeout(() => { this.worker = undefined; void worker.terminate(); cleanup(); reject(new ServiceUnavailableException({ code:'ValidationTimeout',message:'SHACL validation time limit exceeded',retryable:false })); }, audit ? this.config.SHACL_AUDIT_TIMEOUT_MS : this.config.SHACL_MUTATION_TIMEOUT_MS);
+      const timeout = setTimeout(() => { this.worker = undefined; void worker.terminate(); cleanup(); reject(validationUnavailable('ValidationTimeout', 'SHACL validation time limit exceeded')); }, audit ? this.config.SHACL_AUDIT_TIMEOUT_MS : this.config.SHACL_MUTATION_TIMEOUT_MS);
       const cleanup = () => { clearTimeout(timeout); worker.off('message', onMessage); worker.off('error', onError); worker.off('exit',onExit); };
       const onMessage = (response: { result?: ShapeValidationResult; error?: {code:string;message:string} }) => {
         cleanup();
-        if (response.error) reject(response.error.code === 'InvalidShapesGraph' ? new BadRequestException(response.error) : new ServiceUnavailableException(response.error));
+        if (response.error) reject(response.error.code === 'InvalidShapesGraph' ? new BadRequestException(response.error) : this.engineFailure(response.error.message));
         else resolve(response.result!);
       };
-      const onError = (error: Error) => { cleanup(); this.worker = undefined; reject(new ServiceUnavailableException({code:'ValidationEngineFailure',message:error.message,retryable:false})); };
-      const onExit = (code: number) => onError(new Error('Validation worker exited: '+code));
+      // A worker that runs out of its heap is a resource limit, as the triple limit is.
+      const onError = (error: Error & { code?: string }) => { cleanup(); this.worker = undefined; reject(error.code === 'ERR_WORKER_OUT_OF_MEMORY' ? validationUnavailable('ValidationResourceLimit', 'SHACL worker heap limit exceeded') : this.engineFailure(error.message)); };
+      // An exit without an error event: the worker was stopped from outside, so a retry finds a new one.
+      const onExit = (code: number) => { cleanup(); this.worker = undefined; reject(this.engineFailure('Validation worker exited: '+code, true)); };
       worker.once('message', onMessage); worker.once('error', onError); worker.once('exit',onExit);
-      worker.postMessage({triples,explicitShapes,subject,inspect,focus,...(change ? {change} : {})});
+      worker.postMessage({triples,explicitShapes,subject,inspect,focus,maxResults:this.config.SHACL_MAX_REPORT_RESULTS,...(change ? {change} : {})});
     });
     const result = this.queue.then(run,run); this.queue = result.catch(() => undefined); return result;
+  }
+
+  /** A 503 with a fixed message; the engine's own goes to the log. */
+  private engineFailure(message: string, retryable?: boolean) {
+    this.logger.warn(`SHACL validation engine failure: ${escapeLogText(boundedText(message))}`);
+    return validationUnavailable('ValidationEngineFailure', ENGINE_FAILURE_MESSAGE, retryable);
   }
 
   async onModuleDestroy() { await this.worker?.terminate(); this.worker = undefined; }

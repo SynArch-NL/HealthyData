@@ -1,6 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 
 import { parseTripleBodyComponent } from '../triples/triple-rdf-term';
+import { integerFromDecimalDigits } from '../../validation/decimal-digits.transform';
 import type { ShapeDefinition } from '../../validation/shacl/shape-definition';
 import { ValidateSubjectAgainstShapeDto } from './validation.contracts';
 
@@ -17,7 +18,14 @@ export function toShapeDefinition(dto: ValidateSubjectAgainstShapeDto['shape']):
 function toShapePropertyDefinition(
   property: ValidateSubjectAgainstShapeDto['shape']['properties'][number],
 ): ShapeDefinition['properties'][number] {
-  assertValidCountRange(property);
+  const minCount = resolveCount(property, 'minCount');
+  const maxCount = resolveCount(property, 'maxCount');
+
+  if (minCount !== undefined && maxCount !== undefined && minCount > maxCount) {
+    throw new BadRequestException(
+      `shape property ${property.path} has minCount ${minCount} greater than maxCount ${maxCount}`,
+    );
+  }
 
   return {
     path: property.path,
@@ -25,23 +33,27 @@ function toShapePropertyDefinition(
     ...(property.datatype ? { datatype: property.datatype } : {}),
     ...(property.nodeKind ? { nodeKind: property.nodeKind } : {}),
     ...(property.in && property.in.length > 0 ? { in: property.in.map(toAllowedValueDefinition) } : {}),
-    ...(property.minCount !== undefined ? { minCount: property.minCount } : {}),
-    ...(property.maxCount !== undefined ? { maxCount: property.maxCount } : {}),
+    ...(minCount !== undefined ? { minCount } : {}),
+    ...(maxCount !== undefined ? { maxCount } : {}),
   };
 }
 
-function assertValidCountRange(
+/** The DTO's rule again, as a second line (#200): `@IsOptional()` lets null through, and a caller may skip the pipe. */
+function resolveCount(
   property: ValidateSubjectAgainstShapeDto['shape']['properties'][number],
-): void {
-  if (
-    property.minCount !== undefined &&
-    property.maxCount !== undefined &&
-    property.minCount > property.maxCount
-  ) {
-    throw new BadRequestException(
-      `shape property ${property.path} has minCount ${property.minCount} greater than maxCount ${property.maxCount}`,
-    );
+  name: 'minCount' | 'maxCount',
+): number | undefined {
+  if (property[name] === undefined) {
+    return undefined;
   }
+
+  const count = integerFromDecimalDigits(property[name]);
+
+  if (typeof count !== 'number' || !Number.isInteger(count) || count < 0) {
+    throw new BadRequestException(`shape property ${property.path} has a ${name} that is not a non-negative integer`);
+  }
+
+  return count;
 }
 
 function toAllowedValueDefinition(

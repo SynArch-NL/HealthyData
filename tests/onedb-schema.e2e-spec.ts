@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DatabaseModule } from '../src/infrastructure/db/database.module';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
 import {
+  asRole,
   configureOneDbTestEnv,
   ensureOneDbTestDatabase,
   ensureOneDbTestSchema,
@@ -66,7 +67,7 @@ describe('applying the OneDB schema again', () => {
   afterAll(async () => {
     if (suiteReady && databaseService) {
       // The schema puts back any value type that a test changed.
-      await databaseService.query(schemaSql());
+      await databaseService.query(asRole('onedb_owner', schemaSql()));
       await resetOneDbTestData(databaseService);
     }
 
@@ -82,11 +83,11 @@ describe('applying the OneDB schema again', () => {
       `INSERT INTO "dtString" ("value")
        SELECT 'value ' || n FROM generate_series(1, 200) AS n`,
     );
-    await databaseService.query('ANALYZE "dtString"');
+    await databaseService.query(asRole('onedb_owner', 'ANALYZE "dtString"'));
     const before = await fileNodes(databaseService);
     expect(await hasValueStatistics(databaseService, 'dtString')).toBe(true);
 
-    await databaseService.query(schemaSql());
+    await databaseService.query(asRole('onedb_owner', schemaSql()));
 
     // No table is rewritten, and the statistics of the column are still there.
     expect(await fileNodes(databaseService)).toEqual(before);
@@ -98,12 +99,12 @@ describe('applying the OneDB schema again', () => {
       return;
     }
 
-    await databaseService.query('ALTER TABLE "dtInt" ALTER COLUMN "value" TYPE bigint');
-    await databaseService.query('ALTER TABLE "dtDecimal" ALTER COLUMN "value" TYPE numeric(10, 2)');
+    await databaseService.query(asRole('onedb_owner', 'ALTER TABLE "dtInt" ALTER COLUMN "value" TYPE bigint'));
+    await databaseService.query(asRole('onedb_owner', 'ALTER TABLE "dtDecimal" ALTER COLUMN "value" TYPE numeric(10, 2)'));
     expect(await valueType(databaseService, 'dtInt')).toBe('bigint');
     expect(await valueType(databaseService, 'dtDecimal')).toBe('numeric(10,2)');
 
-    await databaseService.query(schemaSql());
+    await databaseService.query(asRole('onedb_owner', schemaSql()));
 
     expect(await valueType(databaseService, 'dtInt')).toBe('integer');
     expect(await valueType(databaseService, 'dtDecimal')).toBe('numeric');

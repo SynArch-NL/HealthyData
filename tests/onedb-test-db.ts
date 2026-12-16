@@ -7,11 +7,28 @@ import { pgSslOptions } from '../src/infrastructure/db/pg-ssl-options';
 import { parseEnv } from '../src/validation/env.schema';
 import { configureTestAuthEnv } from './auth/test-client.helper';
 
-let schemaInitializationPromise: Promise<void> | null = null;
-let schemaSql: string | null = null;
+let schemaCheckPromise: Promise<void> | null = null;
 
 /** The database the suites use when `DB_NAME` is not set, and the one the guard always allows. */
 export const ONEDB_TEST_DATABASE = 'onedb_schema_test_codex';
+
+/**
+ * The role HD connects as. The suites log in as a superuser, for the bootstrap, and
+ * `ensureOneDbTestDatabase` makes this the current role of every later connection (`PGOPTIONS`, which
+ * `pg` reads for each one). PostgreSQL checks privileges against the current role, so a statement of HD
+ * that `onedb_api` may not run fails in the suite that reaches it, as it would in a stack (#138), except
+ * `SET ROLE`: the user that logged in is still the superuser.
+ */
+const ONEDB_API_ROLE = 'onedb_api';
+
+/**
+ * Statements of a test itself that `onedb_api` may not run, for one `query()` without parameters:
+ * `onedb_owner` for DDL and the schema file, as the migration step of a stack; `none` is the user
+ * that logged in. Afterwards the connection is `onedb_api` again.
+ */
+export function asRole(role: 'onedb_owner' | 'none', sql: string): string {
+  return `SET ROLE ${role}; ${sql.trim().replace(/;$/, '')}; RESET ROLE`;
+}
 
 /**
  * The test database guard. The suites empty the OneDB tables, drop and alter objects, create roles
@@ -55,6 +72,10 @@ export function configureOneDbTestEnv(): void {
   configureTestAuthEnv();
 }
 
+/**
+ * Creates the test database when it is missing, applies the schema file and the files of the two
+ * database roles as the user of `DB_USER`, and has every later connection run as `onedb_api`.
+ */
 export async function ensureOneDbTestDatabase(): Promise<void> {
   // The name the app connects to: parseEnv trims DB_NAME.
   const targetDatabaseName = process.env.DB_NAME?.trim();
@@ -66,7 +87,7 @@ export async function ensureOneDbTestDatabase(): Promise<void> {
   // Before the first connection: every suite that needs PostgreSQL calls this in its beforeAll.
   assertDisposableTestDatabase(targetDatabaseName);
 
-  const maintenanceClient = await createMaintenanceClient();
+  const maintenanceClient = await connectFirst(['postgres', 'template1']);
 
   try {
     const existingDatabaseResult = await maintenanceClient.query<{ present: number }>(
@@ -74,53 +95,57 @@ export async function ensureOneDbTestDatabase(): Promise<void> {
       [targetDatabaseName],
     );
 
-    if (existingDatabaseResult.rowCount && existingDatabaseResult.rowCount > 0) {
-      return;
-    }
-
-    try {
-      await maintenanceClient.query(`CREATE DATABASE ${quoteIdentifier(targetDatabaseName)}`);
-    } catch (error: unknown) {
-      if (!hasPostgresErrorCode(error, '42P04')) {
-        throw error;
-      }
+    if (!existingDatabaseResult.rowCount) {
+      await maintenanceClient.query(`CREATE DATABASE ${quoteIdentifier(targetDatabaseName)}`).catch((error: unknown) => {
+        if (!hasPostgresErrorCode(error, '42P04')) {
+          throw error;
+        }
+      });
     }
   } finally {
     await maintenanceClient.end();
   }
-}
 
-export async function ensureOneDbTestSchema(databaseService: DatabaseService): Promise<void> {
-  if (!schemaInitializationPromise) {
-    schemaInitializationPromise = (async () => {
-      await assertDisposableTestConnection((sql) => databaseService.query(sql));
-      const schemaDefinition = loadOneDbSchemaSql();
+  const bootstrapClient = await connectFirst([targetDatabaseName]);
 
-      await databaseService.query(schemaDefinition);
-      await assertOneDbCoreSchema(databaseService);
-    })().catch((error: unknown) => {
-      schemaInitializationPromise = null;
-      throw error;
-    });
+  try {
+    await assertDisposableTestConnection((sql) => bootstrapClient.query(sql));
+    for (const file of ['OneDB Postgres.sql', 'OneDB Owner Role.sql', 'OneDB API Role.sql']) {
+      await bootstrapClient.query(readFileSync(join(process.cwd(), 'sql', file), 'utf8'));
+    }
+  } finally {
+    await bootstrapClient.end();
   }
 
-  await schemaInitializationPromise;
+  process.env.PGOPTIONS = `-c role=${ONEDB_API_ROLE}`;
+}
+
+/**
+ * Checks, once per test file, that the application's connections reach a disposable database with
+ * the schema, and that they run as `onedb_api`.
+ */
+export async function ensureOneDbTestSchema(databaseService: DatabaseService): Promise<void> {
+  schemaCheckPromise ??= (async () => {
+    await assertDisposableTestConnection((sql) => databaseService.query(sql));
+    await assertOneDbCoreSchema(databaseService);
+    const current = await databaseService.query<{ role: string }>('SELECT current_user AS "role"');
+    if (current.rows[0]?.role !== ONEDB_API_ROLE) {
+      throw new Error(`HD runs its statements as ${current.rows[0]?.role} and not as ${ONEDB_API_ROLE}: call ensureOneDbTestDatabase() before the application connects`);
+    }
+  })().catch((error: unknown) => {
+    schemaCheckPromise = null;
+    throw error;
+  });
+
+  await schemaCheckPromise;
 }
 
 export async function resetOneDbTestData(databaseService: DatabaseService): Promise<void> {
   await assertDisposableTestConnection((sql) => databaseService.query(sql));
   await assertOneDbCoreSchema(databaseService);
   await databaseService.query(
-    'TRUNCATE TABLE "Triples", "valueList", "dtShort", "dtInt", "dtLong", "dtDecimal", "dtInteger", "dtFloat", "dtDouble", "dtDate", "dtTime", "dtDateTime", "dtString", "dtBoolean", "dtBinary", "dtIri", "dtTypedLiteral", "literalDatatypes", "dtLangString", "languageTags" RESTART IDENTITY',
+    asRole('onedb_owner', 'TRUNCATE TABLE "Triples", "valueList", "dtShort", "dtInt", "dtLong", "dtDecimal", "dtInteger", "dtFloat", "dtDouble", "dtDate", "dtTime", "dtDateTime", "dtString", "dtBoolean", "dtBinary", "dtIri", "dtTypedLiteral", "literalDatatypes", "dtLangString", "languageTags" RESTART IDENTITY'),
   );
-}
-
-function loadOneDbSchemaSql(): string {
-  if (!schemaSql) {
-    schemaSql = readFileSync(join(process.cwd(), 'sql', 'OneDB Postgres.sql'), 'utf8');
-  }
-
-  return schemaSql;
 }
 
 async function assertOneDbCoreSchema(databaseService: DatabaseService): Promise<void> {
@@ -143,19 +168,29 @@ async function assertOneDbCoreSchema(databaseService: DatabaseService): Promise<
   }
 }
 
-async function createMaintenanceClient(): Promise<Client> {
-  const candidateDatabases = ['postgres', 'template1'];
+/**
+ * A client of the user of `DB_USER` on the test database, in that user's own role and not `onedb_api`.
+ * For what only a superuser sees or may do with other sessions: `pg_stat_activity` hides their query and
+ * state from `onedb_api`. The caller ends it.
+ */
+export function connectAsSuperuser(): Promise<Client> {
+  return connectFirst([process.env.DB_NAME?.trim() || ONEDB_TEST_DATABASE]);
+}
+
+/** A client of the user of `DB_USER` on the first of the databases that can be reached, in that user's own role. */
+async function connectFirst(databases: readonly string[]): Promise<Client> {
   // The same TLS settings as DatabaseService, client certificate included.
   const ssl = pgSslOptions(parseEnv(process.env));
   let lastError: unknown;
 
-  for (const maintenanceDatabase of candidateDatabases) {
+  for (const database of databases) {
     const client = new Client({
       host: process.env.DB_HOST,
       port: process.env.DB_PORT ? Number(process.env.DB_PORT) : 5432,
-      database: maintenanceDatabase,
+      database,
       user: process.env.DB_USER,
       password: process.env.DB_PASSWORD,
+      options: '-c role=none',
       ssl,
     });
 
@@ -168,9 +203,7 @@ async function createMaintenanceClient(): Promise<Client> {
     }
   }
 
-  throw new Error(
-    `Unable to connect to a PostgreSQL maintenance database ("postgres" or "template1") for test bootstrap${formatErrorMessage(lastError)}`,
-  );
+  throw new Error(`Unable to connect to ${databases.join(' or ')} for the test bootstrap${formatErrorMessage(lastError)}`);
 }
 
 function quoteIdentifier(identifier: string): string {

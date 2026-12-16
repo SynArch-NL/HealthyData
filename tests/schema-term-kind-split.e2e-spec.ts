@@ -10,7 +10,7 @@ import { configureHttpApp } from '../src/app.setup';
 import { looksLikeAbsoluteUri } from '../src/domain/lexical/uri';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
 import { authenticateAsTestClient } from './auth/test-client.helper';
-import { configureOneDbTestEnv, ensureOneDbTestDatabase, ensureOneDbTestSchema, resetOneDbTestData } from './onedb-test-db';
+import { asRole, configureOneDbTestEnv, ensureOneDbTestDatabase, ensureOneDbTestSchema, resetOneDbTestData } from './onedb-test-db';
 
 const schemaSql = () => readFileSync(join(process.cwd(), 'sql', 'OneDB Postgres.sql'), 'utf8');
 const META = 'urn:healthydata:onedb:meta:';
@@ -70,7 +70,7 @@ describe('the split of IRIs and typed literals from the strings (ADR 0002)', () 
   });
   afterAll(async () => {
     if (suiteReady) {
-      await db.query(schemaSql());
+      await db.query(asRole('onedb_owner', schemaSql()));
       await resetOneDbTestData(db);
     }
     await app?.close();
@@ -101,9 +101,9 @@ describe('the split of IRIs and typed literals from the strings (ADR 0002)', () 
     }
     const subjectId = ids.get('https://ex.test/s')!;
     // The catalog row of dtIri marks a split database; without it the schema splits on its next run.
-    await db.query('DELETE FROM "dataTypes" WHERE "id" = 14');
+    await db.query(asRole('onedb_owner', 'DELETE FROM "dataTypes" WHERE "id" = 14'));
 
-    await db.query(schemaSql());
+    await db.query(asRole('onedb_owner', schemaSql()));
 
     // 8 data triples; 21 - 10 annotation values = 11 string-table values, of which 7 IRIs, 1 anyURI
     // (https://ex.test/both, also an IRI), and 5 strings; the annotation triples are gone.
@@ -131,18 +131,18 @@ describe('the split of IRIs and typed literals from the strings (ADR 0002)', () 
 
     // The split ran once: applying the schema again changes nothing.
     const after = await counts();
-    await db.query(schemaSql());
+    await db.query(asRole('onedb_owner', schemaSql()));
     expect(await counts()).toBe(after);
   });
 
   it('repairs duplicates in a database from before the split without the tables it lacks', async () => {
     const repair = readFileSync(join(process.cwd(), 'sql', 'OneDB Deduplicate Existing Values.sql'), 'utf8');
     // A database from before ADR 0002 has no dtIri; the repair script runs before the schema adds it.
-    await db.query('DROP TABLE "dtIri"');
+    await db.query(asRole('onedb_owner', 'DROP TABLE "dtIri"'));
     try {
-      await expect(db.query(repair)).resolves.toBeDefined();
+      await expect(db.query(asRole('onedb_owner', repair))).resolves.toBeDefined();
     } finally {
-      await db.query(schemaSql());
+      await db.query(asRole('onedb_owner', schemaSql()));
     }
     expect((await db.query<{ present: boolean }>(`SELECT to_regclass('"dtIri"') IS NOT NULL AS "present"`)).rows[0]?.present).toBe(true);
   });

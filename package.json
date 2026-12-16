@@ -18,6 +18,7 @@
     "test": "vitest run",
     "smoke:triple-batch-performance": "tsx scripts/triple-batch-performance.ts",
     "smoke:tls": "tsx scripts/smoke-tls.ts",
+    "smoke:renewal": "tsx scripts/smoke-renewal.ts",
     "typecheck": "node node_modules/@typescript/native/bin/tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {

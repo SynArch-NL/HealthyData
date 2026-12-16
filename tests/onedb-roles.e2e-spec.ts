@@ -45,6 +45,8 @@ describe('database roles onedb_owner and onedb_api', () => {
       user: process.env.DB_USER,
       password: process.env.DB_PASSWORD,
       ssl: pgSslOptions(parseEnv(process.env)),
+      // Not onedb_api, the role that ensureOneDbTestDatabase gives the application's connections.
+      options: '-c role=none',
     });
     await client.connect();
     // This client creates roles and hands the database to onedb_owner: the guard checks its target.

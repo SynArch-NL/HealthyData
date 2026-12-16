@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { DatabaseService } from '../../src/infrastructure/db/database.service';
 import { parseEnv } from '../../src/validation/env.schema';
-import { configureOneDbTestEnv, ensureOneDbTestDatabase } from '../onedb-test-db';
+import { asRole, configureOneDbTestEnv, ensureOneDbTestDatabase } from '../onedb-test-db';
 
 // pg emits 'error' on a checked-out client whose connection ends between two queries. Without a
 // listener that event ends the process, together with every request in flight.
@@ -27,7 +27,7 @@ describe('A transaction whose PostgreSQL connection ends', () => {
       const { rows } = await executor.query<{ pid: number }>('SELECT pg_backend_pid() AS "pid"');
       const pid = rows[0]!.pid;
       // Ended between two queries, as while the SHACL worker validates a write.
-      await admin.query('SELECT pg_terminate_backend($1)', [pid]);
+      await admin.query(asRole('none', `SELECT pg_terminate_backend(${pid})`));
       for (let attempt = 0; attempt < 100; attempt++) {
         const alive = await admin.query('SELECT 1 FROM pg_stat_activity WHERE "pid" = $1', [pid]);
         if (alive.rowCount === 0) break;

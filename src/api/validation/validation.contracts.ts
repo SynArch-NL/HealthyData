@@ -16,6 +16,7 @@ import {
 
 import { SUPPORTED_RDF_LITERAL_DATATYPES } from '../../domain/rdf/rdf-datatype-registry';
 import { RDF_TERM_TYPES, TRIPLE_RAW_DATATYPES, type RdfTermType, type TripleRawDatatype } from '../../infrastructure/onedb-triples/triple.types';
+import { decimalDigits } from '../../validation/decimal-digits.transform';
 import type { ShapeDefinition } from '../../validation/shacl/shape-definition';
 import { SUPPORTED_SHACL_NODE_KINDS } from '../../validation/shacl/shacl-node-kind';
 import type {
@@ -63,16 +64,24 @@ export class ShapePropertyDefinitionDto {
   @Type(() => ShapeAllowedValueDto)
   in?: ShapeAllowedValueDto[];
 
-  @ApiPropertyOptional({ minimum: 0, description: 'Optional sh:minCount.' })
+  @ApiPropertyOptional({
+    type: 'integer',
+    minimum: 0,
+    description: 'Optional sh:minCount: a JSON integer, or a string of decimal digits such as "1".',
+  })
   @IsOptional()
-  @Type(() => Number)
+  @Transform(decimalDigits)
   @IsInt()
   @Min(0)
   minCount?: number;
 
-  @ApiPropertyOptional({ minimum: 0, description: 'Optional sh:maxCount.' })
+  @ApiPropertyOptional({
+    type: 'integer',
+    minimum: 0,
+    description: 'Optional sh:maxCount: a JSON integer, or a string of decimal digits such as "1".',
+  })
   @IsOptional()
-  @Type(() => Number)
+  @Transform(decimalDigits)
   @IsInt()
   @Min(0)
   maxCount?: number;

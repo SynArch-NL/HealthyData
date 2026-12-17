@@ -130,9 +130,11 @@ describe.each([['full', false], ['incremental', true]])('TripleService writes, w
 
     it('returns only the counts without includeItems', async () => {
       const store = await storeWith('', incremental);
+      const readBack = vi.spyOn(store.triples, 'findByIds');
 
       expect(await store.service.createTripleBatch({ mode: 'all-or-nothing', includeItems: false, items: items('ex:a ex:status "final".') }))
         .toEqual({ mode: 'all-or-nothing', total: 1, succeeded: 1, failed: 0, items: [] });
+      expect(readBack).not.toHaveBeenCalled();
     });
 
     it('answers with the status of an item that the API refused, without a transaction', async () => {
@@ -186,18 +188,23 @@ describe.each([['full', false], ['incremental', true]])('TripleService writes, w
       const store = await setup();
       const before = store.dataset();
       const writer = dataWriter();
+      const read = vi.spyOn(store.core.datasets, 'read');
+      const validate = vi.spyOn(store.core, 'validate');
 
       const preview = await runWithRequestClient(writer, () => store.service.mutateTriples(replaceStatus(true)));
+      // One validation. Only full validation reads the whole store, and once.
+      expect([read.mock.calls.length, validate.mock.calls.length]).toEqual([incremental ? 0 : 1, 1]);
       expect(preview).toMatchObject({ dryRun: true, deletedCount: 1, insertedCount: 1, validation: { valid: true, errors: [] } });
       expect(store.dataset()).toEqual(before);
       expect(wasCommitted(writer)).toBe(false);
 
-      const validate = vi.spyOn(store.core, 'validate');
+      read.mockClear();
+      validate.mockClear();
       const committed = await runWithRequestClient(writer, () => store.service.mutateTriples(replaceStatus(false, { expectedStateHash: preview.expectedStateHash })));
       expect(committed).toMatchObject({ dryRun: false, deletedCount: 1, insertedCount: 1, validation: { valid: true, errors: [] } });
       expect(contents(store).filter((triple) => triple.startsWith('ex:a'))).toEqual(['ex:a ex:status final']);
-      // One validation, of the dataset as written.
-      expect(validate).toHaveBeenCalledOnce();
+      // One validation, of the store as written. Full validation reads it before the write, for the hash, and after it.
+      expect([read.mock.calls.length, validate.mock.calls.length]).toEqual([incremental ? 0 : 2, 1]);
       expect(store.transactions).toEqual(['lock', 'commit', 'lock', 'commit']);
       expect(wasCommitted(writer)).toBe(true);
     });
@@ -314,6 +321,8 @@ describe('TripleService reads', () => {
     expect(await ids({ object: text('final') })).toEqual(['1', '2']);
     expect(await ids({ subject: iri(`${EX}b`), predicate: iri(`${EX}status`), object: text('final') })).toEqual(['2']);
     expect(await ids({ subjectValueListId, subject: iri(`${EX}b`) })).toEqual([]);
+    for (const value of [true, false]) await store.service.createTriple({ subject: iri(`${EX}a`), predicate: iri(`${EX}active`), object: flag(value) });
+    expect(await ids({ object: flag(false) })).toEqual(['5']);
     // Not stored, or stored as another term.
     expect(await ids({ object: text('review') })).toEqual([]);
     expect(await ids({ subject: text(`${EX}a`) })).toEqual([]);

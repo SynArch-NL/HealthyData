@@ -27,7 +27,7 @@ function setup() {
     return graph;
   });
   const core = {
-    underValidationLock: async <T>(audit: (executor: QueryExecutor) => Promise<T>) => audit(locked),
+    underValidationLock: async <T>(audit: (executor: QueryExecutor) => Promise<T>) => { events.push('lock'); return audit(locked); },
     explicit: vi.fn<CoreValidationService['explicit']>(async (_subject, _shape, executor) => { events.push(`validate ${name(executor)}`); return verdict; }),
     resolved: vi.fn<CoreValidationService['resolved']>(async (_subject, executor) => { events.push(`validate ${name(executor)}`); return verdict; }),
   };
@@ -43,7 +43,7 @@ describe('SubjectShapeValidationService', () => {
     const { service, events } = setup();
 
     await expect(validate(service)).resolves.toEqual(verdict);
-    expect(events).toEqual(['read before the lock', 'read under the lock', 'validate under the lock']);
+    expect(events).toEqual(['read before the lock', 'lock', 'read under the lock', 'validate under the lock']);
   });
 
   it('takes the verdict on the IRI of the subject from the validator', async () => {

@@ -74,6 +74,12 @@ describe('a legacy JSON shape', () => {
     }
   });
 
+  it('looks at the stated class only, not at the classes above it', async () => {
+    const classes = 'ex:LabResult rdfs:subClassOf ex:Observation. ex:Surgeon rdfs:subClassOf ex:Practitioner. ';
+    expect((await validate(`${classes} ex:o1 a ex:LabResult; ex:performer ex:dr. ex:dr a ex:Practitioner.`, shape(performer))).errors).toEqual([expect.objectContaining({ code: 'TargetClassMismatch' })]);
+    expect((await validate(`${classes} ex:o1 a ex:Observation; ex:performer ex:dr. ex:dr a ex:Surgeon.`, shape(performer))).errors).toEqual([expect.objectContaining({ code: 'ClassMismatch' })]);
+  });
+
   it('is not applied to a subject of another class, nor to another subject of its class', async () => {
     const definition = shape({ path: `${EX}status`, minCount: 1 });
     expect((await validate('ex:o1 a ex:Encounter.', definition)).errors).toEqual([expect.objectContaining({ code: 'TargetClassMismatch', subject: `${EX}o1`, expectedClass: `${EX}Observation` })]);

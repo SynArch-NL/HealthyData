@@ -229,6 +229,21 @@ describe('triples request mapper', () => {
     });
   });
 
+  // The only check of the type: the storage mapping passes a boolean and a string on as they are (#139).
+  it.each([
+    ['boolean', 'yes', 'object must be a boolean-compatible value'],
+    ['boolean', '', 'object must be a boolean-compatible value'],
+    ['boolean', 1, 'object must be a boolean-compatible value'],
+    ['string', 5, 'object must be a string for datatype string'],
+    ['string', true, 'object must be a string for datatype string'],
+    ['uri', 5, 'object must be a string for datatype uri'],
+  ] as const)('refuses, as a legacy %s, the value %j', (type, value, message) => {
+    const request = { subject: { type: 'uri', value: 'https://example.org/s' }, predicate: { type: 'uri', value: 'https://example.org/p' }, object: { type, value } } as const;
+
+    expect(() => toCreateTripleInput(request)).toThrow(BadRequestException);
+    expect(() => toCreateTripleInput(request)).toThrow(message);
+  });
+
   it('prepares batch items so best-effort mode can keep mapper failures per item', () => {
     expect(
       toCreateTripleBatchInput({

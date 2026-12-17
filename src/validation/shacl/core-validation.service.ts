@@ -17,6 +17,7 @@ import { ENGINE_FAILURE_MESSAGE, validationUnavailable } from './validation-erro
 export class CoreValidationService implements OnModuleDestroy {
   private readonly logger = new Logger(CoreValidationService.name);
   private worker: Worker | undefined;
+  private stopped = false;
   private queue: Promise<unknown> = Promise.resolve();
   /** The shapes of the stored dataset as of `fingerprint`, kept for incremental validation. */
   private shapes: { fingerprint: string; triples: CoreTriple[]; model: ReadModel } | undefined;
@@ -161,7 +162,9 @@ export class CoreValidationService implements OnModuleDestroy {
   validate(triples: CoreTriple[], audit = false, explicitShapes?: CoreTriple[], subject?: string, inspect = false, focus?: readonly CoreTerm[], change?: StructureChange): Promise<ShapeValidationResult> {
     if (triples.length > this.config.SHACL_MAX_DATA_TRIPLES) return Promise.reject(validationUnavailable('ValidationResourceLimit', 'SHACL dataset triple limit exceeded'));
     const run = () => new Promise<ShapeValidationResult>((resolve,reject) => {
-      const worker = this.worker ??= new Worker(coreWorkerSource, { eval: true, resourceLimits: { maxOldGenerationSizeMb: this.config.SHACL_WORKER_MAX_OLD_GENERATION_MB } });
+      // A worker started now would outlive the shutdown.
+      if (this.stopped) return reject(this.engineFailure('The service is shutting down', true));
+      const worker = this.worker ??= this.startWorker();
       const timeout = setTimeout(() => { this.worker = undefined; void worker.terminate(); cleanup(); reject(validationUnavailable('ValidationTimeout', 'SHACL validation time limit exceeded')); }, audit ? this.config.SHACL_AUDIT_TIMEOUT_MS : this.config.SHACL_MUTATION_TIMEOUT_MS);
       const cleanup = () => { clearTimeout(timeout); worker.off('message', onMessage); worker.off('error', onError); worker.off('exit',onExit); };
       const onMessage = (response: { result?: ShapeValidationResult; error?: {code:string;message:string} }) => {
@@ -173,10 +176,28 @@ export class CoreValidationService implements OnModuleDestroy {
       const onError = (error: Error & { code?: string }) => { cleanup(); this.worker = undefined; reject(error.code === 'ERR_WORKER_OUT_OF_MEMORY' ? validationUnavailable('ValidationResourceLimit', 'SHACL worker heap limit exceeded') : this.engineFailure(error.message)); };
       // An exit without an error event: the worker was stopped from outside, so a retry finds a new one.
       const onExit = (code: number) => { cleanup(); this.worker = undefined; reject(this.engineFailure('Validation worker exited: '+code, true)); };
-      worker.once('message', onMessage); worker.once('error', onError); worker.once('exit',onExit);
+      // Before the listeners of startWorker, which then see that this validation has handled the end.
+      worker.once('message', onMessage); worker.prependOnceListener('error', onError); worker.prependOnceListener('exit', onExit);
       worker.postMessage({triples,explicitShapes,subject,inspect,focus,maxResults:this.config.SHACL_MAX_REPORT_RESULTS,...(change ? {change} : {})});
     });
     const result = this.queue.then(run,run); this.queue = result.catch(() => undefined); return result;
+  }
+
+  /**
+   * Starts a worker and forgets it when it fails or ends between two validations, so that the next one
+   * starts another instead of waiting for an answer until its time limit (#216). An `error` without a
+   * listener would end the process.
+   */
+  private startWorker(): Worker {
+    const worker = new Worker(coreWorkerSource, { eval: true, resourceLimits: { maxOldGenerationSizeMb: this.config.SHACL_WORKER_MAX_OLD_GENERATION_MB } });
+    const ended = (reason: string) => {
+      if (this.worker !== worker) return;
+      this.worker = undefined;
+      this.logger.warn(`SHACL validation worker ended between validations: ${escapeLogText(boundedText(reason))}`);
+    };
+    worker.on('error', (error: Error) => ended(error.message));
+    worker.on('exit', code => ended('exit code ' + code));
+    return worker;
   }
 
   /** A 503 with a fixed message; the engine's own goes to the log. */
@@ -185,7 +206,12 @@ export class CoreValidationService implements OnModuleDestroy {
     return validationUnavailable('ValidationEngineFailure', ENGINE_FAILURE_MESSAGE, retryable);
   }
 
-  async onModuleDestroy() { await this.worker?.terminate(); this.worker = undefined; }
+  async onModuleDestroy() {
+    this.stopped = true;
+    const worker = this.worker;
+    this.worker = undefined;
+    await worker?.terminate();
+  }
 }
 
 // The predicates that shape the structure of the shapes' lists and paths, as the worker's STRUCTURE_PREDICATES.

@@ -36,8 +36,8 @@ const node = (constraints: string) => `ex:S a sh:NodeShape; sh:targetNode ex:a; 
 const property = (constraints: string) => `ex:S a sh:NodeShape; sh:targetNode ex:a; sh:property ex:P. ex:P sh:path ex:p; ${constraints}.`;
 
 describe('the refusals of RDF lists', () => {
-  // The message ends with the label the worker gave the node, which is not part of what the tests are about.
-  const MALFORMED_NODE = expect.stringMatching(/^Malformed RDF list at (?!the literal )/) as unknown as string;
+  // The node by its IRI, not by the label that the worker gives it (#216).
+  const MALFORMED_NODE = `Malformed RDF list at ${EX}l1`;
   it.each([
     ['a literal in place of the list', node('sh:in "ex"'), 'Malformed RDF list at the literal ex'],
     ['a literal in place of a later list node', node('sh:in ex:l1') + ' ex:l1 rdf:first "a"; rdf:rest "ex:l2".', 'Malformed RDF list at the literal ex:l2'],
@@ -140,6 +140,8 @@ describe('the refusals of parameter values', () => {
 describe('the refusals of the form of a shape', () => {
   it.each([
     ['a shape that refers to itself', 'ex:S a sh:NodeShape; sh:node ex:S.', `Recursive shape dependency at ${EX}S`],
+    // ex:l1 is a list node as well, which the worker knows by a label (#216).
+    ['a list node that refers to itself as a shape', 'ex:S a sh:NodeShape; sh:node ex:l1; sh:in ex:l1. ex:l1 rdf:first ex:a; rdf:rest rdf:nil; sh:node ex:l1.', `Recursive shape dependency at ${EX}l1`],
     ['shapes that refer to each other', 'ex:S a sh:NodeShape; sh:node ex:T. ex:T sh:not ex:U. ex:U sh:or (ex:S ex:V). ex:V sh:class ex:C.', `Recursive shape dependency at ${EX}S`],
     ['a property shape without a path, by sh:property', 'ex:S a sh:NodeShape; sh:targetNode ex:a; sh:property ex:P. ex:P sh:class ex:C.', 'Property shape requires exactly one path'],
     ['a property shape with two paths, by sh:property', 'ex:S a sh:NodeShape; sh:targetNode ex:a; sh:property ex:P. ex:P sh:path ex:p, ex:q.', 'Property shape requires exactly one path'],

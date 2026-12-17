@@ -27,7 +27,9 @@ BEGIN
 END $$;
 
 -- The tables of the public schema, which is all that the schema file creates; the sequence of an
--- identity column follows its table.
+-- identity column follows its table. A view or function that a superuser adds by hand keeps its owner
+-- and runs with that owner's rights, while "OneDB API Role.sql" grants onedb_api the rows of a view:
+-- do not add one (the storage constraint in AGENTS.md).
 DO $$
 DECLARE
   relation record;

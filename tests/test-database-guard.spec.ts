@@ -39,7 +39,7 @@ describe('the test database guard', () => {
 
   it('refuses any other database and names the guard and its opt-in', () => {
     expect(() => assertDisposableTestDatabase('onedb', {})).toThrow(
-      'Test database guard: the test suites empty, drop and re-own objects in the database they connect to, and they refuse database "onedb". ' +
+      'Test database guard: the test suites empty and re-own the tables of the database they connect to, and they refuse database "onedb". ' +
         'They run against "onedb_schema_test_codex" (DB_NAME unset) or against the database that TEST_DB_DISPOSABLE names (TEST_DB_DISPOSABLE=onedb, only if its contents may be lost).',
     );
   });

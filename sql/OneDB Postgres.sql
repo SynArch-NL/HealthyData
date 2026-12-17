@@ -18,13 +18,17 @@ CREATE TABLE IF NOT EXISTS "dataTypes" (
 );
 
 -- A database from before ADR 0002 (2026-10-26) keeps its IRIs among the strings of dtString, where HD
--- would read them as strings. Its dataTypes catalog lacks row 14 (dtIri). This file no longer converts
--- such a database, an old backup for example, and refuses it before it changes anything.
+-- would read them as strings. Row 14 of its dataTypes catalog is missing, or it is dtNChar in the
+-- numbering of before 16 April 2026. This file no longer converts such a database, an old backup for
+-- example, and refuses it before it changes anything (ADR 0002, rule 4, says what to do).
 DO $$
 BEGIN
-  IF EXISTS (SELECT 1 FROM "dataTypes") AND NOT EXISTS (SELECT 1 FROM "dataTypes" WHERE "id" = 14) THEN
+  IF EXISTS (SELECT 1 FROM "dataTypes") AND NOT EXISTS (SELECT 1 FROM "dataTypes" WHERE "id" = 14 AND "value" = 'dtIri') THEN
     RAISE EXCEPTION 'This OneDB database is from before ADR 0002: its IRIs are not yet split from its strings'
-      USING HINT = 'Apply "sql/OneDB Postgres.sql" of HealthyData commit ae4abce once, which still has the conversion, and then this version.';
+      USING HINT = CASE WHEN EXISTS (SELECT 1 FROM "dataTypes" WHERE "id" = 14)
+        THEN 'Its catalog is from before 16 April 2026, which no version of this file converts.'
+        ELSE 'Apply "sql/OneDB Postgres.sql" of HealthyData commit ae4abce once, as onedb_owner or followed by the two role files, and then this version.'
+      END;
   END IF;
 END $$;
 

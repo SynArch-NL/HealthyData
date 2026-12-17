@@ -112,6 +112,38 @@ describe('the validation report contract (#129)', () => {
     });
   });
 
+  // The worker gives the nodes of the shapes' lists and paths a hash of their IRI as label; a client
+  // knows only the IRI (#216). ex:l is such a node in each case.
+  describe('a node of the lists and paths of the shapes', () => {
+    const list = 'ex:L a sh:NodeShape; sh:in ex:l. ex:l rdf:first ex:m; rdf:rest rdf:nil. ';
+    const shape = (constraint: string) => `${list}ex:S a sh:NodeShape; sh:targetNode ex:x; ${constraint}. `;
+    const only = async (turtle: string) => {
+      const result = await service().validate(dataset('@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>. ' + turtle));
+      expect(JSON.stringify(result)).not.toMatch(/[0-9a-f]{64}/);
+      expect(result.errors).toHaveLength(1);
+      return { ...result.errors[0]!, applied: result.appliedShapeIds };
+    };
+
+    it('is named by its IRI as the shape of a result and among the applied shapes', async () => {
+      const own = await only(`${list}ex:l a sh:NodeShape; sh:targetNode ex:x; sh:nodeKind sh:Literal.`);
+      expect(own).toMatchObject({ shapeId: `${EX}l`, sourceShape: `${EX}l`, applied: [`${EX}l`] });
+    });
+
+    it('is named by its IRI in the engine\'s messages', async () => {
+      expect((await only(shape('sh:hasValue ex:l'))).message).toBe(`Value must be <${EX}l>`);
+      expect((await only(shape('sh:not ex:l') + 'ex:l sh:nodeKind sh:IRI.')).message).toBe(`Value does have shape <${EX}l>`);
+      // The engine writes the members of sh:in without brackets, IRIs included.
+      expect((await only(shape('sh:in (ex:l ex:other)'))).message).toBe(`Value is not in ${EX}l, ${EX}other`);
+    });
+
+    it('is named by its IRI in a message of the shape\'s own, and another hash stays as it is', async () => {
+      const hash = 'ab'.repeat(32);
+      const turtle = `${list}ex:S a sh:NodeShape; sh:targetNode ex:x; sh:hasValue ex:l; sh:message "${hash}: want {$hasValue}".`;
+      const result = await service().validate(dataset('@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>. ' + turtle));
+      expect(result.errors.map((error) => error.message)).toEqual([`${hash}: want <${EX}l>`]);
+    });
+  });
+
   it('counts values as terms: two language tags of one lexical form are two values', async () => {
     const result = await service().validate(dataset('ex:S a sh:NodeShape; sh:targetNode ex:x; sh:property [sh:path ex:label; sh:maxCount 1]. ex:x ex:label "x"@nl, "x"@en.'));
     expect(result.errors).toEqual([expect.objectContaining({ code: 'MaxCountViolation', actualCount: 2 })]);

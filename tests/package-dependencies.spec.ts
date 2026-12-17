@@ -9,6 +9,7 @@ const specifier = /(?:\bfrom\s+|\bimport\s*\(\s*|\brequire(?:\.resolve)?\s*\(\s*
 const manifest = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8')) as {
   dependencies: Record<string, string>;
   devDependencies: Record<string, string>;
+  engines: { node: string };
 };
 // Production dependencies that HD's code does not import, and why (AGENTS.md, "Conventions").
 const dependenciesWithoutImport = [
@@ -54,6 +55,16 @@ describe('Declared dependencies', () => {
   it('declares no production dependency that src/ does not import, except the known ones', () => {
     const imported = importedPackages('src');
     expect(Object.keys(manifest.dependencies).filter((name) => !imported.has(name))).toEqual(dependenciesWithoutImport);
+  });
+
+  it('names the Node version that the image and the workflow use', () => {
+    const major = /^\^(\d+)\./.exec(manifest.engines.node)?.[1];
+    const read = (path: string) => readFileSync(join(process.cwd(), path), 'utf8');
+    const image = [...read('Dockerfile').matchAll(/^FROM node:(\d+)/gm)].map((match) => match[1]);
+    const workflow = [...read('.github/workflows/ci.yml').matchAll(/node-version: (\S+)/g)].map((match) => match[1]);
+    expect(image.length).toBeGreaterThan(0);
+    expect(workflow.length).toBeGreaterThan(0);
+    expect(new Set([...image, ...workflow])).toEqual(new Set([major]));
   });
 
   it('sees the dynamic imports of the SHACL worker source', () => {

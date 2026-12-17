@@ -25,16 +25,18 @@ Each rule names what enforces it. "Review only" means that no test or check does
 | Every operation of the OpenAPI document has a schema for its success response. | `tests/auth/openapi-security.spec.ts`. Listed: three operations (#130). |
 | The development switches (`TLS_MODE=off`, `AUTH_DISABLED=true`, a `DB_SSL_MODE` other than `verify-full`, the development client's secret) are refused when `NODE_ENV=production`. | `tests/auth/auth-config.spec.ts`, `tests/db/pg-ssl-options.spec.ts`. Without `NODE_ENV` they are allowed (#131). |
 | `package.json` declares the packages that `src/` imports under `dependencies`. | `tests/package-dependencies.spec.ts`. |
+| HD runs on the Node version of `engines` in `package.json`, and its production dependencies have no advisory of high or critical severity. | `tests/package-dependencies.spec.ts` compares `engines` with the Dockerfile and the workflow; `npm audit` in CI. |
 | A new production dependency has a licence compatible with `AGPL-3.0-only` (ADR 0007). | Review only. |
 | Constructor injection uses an explicit `@Inject(Token)`. A parameter is optional only with `@Optional()`, and no code asks with `as Partial<…>` whether an injected collaborator has a method of its class. | The explicit token: review only. The rest: `tests/source-rules.spec.ts`. That file lists the violations of today for each of its rules, under the issue that removes them: a new one fails, and so does a listed one that is gone. For these two it lists none. |
 | The `pg` `ssl` option is built only in `src/infrastructure/db/pg-ssl-options.ts`, and database work goes through `DatabaseService.query()` and `transaction()`. | Review only. |
-| A new environment variable goes into `src/validation/env.schema.ts` and `.env.example`. | Review only. |
+| A new environment variable goes into `src/validation/env.schema.ts`, `.env.example` and the README. | `tests/documents.spec.ts`, for a variable that is in the schema; one that is read past it: review only. |
 | The API stays generic: no domain-specific or screen-oriented endpoint families. | Review only. |
 | SQL lives in infrastructure repositories and adapters. | `tests/source-rules.spec.ts`, for the strings of `src/`. Listed: the `DELETE` in `TripleService.mutateTriples` (#143). |
 | `src/domain` holds helpers without Nest, storage or infrastructure code, and imports no other layer. | `tests/source-rules.spec.ts`, for what it imports; storage names in its code: review only. Not true today: the imports are listed (#143; see "Layers"). |
 | `src/infrastructure` does not import `src/api`, and `src/auth` and `src/infrastructure/db` do not import each other. | `tests/source-rules.spec.ts`. Listed: the configuration token and the request context (#143). |
 | The SHACL, RDF and XSD namespaces, the key of the validation lock and the limits of the bounded integer types are each declared once in `src/`. | `tests/source-rules.spec.ts`. Listed: the copies of the namespaces in `src/validation/shacl` (#141). |
 | A log line has the text of an error (its message, its stack or the error itself) only through `escapeLogText` or `stackForLog`. | `tests/source-rules.spec.ts`, which follows the text through constants, parameters, callbacks and functions of `src/`. Text read from a property of an object, and output without a logger: review only. Listed: six lines of `DatabaseService` (#88), and those about the listener's TLS files and a failed start (#214). |
+| In the documents, links and anchors resolve, the paths and npm scripts they name exist, and their lists of tables, settings and services are complete. | `tests/documents.spec.ts`; in CI also for a pull request that changes only documentation, which skips the tests (`npm run check:documents`). Paths: for this file, the README and `CONTRIBUTING.md`. The notes in `docs/commits/` are left out. |
 | Documentation, commit notes and OpenAPI descriptions are in English; commit messages use Conventional Commits; a pull request with code comes with its note in `docs/commits/`. | Review only. |
 | A pull request with code gets the review of "Review before a pull request is ready". | Review only. |
 
@@ -45,6 +47,8 @@ npm run dev                 # node --watch -r @swc-node/register src/main.ts; ne
 npm run build               # tsc -p tsconfig.build.json -> dist/src/main.js (src and the script of check:build)
 npm run check:build         # after a build: its DTO parameters carry the decorator metadata the ValidationPipe needs
 npm start                   # node dist/src/main.js: the build
+npm run check:mutations     # breaks the lock, the state hash, the incremental fallback and the scope check one line at a time and expects npm test's suites to fail; on demand, needs their PostgreSQL
+npm run check:documents     # links, anchors, named paths and scripts, and the lists in the documents; npm test checks them too
 npm run typecheck           # tsc --noEmit over src, scripts and tests
 npm test                    # vitest run: all of tests/**; needs a disposable PostgreSQL with a superuser, and openssl (see "Tests and the database")
 npm run seed                # apply sql/fixtures/*.sql (idempotent)

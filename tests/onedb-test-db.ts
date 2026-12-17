@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Client, type QueryResult } from 'pg';
 
+import { schemaTables } from '../scripts/check-documents.mjs';
 import type { DatabaseService } from '../src/infrastructure/db/database.service';
 import { pgSslOptions } from '../src/infrastructure/db/pg-ssl-options';
 import { parseEnv } from '../src/validation/env.schema';
@@ -20,6 +21,9 @@ export const ONEDB_TEST_DATABASE = 'onedb_schema_test_codex';
  * `SET ROLE`: the user that logged in is still the superuser.
  */
 const ONEDB_API_ROLE = 'onedb_api';
+
+/** Every table of the schema file but the datatype catalog, which that file fills. */
+const DATA_TABLES = schemaTables().filter((table) => table !== 'dataTypes');
 
 /**
  * Statements of a test itself that `onedb_api` may not run, for one `query()` without parameters:
@@ -144,7 +148,7 @@ export async function resetOneDbTestData(databaseService: DatabaseService): Prom
   await assertDisposableTestConnection((sql) => databaseService.query(sql));
   await assertOneDbCoreSchema(databaseService);
   await databaseService.query(
-    asRole('onedb_owner', 'TRUNCATE TABLE "Triples", "valueList", "dtShort", "dtInt", "dtLong", "dtDecimal", "dtInteger", "dtFloat", "dtDouble", "dtDate", "dtTime", "dtDateTime", "dtString", "dtBoolean", "dtBinary", "dtIri", "dtTypedLiteral", "literalDatatypes", "dtLangString", "languageTags" RESTART IDENTITY'),
+    asRole('onedb_owner', `TRUNCATE TABLE ${DATA_TABLES.map((table) => `"${table}"`).join(', ')} RESTART IDENTITY`),
   );
 }
 

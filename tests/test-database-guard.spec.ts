@@ -111,9 +111,12 @@ describe('the test database guard', () => {
     expect(schema.statements).toEqual(['SELECT current_database() AS "databaseName"']);
   });
 
-  it('empties the default test database', async () => {
+  it('empties the default test database, apart from the datatype catalog', async () => {
     const reset = databaseOn(ONEDB_TEST_DATABASE);
     await resetOneDbTestData(reset.service);
-    expect(reset.statements.at(-1)).toMatch(/^SET ROLE onedb_owner; TRUNCATE TABLE "Triples"/);
+    const [, tables] = /^SET ROLE onedb_owner; TRUNCATE TABLE (.*) RESTART IDENTITY;/.exec(reset.statements.at(-1)!)!;
+    expect(tables!.split(', ').length).toBeGreaterThan(15);
+    expect(tables!.split(', ')).toEqual(expect.arrayContaining(['"Triples"', '"valueList"', '"dtShort"', '"languageTags"']));
+    expect(tables).not.toContain('dataTypes');
   });
 });

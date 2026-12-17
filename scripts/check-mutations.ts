@@ -1,0 +1,178 @@
+import { spawnSync } from 'node:child_process';
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+
+// Breaks the core on purpose, one line at a time, and checks that the test suite notices (#154): the lock
+// of each write path, the state hash of a transaction, the fallback of incremental validation and the
+// check of the scope shapes:write. A change that no test rejects means that a test lost its grip.
+//
+//   npm run check:mutations              all of them, a few minutes
+//   npm run check:mutations -- lock      those whose name has the text
+//
+// It works on a copy of the working tree in the folder for temporary files, and needs the PostgreSQL of
+// `npm test` (DB_*). Run it on demand, such as after a change to the tests or the code named below;
+// `npm test` only checks that the lines are still there (tests/mutation-sample.spec.ts).
+
+export interface Mutation {
+  name: string;
+  file: string;
+  /** A text that occurs once in the file, and what replaces it. */
+  from: string;
+  to: string;
+  /** The test files that have to notice. */
+  tests: string[];
+}
+
+const TRIPLES = 'src/infrastructure/onedb-triples/triple.service.ts';
+const CORE = 'src/validation/shacl/core-validation.service.ts';
+const LOCK = ['tests/validation-lock.e2e-spec.ts'];
+const SCOPE = ['tests/auth/shape-scope.spec.ts'];
+const FALLBACK = ['tests/incremental-orchestration.e2e-spec.ts'];
+
+export const MUTATIONS: Mutation[] = [
+  {
+    name: 'lock: one triple, and an item of a best-effort batch',
+    file: TRIPLES, tests: LOCK,
+    from: 'const tripleId = await this.databaseService.exclusiveTransaction(validationLock, (executor) =>',
+    to: 'const tripleId = await this.databaseService.transaction((executor) =>',
+  },
+  {
+    name: 'lock: an all-or-nothing batch',
+    file: TRIPLES, tests: LOCK,
+    from: 'const tripleIds = await this.databaseService.exclusiveTransaction(validationLock, async (executor) => {',
+    to: 'const tripleIds = await this.databaseService.transaction(async (executor) => {',
+  },
+  {
+    name: 'lock: a transaction',
+    file: TRIPLES, tests: LOCK,
+    from: 'const result = await this.databaseService.exclusiveTransaction(validationLock, async executor => {',
+    to: 'const result = await this.databaseService.transaction(async executor => {',
+  },
+  {
+    name: 'lock: an audit',
+    file: CORE, tests: ['tests/legacy-validation-lock.e2e-spec.ts', 'tests/bounded-waits.e2e-spec.ts'],
+    from: 'return this.database.exclusiveTransaction(validationLock, audit);',
+    to: 'return this.database.transaction(audit);',
+  },
+  {
+    name: 'state hash: a stale one commits',
+    file: TRIPLES, tests: ['tests/core-transaction.e2e-spec.ts'],
+    from: 'if (request.expectedStateHash && request.expectedStateHash !== hash)',
+    to: 'if (false)',
+  },
+  {
+    name: 'state hash: a commit without one',
+    file: TRIPLES, tests: ['tests/core-rules.e2e-spec.ts'],
+    from: 'if (!request.dryRun && !request.expectedStateHash)',
+    to: 'if (false)',
+  },
+  {
+    name: 'fallback: the stored shapes have changed',
+    file: CORE, tests: FALLBACK,
+    from: 'shapes.fingerprint !== fingerprint || ',
+    to: '',
+  },
+  {
+    name: 'fallback: shapes whose reads have no bound',
+    file: CORE, tests: FALLBACK,
+    from: '!shapes.model.incremental || ',
+    to: '',
+  },
+  {
+    name: 'fallback: the write changes a shape',
+    file: CORE, tests: FALLBACK,
+    from: ' || changed.some(triple => isShapeChange(triple, shapes.model))) {',
+    to: ') {',
+  },
+  {
+    name: 'scope: one triple, and an item of a best-effort batch',
+    file: TRIPLES, tests: SCOPE,
+    from: "    await this.assertShapeScope(executor, [inputTriple(input, 'pending-0')]);\n",
+    to: '',
+  },
+  {
+    name: 'scope: an all-or-nothing batch',
+    file: TRIPLES, tests: SCOPE,
+    from: '      await this.assertShapeScope(executor, preparedInputs.map((input, index) => inputTriple(input, `pending-${index}`)));\n',
+    to: '',
+  },
+  {
+    name: 'scope: a best-effort batch, before its first item',
+    file: TRIPLES, tests: SCOPE,
+    from: '    await this.assertShapeScope(\n      this.databaseService,',
+    to: '    await (async (..._: unknown[]) => undefined)(\n      this.databaseService,',
+  },
+  {
+    name: 'scope: a transaction',
+    file: TRIPLES, tests: SCOPE,
+    from: '      await this.assertShapeScope(executor, inserts, deletedTriples);\n',
+    to: '',
+  },
+  {
+    name: 'scope: the stored shapes do not count',
+    file: TRIPLES, tests: SCOPE,
+    from: '      || await this.core.datasets.touchesStoredShapes(executor, changed.map((triple) => triple.subject.value), listNodeSubjects(changed));',
+    to: ';',
+  },
+];
+
+/** How often the text of a mutation occurs in its file: it has to be once. */
+export function occurrences({ file, from }: Mutation, root = '.'): number {
+  return readFileSync(join(root, file), 'utf8').replaceAll('\r\n', '\n').split(from).length - 1;
+}
+
+interface Report {
+  numTotalTests: number;
+  testResults: { name: string; status: string; message: string; assertionResults: { status: string; fullName: string }[] }[];
+}
+
+/** Runs test files in the copy; the titles of the tests that failed, or an error when a file did not run. */
+function failedTests(copy: string, files: string[]): string[] {
+  const output = join(copy, 'mutation-report.json');
+  rmSync(output, { force: true });
+  const { stderr } = spawnSync(process.execPath, ['node_modules/vitest/vitest.mjs', 'run', '--reporter=json', `--outputFile=${output}`, ...files], { cwd: copy, encoding: 'utf8', maxBuffer: 1 << 28 });
+  if (!existsSync(output)) throw new Error(`Vitest gave no report:\n${stderr.slice(-2000)}`);
+  const report = JSON.parse(readFileSync(output, 'utf8')) as Report;
+  const broken = report.testResults.find(({ status, assertionResults }) => status === 'failed' && !assertionResults.some((test) => test.status === 'failed'));
+  if (broken || report.numTotalTests === 0) throw new Error(`The tests did not run: ${broken?.message ?? files.join(', ')}`);
+  return report.testResults.flatMap(({ assertionResults }) => assertionResults.filter((test) => test.status === 'failed').map((test) => test.fullName));
+}
+
+function copyOfWorkingTree(): string {
+  const listed = spawnSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { encoding: 'utf8' });
+  if (listed.status !== 0) throw new Error(`git ls-files failed: ${listed.stderr}`);
+  const copy = mkdtempSync(join(tmpdir(), 'hd-mutations-'));
+  for (const file of listed.stdout.split('\0')) {
+    if (file && file !== 'node_modules' && existsSync(file)) cpSync(file, join(copy, file));
+  }
+  symlinkSync(resolve('node_modules'), join(copy, 'node_modules'), 'junction');
+  return copy;
+}
+
+function main(filter: string): number {
+  const chosen = MUTATIONS.filter(({ name }) => name.includes(filter));
+  if (chosen.length === 0) throw new Error(`No mutation has "${filter}" in its name`);
+  const copy = copyOfWorkingTree();
+  try {
+    const before = failedTests(copy, [...new Set(chosen.flatMap(({ tests }) => tests))]);
+    if (before.length) throw new Error(`These tests fail without a mutation:\n${before.join('\n')}`);
+    let missed = 0;
+    for (const mutation of chosen) {
+      if (occurrences(mutation, copy) !== 1) throw new Error(`"${mutation.name}": its text does not occur once in ${mutation.file}`);
+      const path = join(copy, mutation.file), original = readFileSync(path, 'utf8');
+      writeFileSync(path, original.replaceAll('\r\n', '\n').replace(mutation.from, () => mutation.to));
+      const failed = failedTests(copy, mutation.tests);
+      writeFileSync(path, original);
+      if (failed.length === 0) missed++;
+      console.log(failed.length ? `rejected  ${mutation.name}\n          by ${failed.length === 1 ? '' : `${failed.length} tests, such as `}"${failed[0]}"` : `MISSED    ${mutation.name}: ${mutation.tests.join(', ')} passed`);
+    }
+    console.log(`${chosen.length - missed} of ${chosen.length} mutations rejected`);
+    return missed ? 1 : 0;
+  } finally {
+    rmSync(join(copy, 'node_modules'));
+    rmSync(copy, { recursive: true, force: true });
+  }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === resolve('scripts/check-mutations.ts')) process.exitCode = main(process.argv[2] ?? '');

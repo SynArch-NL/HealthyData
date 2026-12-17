@@ -2,6 +2,7 @@ import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fa
 import { Test } from '@nestjs/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { schemaTables } from '../../scripts/check-documents.mjs';
 import { AppModule } from '../../src/app.module';
 import { configureHttpApp } from '../../src/app.setup';
 import { DatabaseService } from '../../src/infrastructure/db/database.service';
@@ -18,7 +19,7 @@ type Operation = {
 
 describe('OpenAPI document', () => {
   let app: NestFastifyApplication;
-  let document: { components: { securitySchemes: Record<string, unknown> }; paths: Record<string, Record<string, Operation>> };
+  let document: { components: { securitySchemes: Record<string, unknown>; schemas: Record<string, { properties?: Record<string, { enum?: string[] }> }> }; paths: Record<string, Record<string, Operation>> };
 
   beforeAll(async () => {
     process.env.DB_HOST = process.env.DB_HOST ?? '127.0.0.1';
@@ -65,6 +66,10 @@ describe('OpenAPI document', () => {
     expectOnly(without, {
       known: { '#130': ['GET /health', 'POST /triples/transaction', 'GET /validation/capabilities'] },
     });
+  });
+
+  it('names every typed value table of the schema file as a dataType', () => {
+    expect([...document.components.schemas.TripleValueResponseDto!.properties!.dataType!.enum!].sort()).toEqual(schemaTables().filter((table) => /^dt[A-Z]/.test(table)).sort());
   });
 
   it('declares the bearer scheme and requires it on every operation except /health', () => {

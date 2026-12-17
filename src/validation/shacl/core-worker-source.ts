@@ -289,8 +289,8 @@ function shapeStructure(triples, refusePredicates = true) {
   return structural;
 }
 // sh:pattern in place of the engine's, which tests the value of every term. The value of a blank node, a
-// node of the shapes' lists and paths, is its label, a hash that no client knows; in SHACL a blank node
-// violates every pattern, as it does every sh:minLength and sh:maxLength (#221, ADR 0006).
+// node of the shapes' lists and paths, is its label, a hash of its IRI that no report shows; in SHACL a
+// blank node violates every pattern, as it does every sh:minLength and sh:maxLength (#221, ADR 0006).
 function compilePattern(shape) {
   const parameter = name => shape.ptr.out([factory.namedNode(SH+name)]).value;
   const pattern = parameter('pattern'), flags = parameter('flags'), regex = new RegExp(pattern, flags);

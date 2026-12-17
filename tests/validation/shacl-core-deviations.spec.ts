@@ -83,6 +83,19 @@ describe('sh:pattern', () => {
     ]));
   });
 
+  // HD's check replaces the engine's, so without this test no one would see that it can go (ADR 0006).
+  it('holds for a blank node in shacl-engine itself when its label matches', async () => {
+    const [{ default: model }, { default: datasets }, { Validator }] = await Promise.all(['@rdfjs/data-model', '@rdfjs/dataset', 'shacl-engine'].map((name) => import(name)));
+    const factory = Object.assign(Object.create(model), { dataset: datasets.dataset.bind(datasets) });
+    const iri = (name: string) => factory.namedNode(name.replace(/^sh:/, 'http://www.w3.org/ns/shacl#'));
+    const shapes = factory.dataset([
+      factory.quad(iri('ex:S'), iri('sh:targetObjectsOf'), iri('ex:p')),
+      factory.quad(iri('ex:S'), iri('sh:pattern'), factory.literal('^label$')),
+    ]);
+    const conforms = async (label: string) => (await new Validator(shapes, { factory }).validate({ dataset: factory.dataset([factory.quad(iri('ex:x'), iri('ex:p'), factory.blankNode(label))]) })).conforms;
+    expect([await conforms('label'), await conforms('other')]).toEqual([true, false]);
+  });
+
   it('holds for an IRI and a literal that match, with and without flags', async () => {
     const judged = async (constraint: string) => (await service.validate(dataset(`ex:S a sh:NodeShape; sh:targetNode ex:Match, "a match", "other"; ${constraint}.`))).errors.map((error) => [error.focusNode, error.message]);
     expect(await judged('sh:pattern "match"')).toEqual([['https://deviations.test/Match', 'Value does not match pattern "match"'], ['other', 'Value does not match pattern "match"']]);

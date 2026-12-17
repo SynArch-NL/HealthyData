@@ -124,6 +124,19 @@ Persistence is limited to `dataTypes`, `valueList`, `Triples`, the `dt*` typed v
 - Fix what survives the check, or record why it stays, and name the review and its outcome in the commit note (Verification or Remarks). A finding that stays and is still work later becomes an issue, and the note links to it.
 - A documentation change that makes design decisions (security choices, configuration or API contracts) gets one lighter review of the same kind. A correction, as "Work and decisions" defines it, needs none.
 
+## Parallel pull requests
+
+Issues may be worked in parallel, each on its own branch from `main`. A pull request that merges after another one that changed the same lines conflicts. Resolving that after the external review costs a new head, a new CI run and a new review, and a resolution can silently drop the behaviour of one of the two sides. So:
+
+1. **Compare first, then work in parallel.** Before issues are picked up at the same time, determine for each of them which files, sections, tables and functions it will probably change. Issues that touch the same lines, sections or tables are worked one after another. Two branches that change one file in different places that are not adjacent may be worked in parallel: Git merges them without a conflict.
+2. **Compare again before a pull request is marked ready.** After `git fetch origin`, compare the files that each branch changes (`git diff --name-only origin/main...origin/<branch>`), and then the hunks of the files that two branches share. `git merge-tree --write-tree origin/<branch-a> origin/<branch-b>` is a quick check: it exits with status 1 on a conflict. `main` counts as one of the branches to compare with.
+   - A pull request that overlaps with no other and merges with `main` without a conflict may be marked ready at once. One that conflicts only with `main` first gets `main` merged in, as described next.
+   - Of pull requests that do overlap, one is marked ready, and the others stay drafts until it is merged. Then `main` is merged into the next one, its conflicts are resolved and the full check runs again: `npm run typecheck`, `npm run build`, `npm run check:build` and `npm test`, with the smoke run (`npm run smoke:tls` against the stack) when the resolution touches code. Only then, and after the review of item 5 when there were conflicts, is it marked ready, so that the external reviewer reviews the head that can be merged.
+3. **A ready pull request that conflicts after all**, because another one was merged first, goes back to draft and is handled as a waiting one.
+4. **Merge, never rebase.** `main` reaches a branch by a merge, never by a rebase or a force push. Enable `git rerere` once per clone (`git config rerere.enabled true`), so that a conflict resolved once is resolved the same way at the next merge.
+5. **A merge of `main` that resolves conflicts is work to review.** Record in a commit note (`docs/commits/`) what conflicted, how it was resolved and which checks ran afterwards. It gets a review of its own, which looks above all for behaviour of either side that was lost: such a review has found a function that a resolution had silently dropped. A merge without conflicts gets only a short summary, in the message of the merge commit, and the full check.
+6. **Do not push to a ready pull request.** Set it back to draft first (`gh pr ready --undo`), and mark it ready again after the last commit of that round: that asks for the external review of the new head. CI runs on every push, also on a draft, but not while the pull request conflicts with `main`. Setting it back to draft turns auto-merge off, so enable it again once the review of the new head has no open findings.
+
 This repository has moved to the way of working in "Work and decisions".
 
 <!-- shared-block:start. Do not edit this block here: it is maintained centrally. -->

@@ -1,6 +1,6 @@
 # ADR 0006: HD refuses where the engine's verdict on SHACL Core is wrong or costly, and lists the other deviations
 
-- Status: accepted (2026-11-25; amended the same day for nested property paths)
+- Status: accepted (2026-11-25; amended the same day for nested property paths, and on 2026-12-17 for `sh:pattern` on a blank node and for HD's own checks of `sh:in` and `sh:languageIn`)
 - Date: 2026-11-25
 - Related: [#142](https://github.com/SynArch-NL/HealthyData/issues/142), [#116](https://github.com/SynArch-NL/HealthyData/issues/116), [ADR 0004](adr-0004-refuse-disjoint-qualified-value-shapes.md), [#102](https://github.com/SynArch-NL/HealthyData/issues/102), `src/validation/shacl/core-worker-source.ts` (`checkShapes`), `docs/commits/2026-11-25-shacl-core-deviations.md`
 
@@ -30,13 +30,17 @@ HD refuses the constructs whose verdict would otherwise be wrong or costly. The 
 
 `/validation/capabilities` lists these refusals under `unsupported`.
 
+HD replaces the engine's check of `sh:pattern` with its own (amended 2026-12-17, [#221](https://github.com/SynArch-NL/HealthyData/issues/221)). The engine tests the value of every term. For a blank node, which only a node of the shapes' lists and paths is ([ADR 0005](adr-0005-blank-nodes-of-the-shapes-only.md)), that value is the label HD gave it, where in SHACL Core a blank node violates every pattern. The worker passes its check through the engine's `validations` option; the patterns, their dialect and the message stay the same. A test runs the engine's own check on a blank node, so an update that changes it shows.
+
+HD also replaces the engine's checks of `sh:in` and `sh:languageIn` (amended 2026-12-17, [#220](https://github.com/SynArch-NL/HealthyData/issues/220)), with the same verdicts and messages, so this is no deviation. The engine joins the members of the list into one text for each result, also when no message shows it. With a list of long members that ended the whole process. In HD's checks the results refer to one list, and the text is made only for a message that fits in the report.
+
 The other deviations stay as the engine has them. The README lists them under "Storing shapes", and #142 holds a draft upstream report for each:
 - the allowed properties of a closed shape;
 - the implicit class targets of node and property shapes;
 - the prefix match of `sh:languageIn`;
 - the JavaScript dialect of `sh:pattern`.
 
-The refusals and the list end when shacl-engine follows SHACL Core there; a new decision then supersedes this one.
+The refusals, the check of `sh:pattern` and the list end when shacl-engine follows SHACL Core there, and the checks of `sh:in` and `sh:languageIn` when it no longer makes that text for each result; a new decision then supersedes this one.
 
 `sh:qualifiedValueShapesDisjoint false` counts every qualified value, as without the parameter, so it no longer switches incremental validation off; `true` stays refused ([ADR 0004](adr-0004-refuse-disjoint-qualified-value-shapes.md)).
 
@@ -44,6 +48,7 @@ The refusals and the list end when shacl-engine follows SHACL Core there; a new 
 
 - **Refused at the shape write.** A shape with such a construct is refused when it is written, before it can judge data.
 - **A dataset that already holds such a shape is blocked,** as with ADR 0004. Every validated write, dry run and validation of the stored dataset answers 400 until a write with `shapes:write` changes the shape. The known consumers' shapes use none of the refused constructs: their patterns have a single level of repetition.
+- **A dataset with `sh:pattern` on a node of the shapes' lists and paths can have a new violation** (amended 2026-12-17), when the pattern matched the label of that node. With full validation every later write then answers 400 until the shape or the data is changed; with incremental validation a write does once it touches that node. `POST /validation/dataset` finds it. Under `sh:not` a violation can disappear. No such shape is known.
 - **The pattern check is a heuristic.**
   - It accepts the common patterns with optional parts and fixed counts, such as a date with an optional time (`^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$`) or a postcode (`^[1-9][0-9]{3}( ?[A-Z]{2})?$`).
   - It refuses some patterns that run in linear time, such as `^[a-z]+(-[a-z]+)*$`; `^[a-z](-[a-z]|[a-z])*$` matches the same values and passes.

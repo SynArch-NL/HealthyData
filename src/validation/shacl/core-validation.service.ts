@@ -40,11 +40,6 @@ export class CoreValidationService implements OnModuleDestroy {
     return this.database.exclusiveTransaction(validationLock, audit);
   }
 
-  async assertDatabase(executor?: QueryExecutor): Promise<void> {
-    const result = await this.validateStored(executor);
-    if (!result.valid) throw new ValidationFailedException(result);
-  }
-
   /**
    * Validates the stored dataset after a write, inside its transaction, and throws when it does not
    * conform. With incremental validation it validates what the change can affect; otherwise, or

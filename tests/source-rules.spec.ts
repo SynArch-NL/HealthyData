@@ -78,25 +78,11 @@ describe('The rules for the code of src/', () => {
   });
 
   it('a constructor parameter of an injectable is optional only with @Optional()', () => {
-    expectOnly(optionalInjections(source), {
-      known: {
-        '#139': [
-          'src/infrastructure/onedb-triples/triple.service.ts: TripleService.core',
-          `${SHACL}/subject-shape-validation.service.ts: SubjectShapeValidationService.core`,
-        ],
-      },
-    });
+    expect(optionalInjections(source)).toEqual([]);
   });
 
   it('no code asks whether an injected collaborator has a method of its class', () => {
-    expectOnly(probedCollaborators(source), {
-      known: {
-        '#139': [
-          'src/infrastructure/onedb-triples/triple.service.ts: this.valueStorageService as Partial<ValueStorageService>',
-          `${SHACL}/shape.repository.ts: this.valueReadService as Partial<ValueReadService>`,
-        ],
-      },
-    });
+    expect(probedCollaborators(source)).toEqual([]);
   });
 
   it('the SHACL, RDF and XSD namespaces are each declared once', () => {

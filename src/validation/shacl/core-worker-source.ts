@@ -328,6 +328,22 @@ function compileLanguageIn(shape) {
   const tags = new Map(members(shape, 'languageIn').map(term => [term.value, term]));
   return listConstraint('LanguageInConstraintComponent', 'Language does not match any of {$languageIn}', ({ language }) => Boolean(language) && [...tags.keys()].some(tag => language.startsWith(tag)), { languageIn: [...tags.values()] });
 }
+// sh:pattern in place of the engine's, which tests the value of every term. The value of a blank node, a
+// node of the shapes' lists and paths, is its label, a hash of its IRI that no report shows; in SHACL a
+// blank node violates every pattern, as it does every sh:minLength and sh:maxLength (#221, ADR 0006).
+function compilePattern(shape) {
+  const parameter = name => shape.ptr.out([factory.namedNode(SH+name)]).value;
+  const pattern = parameter('pattern'), flags = parameter('flags'), regex = new RegExp(pattern, flags);
+  const component = factory.namedNode(SH+'PatternConstraintComponent');
+  return { generic: context => {
+    const { termType, value } = context.valueOrNode.term;
+    context.test(termType !== 'BlankNode' && regex.test(value), component, {
+      args: { flags, pattern },
+      message: [factory.literal('Value does not match pattern "{$pattern}"')],
+      value: context.valueOrNode
+    });
+  } };
+}
 // The triples that make a node part of the shapes' structure, and those that extend the structure from it.
 const STRUCTURE_PREDICATES = [SH+'path', ...LIST_PARAMETERS, RDF+'first', RDF+'rest', ...PATH_OPERATORS];
 const NODE_STRUCTURE_PREDICATES = [RDF+'first', RDF+'rest', ...PATH_OPERATORS];
@@ -369,7 +385,7 @@ parentPort.on('message', async ({ triples, explicitShapes, subject, inspect, foc
     const hash = sha256(shapes.quads.map(q => sha256(JSON.stringify([q.subject.termType,q.subject.value,q.predicate.value,q.object.value,q.object.datatype?.value,q.object.language]))).sort().join());
     if (hash !== cachedHash) {
       const { Validator } = await import('shacl-engine');
-      cachedValidator = new Validator(factory.dataset(shapes.quads), { factory, details: true, validations: [[factory.namedNode(SH+'in'), compileIn], [factory.namedNode(SH+'languageIn'), compileLanguageIn]] });
+      cachedValidator = new Validator(factory.dataset(shapes.quads), { factory, details: true, validations: [[factory.namedNode(SH+'pattern'), compilePattern], [factory.namedNode(SH+'in'), compileIn], [factory.namedNode(SH+'languageIn'), compileLanguageIn]] });
       cachedHash = hash;
     }
     const { PathList } = await import('grapoi');

@@ -74,6 +74,34 @@ describe('sh:pattern', () => {
     expect(result.errors.map((error) => error.code)).toEqual(['PatternViolation']);
   });
 
+  // The engine would test the label of the blank node, a hash of 64 hexadecimal digits (#221).
+  it.each(['^[0-9a-f]{64}$', '^https://', '', '.'])('holds for no node of the lists and paths of the shapes, which are blank nodes: %j', async (pattern) => {
+    const structure = 'ex:A a sh:NodeShape; sh:in ex:l; sh:property [sh:path ex:path]. ex:l rdf:first ex:m; rdf:rest rdf:nil. ex:path sh:inversePath ex:p. ';
+    const result = await service.validate(dataset(`${structure}ex:S a sh:NodeShape; sh:targetNode ex:l, ex:path; sh:pattern ${JSON.stringify(pattern)}.`));
+    expect(result.errors.map(({ code, focusNode, constraintComponent, message }) => [code, focusNode, constraintComponent, message])).toEqual(['l', 'path'].map((node) => [
+      'PatternViolation', `https://deviations.test/${node}`, 'http://www.w3.org/ns/shacl#PatternConstraintComponent', `Value does not match pattern "${pattern}"`,
+    ]));
+  });
+
+  // HD's check replaces the engine's, so without this test no one would see that it can go (ADR 0006).
+  it('holds for a blank node in shacl-engine itself when its label matches', async () => {
+    const [{ default: model }, { default: datasets }, { Validator }] = await Promise.all(['@rdfjs/data-model', '@rdfjs/dataset', 'shacl-engine'].map((name) => import(name)));
+    const factory = Object.assign(Object.create(model), { dataset: datasets.dataset.bind(datasets) });
+    const iri = (name: string) => factory.namedNode(name.replace(/^sh:/, 'http://www.w3.org/ns/shacl#'));
+    const shapes = factory.dataset([
+      factory.quad(iri('ex:S'), iri('sh:targetObjectsOf'), iri('ex:p')),
+      factory.quad(iri('ex:S'), iri('sh:pattern'), factory.literal('^label$')),
+    ]);
+    const conforms = async (label: string) => (await new Validator(shapes, { factory }).validate({ dataset: factory.dataset([factory.quad(iri('ex:x'), iri('ex:p'), factory.blankNode(label))]) })).conforms;
+    expect([await conforms('label'), await conforms('other')]).toEqual([true, false]);
+  });
+
+  it('holds for an IRI and a literal that match, with and without flags', async () => {
+    const judged = async (constraint: string) => (await service.validate(dataset(`ex:S a sh:NodeShape; sh:targetNode ex:Match, "a match", "other"; ${constraint}.`))).errors.map((error) => [error.focusNode, error.message]);
+    expect(await judged('sh:pattern "match"')).toEqual([['https://deviations.test/Match', 'Value does not match pattern "match"'], ['other', 'Value does not match pattern "match"']]);
+    expect(await judged('sh:pattern "match"; sh:flags "i"')).toEqual([['other', 'Value does not match pattern "match"']]);
+  });
+
   it('runs as a JavaScript expression: \\p{Lu} without the u flag is not a Unicode class', async () => {
     const result = await service.validate(dataset(shape('^\\p{Lu}+$') + ' ex:x ex:code "ABC".'));
     expect(result.errors.map((error) => error.code)).toEqual(['PatternViolation']);

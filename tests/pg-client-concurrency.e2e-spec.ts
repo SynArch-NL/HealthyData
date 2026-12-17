@@ -5,10 +5,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { AppModule } from '../src/app.module';
 import { configureHttpApp } from '../src/app.setup';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
-import { ValueLookupService } from '../src/infrastructure/onedb-values/value-lookup.service';
 import { ValueReadService } from '../src/infrastructure/onedb-values/value-read.service';
 import { CoreDatasetRepository } from '../src/validation/shacl/core-dataset';
-import { EmptyShapeDefinitionProvider } from '../src/validation/shacl/shape-definition.provider';
 import { ShapeRepository } from '../src/validation/shacl/shape.repository';
 import { authenticateAsTestClient } from './auth/test-client.helper';
 import { configureOneDbTestEnv, ensureOneDbTestDatabase, ensureOneDbTestSchema, resetOneDbTestData } from './onedb-test-db';
@@ -138,16 +136,12 @@ describe.each([false, true])('One query at a time per PostgreSQL client (increme
 
   it('reads values, shapes and graph patterns inside a transaction', async () => {
     await seed();
-    const values = app.get(ValueReadService), lookup = app.get(ValueLookupService), datasets = app.get(CoreDatasetRepository);
+    const values = app.get(ValueReadService), datasets = app.get(CoreDatasetRepository);
     const valueListIds = (await triplesOf(base + 'p')).flatMap((triple) => [triple.subjectValueListId, triple.predicateValueListId, triple.objectValueListId]);
-    // The legacy shape adapter, also with a value reader that reads one value at a time.
-    const singleValueReader = { readValue: values.readValue.bind(values) } as ValueReadService;
-    const repositories = [app.get(ShapeRepository), new ShapeRepository(new EmptyShapeDefinitionProvider(), db, lookup, singleValueReader)];
     await db.transaction(async (executor) => {
       expect(new Set((await values.readValues(valueListIds, executor)).map((value) => value.dataType)).size).toBeGreaterThan(4);
-      for (const repository of repositories) {
-        expect((await repository.getShapeDefinitions(executor)).map((shape) => shape.id)).toEqual([base + 'PersonShape']);
-      }
+      // The legacy shape adapter.
+      expect((await app.get(ShapeRepository).getShapeDefinitions(executor)).map((shape) => shape.id)).toEqual([base + 'PersonShape']);
       const reader = datasets.reader(executor);
       const node = (value: string) => ({ type: 'iri' as const, value });
       const literal = (value: string, datatype: string) => ({ type: 'literal' as const, value, datatype: 'http://www.w3.org/2001/XMLSchema#' + datatype });

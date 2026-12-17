@@ -380,17 +380,6 @@ export class OneDbValueRepository {
 
     return result.rows.map((row) => normalizeOneDbId(row.id, `${mapping.tableName}.id`));
   }
-
-  async findTypedValueIdByExactValue(
-    executor: QueryExecutor,
-    mapping: OneDbValueMapping,
-    rawValue: OneDbWriteValue,
-    qualifier?: string,
-  ): Promise<string | null> {
-    const [id] = await this.findStoredValueIdsByExactValue(mapping, rawValue, qualifier, executor);
-
-    return id ?? null;
-  }
 }
 
 function qualifierJoin(mapping: OneDbValueMapping): string {

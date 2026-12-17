@@ -5,7 +5,7 @@ import type { ShapeCatalog } from '../../src/validation/shacl/shape-catalog';
 import type { SubjectValidationGraph } from '../../src/validation/shacl/validation.types';
 
 describe('ShapeResolutionService', () => {
-  it('finds definitions for a targetClass and for a subject graph with rdf:type triples', async () => {
+  it('finds the shapes whose target class is an rdf:type of the subject', async () => {
     const service = new ShapeResolutionService({
       getShapeDefinitions: async () => [
         {
@@ -21,29 +21,7 @@ describe('ShapeResolutionService', () => {
           source: 'code',
         },
       ],
-      findDefinitionsForTargetClass: async (targetClass: string) =>
-        targetClass === 'https://example.org/Observation'
-          ? [
-              {
-                id: 'ObservationShape',
-                targetClass: 'https://example.org/Observation',
-                properties: [],
-              source: 'code',
-            },
-          ]
-          : [],
     } satisfies ShapeCatalog);
-
-    await expect(
-      service.findDefinitionsForTargetClass('https://example.org/Observation'),
-    ).resolves.toEqual([
-      {
-        id: 'ObservationShape',
-        targetClass: 'https://example.org/Observation',
-        properties: [],
-        source: 'code',
-      },
-    ]);
 
     await expect(service.findDefinitionsForSubjectGraph(createSubjectGraph())).resolves.toEqual([
       {

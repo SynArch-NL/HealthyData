@@ -6,11 +6,6 @@ export interface SubjectGraphRepository {
     subjectValueListId: string,
     executor?: QueryExecutor,
   ): Promise<SubjectValidationGraph>;
-  hasResourceClass(
-    objectValueListId: string,
-    expectedClass: string,
-    executor?: QueryExecutor,
-  ): Promise<boolean>;
 }
 
 export const SUBJECT_GRAPH_REPOSITORY = Symbol('SUBJECT_GRAPH_REPOSITORY');

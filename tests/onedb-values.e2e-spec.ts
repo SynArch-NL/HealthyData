@@ -9,6 +9,7 @@ import {
   normalizeOneDbDataTypeId,
   normalizeOneDbId,
 } from '../src/infrastructure/onedb-values/one-db-value.db.util';
+import type { ValueStorageInput } from '../src/infrastructure/onedb-values/one-db-value.types';
 import { OneDbTypedValuesModule } from '../src/infrastructure/onedb-values/onedb-typed-values.module';
 import { ValueReadService } from '../src/infrastructure/onedb-values/value-read.service';
 import { ValueStorageService } from '../src/infrastructure/onedb-values/value-storage.service';
@@ -42,8 +43,6 @@ describe('OneDB typed values integration', () => {
     await ensureOneDbTestSchema(resolvedDatabaseService);
   });
 
-  // TRUNCATE, unlike DELETE, leaves no dead rows: the btree index of an older database, below, has no room
-  // for the long text of another test, not even as a dead row that a snapshot still holds.
   beforeEach(async () => {
     await resetOneDbTestData(databaseService!);
   });
@@ -54,8 +53,12 @@ describe('OneDB typed values integration', () => {
     }
   });
 
+  /** Stores one value as a write does, in a transaction. */
+  const storeValue = (input: ValueStorageInput) =>
+    databaseService!.transaction((executor) => valueStorageService!.storeValueInTransaction(executor, input));
+
   it('stores and reads strings through valueList and dtString', async () => {
-    const valueListId = await valueStorageService!.storeValue({
+    const valueListId = await storeValue({
       type: 'string',
       value: 'openEHR value',
     });
@@ -156,7 +159,7 @@ describe('OneDB typed values integration', () => {
       expected: { dataTypeId: 13, dataType: 'dtBinary', rawValue: '0A0B' },
     },
   ])('round-trips $input.type values through the mapped dt-table', async ({ input, expected }) => {
-    const valueListId = await valueStorageService!.storeValue(input);
+    const valueListId = await storeValue(input);
 
     await expect(valueReadService!.readValue(valueListId)).resolves.toEqual({ valueListId, ...expected });
   });
@@ -164,8 +167,8 @@ describe('OneDB typed values integration', () => {
   it('stores, reuses, and reads text far above the btree index entry limit', async () => {
     // Text that does not compress, so that only a btree-free uniqueness check can store it.
     const longText = pseudoRandomText(100_000);
-    const firstValueListId = await valueStorageService!.storeValue({ type: 'string', value: longText });
-    const secondValueListId = await valueStorageService!.storeValue({ type: 'string', value: longText });
+    const firstValueListId = await storeValue({ type: 'string', value: longText });
+    const secondValueListId = await storeValue({ type: 'string', value: longText });
 
     expect(secondValueListId).toBe(firstValueListId);
     await expect(valueReadService!.readValue(firstValueListId)).resolves.toMatchObject({
@@ -181,8 +184,8 @@ describe('OneDB typed values integration', () => {
 
   it('stores, reuses, and reads binary values far above the btree index entry limit', async () => {
     const bytes = pseudoRandomText(65_536, '0123456789ABCDEF').slice(0, 65_536);
-    const firstValueListId = await valueStorageService!.storeValue({ type: 'hexBinary', value: bytes });
-    const secondValueListId = await valueStorageService!.storeValue({ type: 'hexBinary', value: bytes });
+    const firstValueListId = await storeValue({ type: 'hexBinary', value: bytes });
+    const secondValueListId = await storeValue({ type: 'hexBinary', value: bytes });
 
     expect(secondValueListId).toBe(firstValueListId);
     await expect(valueReadService!.readValue(firstValueListId)).resolves.toMatchObject({
@@ -193,7 +196,7 @@ describe('OneDB typed values integration', () => {
 
   it('returns the IDs of a batch in its order, for new, existing, and repeated values', async () => {
     const longText = pseudoRandomText(20_000);
-    const existingId = await valueStorageService!.storeValue({ type: 'string', value: 'existing' });
+    const existingId = await storeValue({ type: 'string', value: 'existing' });
     const ids = await databaseService!.transaction((executor) =>
       valueStorageService!.storeValuesInTransaction(executor, [
         { type: 'string', value: 'new' },
@@ -227,11 +230,11 @@ describe('OneDB typed values integration', () => {
   });
 
   it('reuses an existing valueList record when the same RDF-term is stored twice', async () => {
-    const firstValueListId = await valueStorageService!.storeValue({
+    const firstValueListId = await storeValue({
       type: 'uri',
       value: 'https://example.org/fhir/Patient/reused',
     });
-    const secondValueListId = await valueStorageService!.storeValue({
+    const secondValueListId = await storeValue({
       type: 'uri',
       value: 'https://example.org/fhir/Patient/reused',
     });

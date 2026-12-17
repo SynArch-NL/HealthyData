@@ -24,11 +24,10 @@ The violations of today, 55 in all:
 | Layers | 6 imports of `src/domain` (3 of them Nest's exceptions) and 5 between `src/auth` and `src/infrastructure/db` | #143 |
 | SQL | the `DELETE` in `TripleService` | #143 |
 | Optional parameters | `core` of `TripleService` and of `SubjectShapeValidationService` | #139 |
-| Probed collaborators | `storeValuesInTransaction` in `TripleService` | #139 |
-| | `readValues` in `ShapeRepository` | none yet |
+| Probed collaborators | `storeValuesInTransaction` in `TripleService` and `readValues` in `ShapeRepository` | #139 |
 | Namespaces | 28 copies in eight files of `src/validation/shacl` | #141 |
-| Logs | the stack of a failed `ROLLBACK` | #88 |
-| | five lines of `DatabaseService`, four of `TlsContextService` and one of `main.ts` | none yet |
+| Logs | six lines of `DatabaseService`, one of them a failed `ROLLBACK` | #88 |
+| | four lines of `TlsContextService` and one of `main.ts` | none yet |
 
 Each violation below was applied alone to `src/` and reverted. The test of that rule failed each time, and no other test of the file.
 

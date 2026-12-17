@@ -92,8 +92,10 @@ describe('The rules for the code of src/', () => {
   it('no code asks whether an injected collaborator has a method of its class', () => {
     expectOnly(probedCollaborators(source), {
       known: {
-        '#139': ['src/infrastructure/onedb-triples/triple.service.ts: this.valueStorageService as Partial<ValueStorageService>'],
-        [NO_ISSUE]: [`${SHACL}/shape.repository.ts: this.valueReadService as Partial<ValueReadService>`],
+        '#139': [
+          'src/infrastructure/onedb-triples/triple.service.ts: this.valueStorageService as Partial<ValueStorageService>',
+          `${SHACL}/shape.repository.ts: this.valueReadService as Partial<ValueReadService>`,
+        ],
       },
     });
   });
@@ -139,14 +141,16 @@ describe('The rules for the code of src/', () => {
   it('a log line has the text of an error only through escapeLogText or stackForLog', () => {
     expectOnly(unescapedErrorsInLogs(source), {
       known: {
-        '#88': [`${DB}: "PostgreSQL rollback failed…" with rollbackError.stack`],
-        [NO_ISSUE]: [
+        '#88': [
+          `${DB}: "PostgreSQL rollback failed…" with rollbackError.stack`,
           `${DB}: "Cannot connect with the replaced database TLS files…; keeping the curr" with error.message`,
           `${DB}: "Cannot load the replaced database TLS files; keeping the current pool…" with error.message`,
           `${DB}: "Ending a database pool failed: …" with error.message`,
           `${DB}: "Reloading the database TLS files failed: …" with error.message`,
           // The callback that watchFiles gives its warnings to.
           `${DB}: "message" with error.message`,
+        ],
+        [NO_ISSUE]: [
           `${TLS}: "Cannot apply the replaced TLS certificate; keeping the current one: …" with error.message`,
           `${TLS}: "Cannot load the replaced TLS certificate; still serving … (valid until" with error.message`,
           `${TLS}: "Cannot watch … (…); checking every … s" with error.message`,

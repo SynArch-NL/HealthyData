@@ -12,9 +12,6 @@ let cachedHash, cachedValidator, factory, parseRegex;
 let labels = new Map();
 const iriOf = label => labels.get(label) ?? label;
 const nameOf = term => term.termType === 'BlankNode' ? iriOf(term.value) : term.value;
-// The engine's message with the IRIs of such nodes, which it writes as _:label, or as the label alone in
-// the members of sh:in.
-const messageText = text => text.replace(/(_:)?([0-9a-f]{64})/g, (match, blank, label) => !labels.has(label) ? match : blank ? '<'+labels.get(label)+'>' : labels.get(label));
 const SH = 'http://www.w3.org/ns/shacl#';
 const RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
 const allowed = new Set(${JSON.stringify(SHACL_CORE_PARAMETERS)});
@@ -192,6 +189,25 @@ function pathText(steps) {
 }
 // A term as the engine tells terms apart: by kind, value, language and datatype.
 function termKey(term) { return [term.termType, term.value, term.language || '', term.datatype?.value || ''].join(' '); }
+// The engine's message of a result. The engine puts the terms of the constraint in the text when the
+// message is first read, so the nodes of the shapes' lists and paths get their IRIs before that: not in
+// the finished text, where a shape's own sh:message or a literal could repeat a label and make the text
+// as many times longer as the IRI is. The engine joins the members of sh:in itself, without brackets;
+// membersOf keeps that text per shape.
+const membersOf = new WeakMap();
+function messageOf(result) {
+  const args = result.args;
+  for (const name of Object.keys(args)) if (args[name]?.termType === 'BlankNode') args[name] = factory.namedNode(nameOf(args[name]));
+  if (typeof args.in === 'string') {
+    if (!membersOf.has(result.shape)) {
+      const members = [...result.shape.ptr.out([factory.namedNode(SH+'in')]).list()].map(item => item.term);
+      const named = new Map(members.map(member => [termKey(member), nameOf(member)]));
+      membersOf.set(result.shape, members.some(member => member.termType === 'BlankNode') ? [...named.values()].join(', ') : args.in);
+    }
+    args.in = membersOf.get(result.shape);
+  }
+  return result.message.map(m => m.value).join('; ');
+}
 // budget.left is the number of results, nested details included, that the report may still hold, and
 // budget.characters the length of their JSON: a shape's sh:message or an IRI can be long. A result that
 // does not fit is left out (undefined), and the report is marked truncated.
@@ -205,7 +221,7 @@ function serialize(result, budget) {
   if (name === 'Class') extras.expectedClass = parameter('class');
   if (name === 'Datatype') { extras.expectedDatatype = parameter('datatype')?.replace('http://www.w3.org/2001/XMLSchema#','xsd:').replace(RDF,'rdf:'); extras.actualDatatype = result.value?.term.datatype?.value.replace('http://www.w3.org/2001/XMLSchema#','xsd:').replace(RDF,'rdf:'); }
   if (name === 'NodeKind') { extras.expectedNodeKind = parameter('nodeKind')?.replace(SH,'sh:'); extras.actualNodeKind = result.value?.term.termType === 'NamedNode' ? 'iri' : result.value?.term.termType === 'BlankNode' ? 'blank' : 'literal'; }
-  const own = { code: REPORT_CODES[name] || name+'Violation', shapeId: nameOf(result.shape.ptr.term), sourceShape: nameOf(result.shape.ptr.term), subject: nameOf(result.focusNode.term), focusNode: nameOf(result.focusNode.term), constraintComponent: component, severity: result.severity.value, ...(path ? {path} : {}), ...extras, message: messageText(result.message.map(m => m.value).join('; ')) || 'SHACL '+name+' constraint failed' };
+  const own = { code: REPORT_CODES[name] || name+'Violation', shapeId: nameOf(result.shape.ptr.term), sourceShape: nameOf(result.shape.ptr.term), subject: nameOf(result.focusNode.term), focusNode: nameOf(result.focusNode.term), constraintComponent: component, severity: result.severity.value, ...(path ? {path} : {}), ...extras, message: messageOf(result) || 'SHACL '+name+' constraint failed' };
   // Its fields, the details key with an empty list ,"details":[] and the comma before it in its list.
   const size = JSON.stringify(own).length + 14;
   if (budget.left <= 0 || size > budget.characters) { budget.truncated = true; return undefined; }

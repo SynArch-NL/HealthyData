@@ -9,7 +9,7 @@ import { parseEnv } from '../../src/validation/env.schema';
 
 // After a timeout, a crash or an exit of the worker during a validation, HD answers 503 and the next
 // validation runs in a new worker (#135). A worker that stops between two validations is replaced as well,
-// before the next validation could wait for it (#216). Each test validates again on the same service.
+// before the next validation could wait for it (#216).
 
 const EX = 'https://recovery.test/';
 const SH = 'http://www.w3.org/ns/shacl#';
@@ -83,7 +83,8 @@ describe('the validation worker after a failure', () => {
     await expectToValidateAgain(service, first);
   });
 
-  it('is replaced after it crashes during a validation', async () => {
+  it('is replaced after it crashes during a validation, which is logged once', async () => {
+    const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     const service = engine(30_000);
     expect((await service.validate(conforming)).valid).toBe(true);
     const first = workerOf(service)!;
@@ -92,6 +93,7 @@ describe('the validation worker after a failure', () => {
     first.postMessage(null);
     await expect(service.validate(endless)).rejects.toMatchObject({ status: 503, response: { code: 'ValidationEngineFailure' } });
     await ended(first);
+    expect(warn.mock.calls).toEqual([[expect.stringMatching(/^SHACL validation engine failure: /)]]);
     await expectToValidateAgain(service, first);
   });
 });
@@ -130,11 +132,13 @@ describe('the validation worker that ends between two validations', () => {
   it('leaves the worker that replaced it alone, and an end that a validation answered for is logged once', async () => {
     const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     const service = engine(1500);
+    expect((await service.validate(conforming)).valid).toBe(true);
+    const first = workerOf(service)!;
     await expect(service.validate(endless)).rejects.toMatchObject({ response: { code: 'ValidationTimeout' } });
-    // The exit of the worker that the timeout stopped comes while the next one exists.
     expect((await service.validate(conforming)).valid).toBe(true);
     const second = workerOf(service)!;
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    // The exit of the worker that the timeout stopped may come while the next one exists.
+    await ended(first);
     expect(workerOf(service)).toBe(second);
     expect(warn).not.toHaveBeenCalled();
 
@@ -153,5 +157,20 @@ describe('the validation worker that ends between two validations', () => {
     await service.onModuleDestroy();
     await ended(worker);
     expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('is not replaced once the service stops, whatever validations still come', async () => {
+    vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const service = engine(TIMEOUT_MS);
+    expect((await service.validate(conforming)).valid).toBe(true);
+    const running = service.validate(endless);
+    const queued = service.validate(conforming);
+    await new Promise((resolve) => setImmediate(resolve));
+
+    const stopping = service.onModuleDestroy();
+    const during = service.validate(conforming);
+    const outcomes = await Promise.allSettled([running, queued, during, stopping.then(() => service.validate(conforming))]);
+    for (const outcome of outcomes) expect(outcome).toMatchObject({ status: 'rejected', reason: { status: 503, response: { code: 'ValidationEngineFailure', retryable: true } } });
+    expect(workerOf(service)).toBeUndefined();
   });
 });

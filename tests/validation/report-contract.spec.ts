@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { DatabaseService } from '../../src/infrastructure/db/database.service';
@@ -132,15 +133,26 @@ describe('the validation report contract (#129)', () => {
     it('is named by its IRI in the engine\'s messages', async () => {
       expect((await only(shape('sh:hasValue ex:l'))).message).toBe(`Value must be <${EX}l>`);
       expect((await only(shape('sh:not ex:l') + 'ex:l sh:nodeKind sh:IRI.')).message).toBe(`Value does have shape <${EX}l>`);
-      // The engine writes the members of sh:in without brackets, IRIs included.
-      expect((await only(shape('sh:in (ex:l ex:other)'))).message).toBe(`Value is not in ${EX}l, ${EX}other`);
+      // The engine writes the members of sh:in without brackets, IRIs included, and each member once.
+      expect((await only(shape('sh:in (ex:l ex:other ex:l)'))).message).toBe(`Value is not in ${EX}l, ${EX}other`);
+      expect((await only(shape('sh:in (ex:l); sh:message "Expected{$in}"'))).message).toBe(`Expected${EX}l`);
     });
 
-    it('is named by its IRI in a message of the shape\'s own, and another hash stays as it is', async () => {
-      const hash = 'ab'.repeat(32);
-      const turtle = `${list}ex:S a sh:NodeShape; sh:targetNode ex:x; sh:hasValue ex:l; sh:message "${hash}: want {$hasValue}".`;
-      const result = await service().validate(dataset('@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>. ' + turtle));
-      expect(result.errors.map((error) => error.message)).toEqual([`${hash}: want <${EX}l>`]);
+    // A label starts with a hexadecimal digit, so by its label ex:l would come before every IRI.
+    it('keeps its place by its IRI in the order of the results', async () => {
+      const result = await service().validate(dataset(`@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>. ${list}${['l', 'z', 'a'].map((name) => `ex:${name} a sh:NodeShape; sh:targetNode ex:x; sh:nodeKind sh:Literal.`).join(' ')}`));
+      expect(result.errors.map((error) => error.shapeId)).toEqual([`${EX}a`, `${EX}l`, `${EX}z`]);
+    });
+
+    // Replacing labels in the finished text would do it here too, and one IRI of 4 MB repeated by its hash
+    // of 64 characters made a text that ended the process.
+    it('leaves a text that spells its label as it is', async () => {
+      const label = createHash('sha256').update(`${EX}l`).digest('hex');
+      const rdf = '@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>. ';
+      const own = await service().validate(dataset(`${rdf}${list}ex:S a sh:NodeShape; sh:targetNode ex:x; sh:hasValue ex:l; sh:message "${label} _:${label}: want {$hasValue}".`));
+      expect(own.errors.map((error) => error.message)).toEqual([`${label} _:${label}: want <${EX}l>`]);
+      const literal = await service().validate(dataset(`${rdf}${list}ex:S a sh:NodeShape; sh:targetNode ex:x; sh:in ("${label}" ex:l).`));
+      expect(literal.errors.map((error) => error.message)).toEqual([`Value is not in ${label}, ${EX}l`]);
     });
   });
 

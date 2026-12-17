@@ -17,6 +17,7 @@ import { ENGINE_FAILURE_MESSAGE, validationUnavailable } from './validation-erro
 export class CoreValidationService implements OnModuleDestroy {
   private readonly logger = new Logger(CoreValidationService.name);
   private worker: Worker | undefined;
+  private stopped = false;
   private queue: Promise<unknown> = Promise.resolve();
   /** The shapes of the stored dataset as of `fingerprint`, kept for incremental validation. */
   private shapes: { fingerprint: string; triples: CoreTriple[]; model: ReadModel } | undefined;
@@ -161,6 +162,8 @@ export class CoreValidationService implements OnModuleDestroy {
   validate(triples: CoreTriple[], audit = false, explicitShapes?: CoreTriple[], subject?: string, inspect = false, focus?: readonly CoreTerm[], change?: StructureChange): Promise<ShapeValidationResult> {
     if (triples.length > this.config.SHACL_MAX_DATA_TRIPLES) return Promise.reject(validationUnavailable('ValidationResourceLimit', 'SHACL dataset triple limit exceeded'));
     const run = () => new Promise<ShapeValidationResult>((resolve,reject) => {
+      // A worker started now would outlive the shutdown.
+      if (this.stopped) return reject(this.engineFailure('The service is shutting down', true));
       const worker = this.worker ??= this.startWorker();
       const timeout = setTimeout(() => { this.worker = undefined; void worker.terminate(); cleanup(); reject(validationUnavailable('ValidationTimeout', 'SHACL validation time limit exceeded')); }, audit ? this.config.SHACL_AUDIT_TIMEOUT_MS : this.config.SHACL_MUTATION_TIMEOUT_MS);
       const cleanup = () => { clearTimeout(timeout); worker.off('message', onMessage); worker.off('error', onError); worker.off('exit',onExit); };
@@ -204,6 +207,7 @@ export class CoreValidationService implements OnModuleDestroy {
   }
 
   async onModuleDestroy() {
+    this.stopped = true;
     const worker = this.worker;
     this.worker = undefined;
     await worker?.terminate();

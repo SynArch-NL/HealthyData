@@ -65,7 +65,7 @@ describe('Client authentication and scopes against PostgreSQL', () => {
     const response = await as(undefined, 'GET', '/health');
     expect(response.statusCode).toBe(200);
     expect(response.json()).toMatchObject({ authentication: { mode: 'enforced' }, tls: { mode: 'off', clientCertificates: 'off', notAfter: null } });
-    // DB_SSL_MODE=disable against the CI database; verify-full with a client certificate inside HD's Docker stack.
+    // DB_SSL_MODE=disable, unless the environment sets another mode.
     const ssl = (response.json() as { database: { ssl: { mode: string; serverCertificateNotAfter: string | null; clientCertificateNotAfter: string | null } } }).database.ssl;
     expect(ssl.mode).toBe(parseEnv(process.env).DB_SSL_MODE);
     if (ssl.mode === 'disable') {
@@ -167,7 +167,7 @@ describe('Client authentication and scopes against PostgreSQL', () => {
 
   it('judges a stored object by its RDF term kind: a literal that spells a SHACL IRI does not make its subject a shape', async () => {
     const RDFS = 'http://www.w3.org/2000/01/rdf-schema#';
-    // A literal, which containsShapeTriples permits; IRIs and string literals share dtString.
+    // A literal, which containsShapeTriples permits; the stored term is in dtString, not in dtIri.
     const note = await as(writer, 'POST', '/triples', t(base + 'lit', RDFS + 'comment', SH + 'NodeShape', true));
     expect(note.statusCode).toBe(201);
     expect((await as(writer, 'POST', '/triples', t(base + 'lit', base + 'name', 'Alice', true))).statusCode).toBe(201);

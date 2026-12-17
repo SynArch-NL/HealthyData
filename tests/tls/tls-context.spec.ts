@@ -79,6 +79,12 @@ describe('TLS listener and certificate reload', () => {
     };
   });
 
+  /** Replaces the certificate and waits until it is the served one, whatever the test before left. */
+  async function serve(material: { cert: string; key: string; fingerprint: string }): Promise<void> {
+    install(material);
+    await waitFor(() => service.current()?.fingerprint === material.fingerprint);
+  }
+
   afterEach(() => vi.restoreAllMocks());
   afterAll(async () => {
     await close?.();
@@ -86,6 +92,7 @@ describe('TLS listener and certificate reload', () => {
   });
 
   it('serves the configured certificate over HTTPS and reports its expiry', async () => {
+    await serve(first);
     const response = await get(port, first.cert, false);
 
     expect(response).toMatchObject({ status: 200, fingerprint: first.fingerprint });
@@ -94,11 +101,11 @@ describe('TLS listener and certificate reload', () => {
   });
 
   it('serves a replaced certificate without a restart, and keeps an open connection working', async () => {
+    await serve(first);
     const keepAlive = new Agent({ keepAlive: true, maxSockets: 1 });
     expect(await get(port, first.cert, keepAlive)).toMatchObject({ status: 200, fingerprint: first.fingerprint, reused: false });
 
-    install(second);
-    await waitFor(() => service.current()?.fingerprint === second.fingerprint);
+    await serve(second);
 
     // A new connection gets the new certificate ...
     expect(await get(port, second.cert, false)).toMatchObject({ status: 200, fingerprint: second.fingerprint });
@@ -109,27 +116,28 @@ describe('TLS listener and certificate reload', () => {
   });
 
   it('keeps the current certificate when a replacement is broken, and logs it once', async () => {
+    await serve(second);
     const errors = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
 
     writeFileSync(`${certFile}.new`, 'not a certificate');
     renameSync(`${certFile}.new`, certFile);
-    await new Promise((resolve) => setTimeout(resolve, 1200));
+    await waitFor(() => errors.mock.calls.length > 0);
+    // The same broken files once more, as the periodic check finds them.
     expect(service.reload()).toBe(false);
+    expect(errors).toHaveBeenCalledTimes(1);
     expect(await get(port, second.cert, false)).toMatchObject({ status: 200, fingerprint: second.fingerprint });
 
     // A certificate with a key that is not its own.
     writeFileSync(`${certFile}.new`, readFileSync(first.cert));
     renameSync(`${certFile}.new`, certFile);
-    await new Promise((resolve) => setTimeout(resolve, 1200));
+    await waitFor(() => errors.mock.calls.length > 1);
     expect(service.reload()).toBe(false);
-    expect(await get(port, second.cert, false)).toMatchObject({ status: 200, fingerprint: second.fingerprint });
-
     expect(errors).toHaveBeenCalledTimes(2);
     expect(String(errors.mock.calls[1]![0])).toContain('does not belong to the certificate');
+    expect(await get(port, second.cert, false)).toMatchObject({ status: 200, fingerprint: second.fingerprint });
 
     // Repaired: the files belong together again and are served.
-    install(first);
-    await waitFor(() => service.current()?.fingerprint === first.fingerprint);
+    await serve(first);
     expect(await get(port, first.cert, false)).toMatchObject({ status: 200, fingerprint: first.fingerprint });
   });
 

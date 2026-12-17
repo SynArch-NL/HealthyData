@@ -23,18 +23,17 @@ interface TableCounts {
   valueList: number;
   dtString: number;
   dtBoolean: number;
+  dtIri: number;
 }
 
 /**
  * Applies `sql/fixtures/*.sql` the way `npm run seed` does: file by file, in name order,
- * against the schema of `sql/OneDB Postgres.sql`. The seed runs on every container start, but
- * no other suite exercised it, so a fixture that stopped matching the schema (for example an
- * `ON CONFLICT` target that no longer names a unique constraint) only surfaced in a stack.
+ * against the schema of `sql/OneDB Postgres.sql`. `tests/onedb-roles.e2e-spec.ts` runs the same
+ * files as `onedb_api` and checks only that they succeed; this suite checks what they store.
  */
 describe('generic seed fixtures', () => {
   let moduleRef: TestingModule | undefined;
   let databaseService: DatabaseService | undefined;
-  let suiteReady = false;
 
   beforeAll(async () => {
     configureOneDbTestEnv();
@@ -50,46 +49,26 @@ describe('generic seed fixtures', () => {
 
     await ensureOneDbTestSchema(resolvedDatabaseService);
     await resetOneDbTestData(resolvedDatabaseService);
-    suiteReady = true;
+    await applyFixtures(resolvedDatabaseService, listFixtureFiles());
   });
 
   afterAll(async () => {
-    if (suiteReady && databaseService) {
-      await resetOneDbTestData(databaseService);
-    }
-
     await moduleRef?.close();
   });
 
-  it('applies every fixture file against the current schema and stays idempotent', async () => {
-    if (!suiteReady || !databaseService) {
-      return;
-    }
+  it('stores every value and triple of the fixtures, and nothing more when they are applied again', async () => {
+    // The exact numbers: a fixture leaves out a triple when it cannot find one of its values.
+    const expected: TableCounts = { triples: 8, valueList: 14, dtString: 3, dtBoolean: 1, dtIri: 10 };
+    expect(await readTableCounts(databaseService!)).toEqual(expected);
 
-    const fixtureFiles = listFixtureFiles();
-    expect(fixtureFiles.length).toBeGreaterThan(0);
+    await applyFixtures(databaseService!, listFixtureFiles());
 
-    await applyFixtures(databaseService, fixtureFiles);
-    const afterFirstRun = await readTableCounts(databaseService);
-
-    expect(afterFirstRun.triples).toBeGreaterThan(0);
-    expect(afterFirstRun.valueList).toBeGreaterThan(0);
-    expect(afterFirstRun.dtString).toBeGreaterThan(0);
-    expect(afterFirstRun.dtBoolean).toBeGreaterThan(0);
-
-    await applyFixtures(databaseService, fixtureFiles);
-    const afterSecondRun = await readTableCounts(databaseService);
-
-    expect(afterSecondRun).toEqual(afterFirstRun);
+    expect(await readTableCounts(databaseService!)).toEqual(expected);
   });
 
   it('keeps every seeded value stored once', async () => {
-    if (!suiteReady || !databaseService) {
-      return;
-    }
-
-    for (const tableName of ['dtString', 'dtBoolean']) {
-      const duplicates = await databaseService.query<CountRow>(
+    for (const tableName of ['dtString', 'dtBoolean', 'dtIri']) {
+      const duplicates = await databaseService!.query<CountRow>(
         `SELECT COUNT(*) AS "count"
          FROM (
            SELECT "value"
@@ -102,14 +81,15 @@ describe('generic seed fixtures', () => {
       expect(toNumber(duplicates.rows[0]?.count), `${tableName} has duplicate values`).toBe(0);
     }
 
-    const orphans = await databaseService.query<CountRow>(
+    const orphans = await databaseService!.query<CountRow>(
       `SELECT COUNT(*) AS "count"
        FROM "valueList" vl
        LEFT JOIN "dtString" ds ON vl."dataTypeId" = 11 AND ds."id" = vl."valueId"
        LEFT JOIN "dtBoolean" db ON vl."dataTypeId" = 12 AND db."id" = vl."valueId"
-       WHERE vl."dataTypeId" IN (11, 12)
-         AND ds."id" IS NULL
-         AND db."id" IS NULL`,
+       LEFT JOIN "dtIri" di ON vl."dataTypeId" = 14 AND di."id" = vl."valueId"
+       WHERE ds."id" IS NULL
+         AND db."id" IS NULL
+         AND di."id" IS NULL`,
     );
 
     expect(toNumber(orphans.rows[0]?.count), 'valueList rows without a stored value').toBe(0);
@@ -145,6 +125,7 @@ async function readTableCounts(databaseService: DatabaseService): Promise<TableC
     valueList: await count('valueList'),
     dtString: await count('dtString'),
     dtBoolean: await count('dtBoolean'),
+    dtIri: await count('dtIri'),
   };
 }
 

@@ -35,6 +35,7 @@ describe('DTO validation metadata', () => {
     ]);
 
     expect(unmarked).toEqual([]);
+    expect(requestFields().filter(({ rules, nested }) => nested && !rules.has('nestedValidation')).map(({ name }) => name)).toEqual([]);
   });
 
   it('gives every array of a request a maximum length', () => {
@@ -42,7 +43,7 @@ describe('DTO validation metadata', () => {
     expect(arrays.filter(({ rules }) => !rules.has('isArray')).map(({ name }) => `${name} (no @IsArray)`)).toEqual([]);
     expectOnly(arrays.filter(({ rules }) => !rules.has('arrayMaxSize')).map(({ name }) => name), {
       known: {
-        // Bounded by HTTP_BODY_LIMIT_BYTES alone, until #151 decides on their maximum.
+        // Bounded by HTTP_BODY_LIMIT_BYTES alone. #151 gives them a maximum that is a setting; then they are accepted, as the two below.
         '#151': [
           'CreateTripleBatchDto.items', 'TripleTransactionDto.deleteTripleIds', 'TripleTransactionDto.insert',
           'ShapeDefinitionDto.properties', 'ShapePropertyDefinitionDto.in',
@@ -55,11 +56,13 @@ describe('DTO validation metadata', () => {
     });
   });
 
-  it('checks every id and cursor of a request with @IsDatabaseId()', () => {
-    // Without it PostgreSQL refuses the value, which answers 500 (#67).
-    const ids = requestFields().filter(({ property }) => /(^|[a-z])Ids?$|[cC]ursor$/.test(property));
+  it('checks every id and cursor of a body or a query with @IsDatabaseId()', () => {
+    // Without it PostgreSQL refuses the value, which answers 500. The ids of a path are no DTO fields: #67.
+    const ids = requestFields().filter(({ property }) => /(^i|[a-z]I)ds?$|[cC]ursor$/.test(property));
     expect(ids.map(({ name }) => name)).toContain('TripleTransactionDto.deleteTripleIds');
-    expect(ids.filter(({ rules }) => !rules.has('isDatabaseId')).map(({ name }) => name)).toEqual([]);
+    expectOnly(ids.filter(({ rules }) => !rules.has('isDatabaseId')).map(({ name }) => name), {
+      accepted: { 'ShapeDefinitionDto.id': "the caller's name for a JSON shape, not an id of the database" },
+    });
   });
 });
 

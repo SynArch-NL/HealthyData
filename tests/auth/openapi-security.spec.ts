@@ -59,7 +59,8 @@ describe('OpenAPI document', () => {
   it('gives every operation a schema for its success response', () => {
     const without = Object.entries(document.paths).flatMap(([path, item]) => Object.entries(item).flatMap(([method, { responses }]) => {
       const success = Object.entries(responses).filter(([status]) => status.startsWith('2')).map(([, response]) => response as { content?: Record<string, { schema?: object }> });
-      const described = success.length > 0 && success.every(({ content }) => Object.values(content ?? {}).some(({ schema }) => schema && Object.keys(schema).length > 0));
+      // `{ type: 'object' }` alone says nothing.
+      const described = success.length > 0 && success.every(({ content }) => Object.values(content ?? {}).some(({ schema }) => Object.keys(schema ?? {}).some((key) => key !== 'type')));
       return described ? [] : [`${method.toUpperCase()} ${path}`];
     }));
     expectOnly(without, {

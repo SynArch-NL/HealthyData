@@ -1,4 +1,3 @@
-import { readdirSync } from 'node:fs';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -13,34 +12,34 @@ import { ValueReadService } from '../src/infrastructure/onedb-values/value-read.
 import { CoreDatasetRepository, type CoreTerm } from '../src/validation/shacl/core-dataset';
 import { OneDbSubjectGraphRepository } from '../src/validation/shacl/onedb-subject-graph.repository';
 import { ShapeRepository } from '../src/validation/shacl/shape.repository';
+import { parseEnv } from '../src/validation/env.schema';
 import { configureOneDbTestEnv, ensureOneDbTestDatabase, ensureOneDbTestSchema, resetOneDbTestData } from './onedb-test-db';
-import { SQL_FILES } from './source-rules.helper';
+import { loadSource, sqlHolders } from './source-rules.helper';
 
 // PostgreSQL takes at most 65,535 parameters per statement, so a list goes in as one array parameter
-// (AGENTS.md, "Rules"; #154). Each method that holds a statement runs here against the database, with
-// one input and with a thousand: the text of its statements may not depend on the number of inputs. A
-// new method or repository with a statement fails the last two tests until it is listed.
+// (AGENTS.md, "Rules"; #154). Each method that holds a statement for a list runs here against the
+// database, with one input and with a thousand: the text of its statements may not depend on the number
+// of inputs. Any other method, function or constant with SQL is listed too, so a new one fails the last
+// test until it is here.
 
 const MANY = 1_000;
 const EX = 'https://generic.test/bulk/', SH = 'http://www.w3.org/ns/shacl#', RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
 
-/** The classes with statements, by their file. */
-const REPOSITORIES = {
-  'src/infrastructure/onedb-triples/triple.repository.ts': TripleRepository,
-  'src/infrastructure/onedb-values/one-db-value.repository.ts': OneDbValueRepository,
-  'src/validation/shacl/core-dataset.ts': CoreDatasetRepository,
-  'src/validation/shacl/onedb-subject-graph.repository.ts': OneDbSubjectGraphRepository,
-  'src/validation/shacl/shape.repository.ts': ShapeRepository,
-};
-
-/** The methods with a statement that take no list: one id, one value or one page. */
+/** What holds SQL or runs it, and takes no list: one id, one value or one page. */
 const WITHOUT_A_LIST = [
-  'TripleRepository.insertTriple', 'TripleRepository.findTripleById',
+  'TripleRepository.insertTriple', 'TripleRepository.findTripleById', 'TripleRepository.findBySubject', 'TripleRepository.findBySubjectAndPredicate',
   'OneDbValueRepository.insertValueList', 'OneDbValueRepository.findValueListByIdInExecutor', 'OneDbValueRepository.findValueListByDataTypeAndValueId',
   'OneDbValueRepository.findValueListIdsByExactValue', 'OneDbValueRepository.findStoredValueIdsByExactValue',
   'CoreDatasetRepository.read', 'CoreDatasetRepository.count', 'CoreDatasetRepository.lastTripleId', 'CoreDatasetRepository.shapeFingerprint',
   'OneDbSubjectGraphRepository.readSubjectGraph',
+  // The statements of a transaction, the validation lock and /health, and the call that runs any statement.
+  'DatabaseService.checkHealth', 'DatabaseService.exclusiveTransaction', 'DatabaseService.executeQuery', 'DatabaseService.replacePool',
+  'DatabaseService.rollbackQuietly', 'DatabaseService.transactionOn', 'ATTRIBUTION_SQL', 'LOCK_TIMEOUT_SQL', 'RESET_LOCK_TIMEOUT_SQL', 'validationLock',
 ];
+/** Parts of the statements of the methods below, which run with them. */
+const PARTS = ['SELECT_ROWS', 'TripleRepository.findMany', 'appendSubjectGraphPatternClause', 'qualifierCondition', 'qualifierJoin', 'valueMatch'];
+/** One `DELETE` with an array parameter; source-rules.spec.ts lists its text (#143). */
+const OUTSIDE_A_REPOSITORY = ['TripleService.mutateTriples'];
 
 /** One kind of value per form of statement: the tables without and with a qualifier, and those that compare a hash. */
 const KINDS: Record<string, (i: number) => ValueStorageInput> = {
@@ -101,12 +100,9 @@ describe('Statements for a list of inputs', () => {
   /** Each method with a statement for a list, called with n inputs. */
   const FOR_A_LIST: Record<string, (n: number) => Promise<unknown>> = {
     'TripleRepository.insertTriples': (n) => triples.insertTriples(rows(n)),
-    'TripleRepository.findMany': async (n) => {
-      const ids = iris.slice(0, n);
-      await triples.findByIds(stored.slice(0, n));
-      await triples.findBySubjects(ids);
-      await triples.findByFilters({ subjectValueListIds: ids, predicateValueListIds: ids, objectValueListIds: ids, limit: 10, offset: 0 });
-    },
+    'TripleRepository.findByIds': (n) => triples.findByIds(stored.slice(0, n)),
+    'TripleRepository.findBySubjects': (n) => triples.findBySubjects(iris.slice(0, n)),
+    'TripleRepository.findByFilters': (n) => triples.findByFilters({ subjectValueListIds: iris.slice(0, n), predicateValueListIds: iris.slice(0, n), objectValueListIds: iris.slice(0, n), limit: 10, offset: 0 }),
     // The objects of a pattern; the number of patterns has a test of its own.
     'TripleRepository.findSubjectIdsMatchingPatterns': (n) => triples.findSubjectIdsMatchingPatterns([{ predicateValueListIds: iris.slice(0, n), objectValueListIds: iris.slice(0, n) }], 10),
     ...Object.fromEntries(Object.entries(KINDS).flatMap(([kind, input]) => {
@@ -150,12 +146,13 @@ describe('Statements for a list of inputs', () => {
   });
 
   it('the reads of the stored shapes have the same statements for 1 and for 1,000 shapes', async () => {
-    const [type, nodeShape, targetClass, property, path] = await store([RDF + 'type', SH + 'NodeShape', SH + 'targetClass', SH + 'property', SH + 'path'].map((value) => ({ type: 'uri', value })));
+    const [type, nodeShape, targetClass, property, path, ...nodes] = await store([RDF + 'type', SH + 'NodeShape', SH + 'targetClass', SH + 'property', SH + 'path', ...Array.from({ length: MANY }, (_, i) => `${EX}shape/${i}`)]
+      .map((value) => ({ type: 'uri', value })));
     const seen: Record<string, string[][]> = {};
     for (const n of [1, MANY]) {
       // Shape i is a node shape and the property shape of the shape before it.
-      await triples.insertTriples(Array.from({ length: n }, (_, i) => [[type, nodeShape], [targetClass, iris[0]], [property, iris[(i + 1) % n]], [path, iris[0]]]
-        .map(([predicate, object]) => ({ subjectValueListId: iris[i]!, predicateValueListId: predicate!, objectValueListId: object! }))).flat());
+      await triples.insertTriples(Array.from({ length: n }, (_, i) => [[type, nodeShape], [targetClass, nodeShape], [property, nodes[(i + 1) % n]], [path, type]]
+        .map(([predicate, object]) => ({ subjectValueListId: nodes[i]!, predicateValueListId: predicate!, objectValueListId: object! }))).flat());
       for (const [name, read] of Object.entries(FOR_STORED_SHAPES)) (seen[name] ??= []).push(await statementsOf(read));
     }
     for (const [name, [one, many]] of Object.entries(seen)) {
@@ -164,29 +161,18 @@ describe('Statements for a list of inputs', () => {
     }
   });
 
-  it('the subject search adds two array parameters for a pattern, of which it takes at most TRIPLE_SEARCH_MAX_PATTERNS', async () => {
+  it('the subject search adds two array parameters for a pattern, of which a request has at most 50', async () => {
     const pattern = { predicateValueListIds: [iris[0]!], objectValueListIds: [iris[1]!] };
     const of = async (n: number) => (await statementsOf(() => triples.findSubjectIdsMatchingPatterns(Array.from({ length: n }, () => pattern), 10))).map(placeholders);
     expect(await of(1)).toEqual([3]);
     expect(await of(50)).toEqual([101]);
+    // The largest value that the setting takes.
+    expect(parseEnv({ ...process.env, TRIPLE_SEARCH_MAX_PATTERNS: '50' }).TRIPLE_SEARCH_MAX_PATTERNS).toBe(50);
+    expect(() => parseEnv({ ...process.env, TRIPLE_SEARCH_MAX_PATTERNS: '51' })).toThrow(/TRIPLE_SEARCH_MAX_PATTERNS/);
   });
 
-  it('every method with a statement is listed here', () => {
-    const methods = Object.values(REPOSITORIES).flatMap((repository) => Object.entries(Object.getOwnPropertyDescriptors(repository.prototype))
-      .filter(([, { value }]) => typeof value === 'function' && /\.query\s*(<[^(]*>)?\(/.test(String(value)))
-      .map(([name]) => `${repository.name}.${name}`)).filter((name) => !name.endsWith('.constructor'));
-    const listed = [...Object.keys(FOR_A_LIST).map((name) => name.split(' ')[0]!), ...Object.keys(FOR_STORED_SHAPES), ...WITHOUT_A_LIST];
-    expect([...new Set(listed)].sort()).toEqual(methods.sort());
-  });
-
-  it('every file with statements is listed here', () => {
-    const files = (readdirSync('src', { recursive: true, encoding: 'utf8' })).map((path) => `src/${path.replaceAll('\\', '/')}`).filter((path) => SQL_FILES.test(path));
-    expect(files.sort()).toEqual([
-      ...Object.keys(REPOSITORIES),
-      // Runs the statements of the others, and its own for a transaction and /health; it takes no list.
-      'src/infrastructure/db/database.service.ts',
-      // The port that onedb-subject-graph.repository.ts implements: an interface.
-      'src/validation/shacl/subject-graph.repository.ts',
-    ].sort());
-  });
+  it('everything in src/ that holds SQL is listed here', () => {
+    const listed = [...Object.keys(FOR_A_LIST).map((name) => name.split(' ')[0]!), ...Object.keys(FOR_STORED_SHAPES), ...WITHOUT_A_LIST, ...PARTS, ...OUTSIDE_A_REPOSITORY];
+    expect([...new Set(listed)].sort()).toEqual(sqlHolders(loadSource()));
+  }, 60_000);
 });

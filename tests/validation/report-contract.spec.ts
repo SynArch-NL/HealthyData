@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { DatabaseService } from '../../src/infrastructure/db/database.service';
@@ -109,6 +110,83 @@ describe('the validation report contract (#129)', () => {
       // sh:maxCount 0 fails on any value; a path with zero steps has the focus node itself as a value.
       const result = await service().validate(dataset(`ex:S a sh:NodeShape; sh:targetNode ex:x; sh:property [sh:path ${path}; sh:maxCount 0]. ex:x ex:p ex:y; ex:q ex:y. ex:y ex:p ex:x; ex:q ex:x.`));
       expect(result.errors).toEqual([expect.objectContaining({ code: 'MaxCountViolation', path: text })]);
+    });
+  });
+
+  // The worker gives the nodes of the shapes' lists and paths a hash of their IRI as label; a client
+  // knows only the IRI (#216). ex:l is such a node in each case.
+  describe('a node of the lists and paths of the shapes', () => {
+    const list = 'ex:L a sh:NodeShape; sh:in ex:l. ex:l rdf:first ex:m; rdf:rest rdf:nil. ';
+    const shape = (constraint: string) => `${list}ex:S a sh:NodeShape; sh:targetNode ex:x; ${constraint}. `;
+    const only = async (turtle: string) => {
+      const result = await service().validate(dataset('@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>. ' + turtle));
+      expect(JSON.stringify(result)).not.toMatch(/[0-9a-f]{64}/);
+      expect(result.errors).toHaveLength(1);
+      return { ...result.errors[0]!, applied: result.appliedShapeIds };
+    };
+
+    it('is named by its IRI as the shape of a result and among the applied shapes', async () => {
+      const own = await only(`${list}ex:l a sh:NodeShape; sh:targetNode ex:x; sh:nodeKind sh:Literal.`);
+      expect(own).toMatchObject({ shapeId: `${EX}l`, sourceShape: `${EX}l`, applied: [`${EX}l`] });
+    });
+
+    it('is named by its IRI in the engine\'s messages', async () => {
+      expect((await only(shape('sh:hasValue ex:l'))).message).toBe(`Value must be <${EX}l>`);
+      expect((await only(shape('sh:not ex:l') + 'ex:l sh:nodeKind sh:IRI.')).message).toBe(`Value does have shape <${EX}l>`);
+      // The engine writes the members of sh:in without brackets, IRIs included, and each member once.
+      expect((await only(shape('sh:in (ex:l ex:other ex:l)'))).message).toBe(`Value is not in ${EX}l, ${EX}other`);
+      expect((await only(shape('sh:in (ex:l); sh:message "Expected{$in}"'))).message).toBe(`Expected${EX}l`);
+    });
+
+    // A label starts with a hexadecimal digit, so by its label ex:l would come before every IRI.
+    it('keeps its place by its IRI in the order of the results', async () => {
+      const result = await service().validate(dataset(`@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>. ${list}${['l', 'z', 'a'].map((name) => `ex:${name} a sh:NodeShape; sh:targetNode ex:x; sh:nodeKind sh:Literal.`).join(' ')}`));
+      expect(result.errors.map((error) => error.shapeId)).toEqual([`${EX}a`, `${EX}l`, `${EX}z`]);
+    });
+
+    it('is named by its IRI where it is the message itself', async () => {
+      expect((await only(shape('sh:nodeKind sh:Literal; sh:message ex:l'))).message).toBe(`${EX}l`);
+    });
+
+    // Each label in a text becomes a whole IRI: 140 of 4 MB are more than a string can hold. Such a text
+    // is not built; the report leaves the result out, as it does with any that is too long.
+    it('does not make a message longer than a report may be', async () => {
+      const node = `${EX}${'l'.repeat(4_000_000)}`;
+      const label = createHash('sha256').update(node).digest('hex');
+      const shapes = dataset(`@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>. ex:L a sh:NodeShape; sh:in <${node}>. <${node}> rdf:first ex:m; rdf:rest rdf:nil.
+        ex:S a sh:NodeShape; sh:targetNode ex:x; sh:nodeKind sh:Literal; sh:message "${`${label} `.repeat(140)}".`);
+
+      expect(await service().validate(shapes)).toMatchObject({ valid: false, errors: [], truncated: true });
+    });
+
+    it('counts the IRI, not the label, against the length of the report', async () => {
+      const node = `${EX}${'l'.repeat(2_500_000)}`;
+      const result = await service().validate(dataset(`@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>. ex:L a sh:NodeShape; sh:in <${node}>. <${node}> rdf:first ex:m; rdf:rest rdf:nil.
+        ex:S a sh:NodeShape; sh:targetNode ex:x, ex:y; sh:hasValue <${node}>.`));
+      expect(result).toMatchObject({ valid: false, truncated: true });
+      expect(result.errors.map((error) => error.message === `Value must be <${node}>`)).toEqual([true]);
+    });
+
+    // Each of 100 results tries the same nested result, which fits with the label and not with its IRI. To
+    // look through its 3.3 million characters each time takes over half a minute.
+    it('looks through a limited number of characters for one report', async () => {
+      const node = `${EX}${'l'.repeat(900_000)}`;
+      const message = `${'a'.repeat(3_300_000)} ${createHash('sha256').update(node).digest('hex')}`;
+      const shapes = dataset(`@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>. ex:L a sh:NodeShape; sh:in <${node}>. <${node}> rdf:first ex:m; rdf:rest rdf:nil.
+        ex:N sh:nodeKind sh:Literal; sh:message "${message}". ${Array.from({ length: 100 }, (_, i) => `ex:S${i} sh:targetNode ex:x; sh:node ex:N; sh:message "no".`).join(' ')}`);
+
+      const result = await service({ SHACL_MUTATION_TIMEOUT_MS: '15000' }).validate(shapes);
+      expect(result).toMatchObject({ valid: false, truncated: true });
+      expect(result.errors).toHaveLength(100);
+      expect(result.errors.every((error) => error.details?.length === 0)).toBe(true);
+    }, 30_000);
+
+    it('is named by its IRI after other shapes were validated on the same service', async () => {
+      const core = service();
+      for (const name of ['l', 'k']) {
+        const turtle = `@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>. ex:L a sh:NodeShape; sh:in ex:${name}. ex:${name} rdf:first ex:m; rdf:rest rdf:nil. ex:S a sh:NodeShape; sh:targetNode ex:x; sh:hasValue ex:${name}.`;
+        expect((await core.validate(dataset(turtle))).errors.map((error) => error.message)).toEqual([`Value must be <${EX}${name}>`]);
+      }
     });
   });
 

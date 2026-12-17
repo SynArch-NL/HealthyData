@@ -186,7 +186,7 @@ postgres-cert:
 | `ADMIN_HOST_CIDR`, `PG_HBA_OWNER_USER`, `PG_HBA_OWNER_METHOD` | Optional line for the migration tooling; default role `onedb_owner`, method `cert` (phase 2) |
 | `PG_HBA_LOCAL_METHOD` | The local socket; default `peer` on a host, `trust` in a container, where only `docker compose exec` reaches the socket |
 
-HD's development stack runs it from `docker/postgres/initdb/30-pg-hba.sh` with `PG_HBA_API_USER=onedb_api`, `PG_HBA_API_METHOD=cert`, `ADMIN_HOST_CIDR` (the `net-db` subnet, which the schema step shares with HD; the role in the certificate keeps them apart), `PG_HBA_OWNER_USER=onedb_owner` and `PG_HBA_DATABASE=onedb` (since phase 2; before it `onedb` with `cert` from phase 1b.1 and `scram-sha-256` before that, and the database `postgres` for the test bootstrap inside the stack, which `onedb_api` cannot run). Like every init script this runs only on an empty data volume. An existing volume keeps its `pg_hba.conf` (the image's default accepts passwords with or without TLS; a phase 0 volume has `scram-sha-256` for `onedb`); to apply the new one without touching data:
+HD's development stack runs it from `docker/postgres/initdb/30-pg-hba.sh` with `PG_HBA_API_USER=onedb_api`, `PG_HBA_API_METHOD=cert`, `ADMIN_HOST_CIDR` (the `net-db` subnet, which the schema step shares with HD; the role in the certificate keeps them apart), `PG_HBA_OWNER_USER=onedb_owner` and `PG_HBA_DATABASE=onedb` (since phase 2; before it `onedb` with `cert` from phase 1b.1 and `scram-sha-256` before that, and the database `postgres` for the test bootstrap inside the stack, which `onedb_api` cannot run). Like every init script this runs only on an empty data volume. An existing volume keeps its `pg_hba.conf`; to apply a newer one without touching data:
 
 ```bash
 docker compose exec postgres sh -c 'sh /pki/pg-hba.sh > "$PGDATA/pg_hba.conf"'
@@ -196,48 +196,25 @@ docker compose exec postgres psql -U onedb -d onedb -c 'SELECT * FROM pg_hba_fil
 
 The last query shows the rules PostgreSQL has loaded and an `error` column for a line it could not parse.
 
-**Moving an existing development volume to client certificates (phase 1b.1), once.** The new `api` connects without a password, so `pg_hba.conf` must say `cert` before it starts. Write the file in the running (old) `postgres` container with the new method, then bring up the new stack, which adds `api-db-cert` and recreates `postgres` and `api` with the same data volume:
-
-```bash
-docker compose exec -e PG_HBA_API_METHOD=cert postgres sh -c 'sh /pki/pg-hba.sh > "$PGDATA/pg_hba.conf"'
-docker compose exec postgres psql -U onedb -d onedb -c 'SELECT pg_reload_conf()'
-docker compose up -d --build
-docker compose exec postgres psql -U onedb -d onedb -c "SELECT user_name, auth_method FROM pg_hba_file_rules WHERE type = 'hostssl'"
-```
-
-Between the reload and the new `api`, the old HD (with a password) cannot log in. The data is untouched; to go back, write the file again with `-e PG_HBA_API_METHOD=scram-sha-256` and start the previous stack.
-
 ### Database roles (phase 2)
 
-HD connects as `onedb_api`, which reads and writes rows and nothing else: no `CREATE`, `ALTER`, `DROP` or `TRUNCATE`, and the datatype catalog `dataTypes` read-only. The schema file is applied as `onedb_owner`, which owns the database and every object in its public schema but cannot create roles or databases. The image's bootstrap superuser (`POSTGRES_USER`, `onedb` in the stacks) runs the init scripts and administration over the local socket only; `pg_hba.conf` has no TCP line for it. Both roles log in with a client certificate whose CN is the role (method `cert`) and have no password.
+HD connects as `onedb_api`, which reads and writes rows and nothing else: no `CREATE`, `ALTER`, `DROP` or `TRUNCATE`, and the datatype catalog `dataTypes` read-only. The schema file is applied as `onedb_owner`, which owns the database and every table in its public schema but cannot create roles or databases. The image's bootstrap superuser (`POSTGRES_USER`, `onedb` in the stacks) runs the init scripts and administration over the local socket only; `pg_hba.conf` has no TCP line for it. Both roles log in with a client certificate whose CN is the role (method `cert`) and have no password.
 
-- `sql/OneDB Owner Role.sql` creates `onedb_owner` and hands it the database and every table, view, sequence and function of the public schema that another role owns; `sql/OneDB API Role.sql` creates `onedb_api`, grants it the rows of every table and sequence, takes back writing `dataTypes`, and sets default privileges, so that tables a later schema version creates as `onedb_owner` are `onedb_api`'s to read and write as well. Both are idempotent and run as the superuser, in that order: on a new volume by `docker/postgres/initdb/20-onedb-roles.sh` after the schema, on an existing one once by hand (below), and again whenever the schema file was applied by another role (the test bootstrap applies it as its superuser). `REASSIGN OWNED BY` the bootstrap superuser is not used: it also owns the system catalogs, which cannot change hands.
+- `sql/OneDB Owner Role.sql` creates `onedb_owner` and hands it the database and every table of the public schema that another role owns, with the sequences of their identity columns; `sql/OneDB API Role.sql` creates `onedb_api`, grants it the rows of every table and sequence, takes back writing `dataTypes`, and sets default privileges, so that tables a later schema version creates as `onedb_owner` are `onedb_api`'s to read and write as well. Both are idempotent and run as the superuser, in that order: on a new volume by `docker/postgres/initdb/20-onedb-roles.sh` after the schema, and by hand (below) whenever the schema file was applied by another role (the test bootstrap applies it as its superuser). `REASSIGN OWNED BY` the bootstrap superuser is not used: it also owns the system catalogs, which cannot change hands.
 - A migration host group applies the schema file as `onedb_owner`: in HD's stack the one-shot service `schema` (the `postgres` image's `psql` with `PGSSLMODE=verify-full` and the certificate of `schema-cert`, CN `onedb_owner`, SAN `onedb-owner.<stack>.test`) on every `up`; HD's `api` waits for it to complete. In a deployment, the migration step of the pipeline or a migration host, never HD.
 - The CA's policy lists `onedb_api` and `onedb_owner` as CNs and their SANs; HD's database client certificate becomes `CERT_SUBJECT=onedb_api`, `CERT_SANS=onedb-api.<stack>.test`.
 - The test suites log in as the bootstrap superuser of a disposable database, because they create it and apply the schema and both role files; HD's own statements then run as `onedb_api`, and the tables are emptied as `onedb_owner`. `tests/onedb-roles.e2e-spec.ts` checks the role files and what each role may do. They no longer run inside the stack.
 
-**Moving an existing development volume to the roles, once.** The roles are created by the superuser over the local socket of the running (old) `postgres`; `pg_hba.conf` gets the two role lines; then the new stack issues the new certificates (the CA restarts with the new policy lists, and the changed sidecar issues afresh, which is when step-ca checks the policy), runs the schema step and recreates HD as `onedb_api`:
+**The role files on an existing volume.** The superuser applies them over the local socket; they change no data and can run again:
 
 ```bash
 docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U onedb -d onedb \
   -f "/workspace/sql/OneDB Owner Role.sql" -f "/workspace/sql/OneDB API Role.sql"
-docker compose exec postgres sh -c 'cp -p "$PGDATA/pg_hba.conf" "$PGDATA/pg_hba.conf.before-roles"'
-docker compose exec -e PG_HBA_API_USER=onedb_api -e PG_HBA_DATABASE=onedb -e ADMIN_HOST_CIDR=10.231.1.0/24 \
-  postgres sh -c 'sh /pki/pg-hba.sh > "$PGDATA/pg_hba.conf"'
-docker compose exec postgres psql -U onedb -d onedb -c 'SELECT line_number, type, user_name, auth_method, error FROM pg_hba_file_rules'
-docker compose exec postgres psql -U onedb -d onedb -c 'SELECT pg_reload_conf()'
-docker compose up -d --build
-docker compose exec postgres psql -U onedb -d onedb -c "SELECT user_name, address, auth_method FROM pg_hba_file_rules WHERE type = 'hostssl'"
 ```
 
-Set `POSTGRES_PASSWORD` in `.env` first (the compose file requires it; on an existing volume the value is not used). Check `pg_hba_file_rules` before the reload: a line PostgreSQL cannot parse shows in its `error` column, and the copy `pg_hba.conf.before-roles` is the way back. A PostgreSQL container without HD's `sql/` mounted (a consumer's) takes the role files over stdin instead: `docker exec -i <postgres> psql -v ON_ERROR_STOP=1 -U onedb -d onedb < "OneDB Owner Role.sql"`, then the same for `OneDB API Role.sql`. Between the reload and the new `api`, the old HD (as `onedb`) cannot log in. The data is untouched. To go back, write `pg_hba.conf` again with `-e PG_HBA_API_USER=onedb` and start the previous stack: the roles may stay, and the old HD, as the superuser `onedb`, keeps every right on tables now owned by `onedb_owner`. To remove the roles as well, as the superuser in the OneDB database (`DROP OWNED` works per database; run it in every database where the roles own or were granted something):
+A PostgreSQL container without HD's `sql/` mounted (a consumer's) takes them over stdin instead: `docker exec -i <postgres> psql -v ON_ERROR_STOP=1 -U onedb -d onedb < "OneDB Owner Role.sql"`, then the same for `OneDB API Role.sql`.
 
-```sql
-REASSIGN OWNED BY onedb_owner TO onedb;   -- the database and its objects back to the bootstrap superuser
-DROP OWNED BY onedb_owner;                -- what is left: default privileges, grants
-DROP OWNED BY onedb_api;
-DROP ROLE onedb_api, onedb_owner;
-```
+A volume from before the roles (27 October 2026) or from before client certificates (23 October 2026) has no place here any more: every one in use has been moved. This document at commit `ae4abce` has the steps. Such a volume first needs the conversion of [ADR 0002](../architecture/adr-0002-one-table-per-rdf-term-kind.md), rule 4, without which the schema step refuses it.
 
 - **The bootstrap superuser's password on an existing volume.** `POSTGRES_PASSWORD` is read by initdb only; an existing volume keeps the password it was created with (in older stacks the `change-me` of the compose file). Over TCP the superuser has no `pg_hba` line, so the password opens nothing; to replace it anyway, set it from the secret without putting it on a command line: interactively in `docker compose exec postgres psql -U onedb -d onedb` with `\password onedb`, or without a prompt from the container's environment with psql's `\getenv pw POSTGRES_PASSWORD` followed by `ALTER ROLE onedb PASSWORD :'pw';` (after the `.env` value reached the container).
 - **`ANALYZE` in a migration step.** `onedb_owner` owns the database, not the cluster's shared catalogs, so a database-wide `ANALYZE` (or `vacuumdb --analyze-only` without a schema) run as `onedb_owner` warns about every shared catalog it may not analyze. Restrict it to the public schema (`vacuumdb --analyze-only --schema=public`). HD's own schema step runs no `ANALYZE`.

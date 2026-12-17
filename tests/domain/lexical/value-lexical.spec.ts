@@ -105,4 +105,31 @@ describe('shared lexical helpers', () => {
     expect(looksLikeAbsoluteUri('relative/path')).toBe(false);
     expect(() => normalizeAndValidateAbsoluteUri('relative/path', 'subject.value')).toThrow(BadRequestException);
   });
+
+  it.each([
+    'http://x', 'https://example.org/path?q=1#f', 'HTTP://EXAMPLE.ORG', 'http:foo', 'http:/foo', 'ftp:h', 'ws://h', 'wss://h:443/x',
+    'http://user:pw@h/', 'http://h:', 'http://1.2.3.4', 'http://[::1]', 'http://[::1]:8080/', 'http://exa_mple.org', 'http://a..b',
+    'http://é.org', 'https://example.org/x y', 'http://x ', ' http://x', 'file://', 'file:///tmp/x', 'mailto:x', 'mailto:', 'urn:a', 'a:',
+    'urn:healthydata:onedb:meta:x', 'tel:+31', 'data:text/plain,hi', 'x:y:z', 'Tijd: 13:45', 'Note: hi', 'Error: something went wrong',
+    'javascript:alert(1)', 'about:blank', 'C:\\path',
+    // IPv4 in its short, hexadecimal and octal forms, a trailing dot, an IPv4-mapped IPv6 address, a port
+    // with leading zeros, a label that only looks numeric.
+    'http://1.2.3', 'http://0x7f.1', 'http://127.1', 'http://1.2.3.4.', 'http://[::ffff:1.2.3.4]', 'http://012.1.1.1', 'http://0x.1',
+    'http://0x', 'http://4294967295', 'http://1.2.65535', 'http://1.a', 'http://h:0000080', 'http://[::1]:80', 'http://1.2.3.4:',
+    'http://exa%41mple.org',
+  ])('takes %j as an absolute URI, as the WHATWG URL parser does', (candidate) => {
+    expect(looksLikeAbsoluteUri(candidate)).toBe(true);
+  });
+
+  it.each([
+    '', 'abc', '13:45:00', '2026-04-15T13:45:00Z', 'key=value', '1abc:x', 'http:', 'http://', 'https://exa mple.org', 'https://[bad',
+    'https://example.org:abc', 'https://example.org:99999', 'http://a:b:c', 'http://exa<mple.org', 'http://exa|mple.org',
+    // An invalid IPv4 address when the last label is a number, an invalid IPv6 address, a port that does
+    // not fit a number.
+    'http://999.999.999.999', 'http://[::::]', 'http://h:999999999999999999999999', 'http://1.2.3.4.5', 'http://12345678901',
+    'http://08.1.1.1', 'http://1.2.3.256', 'http://[1.2.3.4]', 'http://1..2', 'http://4294967296', 'http://1.2.65536', 'http://a.1',
+    'http://a.0x1', 'http://[fe80::1%25eth0]',
+  ])('does not take %j as an absolute URI', (candidate) => {
+    expect(looksLikeAbsoluteUri(candidate)).toBe(false);
+  });
 });

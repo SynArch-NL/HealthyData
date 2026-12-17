@@ -7,8 +7,11 @@ const { parentPort } = require('node:worker_threads');
 const { createHash } = require('node:crypto');
 let cachedHash, cachedValidator, factory, parseRegex;
 // The IRI of a term as the caller knows it: a node of the shapes' lists and paths is a blank node to
-// the engine, labelled by a hash of its IRI (see structuralNodes); reports and filters use the IRI.
-let nameOf = term => term.value;
+// the engine, labelled by a hash of its IRI (see structuralNodes); refusals, reports and filters use the
+// IRI. labels has the IRI of each label in the current validation.
+let labels = new Map();
+const iriOf = label => labels.get(label) ?? label;
+const nameOf = term => term.termType === 'BlankNode' ? iriOf(term.value) : term.value;
 const SH = 'http://www.w3.org/ns/shacl#';
 const RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
 const allowed = new Set(${JSON.stringify(SHACL_CORE_PARAMETERS)});
@@ -63,7 +66,7 @@ function checkShapes(dataset) {
       const qs = bySubject.get(term.value) || [];
       const first = qs.filter(q => q.predicate.value === RDF+'first');
       const rest = qs.filter(q => q.predicate.value === RDF+'rest');
-      if (first.length !== 1 || rest.length !== 1) fail('Malformed RDF list at '+term.value);
+      if (first.length !== 1 || rest.length !== 1) fail('Malformed RDF list at '+nameOf(term));
       qs.forEach(q => shapeQuads.add(q)); result.push(first[0].object); term = rest[0].object;
     }
     return result;
@@ -104,7 +107,7 @@ function checkShapes(dataset) {
     } else path(def.object, 'operand', next);
   }
   function visit(id, stack = new Set()) {
-    if (stack.has(id)) fail('Recursive shape dependency at '+id);
+    if (stack.has(id)) fail('Recursive shape dependency at '+iriOf(id));
     if (shapeNodes.has(id)) return;
     shapeNodes.add(id);
     const next = new Set([...stack, id]);
@@ -186,9 +189,32 @@ function pathText(steps) {
 }
 // A term as the engine tells terms apart: by kind, value, language and datatype.
 function termKey(term) { return [term.termType, term.value, term.language || '', term.datatype?.value || ''].join(' '); }
+// A finished message with the IRIs for the labels in it: _:<label>, as the engine writes a term, becomes
+// <IRI>, and a bare label, as it writes the members of sh:in, the IRI alone. A label can follow any
+// character, a hexadecimal one included, so a label can end at each position with 64 of them before it.
+// undefined for a text that does not fit. Each label makes it longer by a whole IRI, and a text can repeat
+// one, so that is seen before the text is built; and a nested result that does not fit is tried again for
+// each result above it, so budget.search limits the characters that one report looks through.
+function namedText(text, budget) {
+  if (text.length > budget.search) return undefined;
+  budget.search -= text.length;
+  let named = '', from = 0, digits = 0;
+  for (let end = 1; end <= text.length; end++) {
+    const code = text.charCodeAt(end-1);
+    digits = (code >= 48 && code <= 57) || (code >= 97 && code <= 102) ? digits+1 : 0;
+    const start = end-64, iri = digits >= 64 ? labels.get(text.slice(start, end)) : undefined;
+    if (iri === undefined) continue;
+    const term = start-2 >= from && text.startsWith('_:', start-2);
+    named += text.slice(from, term ? start-2 : start)+(term ? '<'+iri+'>' : iri);
+    if (named.length > budget.characters) return undefined;
+    from = end; digits = 0;
+  }
+  return named+text.slice(from);
+}
 // budget.left is the number of results, nested details included, that the report may still hold, and
-// budget.characters the length of their JSON: a shape's sh:message or an IRI can be long. A result that
-// does not fit is left out (undefined), and the report is marked truncated.
+// budget.characters the length of their JSON: a shape's sh:message or an IRI can be long. budget.search is
+// what namedText may still look through. A result that does not fit is left out (undefined), and the
+// report is marked truncated.
 function serialize(result, budget) {
   const component = result.constraintComponent.value;
   const name = component.slice(SH.length).replace('ConstraintComponent','');
@@ -199,9 +225,14 @@ function serialize(result, budget) {
   if (name === 'Class') extras.expectedClass = parameter('class');
   if (name === 'Datatype') { extras.expectedDatatype = parameter('datatype')?.replace('http://www.w3.org/2001/XMLSchema#','xsd:').replace(RDF,'rdf:'); extras.actualDatatype = result.value?.term.datatype?.value.replace('http://www.w3.org/2001/XMLSchema#','xsd:').replace(RDF,'rdf:'); }
   if (name === 'NodeKind') { extras.expectedNodeKind = parameter('nodeKind')?.replace(SH,'sh:'); extras.actualNodeKind = result.value?.term.termType === 'NamedNode' ? 'iri' : result.value?.term.termType === 'BlankNode' ? 'blank' : 'literal'; }
-  const own = { code: REPORT_CODES[name] || name+'Violation', shapeId: result.shape.ptr.term.value, sourceShape: result.shape.ptr.term.value, subject: nameOf(result.focusNode.term), focusNode: nameOf(result.focusNode.term), constraintComponent: component, severity: result.severity.value, ...(path ? {path} : {}), ...extras, message: result.message.map(m => m.value).join('; ') || 'SHACL '+name+' constraint failed' };
+  const own = { code: REPORT_CODES[name] || name+'Violation', shapeId: nameOf(result.shape.ptr.term), sourceShape: nameOf(result.shape.ptr.term), subject: nameOf(result.focusNode.term), focusNode: nameOf(result.focusNode.term), constraintComponent: component, severity: result.severity.value, ...(path ? {path} : {}), ...extras, message: result.message.map(m => m.value).join('; ') || 'SHACL '+name+' constraint failed' };
   // Its fields, the details key with an empty list ,"details":[] and the comma before it in its list.
-  const size = JSON.stringify(own).length + 14;
+  const sizeOf = () => JSON.stringify(own).length + 14;
+  let size = sizeOf();
+  if (size <= budget.characters && labels.size) {
+    own.message = namedText(own.message, budget);
+    size = own.message === undefined ? Infinity : sizeOf();
+  }
   if (budget.left <= 0 || size > budget.characters) { budget.truncated = true; return undefined; }
   budget.left--; budget.characters -= size;
   const details = [];
@@ -216,7 +247,7 @@ function serialize(result, budget) {
 // and is not reported), so that a cut report keeps the same results whichever order the engine found
 // them in, in full and in incremental validation.
 function sortedResults(results) {
-  const key = r => [nameOf(r.focusNode.term), r.shape.ptr.term.value, pathText(r.path) || '', r.constraintComponent.value, r.value ? termKey(r.value.term) : ''].join(' ');
+  const key = r => [nameOf(r.focusNode.term), nameOf(r.shape.ptr.term), pathText(r.path) || '', r.constraintComponent.value, r.value ? termKey(r.value.term) : ''].join(' ');
   return results.map(r => [key(r), r]).sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0).map(([, r]) => r);
 }
 // OneDB has no blank nodes, so the RDF lists and paths of the shapes are stored under IRIs. These are the
@@ -288,8 +319,7 @@ parentPort.on('message', async ({ triples, explicitShapes, subject, inspect, foc
     }
     const structuralNodes = shapeStructure([...triples,...(explicitShapes || [])]);
     if (change) refuseTakeover(triples, structuralNodes, change);
-    const labels = new Map([...structuralNodes].map(iri => [createHash('sha256').update(iri).digest('hex'), iri]));
-    nameOf = t => t.termType === 'BlankNode' ? labels.get(t.value) ?? t.value : t.value;
+    labels = new Map([...structuralNodes].map(iri => [createHash('sha256').update(iri).digest('hex'), iri]));
     function term(t) { return t.type === 'iri' ? (structuralNodes.has(t.value) ? factory.blankNode(createHash('sha256').update(t.value).digest('hex')) : factory.namedNode(t.value)) : t.language ? factory.literal(t.value, t.language) : factory.literal(t.value, factory.namedNode(t.datatype || 'http://www.w3.org/2001/XMLSchema#string')); }
     const data = factory.dataset(triples.map(t => factory.quad(term(t.subject), term(t.predicate), term(t.object))));
     const source = explicitShapes ? factory.dataset(explicitShapes.map(t => factory.quad(term(t.subject), term(t.predicate), term(t.object)))) : data;
@@ -313,7 +343,7 @@ parentPort.on('message', async ({ triples, explicitShapes, subject, inspect, foc
     for (const shape of [...cachedValidator.shapes.values()]) {
       const targets = (await shape.resolveTargets(targetContext)).terms.filter(counts);
       if (shape.deactivated || targets.length === 0) continue;
-      appliedShapeIds.push(shape.ptr.term.value);
+      appliedShapeIds.push(nameOf(shape.ptr.term));
       if (focusSet) reportResults.push(...(await cachedValidator.validate({dataset:data,terms:targets}, [shape.ptr])).results);
     }
     if (!focusSet) reportResults.push(...(await cachedValidator.validate({dataset:data})).results);
@@ -321,7 +351,7 @@ parentPort.on('message', async ({ triples, explicitShapes, subject, inspect, foc
     const relevant = subject ? reportResults.filter(r => nameOf(r.focusNode.term) === subject) : reportResults;
     const violations = relevant.filter(r => r.severity.value === SH+'Violation');
     // Violations first: the report keeps what blocks a write when it has to leave results out.
-    const budget = { left: maxResults, characters: ${REPORT_MAX_CHARACTERS}, truncated: false };
+    const budget = { left: maxResults, characters: ${REPORT_MAX_CHARACTERS}, search: ${4 * REPORT_MAX_CHARACTERS}, truncated: false };
     const keep = list => { const kept = []; for (const r of sortedResults(list)) { const one = serialize(r, budget); if (!one) break; kept.push(one); } return kept; };
     const errors = keep(violations);
     const warnings = keep(relevant.filter(r => r.severity.value !== SH+'Violation'));

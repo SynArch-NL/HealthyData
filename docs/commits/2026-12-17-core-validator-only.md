@@ -15,7 +15,7 @@ Issue [#139](https://github.com/SynArch-NL/HealthyData/issues/139). `TripleServi
 - **Removed because nothing used them any more:** `isUniqueViolation` and `extractSqlConstraint` (`sql-state.util.ts`), `TripleRawDatatypes`, `RESERVED_METADATA_NAMESPACE`, the check for double shape ids in `ShapeRepository`, and six re-exports of `triple-rdf-term.ts`.
 - **No collaborator is asked whether it has a method:** the two `as Partial<…>` probes are gone.
 
-Tests, 755 lines added and 1,987 removed:
+Tests, 783 lines added and 1,985 removed:
 
 - **`tests/onedb-triples/in-memory-onedb.helper.ts`** (new): a store in memory behind `TripleService`, with the real `CoreValidationService` and its worker. Each collaborator is typed as a part of its class, and fails a test that calls another member. A transaction that throws is undone, and a write outside the transaction that holds the validation lock fails.
 - **`triple.service.spec.ts`**, rewritten on that store. The write path runs with full and with incremental validation: one triple, a batch in both modes, a transaction with its dry run, the `shapes:write` refusal on each route, the reserved namespace, and a violation that rolls back. The dry run and the commit also count how often they read and validate the whole store. The read tests stay, over stored triples instead of scripted replies.
@@ -29,7 +29,7 @@ Documentation: `AGENTS.md` ("Rules", "Layers", "SHACL validation"), README ("Leg
 
 ## Verification
 
-- `npm run typecheck`, `npm run build`, `npm run check:build` and `npm test` (96 files, 1,402 tests) against a disposable PostgreSQL.
+- `npm run typecheck`, `npm run build`, `npm run check:build` and `npm test` against a disposable PostgreSQL: 96 files and 1,402 tests before `main` was merged in, 95 files and 1,493 tests after it.
 - Each exported class of `src/validation/shacl` has a caller on a route: the three legacy routes, the audit or the writes.
 - Behaviour broken on purpose, one change at a time and restored afterwards. Each fails a test of the spec named:
 
@@ -47,6 +47,7 @@ Documentation: `AGENTS.md` ("Rules", "Layers", "SHACL validation"), README ("Leg
 | `explicit-shapes` | the stored `rdfs:subClassOf` triples count |
 
 - Own review before the pull request was marked ready, in three parts. Correctness and security: no finding; both versions ran side by side against PostgreSQL in both validation modes, about 8,500 generated requests with every statement compared and about 40,000 refused and accepted inputs, without a difference. Tests and documentation: one P2 and five P3, all fixed. The P2 was the untested type check of the parser; the others were tests that proved less than the ones they replaced, or than their titles.
+- `main` was merged in after #217 (a stopped validation worker) and #218 (unused scripts and SQL). One conflict, in `tests/onedb-values.e2e-spec.ts`: #218 removed the test "replaces the btree constraint of a database from before, keeping its values" together with the conversion it covers, and this branch had changed the calls in it. The test stays removed. `AGENTS.md`, `README.md`, `triple-rdf-metadata.ts` and `core-validation.service.ts` merged without a conflict; the changes of both sides were compared with the result. Nothing in the merged tree names what either side removed. The type check, the build, its check and all tests ran again on the result.
 
 ## Remarks
 

@@ -31,8 +31,8 @@ export function asRole(role: 'onedb_owner' | 'none', sql: string): string {
 }
 
 /**
- * The test database guard. The suites empty the OneDB tables, drop and alter objects, create roles
- * and hand the database to `onedb_owner`, so they refuse any database but `ONEDB_TEST_DATABASE`,
+ * The test database guard. The suites empty the OneDB tables, create roles and hand the database and
+ * its tables to `onedb_owner`, so they refuse any database but `ONEDB_TEST_DATABASE`,
  * unless `TEST_DB_DISPOSABLE` names that database: an opt-in per database, not a switch, so a value
  * left in a shell does not open every other database.
  */
@@ -47,7 +47,7 @@ export function assertDisposableTestDatabase(databaseName: string | undefined, e
 
   const target = databaseName ? `database ${JSON.stringify(databaseName)}` : 'a connection without a database name';
   throw new Error(
-    `Test database guard: the test suites empty, drop and re-own objects in the database they connect to, and they refuse ${target}. ` +
+    `Test database guard: the test suites empty and re-own the tables of the database they connect to, and they refuse ${target}. ` +
       `They run against ${JSON.stringify(ONEDB_TEST_DATABASE)} (DB_NAME unset) or against the database that TEST_DB_DISPOSABLE names` +
       (databaseName ? ` (TEST_DB_DISPOSABLE=${databaseName}, only if its contents may be lost).` : '.'),
   );
@@ -73,9 +73,8 @@ export function configureOneDbTestEnv(): void {
 }
 
 /**
- * Creates the test database when it is missing, removes the rows that could stop the schema from being
- * applied, applies the schema file and the files of the two database roles as the user of `DB_USER`,
- * and has every later connection run as `onedb_api`.
+ * Creates the test database when it is missing, applies the schema file and the files of the two
+ * database roles as the user of `DB_USER`, and has every later connection run as `onedb_api`.
  */
 export async function ensureOneDbTestDatabase(): Promise<void> {
   // The name the app connects to: parseEnv trims DB_NAME.
@@ -111,10 +110,6 @@ export async function ensureOneDbTestDatabase(): Promise<void> {
 
   try {
     await assertDisposableTestConnection((sql) => bootstrapClient.query(sql));
-    // A run that was stopped halfway the deduplication test left duplicates, which the schema's constraints refuse.
-    await bootstrapClient.query(`DO $$ BEGIN
-      IF to_regclass('"Triples"') IS NOT NULL THEN TRUNCATE "Triples", "valueList", "dtString"; END IF;
-    END $$`);
     for (const file of ['OneDB Postgres.sql', 'OneDB Owner Role.sql', 'OneDB API Role.sql']) {
       await bootstrapClient.query(readFileSync(join(process.cwd(), 'sql', file), 'utf8'));
     }

@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 
 import type { TestingModule } from '@nestjs/testing';
 import { Test } from '@nestjs/testing';
@@ -16,7 +14,6 @@ import { OneDbTypedValuesModule } from '../src/infrastructure/onedb-values/onedb
 import { ValueReadService } from '../src/infrastructure/onedb-values/value-read.service';
 import { ValueStorageService } from '../src/infrastructure/onedb-values/value-storage.service';
 import {
-  asRole,
   configureOneDbTestEnv,
   ensureOneDbTestDatabase,
   ensureOneDbTestSchema,
@@ -232,23 +229,6 @@ describe('OneDB typed values integration', () => {
     for (const table of ['dtshort', 'dtint', 'dtlong', 'dtfloat', 'dtdouble', 'dtdate', 'dttime', 'dtdatetime', 'dtboolean']) {
       expect(byName.get(`uq_${table}_value`), table).toBe('u');
     }
-  });
-
-  it('replaces the btree constraint of a database from before, keeping its values', async () => {
-    const valueListId = await storeValue({ type: 'string', value: 'kept' });
-    // The state of a database from before the exclusion constraints.
-    await databaseService!.query(
-      asRole('onedb_owner', 'ALTER TABLE "dtString" DROP CONSTRAINT "ex_dtstring_value"; ALTER TABLE "dtString" ADD CONSTRAINT "uq_dtstring_value" UNIQUE ("value")'),
-    );
-
-    await databaseService!.query(asRole('onedb_owner', readFileSync(join(process.cwd(), 'sql', 'OneDB Postgres.sql'), 'utf8')));
-
-    const constraints = await databaseService!.query<{ name: string }>(
-      `SELECT "conname" AS "name" FROM "pg_constraint" WHERE "conname" IN ('uq_dtstring_value', 'ex_dtstring_value')`,
-    );
-    expect(constraints.rows.map((row) => row.name)).toEqual(['ex_dtstring_value']);
-    await expect(valueReadService!.readValue(valueListId)).resolves.toMatchObject({ rawValue: 'kept' });
-    await expect(storeValue({ type: 'string', value: 'kept' })).resolves.toBe(valueListId);
   });
 
   it('reuses an existing valueList record when the same RDF-term is stored twice', async () => {

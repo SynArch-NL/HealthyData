@@ -15,7 +15,7 @@ Issue [#139](https://github.com/SynArch-NL/HealthyData/issues/139). `TripleServi
 - **Removed because nothing used them any more:** `isUniqueViolation` and `extractSqlConstraint` (`sql-state.util.ts`), `TripleRawDatatypes`, `RESERVED_METADATA_NAMESPACE`, the check for double shape ids in `ShapeRepository`, and six re-exports of `triple-rdf-term.ts`.
 - **No collaborator is asked whether it has a method:** the two `as Partial<…>` probes are gone.
 
-Tests, 452 lines added and 1,987 removed:
+Tests, 755 lines added and 1,987 removed:
 
 - **`tests/onedb-triples/in-memory-onedb.helper.ts`** (new): a store in memory behind `TripleService`, with the real `CoreValidationService` and its worker. Each collaborator is typed as a part of its class, and fails a test that calls another member. A transaction that throws is undone, and a write outside the transaction that holds the validation lock fails.
 - **`triple.service.spec.ts`**, rewritten on that store. The write path runs with full and with incremental validation: one triple, a batch in both modes, a transaction with its dry run, the `shapes:write` refusal on each route, the reserved namespace, and a violation that rolls back. The read tests stay, over stored triples instead of scripted replies.

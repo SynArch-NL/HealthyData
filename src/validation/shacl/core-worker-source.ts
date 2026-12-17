@@ -9,7 +9,7 @@ let cachedHash, cachedValidator, factory, parseRegex;
 // The IRI of a term as the caller knows it: a node of the shapes' lists and paths is a blank node to
 // the engine, labelled by a hash of its IRI (see structuralNodes); refusals, reports and filters use the
 // IRI. labels has the IRI of each label in the current validation.
-let labels = new Map();
+let labels = new Map(), labelEnds = new Set();
 const iriOf = label => labels.get(label) ?? label;
 const nameOf = term => term.termType === 'BlankNode' ? iriOf(term.value) : term.value;
 const SH = 'http://www.w3.org/ns/shacl#';
@@ -189,24 +189,28 @@ function pathText(steps) {
 }
 // A term as the engine tells terms apart: by kind, value, language and datatype.
 function termKey(term) { return [term.termType, term.value, term.language || '', term.datatype?.value || ''].join(' '); }
-// The engine's message of a result. The engine puts the terms of the constraint in the text when the
-// message is first read, so the nodes of the shapes' lists and paths get their IRIs before that: not in
-// the finished text, where a shape's own sh:message or a literal could repeat a label and make the text
-// as many times longer as the IRI is. The engine joins the members of sh:in itself, without brackets;
-// membersOf keeps that text per shape.
-const membersOf = new WeakMap();
-function messageOf(result) {
-  const args = result.args;
-  for (const name of Object.keys(args)) if (args[name]?.termType === 'BlankNode') args[name] = factory.namedNode(nameOf(args[name]));
-  if (typeof args.in === 'string') {
-    if (!membersOf.has(result.shape)) {
-      const members = [...result.shape.ptr.out([factory.namedNode(SH+'in')]).list()].map(item => item.term);
-      const named = new Map(members.map(member => [termKey(member), nameOf(member)]));
-      membersOf.set(result.shape, members.some(member => member.termType === 'BlankNode') ? [...named.values()].join(', ') : args.in);
-    }
-    args.in = membersOf.get(result.shape);
+// A finished message with the IRIs for the labels in it: _:<label>, as the engine writes a term, becomes
+// <IRI>, and a bare label, as it writes the members of sh:in, the IRI alone. A label can follow any
+// character, a hexadecimal one included, so a label can end at each position with 64 of them before it;
+// its last eight as a number (labelEnds) tell cheaply whether to look. Each label makes the text longer by
+// a whole IRI, and a text can repeat one: undefined, before it is built, for a text of more than limit
+// characters.
+function namedText(text, limit) {
+  let named = '', from = 0, digits = 0, last = 0;
+  if (labels.size && text.length <= limit) for (let end = 1; end <= text.length; end++) {
+    const code = text.charCodeAt(end-1);
+    const digit = code >= 48 && code <= 57 ? code-48 : code >= 97 && code <= 102 ? code-87 : -1;
+    if (digit < 0) { digits = 0; continue; }
+    digits++; last = (last << 4 | digit) >>> 0;
+    if (digits < 64 || !labelEnds.has(last)) continue;
+    const start = end-64, iri = labels.get(text.slice(start, end));
+    if (iri === undefined) continue;
+    const term = start-2 >= from && text.startsWith('_:', start-2);
+    named += text.slice(from, term ? start-2 : start)+(term ? '<'+iri+'>' : iri);
+    if (named.length > limit) return undefined;
+    from = end; digits = 0;
   }
-  return result.message.map(m => m.value).join('; ');
+  return named.length+text.length-from > limit ? undefined : named+text.slice(from);
 }
 // budget.left is the number of results, nested details included, that the report may still hold, and
 // budget.characters the length of their JSON: a shape's sh:message or an IRI can be long. A result that
@@ -221,7 +225,9 @@ function serialize(result, budget) {
   if (name === 'Class') extras.expectedClass = parameter('class');
   if (name === 'Datatype') { extras.expectedDatatype = parameter('datatype')?.replace('http://www.w3.org/2001/XMLSchema#','xsd:').replace(RDF,'rdf:'); extras.actualDatatype = result.value?.term.datatype?.value.replace('http://www.w3.org/2001/XMLSchema#','xsd:').replace(RDF,'rdf:'); }
   if (name === 'NodeKind') { extras.expectedNodeKind = parameter('nodeKind')?.replace(SH,'sh:'); extras.actualNodeKind = result.value?.term.termType === 'NamedNode' ? 'iri' : result.value?.term.termType === 'BlankNode' ? 'blank' : 'literal'; }
-  const own = { code: REPORT_CODES[name] || name+'Violation', shapeId: nameOf(result.shape.ptr.term), sourceShape: nameOf(result.shape.ptr.term), subject: nameOf(result.focusNode.term), focusNode: nameOf(result.focusNode.term), constraintComponent: component, severity: result.severity.value, ...(path ? {path} : {}), ...extras, message: messageOf(result) || 'SHACL '+name+' constraint failed' };
+  const message = namedText(result.message.map(m => m.value).join('; '), budget.characters);
+  if (message === undefined) { budget.truncated = true; return undefined; }
+  const own = { code: REPORT_CODES[name] || name+'Violation', shapeId: nameOf(result.shape.ptr.term), sourceShape: nameOf(result.shape.ptr.term), subject: nameOf(result.focusNode.term), focusNode: nameOf(result.focusNode.term), constraintComponent: component, severity: result.severity.value, ...(path ? {path} : {}), ...extras, message: message || 'SHACL '+name+' constraint failed' };
   // Its fields, the details key with an empty list ,"details":[] and the comma before it in its list.
   const size = JSON.stringify(own).length + 14;
   if (budget.left <= 0 || size > budget.characters) { budget.truncated = true; return undefined; }
@@ -311,6 +317,7 @@ parentPort.on('message', async ({ triples, explicitShapes, subject, inspect, foc
     const structuralNodes = shapeStructure([...triples,...(explicitShapes || [])]);
     if (change) refuseTakeover(triples, structuralNodes, change);
     labels = new Map([...structuralNodes].map(iri => [createHash('sha256').update(iri).digest('hex'), iri]));
+    labelEnds = new Set([...labels.keys()].map(label => parseInt(label.slice(-8), 16)));
     function term(t) { return t.type === 'iri' ? (structuralNodes.has(t.value) ? factory.blankNode(createHash('sha256').update(t.value).digest('hex')) : factory.namedNode(t.value)) : t.language ? factory.literal(t.value, t.language) : factory.literal(t.value, factory.namedNode(t.datatype || 'http://www.w3.org/2001/XMLSchema#string')); }
     const data = factory.dataset(triples.map(t => factory.quad(term(t.subject), term(t.predicate), term(t.object))));
     const source = explicitShapes ? factory.dataset(explicitShapes.map(t => factory.quad(term(t.subject), term(t.predicate), term(t.object)))) : data;

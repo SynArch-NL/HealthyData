@@ -144,15 +144,19 @@ describe('the validation report contract (#129)', () => {
       expect(result.errors.map((error) => error.shapeId)).toEqual([`${EX}a`, `${EX}l`, `${EX}z`]);
     });
 
-    // Replacing labels in the finished text would do it here too, and one IRI of 4 MB repeated by its hash
-    // of 64 characters made a text that ended the process.
-    it('leaves a text that spells its label as it is', async () => {
-      const label = createHash('sha256').update(`${EX}l`).digest('hex');
-      const rdf = '@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>. ';
-      const own = await service().validate(dataset(`${rdf}${list}ex:S a sh:NodeShape; sh:targetNode ex:x; sh:hasValue ex:l; sh:message "${label} _:${label}: want {$hasValue}".`));
-      expect(own.errors.map((error) => error.message)).toEqual([`${label} _:${label}: want <${EX}l>`]);
-      const literal = await service().validate(dataset(`${rdf}${list}ex:S a sh:NodeShape; sh:targetNode ex:x; sh:in ("${label}" ex:l).`));
-      expect(literal.errors.map((error) => error.message)).toEqual([`Value is not in ${label}, ${EX}l`]);
+    it('is named by its IRI where it is the message itself', async () => {
+      expect((await only(shape('sh:nodeKind sh:Literal; sh:message ex:l'))).message).toBe(`${EX}l`);
+    });
+
+    // Each label in a text becomes a whole IRI: 140 of 4 MB are more than a string can hold. Such a text
+    // is not built; the report leaves the result out, as it does with any that is too long.
+    it('does not make a message longer than a report may be', async () => {
+      const node = `${EX}${'l'.repeat(4_000_000)}`;
+      const label = createHash('sha256').update(node).digest('hex');
+      const shapes = dataset(`@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>. ex:L a sh:NodeShape; sh:in <${node}>. <${node}> rdf:first ex:m; rdf:rest rdf:nil.
+        ex:S a sh:NodeShape; sh:targetNode ex:x; sh:nodeKind sh:Literal; sh:message "${`${label} `.repeat(140)}".`);
+
+      expect(await service().validate(shapes)).toMatchObject({ valid: false, errors: [], truncated: true });
     });
   });
 

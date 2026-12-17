@@ -73,9 +73,8 @@ export function configureOneDbTestEnv(): void {
 }
 
 /**
- * Creates the test database when it is missing, removes the rows that could stop the schema from being
- * applied, applies the schema file and the files of the two database roles as the user of `DB_USER`,
- * and has every later connection run as `onedb_api`.
+ * Creates the test database when it is missing, applies the schema file and the files of the two
+ * database roles as the user of `DB_USER`, and has every later connection run as `onedb_api`.
  */
 export async function ensureOneDbTestDatabase(): Promise<void> {
   // The name the app connects to: parseEnv trims DB_NAME.
@@ -111,10 +110,6 @@ export async function ensureOneDbTestDatabase(): Promise<void> {
 
   try {
     await assertDisposableTestConnection((sql) => bootstrapClient.query(sql));
-    // A run that was stopped halfway the deduplication test left duplicates, which the schema's constraints refuse.
-    await bootstrapClient.query(`DO $$ BEGIN
-      IF to_regclass('"Triples"') IS NOT NULL THEN TRUNCATE "Triples", "valueList", "dtString"; END IF;
-    END $$`);
     for (const file of ['OneDB Postgres.sql', 'OneDB Owner Role.sql', 'OneDB API Role.sql']) {
       await bootstrapClient.query(readFileSync(join(process.cwd(), 'sql', file), 'utf8'));
     }

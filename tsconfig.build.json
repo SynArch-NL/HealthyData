@@ -1,15 +1,8 @@
 {
   "extends": "./tsconfig.json",
-  "compilerOptions": {
-    "declaration": true,
-    "types": [
-      "node"
-    ]
-  },
-  "exclude": [
-    "tests",
-    "dist",
-    "node_modules"
+  "include": [
+    "src/**/*.ts",
+    "scripts/check-build-metadata.ts"
   ]
 }
 

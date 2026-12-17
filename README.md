@@ -103,7 +103,7 @@ Key choices:
 
 - `integer` no longer routes to the smallest fitting integer table; explicit `short`, `int` and `long` now exist alongside `integer`.
 - `decimal` and legacy `numeric` both land in `dtDecimal`.
-- Each RDF term kind has its own table ([ADR 0002](./docs/architecture/adr-0002-one-table-per-rdf-term-kind.md)): an IRI is never confused with a string that looks like one, and `"x"`, `<x>` and `"x"^^xsd:anyURI` on one subject and predicate are three triples. A database from before the split is migrated once by `sql/OneDB Postgres.sql`.
+- Each RDF term kind has its own table ([ADR 0002](./docs/architecture/adr-0002-one-table-per-rdf-term-kind.md)): an IRI is never confused with a string that looks like one, and `"x"`, `<x>` and `"x"^^xsd:anyURI` on one subject and predicate are three triples. `sql/OneDB Postgres.sql` refuses a database from before the split (2026-10-26) and names the version that still converts it.
 - `dateTime` is normalized to UTC before the value is stored in `dtDateTime`, to the millisecond; see [docs/api/api-layer.md](./docs/api/api-layer.md#dates-and-times) for the accepted forms.
 - `time` is stored without a time zone, matching `time` in PostgreSQL.
 
@@ -355,7 +355,7 @@ Remaining risk inherent to the existing OneDB schema:
 
 ### RDF semantics
 
-OneDB stores each RDF term kind in a table of its own ([ADR 0002](./docs/architecture/adr-0002-one-table-per-rdf-term-kind.md)): IRIs in `dtIri`, `xsd:string` literals in `dtString`, literals of a datatype without a table of its own (`xsd:anyURI`) in `dtTypedLiteral` with their datatype, language-tagged literals (`"Bloeddruk"@nl`, `rdf:langString`) in `dtLangString` with their tag, and each other datatype in its own `dt*` table. A read takes the RDF term from the table that holds the value; nothing is inferred from the value itself, and HD stores no annotation triples. The namespace `urn:healthydata:onedb:meta:`, where HD recorded term kinds before the split, stays reserved: writes into it answer `400`, and the schema migrates older annotations away.
+OneDB stores each RDF term kind in a table of its own ([ADR 0002](./docs/architecture/adr-0002-one-table-per-rdf-term-kind.md)): IRIs in `dtIri`, `xsd:string` literals in `dtString`, literals of a datatype without a table of its own (`xsd:anyURI`) in `dtTypedLiteral` with their datatype, language-tagged literals (`"Bloeddruk"@nl`, `rdf:langString`) in `dtLangString` with their tag, and each other datatype in its own `dt*` table. A read takes the RDF term from the table that holds the value; nothing is inferred from the value itself, and HD stores no annotation triples. The namespace `urn:healthydata:onedb:meta:`, where HD recorded term kinds before the split, stays reserved: writes into it answer `400`.
 
 Applications that want to record namespace, prefix or other RDF conventions explicitly can store those triples themselves through the same generic endpoints.
 
@@ -522,20 +522,15 @@ Here HD connects as the container's bootstrap superuser, not as `onedb_api` as i
 Development server (`.env` from `.env.example`: plain HTTP on `127.0.0.1` only with `TLS_MODE=off`, a database connection without TLS with `DB_SSL_MODE=disable`, and the development client `hd-dev`, see [Local Docker workflow](#local-docker-workflow); the warnings about `TLS_MODE=off` and `DB_SSL_MODE=disable` in the log are expected):
 
 ```bash
-npm run start:dev
-```
-
-Or shorter:
-
-```bash
 npm run dev
 ```
 
-Build, and check that the build carries the decorator metadata DTO validation needs:
+Build, check that the build carries the decorator metadata DTO validation needs, and start it:
 
 ```bash
 npm run build
 npm run check:build
+npm start
 ```
 
 Typecheck:
@@ -592,6 +587,22 @@ Swagger:
 
 - UI: `/docs`
 - OpenAPI JSON: `/docs/openapi.json`
+
+### Files in `sql/` and `scripts/`
+
+| File | Used |
+| --- | --- |
+| `sql/OneDB Postgres.sql` | The schema: on an empty data volume, by the stack's `schema` service on every start, and by the bootstrap of the tests |
+| `sql/OneDB Owner Role.sql`, `sql/OneDB API Role.sql` | The two database roles: on an empty data volume after the schema, by the bootstrap of the tests, and by hand on a volume without them ([docs/operations/pki.md](docs/operations/pki.md), "Database roles") |
+| `sql/fixtures/*.sql` | The generic fixtures, by `npm run seed` (see [Generic fixtures](#generic-fixtures)) |
+| `scripts/seed.ts` | `npm run seed`, which the stack's `api` also runs on every start |
+| `scripts/check-build-metadata.ts` | `npm run check:build`; the only script that is part of the build |
+| `scripts/dto-validation-metadata.ts` | The check itself, for `check-build-metadata.ts` and `tests/dto-validation-metadata.spec.ts` |
+| `scripts/smoke-tls.ts` | `npm run smoke:tls` |
+| `scripts/smoke-db-tls.ts` | The database checks of that smoke test, inside HD's host group (`HD_DB_CHECK_COMMAND`) |
+| `scripts/smoke-renewal.ts` | `npm run smoke:renewal` |
+| `scripts/hash-client-secret.ts` | By hand, for a client's secret and its hash ([docs/api/api-layer.md](docs/api/api-layer.md)) |
+| `scripts/pki/*.sh` | By the containers of the stack ([docs/operations/pki.md](docs/operations/pki.md)) |
 
 ## Local Docker workflow
 
@@ -682,7 +693,7 @@ The fixtures consist of:
 - `sql/fixtures/20-generic-uri-values.sql`
 - `sql/fixtures/30-generic-triples.sql`
 
-They are idempotent and stay generic (the datatype catalog `dataTypes` comes from the schema file itself; HD's role `onedb_api` may only read it):
+`npm run seed` applies the files of that folder in the order of their names, which is what the number at the start is for: the triples use the values. They are idempotent and stay generic (the datatype catalog `dataTypes` comes from the schema file itself; HD's role `onedb_api` may only read it):
 
 - generic URI values
 - generic triples for development and testing
@@ -690,23 +701,6 @@ They are idempotent and stay generic (the datatype catalog `dataTypes` comes fro
 Screen models, use-case-specific compositions and domain-specific datasets are deliberately not seeded.
 
 The value inserts use `ON CONFLICT DO NOTHING` without a conflict target, so they work with both the unique constraints and the exclusion constraints of the `dt*` tables. `tests/seed-fixtures.e2e-spec.ts` applies the fixtures twice against the test database and fails when a fixture stops matching `sql/OneDB Postgres.sql`.
-
-## API collection
-
-A simple Postman collection is included:
-
-- collection: [postman/HealthyData OneDB Core API.postman_collection.json](./postman/HealthyData%20OneDB%20Core%20API.postman_collection.json)
-- environment: [postman/HealthyData Local.postman_environment.json](./postman/HealthyData%20Local.postman_environment.json)
-
-The collection authenticates as `{{clientCredential}}` (the development client `hd-dev`; `Health` and `OpenAPI` send no credential) against `https://localhost:3000`. Add the stack's `.pki/root_ca.crt` as a CA certificate in Postman's settings.
-
-With it you can immediately:
-
-- `GET /health`
-- `GET /docs/openapi.json`
-- query a seeded subject generically through `GET /triples`
-- write a generic triple through `POST /triples`
-- write a batch through `POST /triples/batch`
 
 ## Quick generic API flow
 

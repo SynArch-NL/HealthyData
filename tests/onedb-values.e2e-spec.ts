@@ -45,8 +45,8 @@ describe('OneDB typed values integration', () => {
     await ensureOneDbTestSchema(resolvedDatabaseService);
   });
 
-  // TRUNCATE also drops the rows that a test deleted: the btree index of an older database, below, has no
-  // room for the long text of another test, not even as a dead row that a snapshot still holds.
+  // TRUNCATE, unlike DELETE, leaves no dead rows: the btree index of an older database, below, has no room
+  // for the long text of another test, not even as a dead row that a snapshot still holds.
   beforeEach(async () => {
     await resetOneDbTestData(databaseService!);
   });

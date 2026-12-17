@@ -58,7 +58,7 @@ describe('Declared dependencies', () => {
 
   it('sees the dynamic imports of the SHACL worker source', () => {
     const files = importedPackages('src');
-    for (const name of ['shacl-engine', 'grapoi', '@rdfjs/data-model', '@rdfjs/dataset']) {
+    for (const name of ['shacl-engine', 'grapoi', '@rdfjs/data-model', '@rdfjs/dataset', '@rdfjs/to-ntriples']) {
       expect(files.get(name)).toContain(join('src', 'validation', 'shacl', 'core-worker-source.ts'));
     }
   });

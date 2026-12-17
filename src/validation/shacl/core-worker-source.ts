@@ -5,7 +5,8 @@ import { REPORT_CODES, REPORT_MAX_CHARACTERS } from './validation-errors';
 export const coreWorkerSource = String.raw`
 const { parentPort } = require('node:worker_threads');
 const { createHash } = require('node:crypto');
-let cachedHash, cachedValidator, factory, parseRegex;
+const sha256 = text => createHash('sha256').update(text).digest('hex');
+let cachedHash, cachedValidator, factory, parseRegex, toNT;
 // The IRI of a term as the caller knows it: a node of the shapes' lists and paths is a blank node to
 // the engine, labelled by a hash of its IRI (see structuralNodes); refusals, reports and filters use the
 // IRI. labels has the IRI of each label in the current validation.
@@ -211,11 +212,37 @@ function namedText(text, budget) {
   }
   return named+text.slice(from);
 }
+// A value as a message shows it: a term in N-Triples, a list by the values of its terms.
+const valueText = value => Array.isArray(value) ? value.map(term => term.value).join(', ') : String(value?.termType ? toNT(value) : value);
+const total = lengths => lengths.reduce((sum, length) => sum+length, 0);
+// The messages of a result, joined, or undefined when they are too long for the report. The engine makes
+// them when they are first read, from result.args: in each message it replaces the first {$name} and the
+// first {?name} of each value. It would take $$ or {?name} in a value as instructions, and put one long
+// value in any number of messages; a text of hundreds of millions of characters ends the whole process. So
+// the engine gets a mark for each value, its number between two U+0000 (which no stored text can have),
+// and the values go in here, when the length of the whole is known to fit.
+function messageOf(result, budget) {
+  const names = Object.keys(result.args), values = Object.values(result.args), texts = [], lengths = [];
+  const textOf = i => texts[i] ??= valueText(values[i]);
+  // Only a value that a message shows is written out, and then once. A list, which can be long, is measured.
+  const lengthOf = i => lengths[i] ??= Array.isArray(values[i]) ? Math.max(0, total(values[i].map(term => term.value.length+2))-2) : textOf(i).length;
+  // First with the messages of the shape as they are: the engine keeps what it makes, for each result.
+  const added = text => total(names.flatMap((name, i) => ['{$'+name+'}', '{?'+name+'}'].map(placeholder => text.includes(placeholder) ? lengthOf(i)-placeholder.length : 0)));
+  if (total(result.shape.message.map(({ value }) => value.length+added(value))) > budget.characters) return undefined;
+  names.forEach((name, i) => { result.args[name] = '\0'+i+'\0'; });
+  const messages = result.message.map(message => message.value.split('\0'));
+  names.forEach((name, i) => { result.args[name] = values[i]; });
+  // Then the messages of the constraint and its component, which the shape does not have. The odd parts are the numbers.
+  if (total(messages.flatMap(parts => parts.map((part, i) => i % 2 ? lengthOf(part) : part.length))) > budget.characters) return undefined;
+  return messages.map(parts => parts.map((part, i) => i % 2 ? textOf(part) : part).join('')).join('; ');
+}
 // budget.left is the number of results, nested details included, that the report may still hold, and
 // budget.characters the length of their JSON: a shape's sh:message or an IRI can be long. budget.search is
 // what namedText may still look through. A result that does not fit is left out (undefined), and the
 // report is marked truncated.
 function serialize(result, budget) {
+  const message = messageOf(result, budget);
+  if (message === undefined) { budget.truncated = true; return undefined; }
   const component = result.constraintComponent.value;
   const name = component.slice(SH.length).replace('ConstraintComponent','');
   const path = pathText(result.path);
@@ -225,7 +252,7 @@ function serialize(result, budget) {
   if (name === 'Class') extras.expectedClass = parameter('class');
   if (name === 'Datatype') { extras.expectedDatatype = parameter('datatype')?.replace('http://www.w3.org/2001/XMLSchema#','xsd:').replace(RDF,'rdf:'); extras.actualDatatype = result.value?.term.datatype?.value.replace('http://www.w3.org/2001/XMLSchema#','xsd:').replace(RDF,'rdf:'); }
   if (name === 'NodeKind') { extras.expectedNodeKind = parameter('nodeKind')?.replace(SH,'sh:'); extras.actualNodeKind = result.value?.term.termType === 'NamedNode' ? 'iri' : result.value?.term.termType === 'BlankNode' ? 'blank' : 'literal'; }
-  const own = { code: REPORT_CODES[name] || name+'Violation', shapeId: nameOf(result.shape.ptr.term), sourceShape: nameOf(result.shape.ptr.term), subject: nameOf(result.focusNode.term), focusNode: nameOf(result.focusNode.term), constraintComponent: component, severity: result.severity.value, ...(path ? {path} : {}), ...extras, message: result.message.map(m => m.value).join('; ') || 'SHACL '+name+' constraint failed' };
+  const own = { code: REPORT_CODES[name] || name+'Violation', shapeId: nameOf(result.shape.ptr.term), sourceShape: nameOf(result.shape.ptr.term), subject: nameOf(result.focusNode.term), focusNode: nameOf(result.focusNode.term), constraintComponent: component, severity: result.severity.value, ...(path ? {path} : {}), ...extras, message: message || 'SHACL '+name+' constraint failed' };
   // Its fields, the details key with an empty list ,"details":[] and the comma before it in its list.
   const sizeOf = () => JSON.stringify(own).length + 14;
   let size = sizeOf();
@@ -288,6 +315,19 @@ function shapeStructure(triples, refusePredicates = true) {
   if (predicate) fail('A node of an RDF list or path of the shapes is used as a predicate: '+predicate.predicate.value);
   return structural;
 }
+// sh:in and sh:languageIn in place of the engine's, with the same verdicts. The engine joins the members
+// into one text for each result, for the message; here a result has the list itself, and messageOf makes
+// the text when it fits. A language matches as a prefix (ADR 0006).
+const members = (shape, name) => [...shape.ptr.out([factory.namedNode(SH+name)]).list()].map(item => item.term);
+const listConstraint = (component, message, test, args) => ({ generic: context => context.test(test(context.valueOrNode.term), factory.namedNode(SH+component), { args, message: [factory.literal(message)], value: context.valueOrNode }) });
+function compileIn(shape) {
+  const terms = new Map(members(shape, 'in').map(term => [toNT(term), term]));
+  return listConstraint('InConstraintComponent', 'Value is not in {$in}', term => terms.has(toNT(term)), { in: [...terms.values()] });
+}
+function compileLanguageIn(shape) {
+  const tags = new Map(members(shape, 'languageIn').map(term => [term.value, term]));
+  return listConstraint('LanguageInConstraintComponent', 'Language does not match any of {$languageIn}', ({ language }) => Boolean(language) && [...tags.keys()].some(tag => language.startsWith(tag)), { languageIn: [...tags.values()] });
+}
 // sh:pattern in place of the engine's, which tests the value of every term. The value of a blank node, a
 // node of the shapes' lists and paths, is its label, a hash of its IRI that no report shows; in SHACL a
 // blank node violates every pattern, as it does every sh:minLength and sh:maxLength (#221, ADR 0006).
@@ -328,22 +368,24 @@ function refuseTakeover(triples, after, change) {
 parentPort.on('message', async ({ triples, explicitShapes, subject, inspect, focus, change, maxResults }) => {
   try {
     if (!factory) {
-      const [model, datasets, regex] = await Promise.all([import('@rdfjs/data-model'), import('@rdfjs/dataset'), import('ret')]);
+      const [model, datasets, regex, ntriples] = await Promise.all([import('@rdfjs/data-model'), import('@rdfjs/dataset'), import('ret'), import('@rdfjs/to-ntriples')]);
       factory = Object.create(model.default);
       factory.dataset = datasets.default.dataset.bind(datasets.default);
       parseRegex = regex.default;
+      toNT = ntriples.default;
     }
     const structuralNodes = shapeStructure([...triples,...(explicitShapes || [])]);
     if (change) refuseTakeover(triples, structuralNodes, change);
-    labels = new Map([...structuralNodes].map(iri => [createHash('sha256').update(iri).digest('hex'), iri]));
-    function term(t) { return t.type === 'iri' ? (structuralNodes.has(t.value) ? factory.blankNode(createHash('sha256').update(t.value).digest('hex')) : factory.namedNode(t.value)) : t.language ? factory.literal(t.value, t.language) : factory.literal(t.value, factory.namedNode(t.datatype || 'http://www.w3.org/2001/XMLSchema#string')); }
+    labels = new Map([...structuralNodes].map(iri => [sha256(iri), iri]));
+    function term(t) { return t.type === 'iri' ? (structuralNodes.has(t.value) ? factory.blankNode(sha256(t.value)) : factory.namedNode(t.value)) : t.language ? factory.literal(t.value, t.language) : factory.literal(t.value, factory.namedNode(t.datatype || 'http://www.w3.org/2001/XMLSchema#string')); }
     const data = factory.dataset(triples.map(t => factory.quad(term(t.subject), term(t.predicate), term(t.object))));
     const source = explicitShapes ? factory.dataset(explicitShapes.map(t => factory.quad(term(t.subject), term(t.predicate), term(t.object)))) : data;
     const shapes = checkShapes(source);
-    const hash = createHash('sha256').update(JSON.stringify(shapes.quads.map(q => [q.subject.value,q.predicate.value,q.object.value,q.object.datatype?.value,q.object.language]).sort())).digest('hex');
+    // A hash per triple first: the shapes as one text can be too long for the process.
+    const hash = sha256(shapes.quads.map(q => sha256(JSON.stringify([q.subject.termType,q.subject.value,q.predicate.termType,q.predicate.value,q.object.value,q.object.datatype?.value,q.object.language]))).sort().join());
     if (hash !== cachedHash) {
       const { Validator } = await import('shacl-engine');
-      cachedValidator = new Validator(factory.dataset(shapes.quads), { factory, details: true, validations: [[factory.namedNode(SH+'pattern'), compilePattern]] });
+      cachedValidator = new Validator(factory.dataset(shapes.quads), { factory, details: true, validations: [[factory.namedNode(SH+'pattern'), compilePattern], [factory.namedNode(SH+'in'), compileIn], [factory.namedNode(SH+'languageIn'), compileLanguageIn]] });
       cachedHash = hash;
     }
     const { PathList } = await import('grapoi');

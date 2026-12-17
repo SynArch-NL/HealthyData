@@ -24,12 +24,15 @@ Each rule names what enforces it. "Review only" means that no test or check does
 | The development switches (`TLS_MODE=off`, `AUTH_DISABLED=true`, a `DB_SSL_MODE` other than `verify-full`, the development client's secret) are refused when `NODE_ENV=production`. | `tests/auth/auth-config.spec.ts`, `tests/db/pg-ssl-options.spec.ts`. Without `NODE_ENV` they are allowed (#131). |
 | `package.json` declares the packages that `src/` imports under `dependencies`. | `tests/package-dependencies.spec.ts`. |
 | A new production dependency has a licence compatible with `AGPL-3.0-only` (ADR 0007). | Review only. |
-| Constructor injection uses an explicit `@Inject(Token)`. | Review only. |
+| Constructor injection uses an explicit `@Inject(Token)`. A parameter is optional only with `@Optional()`, and no code asks with `as Partial<…>` whether an injected collaborator has a method of its class. | The explicit token: review only. The rest: `tests/source-rules.spec.ts`. That file lists the violations of today for each of its rules, under the issue that removes them: a new one fails, and so does a listed one that is gone. Listed here: two optional parameters and a probe (#139), and a probe in `shape.repository.ts`. |
 | The `pg` `ssl` option is built only in `src/infrastructure/db/pg-ssl-options.ts`, and database work goes through `DatabaseService.query()` and `transaction()`. | Review only. |
 | A new environment variable goes into `src/validation/env.schema.ts` and `.env.example`. | Review only. |
 | The API stays generic: no domain-specific or screen-oriented endpoint families. | Review only. |
-| SQL lives in infrastructure repositories and adapters. | Review only. One exception today: the `DELETE` in `TripleService.mutateTriples` (#143). |
-| `src/domain` holds helpers without Nest, storage or infrastructure code. | Review only, and not true today (#143; see "Layers"). |
+| SQL lives in infrastructure repositories and adapters. | `tests/source-rules.spec.ts`, for the strings of `src/`. Listed: the `DELETE` in `TripleService.mutateTriples` (#143). |
+| `src/domain` holds helpers without Nest, storage or infrastructure code. | `tests/source-rules.spec.ts`, for what it imports; storage names in its code: review only. Not true today: the imports are listed (#143; see "Layers"). |
+| `src/infrastructure` does not import `src/api`, and `src/auth` and `src/infrastructure/db` do not import each other. | `tests/source-rules.spec.ts`. Listed: the configuration token and the request context (#143). |
+| The SHACL, RDF and XSD namespaces, the key of the validation lock and the limits of the bounded integer types are each declared once in `src/`. | `tests/source-rules.spec.ts`. Listed: the copies of the namespaces in `src/validation/shacl` (#141). |
+| A log line has the text of an error (its message, its stack or the error itself) only through `escapeLogText` or `stackForLog`. | `tests/source-rules.spec.ts`, which follows the text through constants, parameters and functions of `src/`. Listed: the failed `ROLLBACK` (#88), and the lines about TLS files, the end of a pool and a failed start. |
 | Documentation, commit notes and OpenAPI descriptions are in English; commit messages use Conventional Commits; a code commit comes with its note in `docs/commits/`. | Review only. |
 | A pull request with code gets the review of "Review before a pull request is ready". | Review only. |
 

@@ -1,6 +1,6 @@
 # ADR 0006: HD refuses where the engine's verdict on SHACL Core is wrong or costly, and lists the other deviations
 
-- Status: accepted (2026-11-25; amended the same day for nested property paths)
+- Status: accepted (2026-11-25; amended the same day for nested property paths, and on 2026-12-17 for `sh:pattern` on a blank node)
 - Date: 2026-11-25
 - Related: [#142](https://github.com/SynArch-NL/HealthyData/issues/142), [#116](https://github.com/SynArch-NL/HealthyData/issues/116), [ADR 0004](adr-0004-refuse-disjoint-qualified-value-shapes.md), [#102](https://github.com/SynArch-NL/HealthyData/issues/102), `src/validation/shacl/core-worker-source.ts` (`checkShapes`), `docs/commits/2026-11-25-shacl-core-deviations.md`
 
@@ -30,13 +30,15 @@ HD refuses the constructs whose verdict would otherwise be wrong or costly. The 
 
 `/validation/capabilities` lists these refusals under `unsupported`.
 
+HD replaces the engine's check of `sh:pattern` with its own (amended 2026-12-17, [#221](https://github.com/SynArch-NL/HealthyData/issues/221)). The engine tests the value of every term. For a blank node, which only a node of the shapes' lists and paths is ([ADR 0005](adr-0005-blank-nodes-of-the-shapes-only.md)), that value is the label HD gave it, where in SHACL Core a blank node violates every pattern. The worker passes its check through the engine's `validations` option; the patterns, their dialect and the message stay the same.
+
 The other deviations stay as the engine has them. The README lists them under "Storing shapes", and #142 holds a draft upstream report for each:
 - the allowed properties of a closed shape;
 - the implicit class targets of node and property shapes;
 - the prefix match of `sh:languageIn`;
 - the JavaScript dialect of `sh:pattern`.
 
-The refusals and the list end when shacl-engine follows SHACL Core there; a new decision then supersedes this one.
+The refusals, the check of `sh:pattern` and the list end when shacl-engine follows SHACL Core there; a new decision then supersedes this one.
 
 `sh:qualifiedValueShapesDisjoint false` counts every qualified value, as without the parameter, so it no longer switches incremental validation off; `true` stays refused ([ADR 0004](adr-0004-refuse-disjoint-qualified-value-shapes.md)).
 

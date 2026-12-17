@@ -439,6 +439,13 @@ describe('incremental validation is equivalent to full validation', () => {
     expect(full.errors.map((error) => [error.code, error.focusNode])).toEqual([['ClassMismatch', EX + 'l1']]);
   });
 
+  // The pattern holds for the label that the engine has for such a node, and the next one for its IRI (#221).
+  it.each(['sh:pattern "^[0-9a-f]{64}$"', 'sh:pattern "^https://incremental"', 'sh:minLength 1', 'sh:maxLength 100'])('agrees that %s does not hold for a node of a list of the shapes as a value', async (constraint) => {
+    const shapes = `ex:S1 a sh:NodeShape; sh:targetClass ex:A; sh:property [sh:path ex:p; ${constraint}]. ex:S2 a sh:NodeShape; sh:in ex:l1. ex:l1 rdf:first ex:x; rdf:rest rdf:nil.`;
+    const full = await expectSameErrors(shapes, 'ex:n a ex:A.', () => false, 'ex:n ex:p ex:l1.');
+    expect(full.errors.map((error) => error.focusNode)).toEqual([EX + 'n']);
+  });
+
   it('agrees for an RDF list node in data as a focus node, and names it by its IRI', async () => {
     const shapes = 'ex:S a sh:NodeShape; sh:targetClass ex:A; sh:property [sh:path ex:name; sh:minCount 1].';
     const data = 'ex:item rdf:first ex:x; rdf:rest rdf:nil; a ex:A; ex:name "n".';

@@ -288,6 +288,22 @@ function shapeStructure(triples, refusePredicates = true) {
   if (predicate) fail('A node of an RDF list or path of the shapes is used as a predicate: '+predicate.predicate.value);
   return structural;
 }
+// sh:pattern in place of the engine's, which tests the value of every term. The value of a blank node, a
+// node of the shapes' lists and paths, is its label, a hash that no client knows; in SHACL a blank node
+// violates every pattern, as it does every sh:minLength and sh:maxLength (#221, ADR 0006).
+function compilePattern(shape) {
+  const parameter = name => shape.ptr.out([factory.namedNode(SH+name)]).value;
+  const pattern = parameter('pattern'), flags = parameter('flags'), regex = new RegExp(pattern, flags);
+  const component = factory.namedNode(SH+'PatternConstraintComponent');
+  return { generic: context => {
+    const { termType, value } = context.valueOrNode.term;
+    context.test(termType !== 'BlankNode' && regex.test(value), component, {
+      args: { flags, pattern },
+      message: [factory.literal('Value does not match pattern "{$pattern}"')],
+      value: context.valueOrNode
+    });
+  } };
+}
 // The triples that make a node part of the shapes' structure, and those that extend the structure from it.
 const STRUCTURE_PREDICATES = [SH+'path', ...LIST_PARAMETERS, RDF+'first', RDF+'rest', ...PATH_OPERATORS];
 const NODE_STRUCTURE_PREDICATES = [RDF+'first', RDF+'rest', ...PATH_OPERATORS];
@@ -327,7 +343,7 @@ parentPort.on('message', async ({ triples, explicitShapes, subject, inspect, foc
     const hash = createHash('sha256').update(JSON.stringify(shapes.quads.map(q => [q.subject.value,q.predicate.value,q.object.value,q.object.datatype?.value,q.object.language]).sort())).digest('hex');
     if (hash !== cachedHash) {
       const { Validator } = await import('shacl-engine');
-      cachedValidator = new Validator(factory.dataset(shapes.quads), { factory, details: true });
+      cachedValidator = new Validator(factory.dataset(shapes.quads), { factory, details: true, validations: [[factory.namedNode(SH+'pattern'), compilePattern]] });
       cachedHash = hash;
     }
     const { PathList } = await import('grapoi');

@@ -74,6 +74,21 @@ describe('sh:pattern', () => {
     expect(result.errors.map((error) => error.code)).toEqual(['PatternViolation']);
   });
 
+  // The engine would test the label of the blank node, a hash of 64 hexadecimal digits (#221).
+  it.each(['^[0-9a-f]{64}$', '^https://', '', '.'])('holds for no node of the lists and paths of the shapes, which are blank nodes: %j', async (pattern) => {
+    const structure = 'ex:A a sh:NodeShape; sh:in ex:l; sh:property [sh:path ex:path]. ex:l rdf:first ex:m; rdf:rest rdf:nil. ex:path sh:inversePath ex:p. ';
+    const result = await service.validate(dataset(`${structure}ex:S a sh:NodeShape; sh:targetNode ex:l, ex:path; sh:pattern ${JSON.stringify(pattern)}.`));
+    expect(result.errors.map(({ code, focusNode, constraintComponent, message }) => [code, focusNode, constraintComponent, message])).toEqual(['l', 'path'].map((node) => [
+      'PatternViolation', `https://deviations.test/${node}`, 'http://www.w3.org/ns/shacl#PatternConstraintComponent', `Value does not match pattern "${pattern}"`,
+    ]));
+  });
+
+  it('holds for an IRI and a literal that match, with and without flags', async () => {
+    const judged = async (constraint: string) => (await service.validate(dataset(`ex:S a sh:NodeShape; sh:targetNode ex:Match, "a match", "other"; ${constraint}.`))).errors.map((error) => [error.focusNode, error.message]);
+    expect(await judged('sh:pattern "match"')).toEqual([['https://deviations.test/Match', 'Value does not match pattern "match"'], ['other', 'Value does not match pattern "match"']]);
+    expect(await judged('sh:pattern "match"; sh:flags "i"')).toEqual([['other', 'Value does not match pattern "match"']]);
+  });
+
   it('runs as a JavaScript expression: \\p{Lu} without the u flag is not a Unicode class', async () => {
     const result = await service.validate(dataset(shape('^\\p{Lu}+$') + ' ex:x ex:code "ABC".'));
     expect(result.errors.map((error) => error.code)).toEqual(['PatternViolation']);

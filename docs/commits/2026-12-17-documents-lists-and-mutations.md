@@ -28,7 +28,7 @@ The random cases of `tests/validation/incremental-equivalence.spec.ts` already h
 - `node scripts/check-documents.mts` ran in a copy without `node_modules`, as in CI: it passes, and fails with a broken link in the README.
 - `npm run check:mutations` removes its copy after Ctrl-C too, says so when PostgreSQL is unreachable, and works with another repository inside the checkout.
 - `npm audit` finds one moderate and one low advisory in the production dependencies, below the level that fails.
-- `npm run typecheck`, `npm run build`, `npm run check:build` and `npm test` (98 files, 1,584 tests) against a disposable PostgreSQL.
+- `npm run typecheck`, `npm run build`, `npm run check:build` and `npm test` (98 files, 1,609 tests) against a disposable PostgreSQL.
 - Own review of the first version: two P2, eight P3 and a nit, all fixed. A test did not work with the line endings of Windows; a path that does not start at the root was not checked; and a list counted as complete when its section named everything somewhere, which had hidden that `pki.md` lacked the migration step.
 - Own review of those fixes: seven P3 and a nit, all fixed. A quoted path with a space was refused, a missing backtick hid the paths in the next rows of a table, and `tsx` could end the mutation script after Ctrl-C before it removed its copy, so Node runs it now.
 

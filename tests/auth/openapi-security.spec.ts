@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AppModule } from '../../src/app.module';
 import { configureHttpApp } from '../../src/app.setup';
 import { DatabaseService } from '../../src/infrastructure/db/database.service';
+import { expectOnly } from '../known-violations.helper';
 import { bearer, configureTestAuthEnv } from './test-client.helper';
 
 type Operation = {
@@ -53,6 +54,18 @@ describe('OpenAPI document', () => {
     const response = await app.inject({ method: 'GET', url: '/docs/swagger-ui.css' });
     expect(response.statusCode).toBe(200);
     expect(response.headers['content-type']).toMatch(/^text\/css/);
+  });
+
+  it('gives every operation a schema for its success response', () => {
+    const without = Object.entries(document.paths).flatMap(([path, item]) => Object.entries(item).flatMap(([method, { responses }]) => {
+      const success = Object.entries(responses).filter(([status]) => status.startsWith('2')).map(([, response]) => response as { content?: Record<string, { schema?: object }> });
+      // `{ type: 'object' }` alone says nothing.
+      const described = success.length > 0 && success.every(({ content }) => Object.values(content ?? {}).some(({ schema }) => Object.keys(schema ?? {}).some((key) => key !== 'type')));
+      return described ? [] : [`${method.toUpperCase()} ${path}`];
+    }));
+    expectOnly(without, {
+      known: { '#130': ['GET /health', 'POST /triples/transaction', 'GET /validation/capabilities'] },
+    });
   });
 
   it('declares the bearer scheme and requires it on every operation except /health', () => {

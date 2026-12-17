@@ -1,33 +1,12 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 
+import { expectOnly } from './known-violations.helper';
 import {
   forbiddenImports, literals, loadSource, optionalInjections, probedCollaborators, type Source, sqlOutsideAdapters, unescapedErrorsInLogs,
 } from './source-rules.helper';
 
 // Rules of AGENTS.md that the code of src/ can be checked for without running it (#154). The violations
-// that src/ has today are listed with the issue that removes them. Any other one fails, and so does a
-// listed one that is gone: its line goes with it, so the lists only get shorter.
-
-/** What a check may find: `known` violations under their issue, and findings `accepted` for the reason given. */
-interface Expected {
-  known?: Record<string, string[]>;
-  accepted?: Record<string, string>;
-}
-
-/** The lines of `lines` that `other` lacks; a line that occurs twice counts twice. */
-function without(lines: readonly string[], other: readonly string[]): string[] {
-  const rest = [...other];
-  return lines.filter((line) => {
-    const index = rest.indexOf(line);
-    if (index >= 0) rest.splice(index, 1);
-    return index < 0;
-  });
-}
-
-function expectOnly(found: string[], { known = {}, accepted = {} }: Expected): void {
-  const expected = [...Object.values(known).flat(), ...Object.keys(accepted)];
-  expect({ newViolations: without(found, expected), listedButGone: without(expected, found) }).toEqual({ newViolations: [], listedButGone: [] });
-}
+// that src/ has today are listed, each under the issue that removes it (known-violations.helper.ts).
 
 const SHACL = 'src/validation/shacl';
 const DB = 'src/infrastructure/db/database.service.ts';

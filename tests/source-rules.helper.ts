@@ -100,12 +100,38 @@ const isConcatenation = (node: ts.Node): node is ts.BinaryExpression => ts.isBin
 const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim();
 const start = (text: string): string => oneLine(text).slice(0, 70);
 
+/** The text of a whole literal, template or concatenation that is SQL. */
+function sqlOf(node: ts.Node): string | undefined {
+  if (!(ts.isStringLiteralLike(node) || ts.isTemplateExpression(node) || isConcatenation(node)) || isConcatenation(node.parent)) return undefined;
+  const text = textOf(node);
+  return SQL.test(oneLine(text)) ? text : undefined;
+}
+
 export function sqlOutsideAdapters(source: Source): string[] {
   return collect(source, (node, path) => {
-    if (SQL_FILES.test(path) || !(ts.isStringLiteralLike(node) || ts.isTemplateExpression(node) || isConcatenation(node)) || isConcatenation(node.parent)) return undefined;
-    const text = textOf(node);
-    return SQL.test(oneLine(text)) ? `${path}: ${start(text)}` : undefined;
+    const text = SQL_FILES.test(path) ? undefined : sqlOf(node);
+    return text === undefined ? undefined : `${path}: ${start(text)}`;
   });
+}
+
+/**
+ * The methods, functions and constants of src/ that hold SQL or call `query()`, each once:
+ * `Class.method`, or the name of what is declared outside a class.
+ */
+export function sqlHolders(source: Source): string[] {
+  const nameOf = (node: ts.Node): string | undefined => {
+    let name: string | undefined;
+    for (let parent = node.parent; parent; parent = parent.parent) {
+      if (ts.isClassElement(parent)) name = parent.name?.getText() ?? 'constructor';
+      else if (ts.isClassDeclaration(parent)) return `${parent.name?.text}.${name}`;
+      else if ((ts.isFunctionDeclaration(parent) || ts.isVariableDeclaration(parent)) && (ts.isSourceFile(parent.parent) || ts.isSourceFile(parent.parent.parent.parent))) return parent.name?.getText();
+    }
+    return undefined;
+  };
+  return [...new Set(collect(source, (node, path) => {
+    const runs = ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'query';
+    return runs || sqlOf(node) !== undefined ? nameOf(node) ?? `${path}: ${start(node.getText())}` : undefined;
+  }))].sort();
 }
 
 // ------------------------------------------------------------------------------------- injection

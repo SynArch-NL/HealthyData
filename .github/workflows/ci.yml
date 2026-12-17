@@ -123,9 +123,6 @@ jobs:
 
       - run: npm ci
 
-      # Advisories of high or critical severity in what HD ships.
-      - run: npm audit --omit=dev --audit-level=high
-
       - run: npm run typecheck
 
       - run: npm run build
@@ -138,6 +135,10 @@ jobs:
         env:
           DB_PORT: ${{ job.services.postgres.ports['5432'] }}
         run: npm test
+
+      # Advisories of high or critical severity in what HD ships. A new one can come at any time, so
+      # this is last: the results of the steps above are there then too.
+      - run: npm audit --omit=dev --audit-level=high
 
   tls-smoke:
     name: TLS smoke test of the Docker stack

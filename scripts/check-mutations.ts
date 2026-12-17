@@ -131,30 +131,34 @@ interface Report {
 function failedTests(copy: string, files: string[]): string[] {
   const output = join(copy, 'mutation-report.json');
   rmSync(output, { force: true });
-  const { stderr } = spawnSync(process.execPath, ['node_modules/vitest/vitest.mjs', 'run', '--reporter=json', `--outputFile=${output}`, ...files], { cwd: copy, encoding: 'utf8', maxBuffer: 1 << 28 });
+  const { stderr, status, signal } = spawnSync(process.execPath, ['node_modules/vitest/vitest.mjs', 'run', '--reporter=json', `--outputFile=${output}`, ...files], { cwd: copy, encoding: 'utf8', maxBuffer: 1 << 28 });
+  // Vitest ends with 0 or 1; anything else is Ctrl-C or a crash.
+  if (signal || status === null || status > 1) throw new Error(`Vitest was stopped (${signal ?? status})`);
   if (!existsSync(output)) throw new Error(`Vitest gave no report:\n${stderr.slice(-2000)}`);
   const report = JSON.parse(readFileSync(output, 'utf8')) as Report;
   const broken = report.testResults.find(({ status, assertionResults }) => status === 'failed' && !assertionResults.some((test) => test.status === 'failed'));
-  if (broken || report.numTotalTests === 0) throw new Error(`The tests did not run: ${broken?.message ?? files.join(', ')}`);
+  if (broken || report.numTotalTests === 0) throw new Error(`The tests did not run. ${broken?.message || `Run them alone to see why, such as without their PostgreSQL: npx vitest run ${files.join(' ')}`}`);
   return report.testResults.flatMap(({ assertionResults }) => assertionResults.filter((test) => test.status === 'failed').map((test) => test.fullName));
 }
 
-function copyOfWorkingTree(): string {
+function copyWorkingTree(copy: string): void {
   const listed = spawnSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { encoding: 'utf8' });
   if (listed.status !== 0) throw new Error(`git ls-files failed: ${listed.stderr}`);
-  const copy = mkdtempSync(join(tmpdir(), 'hd-mutations-'));
   for (const file of listed.stdout.split('\0')) {
-    if (file && file !== 'node_modules' && existsSync(file)) cpSync(file, join(copy, file));
+    // Another repository in this one, such as a worktree, is listed as a folder.
+    if (file && !file.endsWith('/') && file !== 'node_modules' && existsSync(file)) cpSync(file, join(copy, file));
   }
   symlinkSync(resolve('node_modules'), join(copy, 'node_modules'), 'junction');
-  return copy;
 }
 
 function main(filter: string): number {
   const chosen = MUTATIONS.filter(({ name }) => name.includes(filter));
   if (chosen.length === 0) throw new Error(`No mutation has "${filter}" in its name`);
-  const copy = copyOfWorkingTree();
+  const copy = mkdtempSync(join(tmpdir(), 'hd-mutations-'));
+  // With a listener, Ctrl-C ends the test run and not this process, so that the copy is removed.
+  process.once('SIGINT', () => undefined);
   try {
+    copyWorkingTree(copy);
     const before = failedTests(copy, [...new Set(chosen.flatMap(({ tests }) => tests))]);
     if (before.length) throw new Error(`These tests fail without a mutation:\n${before.join('\n')}`);
     let missed = 0;
@@ -170,9 +174,9 @@ function main(filter: string): number {
     console.log(`${chosen.length - missed} of ${chosen.length} mutations rejected`);
     return missed ? 1 : 0;
   } finally {
-    rmSync(join(copy, 'node_modules'));
+    rmSync(join(copy, 'node_modules'), { force: true });
     rmSync(copy, { recursive: true, force: true });
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === resolve('scripts/check-mutations.ts')) process.exitCode = main(process.argv[2] ?? '');
+if (/check-mutations(\.ts)?$/.test(process.argv[1] ?? '')) process.exitCode = main(process.argv[2] ?? '');

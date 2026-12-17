@@ -113,8 +113,6 @@ describe('the validation report contract (#129)', () => {
     });
   });
 
-  // The worker gives the nodes of the shapes' lists and paths a hash of their IRI as label; a client
-  // knows only the IRI (#216). ex:l is such a node in each case.
   describe('the messages of a result (#220)', () => {
     const messagesOf = async (turtle: string) => (await service().validate(dataset(turtle))).errors.map((error) => error.message);
     const shape = (constraint: string) => `ex:S a sh:NodeShape; sh:targetNode ex:x; ${constraint}. `;
@@ -128,6 +126,7 @@ describe('the validation report contract (#129)', () => {
       expect(await messagesOf(shape(`sh:in ("${value}" "c")`))).toEqual([`Value is not in ${value}, c`]);
       expect(await messagesOf(shape(`sh:pattern "${value}"; sh:flags "i"; sh:message "{$pattern} with {$flags}"`))).toEqual([`${value} with i`]);
       expect(await messagesOf(shape(`sh:maxExclusive "${value}"`))).toEqual([`Value is not less than "${value}"`]);
+      // An IRI cannot have a backtick.
       if (sequence !== '$`') expect(await messagesOf(`${shape(`sh:not <${EX}${value}>`)}<${EX}${value}> sh:nodeKind sh:IRI.`)).toEqual([`Value does have shape <${EX}${value}>`]);
     });
 
@@ -138,15 +137,46 @@ describe('the validation report contract (#129)', () => {
       expect(await messagesOf(shape('sh:hasValue "a\\"b\\nc"'))).toEqual(['Value must be "a\\"b\\nc"']);
     });
 
-    // Each of these ended the whole process: a warning shape of this kind can be stored before any data
+    it('have a value as it is when it spells a placeholder', async () => {
+      expect(await messagesOf(shape('sh:hasValue "a{?hasValue}b{$hasValue}c"'))).toEqual(['Value must be "a{?hasValue}b{$hasValue}c"']);
+      expect(await messagesOf(shape('sh:pattern "{[$]flags}"; sh:flags "i"; sh:message "{$flags} {$pattern} {$pattern} {$other}"'))).toEqual(['i {[$]flags} {$pattern} {$other}']);
+    });
+
+    it('name the members of sh:in and sh:languageIn', async () => {
+      expect(await messagesOf(shape('sh:in ("a" "a"@nl 5 ex:m "a")'))).toEqual([`Value is not in a, a, 5, ${EX}m`]);
+      expect(await messagesOf('ex:S a sh:NodeShape; sh:targetNode "x"@de; sh:languageIn ("nl" "en" "nl"); sh:message "not {?languageIn}".')).toEqual(['not nl, en']);
+    });
+
+    // The results of one constraint share the list of sh:in, and both results have the same nested result.
+    it('have their values in each result, and each time a nested result is reported', async () => {
+      const result = await service().validate(dataset(`ex:N sh:hasValue "v"; sh:in ("a" "b"). ${['S1', 'S2'].map((name) => `ex:${name} sh:targetNode ex:x, ex:y; sh:node ex:N.`).join(' ')}`));
+      expect(result.errors.map((error) => error.details!.map((detail) => detail.message).sort())).toEqual(Array.from({ length: 4 }, () => ['Value is not in a, b', 'Value must be "v"']));
+    });
+
+    // Each of these ended the whole process. A warning shape of this kind can be stored before any data
     // matches its target.
     const long = 4_000_000;
+    // A character that takes six in JSON.
+    const control = '\u0001';
+    const texts = (n: number, text: (i: number) => string) => Array.from({ length: n }, (_, i) => text(i)).join(' ');
+    const messages = (n: number, text: (i: number) => string) => `sh:message ${Array.from({ length: n }, (_, i) => `"${text(i)}"`).join(', ')}`;
+    const warning = (constraint: string) => `ex:S a sh:NodeShape; sh:severity sh:Warning; sh:targetNode ${Array.from({ length: 8 }, (_, i) => `ex:x${i}`).join(', ')}; ${constraint}. `;
     it.each<[string, () => string]>([
-      ['a value that repeats the text before it', () => shape(`sh:severity sh:Warning; sh:hasValue "${'$`'.repeat(130)}"; sh:message "${'a'.repeat(long)}{$hasValue}"`)],
-      ['one long value in many messages', () => shape(`sh:severity sh:Warning; sh:hasValue <${EX}${'a'.repeat(long)}>; sh:message ${Array.from({ length: 60 }, (_, i) => `"${i} {$hasValue}{?hasValue}"`).join(', ')}`)],
-      ['many long messages', () => shape(`sh:severity sh:Warning; sh:hasValue "v"; sh:message ${Array.from({ length: 60 }, (_, i) => `"${i}${'a'.repeat(long)}"`).join(', ')}`)],
+      ['a value that repeats the text before it', () => warning(`sh:hasValue "${'$`'.repeat(130)}"; sh:message "${'a'.repeat(long)}{$hasValue}"`)],
+      ['one long value in many messages', () => warning(`sh:hasValue <${EX}${'a'.repeat(long)}>; ${messages(130, (i) => `${i} {$hasValue}{?hasValue}`)}`)],
+      ['many long messages', () => warning(`sh:hasValue "v"; ${messages(60, (i) => i + 'a'.repeat(long))}`)],
+      ['many long messages with a value', () => warning(`sh:hasValue "v"; ${messages(60, (i) => `${i} {$hasValue}${'a'.repeat(long)}`)}`)],
+      ['many long messages of the constraint component', () => warning(`sh:class ex:C`) + `sh:ClassConstraintComponent ${messages(45, (i) => i + 'a'.repeat(long))}.`],
+      ['long members of sh:in', () => warning(`sh:in (${texts(25, (i) => `"${i}${control.repeat(long)}"`)})`)],
+      ['long members of sh:languageIn', () => warning(`sh:languageIn (${texts(15, (i) => `"${'a'.repeat(long)}${i}"`)})`)],
     ])('are not made when a report cannot hold them: %s', async (_name, turtle) => {
       expect(await service().validate(dataset(turtle()))).toMatchObject({ valid: true, conforms: false, warnings: [], truncated: true });
+    }, 30_000);
+
+    // As JSON, these shapes are longer than a text can be. The worker hashes them to see whether they changed.
+    it('are left out of a report on shapes too long for one text', async () => {
+      const shapes = warning(`sh:hasValue "v"; ${messages(25, (i) => i + control.repeat(long))}`);
+      expect(await service().validate(dataset(shapes))).toMatchObject({ valid: true, warnings: [], truncated: true });
     }, 30_000);
 
     it('are kept when they just fit', async () => {
@@ -156,14 +186,27 @@ describe('the validation report contract (#129)', () => {
       expect(result.errors.map((error) => error.message === `"${value}" "${value}"`)).toEqual([true]);
     });
 
-    // Both results have the same nested result, and the engine makes its message once.
-    it('stay out when they are too long and their nested result is tried again', async () => {
-      const nested = `ex:N sh:hasValue "${'a'.repeat(9_000_000)}"; sh:message "only {$hasValue}". `;
-      const result = await service().validate(dataset(nested + ['S1', 'S2'].map((name) => `ex:${name} sh:targetNode ex:x; sh:node ex:N; sh:message "no".`).join(' ')));
-      expect(result).toMatchObject({ valid: false, truncated: true, errors: [{ message: 'no', details: [] }, { message: 'no', details: [] }] });
+    // The first result leaves about 5,000 characters. The second has 1,988, from messages of 7,990.
+    it('are kept when they fit because their values are shorter than the placeholders', async () => {
+      const full = `ex:A a sh:NodeShape; sh:targetNode ex:a; sh:nodeKind sh:Literal; sh:message "${'x'.repeat(3_994_500)}". `;
+      const short = `ex:B a sh:NodeShape; sh:targetNode ex:b; sh:property [sh:path ex:p; sh:minCount 1; ${messages(300, (i) => `${i}{$minCount}{?minCount}`)}]. `;
+      const result = await service().validate(dataset(full + short));
+      expect(result).not.toHaveProperty('truncated');
+      expect(result.errors.map((error) => error.message.length)).toEqual([3_994_500, 1_988]);
+    });
+
+    // Each of 200 results tries the same nested constraint. To keep its 4.2 million characters for each of
+    // them takes more memory than the worker has.
+    it('stay out of each result when they are nested and too long', async () => {
+      const nested = `ex:N sh:nodeKind sh:Literal; ${messages(2, (i) => i + 'm'.repeat(2_100_000))}. ex:S sh:targetClass ex:T; sh:node ex:N; sh:message "no". `;
+      const result = await service().validate(dataset(nested + texts(200, (i) => `ex:x${i} a ex:T.`)));
+      expect(result).toMatchObject({ valid: false, truncated: true });
+      expect(result.errors.map((error) => [error.message, error.details])).toEqual(Array.from({ length: 200 }, () => ['no', []]));
     });
   });
 
+  // The worker gives the nodes of the shapes' lists and paths a hash of their IRI as label; a client
+  // knows only the IRI (#216). ex:l is such a node in each case.
   describe('a node of the lists and paths of the shapes', () => {
     const list = 'ex:L a sh:NodeShape; sh:in ex:l. ex:l rdf:first ex:m; rdf:rest rdf:nil. ';
     const shape = (constraint: string) => `${list}ex:S a sh:NodeShape; sh:targetNode ex:x; ${constraint}. `;

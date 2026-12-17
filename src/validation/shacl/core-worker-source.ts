@@ -5,6 +5,7 @@ import { REPORT_CODES, REPORT_MAX_CHARACTERS } from './validation-errors';
 export const coreWorkerSource = String.raw`
 const { parentPort } = require('node:worker_threads');
 const { createHash } = require('node:crypto');
+const sha256 = text => createHash('sha256').update(text).digest('hex');
 let cachedHash, cachedValidator, factory, parseRegex, toNT;
 // The IRI of a term as the caller knows it: a node of the shapes' lists and paths is a blank node to
 // the engine, labelled by a hash of its IRI (see structuralNodes); refusals, reports and filters use the
@@ -211,26 +212,28 @@ function namedText(text, budget) {
   }
   return named+text.slice(from);
 }
-// The messages of a result with the values in them, or undefined when they are too long for the report.
-// The engine makes them when they are first read: it puts each value of result.args in each message, with
-// String.replace. A value is given to it as a function that returns the text, for two reasons. JavaScript
-// reads $$ and $& in a replacement string as instructions, and not in what a function returns. And one
-// value can occur in each of many messages: the functions count, and return nothing once the messages are
-// too long, because a text of hundreds of millions of characters ends the whole process. The limit is
-// twice what still fits, as a value can be shorter than its placeholder; serialize measures the result
-// itself. The engine makes the messages of a result once, so the outcome is kept for when a nested result
-// is tried again: the report then has less room left, so what was too long still is.
-const messages = new WeakMap();
+// A value as a message shows it: a term in N-Triples, a list by the values of its terms. Its length is a
+// lower bound, as N-Triples adds escapes and a datatype; serialize measures the finished result.
+const total = lengths => lengths.reduce((sum, length) => sum+length, 0);
+const valueText = value => Array.isArray(value) ? value.map(term => term.value).join(', ') : String(value?.termType ? toNT(value) : value);
+const valueLength = value => Array.isArray(value) ? total(value.map(term => term.value.length)) : value?.termType ? value.value.length : String(value).length;
+// The messages of a result, joined, or undefined when they are too long for the report. The engine makes
+// them when they are first read, from result.args: in each message it replaces the first {$name} and the
+// first {?name} of each value. It would take $$ or {?name} in a value as instructions, and put one long
+// value in any number of messages; a text of hundreds of millions of characters ends the whole process. So
+// the engine gets a mark for each value, its number between two U+0000 (which no stored text can have),
+// and the values go in here, when their length is known to fit.
 function messageOf(result, budget) {
-  if (messages.has(result)) return messages.get(result);
-  let left = 2 * budget.characters, text;
-  const counted = part => { left -= part.length; return left < 0 ? '' : part; };
-  for (const template of result.shape.message) counted(template.value);
-  for (const [name, value] of Object.entries(result.args)) result.args[name] = () => counted(String(value?.termType ? toNT(value) : value));
-  if (left >= 0) text = result.message.map(m => m.value).join('; ');
-  if (left < 0) text = undefined;
-  messages.set(result, text);
-  return text;
+  const names = Object.keys(result.args), values = Object.values(result.args);
+  // The engine copies each message of the shape that has a placeholder, so first their length without any.
+  const placeholders = total(names.map(name => 2*(name.length+3)));
+  if (total(result.shape.message.map(message => message.value.length-placeholders)) > budget.characters) return undefined;
+  names.forEach((name, i) => { result.args[name] = '\0'+i+'\0'; });
+  const messages = result.message.map(message => message.value.split('\0'));
+  names.forEach((name, i) => { result.args[name] = values[i]; });
+  // The odd parts are the numbers.
+  if (total(messages.flatMap(parts => parts.map((part, i) => i % 2 ? valueLength(values[part]) : part.length))) > budget.characters) return undefined;
+  return messages.map(parts => parts.map((part, i) => i % 2 ? valueText(values[part]) : part).join('')).join('; ');
 }
 // budget.left is the number of results, nested details included, that the report may still hold, and
 // budget.characters the length of their JSON: a shape's sh:message or an IRI can be long. budget.search is
@@ -311,6 +314,19 @@ function shapeStructure(triples, refusePredicates = true) {
   if (predicate) fail('A node of an RDF list or path of the shapes is used as a predicate: '+predicate.predicate.value);
   return structural;
 }
+// sh:in and sh:languageIn in place of the engine's, with the same verdicts. The engine joins the members
+// into one text for each result, for the message; here a result has the list itself, and messageOf makes
+// the text when it fits. A language matches as a prefix (ADR 0006).
+const members = (shape, name) => [...shape.ptr.out([factory.namedNode(SH+name)]).list()].map(item => item.term);
+const listConstraint = (component, message, test, args) => ({ generic: context => context.test(test(context.valueOrNode.term), factory.namedNode(SH+component), { args, message: [factory.literal(message)], value: context.valueOrNode }) });
+function compileIn(shape) {
+  const terms = new Map(members(shape, 'in').map(term => [toNT(term), term]));
+  return listConstraint('InConstraintComponent', 'Value is not in {$in}', term => terms.has(toNT(term)), { in: [...terms.values()] });
+}
+function compileLanguageIn(shape) {
+  const tags = new Map(members(shape, 'languageIn').map(term => [term.value, term]));
+  return listConstraint('LanguageInConstraintComponent', 'Language does not match any of {$languageIn}', ({ language }) => Boolean(language) && [...tags.keys()].some(tag => language.startsWith(tag)), { languageIn: [...tags.values()] });
+}
 // The triples that make a node part of the shapes' structure, and those that extend the structure from it.
 const STRUCTURE_PREDICATES = [SH+'path', ...LIST_PARAMETERS, RDF+'first', RDF+'rest', ...PATH_OPERATORS];
 const NODE_STRUCTURE_PREDICATES = [RDF+'first', RDF+'rest', ...PATH_OPERATORS];
@@ -343,15 +359,16 @@ parentPort.on('message', async ({ triples, explicitShapes, subject, inspect, foc
     }
     const structuralNodes = shapeStructure([...triples,...(explicitShapes || [])]);
     if (change) refuseTakeover(triples, structuralNodes, change);
-    labels = new Map([...structuralNodes].map(iri => [createHash('sha256').update(iri).digest('hex'), iri]));
-    function term(t) { return t.type === 'iri' ? (structuralNodes.has(t.value) ? factory.blankNode(createHash('sha256').update(t.value).digest('hex')) : factory.namedNode(t.value)) : t.language ? factory.literal(t.value, t.language) : factory.literal(t.value, factory.namedNode(t.datatype || 'http://www.w3.org/2001/XMLSchema#string')); }
+    labels = new Map([...structuralNodes].map(iri => [sha256(iri), iri]));
+    function term(t) { return t.type === 'iri' ? (structuralNodes.has(t.value) ? factory.blankNode(sha256(t.value)) : factory.namedNode(t.value)) : t.language ? factory.literal(t.value, t.language) : factory.literal(t.value, factory.namedNode(t.datatype || 'http://www.w3.org/2001/XMLSchema#string')); }
     const data = factory.dataset(triples.map(t => factory.quad(term(t.subject), term(t.predicate), term(t.object))));
     const source = explicitShapes ? factory.dataset(explicitShapes.map(t => factory.quad(term(t.subject), term(t.predicate), term(t.object)))) : data;
     const shapes = checkShapes(source);
-    const hash = createHash('sha256').update(JSON.stringify(shapes.quads.map(q => [q.subject.value,q.predicate.value,q.object.value,q.object.datatype?.value,q.object.language]).sort())).digest('hex');
+    // A hash per triple first: the shapes as one text can be too long for the process.
+    const hash = sha256(shapes.quads.map(q => sha256(JSON.stringify([q.subject.value,q.predicate.value,q.object.value,q.object.datatype?.value,q.object.language]))).sort().join());
     if (hash !== cachedHash) {
       const { Validator } = await import('shacl-engine');
-      cachedValidator = new Validator(factory.dataset(shapes.quads), { factory, details: true });
+      cachedValidator = new Validator(factory.dataset(shapes.quads), { factory, details: true, validations: [[factory.namedNode(SH+'in'), compileIn], [factory.namedNode(SH+'languageIn'), compileLanguageIn]] });
       cachedHash = hash;
     }
     const { PathList } = await import('grapoi');

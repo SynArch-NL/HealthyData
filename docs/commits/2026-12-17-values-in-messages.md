@@ -4,8 +4,8 @@
 
 Issue [#220](https://github.com/SynArch-NL/HealthyData/issues/220). A validation message can name the value of its constraint, in the engine's own text (`Value must be {$hasValue}`) or through a placeholder in a `sh:message`. shacl-engine put that value in with `String.replace` and the value as the replacement string, which had two effects:
 
-- JavaScript reads `` $` ``, `$'`, `$&` and `$$` in such a string as instructions, so a value with one of them gave a wrong message.
-- The messages had no limit while they were made. One value repeated in many messages, a value that repeats the text before it, or many long messages asked for more memory than a text may have. That ended the whole process, not only the validation worker.
+- A value could change the message: JavaScript reads `` $` ``, `$'`, `$&` and `$$` in such a string as instructions, and the engine looked for `{?hasValue}` in what it had just filled in.
+- Nothing limited the messages while they were made. One value repeated in many messages, a value that repeats the text before it, many long messages or a long list in `sh:in` asked for more memory than a text may have. That ended the whole process, not only the validation worker.
 
 A client with the scope `shapes:write` could store such a shape with a severity that blocks nothing, before any data matched its target. From then on each validation that applied it ended the process.
 
@@ -13,18 +13,27 @@ The values now reach the message as text, and messages that a report cannot hold
 
 ## Changes included
 
-- **`src/validation/shacl/core-worker-source.ts`**, `messageOf`: the engine makes the messages of a result when they are first read, from the values in `result.args`. Before that, the worker replaces each value with a function that returns its text. JavaScript uses what a function returns as it is. The functions count the length too, together with the texts of `sh:message`, and return nothing once the messages are longer than twice what the report still has room for. The check of the finished result on the exact length stays.
+All in `src/validation/shacl/core-worker-source.ts`:
+
+- **`messageOf` puts the values in the messages.** The engine makes the messages of a result when they are first read, from the values in `result.args`. The worker gives it a short mark for each value instead, adds up the length that the messages will have, and puts the values in only when they fit. Before that it adds up the messages of the shape alone, because the engine copies each one that has a placeholder.
+- **`compileIn` and `compileLanguageIn` replace the engine's checks** of `sh:in` and `sh:languageIn`, through the engine's `validations` option. The verdicts are the same. The engine joined the members into one text for each result, also when no message showed it; now each result refers to the one list.
+- **The hash that tells whether the shapes changed** is made from a hash per triple. It was made from all shapes as one text, which could be too long as well.
+
+Besides that:
+
 - **`package.json`**: `@rdfjs/to-ntriples` 3.0.1 (MIT) becomes a direct dependency. shacl-engine already installs it and writes the terms in its messages with it, so the messages keep their form.
-- **Tests** in `report-contract.spec.ts`: each of the four sequences in the messages of five constraints; the form of a number, a language tag, a datatype and an escape; the three kinds of shape that ended the process; a message that just fits; and a nested result that is tried again after its message turned out too long.
+- **Tests** in `report-contract.spec.ts`: the four sequences and a placeholder in a value; the form of a number, a language tag, a datatype, an escape and a list; seven kinds of shape whose messages a report cannot hold; shapes that are too long for one text; messages that just fit; and nested results, reported more than once or left out.
 
 ## Verification
 
-- `npm run typecheck`, `npm run build`, `npm run check:build` and `npm test` (95 files, 1,472 tests) against a disposable PostgreSQL.
-- The three shapes that ended the process were first run on `main`: each ends it with exit code 134. On this branch each gives a truncated report within 3 seconds.
-- The reports of `main` and of this branch are the same, byte for byte, for 4,400 random sets of shapes and data without the four sequences (about 110,000 results, 1,486 cut reports). They cover every constraint with a value in its message, up to three `sh:message` texts with up to four placeholders, nested shapes, and texts of 400,000 characters.
-- Behaviour broken on purpose, one change at a time and restored afterwards. Each fails a test: a value given as a string; the texts of `sh:message` not counted; the values not counted; the outcome not kept for a second try; a limit below what fits; a term not written as N-Triples.
+- `npm run typecheck`, `npm run build`, `npm run check:build` and `npm test` (95 files, 1,481 tests) against a disposable PostgreSQL.
+- On `main`, the shapes that ended the process were run first, each in a process of its own: exit code 134. On this branch each gives a truncated report, within 2 seconds in those runs.
+- The reports of `main` and of this branch are the same, byte for byte, for 12,800 random sets of shapes and data in which no value has one of the four sequences or a placeholder (about 273,000 results, 3,600 cut reports). They cover every constraint with a value in its message, lists with double, empty and language-tagged members, up to three `sh:message` texts with up to four placeholders, nested shapes, and texts of 400,000 characters.
+- Behaviour broken on purpose, one change at a time and restored afterwards. Each fails a test: no check of the messages of the shape; no check of the filled length; placeholders counted in full; the length of a list not counted; the values not put back for the next result; the engine's own `sh:in`; its own `sh:languageIn`; list members not unique; a language tag that matches only in full; the shapes hashed as one text.
+- Own review of the first version, in two parts, with a third reviewer who tried to refute the findings: two P1, four P2 and four P3, none refuted. That version let the engine fill in the values through functions that counted. It did not count the messages of a constraint component, kept a text for every result and so ran the worker out of memory where `main` did not, and left `sh:in` and the hash as they were. The version described here replaces it.
 
 ## Remarks
 
-- The messages depend on two things that the engine does not document: it reads `result.args` only when a message is first read, and it passes the value to `String.replace`. The tests fail when an update changes either.
-- A long path and a long list in `sh:in` are still written out in full for each result. That costs the validation its worker (`503`), not the process, and belongs to [#222](https://github.com/SynArch-NL/HealthyData/issues/222).
+- The messages depend on three things that the engine does not document: it reads `result.args` only when a message is first read, it replaces the first `{$name}` and the first `{?name}`, and it leaves the rest of a message as it is. The tests fail when an update changes one of them.
+- The replaced checks end when shacl-engine no longer makes a text of the members for each result.
+- Long IRIs in a path or in the names of shapes and nodes are still written out for each result. That costs time and the worker's memory (`503`), and belongs to [#222](https://github.com/SynArch-NL/HealthyData/issues/222).

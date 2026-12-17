@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
-import { MUTATIONS, occurrences } from '../scripts/check-mutations';
+import { MUTATIONS, occurrences } from '../scripts/check-mutations.mjs';
 
 // `npm run check:mutations` breaks the core on purpose and expects the suite to notice. That takes
 // minutes, so here only: its list still fits the code.

@@ -30,9 +30,10 @@ function repositoryFiles(): string[] {
   return [...readdirSync('.', { withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => entry.name), ...inFolders];
 }
 
-const withoutBlocks = (text: string): string => text.replace(/^( *)(`{3,}|~{3,})[\s\S]*?^ *\2/gm, '');
-/** Code in a line of text; it may go on in the next line, but not past an empty one. */
-const CODE = /(?<!`)(`+)(?!`)((?:(?!\n\s*\n)[\s\S])+?)(?<!`)\1(?!`)/g;
+const BLOCK = /^( *)(`{3,}|~{3,})[\s\S]*?^ *\2/gm;
+const withoutBlocks = (text: string): string => text.replace(BLOCK, '');
+/** Code in a line of text. It may go on in the next line, but not in another paragraph, row, item or heading. */
+const CODE = /(?<!`)(`+)(?!`)((?:(?!\n\s*(?:\n|[|>#]|[-*+] |\d+[.)] ))[\s\S])+?)(?<!`)\1(?!`)/g;
 const codes = (text: string): string[] => [...withoutBlocks(text).matchAll(CODE)].map((match) => match[2]!.replace(/\s*\n\s*/g, ' ').trim());
 
 /** The anchors GitHub gives the headings of a document, and those it sets itself. */
@@ -54,25 +55,37 @@ function brokenLinks(document: string, text: string, read: Read, files: Set<stri
   const prose = withoutBlocks(text).replace(CODE, '');
   const targets = [...prose.matchAll(/\]\(\s*(?:<([^>]+)>|([^)\s]+))(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)/g), ...prose.matchAll(/^\[(?!\^)[^\]]+\]: +(?:<([^>]+)>|(\S+))/gm)];
   return targets.map((match) => match[1] ?? match[2]!).filter((target) => !/^[a-z][a-z+.-]*:/i.test(target)).flatMap((target) => {
-    // A % that is not part of a code stands for itself.
-    const [path, anchor] = target.replace(/(?:%[0-9a-f]{2})+/gi, decodeURIComponent).split('#') as [string, string?];
+    const [path, anchor] = decoded(target).split('#') as [string, string?];
     const file = path ? posix.join('.', path.startsWith('/') ? path : posix.join(posix.dirname(document), path)).replace(/^\/|\/$/g, '') : document;
     if (file && file !== '.' && !files.has(file) && !isFolder(file, files)) return [`link ${target}`];
     return anchor && file.endsWith('.md') && !anchors(read(file) ?? '').has(anchor) ? [`anchor ${target}`] : [];
   });
 }
+/** A target with a % that is no code is left as it is. */
+function decoded(target: string): string {
+  try {
+    return decodeURIComponent(target);
+  } catch {
+    return target;
+  }
+}
 const isFolder = (path: string, files: Set<string>): boolean => [...files].some((file) => file.startsWith(`${path}/`));
 
 /**
- * Paths and file names in backticks that are no file or folder here, also as a word of a command. A path
- * that does not start at the root, or a name without a folder, is the end of the path of some file.
+ * Paths and file names in code that are no file or folder here, also as a word of a command. A path that
+ * does not start at the root, or a name without a folder, is the end of the path of some file.
  */
 function missingPaths(text: string, files: Set<string>): string[] {
   const exists = (name: string): boolean => files.has(name) || isFolder(name.replace(/\/$/, ''), files) || [...files].some((file) => file.endsWith(`/${name}`));
-  const plain = (name: string): string => name.replace(/^["']|["']$/g, '').replace(/^\.\//, '').replace(/(:\d+(-\d+)?|#[\w-]+)$/, '');
+  const plain = (name: string): string => name.replace(/[;,]$/, '').replace(/^["']|["']$/g, '').replace(/^\.\//, '').replace(/(:\d+(-\d+)?|#[\w-]+)$/, '');
   const isPath = (name: string): boolean => !/[<>*{}$…]|YYYY/.test(name)
     && (FOLDERS.some((folder) => name.startsWith(`${folder}/`)) || /^(?:[\w.-]+\/)*[\w.-]+\.(ts|mts|md|sql|sh|ya?ml|json)$/.test(name));
-  return codes(text).filter((code) => !exists(plain(code)) && code.split(' ').map(plain).some((word) => isPath(word) && !exists(word))).map((code) => `path ${code}`);
+  // A text in quotes is one word, as in a shell.
+  const missing = (code: string): string[] => (code.match(/(?<!\S)(?:"[^"\n]*"|'[^'\n]*')|\S+/g) ?? []).map(plain).filter((word) => isPath(word) && !exists(word));
+  return [
+    ...codes(text).filter((code) => !exists(plain(code)) && missing(code).length > 0),
+    ...[...text.matchAll(BLOCK)].flatMap(([block]) => missing(block)),
+  ].map((path) => `path ${path}`);
 }
 
 /** The text of a section: from its heading to the next one of the same or a higher level. */
@@ -99,10 +112,11 @@ function services(read: Read): string[] {
 
 /** The lists that a document keeps of things that the code or the configuration defines. */
 function wrongLists(read: Read): string[] {
-  // The pattern finds the lines of the list in the section; what else the section says does not count.
+  // The pattern finds the names in the lines of the list; what else the section says does not count.
+  const TABLES = /^- (`\w+`(?:, with the lookup table `\w+`)?)/gm;
   const lists: [file: string, heading: string, lines: RegExp, kind: string, defined: string[]][] = [
-    ['README.md', '## OneDB schema', /^- (`\w+`.*)$/gm, 'table', schemaTables(read)],
-    ['docs/architecture/core-api-boundaries.md', '## OneDB schema objects in use', /^- (`\w+`.*)$/gm, 'table', schemaTables(read)],
+    ['README.md', '## OneDB schema', TABLES, 'table', schemaTables(read)],
+    ['docs/architecture/core-api-boundaries.md', '## OneDB schema objects in use', TABLES, 'table', schemaTables(read)],
     ['README.md', '## Local Docker workflow', /^ {3}- ((?:`[\w-]+`(?:, )?)+):/gm, 'service', services(read)],
     ['docs/operations/pki.md', '## Compose stacks: as if on separate hosts', /^- \*\*Host groups\.\*\* (.*)$/gm, 'service', services(read)],
   ];
@@ -115,7 +129,7 @@ function wrongLists(read: Read): string[] {
       const listed = all(section(read(file) ?? '', heading), lines).flatMap(codes);
       return [
         ...defined.filter((name) => !listed.includes(name)).map((name) => `${where} lacks the ${kind} ${name}`),
-        // The line on the host groups names volumes and networks too, so what is gone does not show there.
+        // The line on the host groups also names a volume and a client, so what is gone does not show there.
         ...(file.endsWith('pki.md') ? [] : listed.filter((name) => !defined.includes(name)).map((name) => `${where} has ${name}, which is no ${kind}`)),
       ];
     }),

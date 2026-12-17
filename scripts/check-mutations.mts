@@ -12,7 +12,8 @@ import { join, resolve } from 'node:path';
 //
 // It works on a copy of the working tree in the folder for temporary files, and needs the PostgreSQL of
 // `npm test` (DB_*). Run it on demand, such as after a change to the tests or the code named below;
-// `npm test` only checks that the lines are still there (tests/mutation-sample.spec.ts).
+// `npm test` only checks that the lines are still there (tests/mutation-sample.spec.ts). Node runs this file
+// as it is: tsx would end it, after Ctrl-C, before the copy is removed.
 
 export interface Mutation {
   name: string;
@@ -151,14 +152,18 @@ function copyWorkingTree(copy: string): void {
   symlinkSync(resolve('node_modules'), join(copy, 'node_modules'), 'junction');
 }
 
-function main(filter: string): number {
+async function main(filter: string): Promise<number> {
   const chosen = MUTATIONS.filter(({ name }) => name.includes(filter));
   if (chosen.length === 0) throw new Error(`No mutation has "${filter}" in its name`);
   const copy = mkdtempSync(join(tmpdir(), 'hd-mutations-'));
-  // With a listener, Ctrl-C ends the test run and not this process, so that the copy is removed.
-  process.once('SIGINT', () => undefined);
+  // With a listener, Ctrl-C ends the test run and not this process, so that the copy is removed. The
+  // listener itself runs only when this function waits, so a Ctrl-C during the copying shows after it.
+  let stopped = false;
+  process.on('SIGINT', () => { stopped = true; });
   try {
     copyWorkingTree(copy);
+    await new Promise((resume) => setImmediate(resume));
+    if (stopped) throw new Error('Stopped');
     const before = failedTests(copy, [...new Set(chosen.flatMap(({ tests }) => tests))]);
     if (before.length) throw new Error(`These tests fail without a mutation:\n${before.join('\n')}`);
     let missed = 0;
@@ -179,4 +184,4 @@ function main(filter: string): number {
   }
 }
 
-if (/check-mutations(\.ts)?$/.test(process.argv[1] ?? '')) process.exitCode = main(process.argv[2] ?? '');
+if (/check-mutations(\.mts)?$/.test(process.argv[1] ?? '')) process.exitCode = await main(process.argv[2] ?? '');

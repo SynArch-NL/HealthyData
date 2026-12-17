@@ -14,7 +14,7 @@
     "build": "node node_modules/@typescript/native/bin/tsc -p tsconfig.build.json",
     "check:build": "node dist/scripts/check-build-metadata.js",
     "check:documents": "node scripts/check-documents.mts",
-    "check:mutations": "tsx scripts/check-mutations.ts",
+    "check:mutations": "node scripts/check-mutations.mts",
     "dev": "node --watch -r @swc-node/register src/main.ts",
     "seed": "tsx scripts/seed.ts",
     "start": "node dist/src/main.js",

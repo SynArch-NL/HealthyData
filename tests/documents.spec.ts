@@ -25,7 +25,7 @@ describe('The documents', () => {
     ['a link after code in two lines', PAGE, 'a `b\nc` [x](none.md) `d`', ['link none.md']],
     ['a reference to a file that does not exist', PAGE, 'See [x].\n\n[x]: none.md', ['link none.md']],
     ['a link with a space', PAGE, '[x](<../sql/OneDB Postgres.sql>) [y](../sql/OneDB%20Postgres.sql) [z](<../sql/OneDB None.sql>)', ['link ../sql/OneDB None.sql']],
-    ['a link with a bare %', PAGE, '[x](100%.md)', ['link 100%.md']],
+    ['a link with a bare %', PAGE, '[x](100%.md) [y](50%ab.md)', ['link 100%.md', 'link 50%ab.md']],
     ['a link to an anchor that does not exist', PAGE, '# One `two`: three\n\n## A\n\n## A\n\n[x](#one-two-three) [y](#a-1) [z](#a-2) [r](../README.md#none)', ['anchor #a-2', 'anchor ../README.md#none']],
     ['a script that does not exist', PAGE, '`npm run build`, `npm run none`, `npm run -s none2`', ['script none', 'script none2']],
     ['a script that does not exist, in the workflow', '.github/workflows/other.yml', '      - run: npm run none', ['script none']],
@@ -45,12 +45,16 @@ describe('The documents', () => {
   });
 
   it.each<[string, string[]]>([
-    ['`src/main.ts`, `src/main.ts:12`, `src/main.ts:1-5`, `README.md#onedb-schema`, `src/auth`, `core-dataset.ts`, `OneDB Postgres.sql`', []],
-    ['`docs/commits/YYYY-MM-DD-<topic>.md`, `*.spec.ts`, `.env`, `npx vitest run tests/documents.spec.ts -t "name"`', []],
+    ['`src/main.ts`, `src/main.ts:12`, `src/main.ts:1-5`, `docs/api/api-layer.md#limits`, `src/auth`, `./src/auth`, `core-dataset.ts`, `OneDB Postgres.sql`', []],
+    ['`docs/commits/YYYY-MM-DD-<topic>.md`, `*.spec.ts`, `.env`, `npx vitest run tests/documents.spec.ts -t "name"`, `psql < "sql/OneDB Postgres.sql"`', []],
+    ['```bash\nnode src/main.ts; psql < "sql/OneDB Postgres.sql"\nnode scripts/none.ts\n```', ['path scripts/none.ts']],
+    ['one backtick too few in a row:\n\n| a | b` |\n| `src/none.ts` | c |', ['path src/none.ts']],
+    ['one backtick too few in an item:\n\n- a b`\n- `src/none.ts`', ['path src/none.ts']],
+    ['one backtick too few in a paragraph: a b`\n\n`src/none.ts`', ['path src/none.ts']],
     ['`src/none.ts`', ['path src/none.ts']],
     ['`none.repository.ts`', ['path none.repository.ts']],
     ['`OneDB None.sql`', ['path OneDB None.sql']],
-    ['`none.json`', ['path none.json']],
+    ['`none.json`, `none.yaml`', ['path none.json', 'path none.yaml']],
     ['`docs/none/`', ['path docs/none/']],
     ['`lexical/uri.ts`, `lexical/none.ts`', ['path lexical/none.ts']],
     ['`npx vitest run tests/none.spec.ts`', ['path npx vitest run tests/none.spec.ts']],
@@ -102,6 +106,12 @@ describe('The documents', () => {
 
   it('a name elsewhere in the section does not put it in the list', () => {
     expect(problemsWith(edited('README.md', '   - `postgres`: ', '   - PostgreSQL (`postgres`): '))).toEqual(['README.md: "Local Docker workflow" lacks the service postgres']);
+    const where = 'docs/operations/pki.md: "Compose stacks: as if on separate hosts" lacks the service';
+    expect(problemsWith(edited('docs/operations/pki.md', '`schema` + `schema-cert`, the migration step; ', ''))).toEqual([`${where} schema`, `${where} schema-cert`]);
+  });
+
+  it('a list may say more about a name', () => {
+    expect(problemsWith(edited('README.md', 'objects in use:\n\n- `dataTypes`\n', 'objects in use:\n\n- `dataTypes`, which `onedb_api` only reads\n'))).toEqual([]);
   });
 
   it('a list is not taken as right when its heading or its source is gone', () => {

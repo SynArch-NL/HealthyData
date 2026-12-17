@@ -25,7 +25,7 @@ describe('ValueReadService', () => {
   it('normalizes dtDateTime values back to canonical UTC ISO strings', async () => {
     const valueRepository = {
       findValueListById: vi.fn().mockResolvedValue({ dataTypeId: 10, valueId: '210' }),
-      findStoredValueById: vi.fn().mockResolvedValue({ value: '2026-04-15 13:45:00.000' }),
+      findStoredValueById: vi.fn().mockResolvedValue({ value: '2026-04-15 13:45:00' }),
     } as unknown as OneDbValueRepository;
 
     const service = new ValueReadService(valueRepository);

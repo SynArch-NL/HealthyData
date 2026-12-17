@@ -41,9 +41,13 @@ describe('Core validation and atomic triple transactions',()=>{
   });
   it('rejects invalid candidates and rolls back all-or-nothing writes',async()=>{
     await maxOne();const request={deleteTripleIds:[],insert:[t(base+'a',base+'value','first',true),t(base+'a',base+'value','second',true)]};
+    // 'first' alone would conform, so a valid store does not show that nothing of a refused write stayed.
+    const count=async()=>(await db.query<{count:string}>('SELECT count(*) AS "count" FROM "Triples"')).rows[0]!.count;
+    const before=await count();
     const preview=await mutate({...request,dryRun:true});expect(preview.json().validation.valid).toBe(false);
     expect((await mutate({...request,dryRun:false,expectedStateHash:preview.json().expectedStateHash})).statusCode).toBe(400);
-    expect((await batch(request.insert)).statusCode).toBe(400);
+    expect(await count()).toBe(before);
+    expect((await batch(request.insert)).statusCode).toBe(400);expect(await count()).toBe(before);
     const audit=await app.inject({method:'POST',url:'/validation/dataset'});expect(audit.json().valid).toBe(true);
   });
   it('serializes concurrent writes and validates each best-effort item',async()=>{

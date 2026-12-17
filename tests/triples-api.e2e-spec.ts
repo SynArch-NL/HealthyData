@@ -1,6 +1,6 @@
 import { Test } from '@nestjs/testing';
 import { NestFastifyApplication } from '@nestjs/platform-fastify';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AppModule } from '../src/app.module';
 import { configureHttpApp } from '../src/app.setup';
@@ -17,9 +17,6 @@ import {
 describe('Triples API', () => {
   let app!: NestFastifyApplication;
   let databaseService!: DatabaseService;
-  const createdTripleIds: string[] = [];
-  const createdValueListIds: string[] = [];
-  let oneDbSuiteReady = false;
 
   beforeAll(async () => {
     configureOneDbTestEnv();
@@ -47,17 +44,9 @@ describe('Triples API', () => {
     databaseService = resolvedDatabaseService;
 
     await ensureOneDbTestSchema(resolvedDatabaseService);
-    await resetOneDbTestData(resolvedDatabaseService);
-    oneDbSuiteReady = true;
   });
 
-  afterEach(async () => {
-    if (!oneDbSuiteReady || !databaseService) {
-      return;
-    }
-
-    createdTripleIds.length = 0;
-    createdValueListIds.length = 0;
+  beforeEach(async () => {
     await resetOneDbTestData(databaseService);
   });
 
@@ -92,12 +81,6 @@ describe('Triples API', () => {
     expect(createResponse.statusCode).toBe(201);
 
     const createdTriple = createResponse.json();
-    createdTripleIds.push(createdTriple.tripleId);
-    createdValueListIds.push(
-      createdTriple.subjectValueListId,
-      createdTriple.predicateValueListId,
-      createdTriple.objectValueListId,
-    );
 
     const readResponse = await app.inject({
       method: 'GET',
@@ -239,7 +222,7 @@ describe('Triples API', () => {
   });
 
   it('finds complete subject graphs that match all generic RDF patterns', async () => {
-    const typePredicate = 'https://www.w3.org/1999/02/22-rdf-syntax-ns#type';
+    const typePredicate = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type';
     const seasonPredicate = 'https://example.org/forSeason';
     const subjects = [
       {
@@ -351,7 +334,7 @@ describe('Triples API', () => {
   });
 
   it('pages up to 1000 items when a client asks for it and 50 items without a limit', async () => {
-    const typePredicate = 'https://www.w3.org/1999/02/22-rdf-syntax-ns#type';
+    const typePredicate = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type';
     const pagedType = 'https://example.org/Type/Paged';
     const subjectCount = 120;
 
@@ -483,12 +466,6 @@ describe('Triples API', () => {
     expect(batch.items[0]?.triple).toEqual(batch.items[1]?.triple);
 
     const createdTriple = batch.items[0]?.triple;
-    createdTripleIds.push(createdTriple.tripleId);
-    createdValueListIds.push(
-      createdTriple.subjectValueListId,
-      createdTriple.predicateValueListId,
-      createdTriple.objectValueListId,
-    );
 
     const tripleCount = await databaseService.query<{ count: string }>(
       'SELECT COUNT(*)::text AS "count" FROM "Triples" WHERE "subjectId" = $1 AND "predicateId" = $2 AND "objectId" = $3',
@@ -578,7 +555,7 @@ describe('Triples API', () => {
     expect(values).toEqual(expect.arrayContaining([longText, bytes]));
   });
 
-  it('rolls back /triples/batch all-or-nothing mode when one item fails', async () => {
+  it('writes nothing of an all-or-nothing /triples/batch with a malformed item', async () => {
     const response = await app.inject({
       method: 'POST',
       url: '/triples/batch',
@@ -703,12 +680,6 @@ describe('Triples API', () => {
     });
 
     const createdTriple = batch.items[0]?.triple;
-    createdTripleIds.push(createdTriple.tripleId);
-    createdValueListIds.push(
-      createdTriple.subjectValueListId,
-      createdTriple.predicateValueListId,
-      createdTriple.objectValueListId,
-    );
 
     const queryResponse = await app.inject({
       method: 'GET',
@@ -747,12 +718,6 @@ describe('Triples API', () => {
     expect(createResponse.statusCode).toBe(201);
 
     const createdTriple = createResponse.json();
-    createdTripleIds.push(createdTriple.tripleId);
-    createdValueListIds.push(
-      createdTriple.subjectValueListId,
-      createdTriple.predicateValueListId,
-      createdTriple.objectValueListId,
-    );
 
     expect(createdTriple.object).toMatchObject({
       dataTypeId: 5,
@@ -784,12 +749,6 @@ describe('Triples API', () => {
     expect(createResponse.statusCode).toBe(201);
 
     const createdTriple = createResponse.json();
-    createdTripleIds.push(createdTriple.tripleId);
-    createdValueListIds.push(
-      createdTriple.subjectValueListId,
-      createdTriple.predicateValueListId,
-      createdTriple.objectValueListId,
-    );
 
     expect(createdTriple.object).toMatchObject({
       dataTypeId: 10,
@@ -821,12 +780,6 @@ describe('Triples API', () => {
     expect(createResponse.statusCode).toBe(201);
 
     const createdTriple = createResponse.json();
-    createdTripleIds.push(createdTriple.tripleId);
-    createdValueListIds.push(
-      createdTriple.subjectValueListId,
-      createdTriple.predicateValueListId,
-      createdTriple.objectValueListId,
-    );
 
     expect(createdTriple.object).toMatchObject({
       dataTypeId: 9,
@@ -858,12 +811,6 @@ describe('Triples API', () => {
     expect(createResponse.statusCode).toBe(201);
 
     const createdTriple = createResponse.json();
-    createdTripleIds.push(createdTriple.tripleId);
-    createdValueListIds.push(
-      createdTriple.subjectValueListId,
-      createdTriple.predicateValueListId,
-      createdTriple.objectValueListId,
-    );
 
     expect(createdTriple.object).toMatchObject({
       dataTypeId: 13,
@@ -895,12 +842,6 @@ describe('Triples API', () => {
     expect(createResponse.statusCode).toBe(201);
 
     const createdTriple = createResponse.json();
-    createdTripleIds.push(createdTriple.tripleId);
-    createdValueListIds.push(
-      createdTriple.subjectValueListId,
-      createdTriple.predicateValueListId,
-      createdTriple.objectValueListId,
-    );
 
     expect(createdTriple.object).toMatchObject({
       dataTypeId: 15,
@@ -944,12 +885,6 @@ describe('Triples API', () => {
     });
 
     const createdTriple = createResponse.json();
-    createdTripleIds.push(createdTriple.tripleId);
-    createdValueListIds.push(
-      createdTriple.subjectValueListId,
-      createdTriple.predicateValueListId,
-      createdTriple.objectValueListId,
-    );
 
     const response = await app.inject({
       method: 'GET',
@@ -1115,7 +1050,6 @@ describe('Triples API', () => {
         payload: { subject: { type: 'uri', value: 'https://example.org/search/s' }, predicate: { type: 'uri', value: predicate }, object: { type: 'uri', value: `https://example.org/search/o${index}` } },
       });
       expect(created.statusCode).toBe(201);
-      createdTripleIds.push(created.json().tripleId);
     }
     const object = (name: string) => ({ type: 'uri', value: `https://example.org/search/${name}` });
     const patterns = Array.from({ length: 20 }, (_, index) => ({
@@ -1155,7 +1089,6 @@ describe('Triples API', () => {
         payload: { subject: { type: 'uri', value: subject }, predicate: { type: 'uri', value: `https://example.org/search/${p}` }, object: { type: 'uri', value: `https://example.org/search/${o}` } },
       });
       expect(created.statusCode).toBe(201);
-      createdTripleIds.push(created.json().tripleId);
     }
     const one = (p: string, o: string) => ({ predicate: { type: 'uri', value: `https://example.org/search/${p}` }, objects: [{ type: 'uri', value: `https://example.org/search/${o}` }] });
     const search = async (patterns: unknown[]) =>
@@ -1192,12 +1125,6 @@ describe('Triples API', () => {
     expect(createResponse.statusCode).toBe(201);
 
     const createdTriple = createResponse.json();
-    createdTripleIds.push(createdTriple.tripleId);
-    createdValueListIds.push(
-      createdTriple.subjectValueListId,
-      createdTriple.predicateValueListId,
-      createdTriple.objectValueListId,
-    );
 
     const response = await app.inject({
       method: 'GET',
@@ -1296,12 +1223,6 @@ describe('Triples API', () => {
 
       const createdTriple = createResponse.json();
       createdTriples.push(createdTriple);
-      createdTripleIds.push(createdTriple.tripleId);
-      createdValueListIds.push(
-        createdTriple.subjectValueListId,
-        createdTriple.predicateValueListId,
-        createdTriple.objectValueListId,
-      );
     }
 
     const firstPageResponse = await app.inject({
@@ -1421,28 +1342,11 @@ describe('Triples API', () => {
     const firstTriple = firstResponse.json();
     const secondTriple = secondResponse.json();
 
-    createdTripleIds.push(firstTriple.tripleId, secondTriple.tripleId);
-    createdValueListIds.push(
-      firstTriple.subjectValueListId,
-      firstTriple.predicateValueListId,
-      firstTriple.objectValueListId,
-      secondTriple.subjectValueListId,
-      secondTriple.predicateValueListId,
-      secondTriple.objectValueListId,
-    );
-
     expect(secondTriple).toEqual(firstTriple);
 
-    const metadataTripleCount = await databaseService.query<{ count: string }>(
-      `SELECT COUNT(*)::text AS "count"
-       FROM "Triples" t
-       INNER JOIN "valueList" pv ON pv."id" = t."predicateId"
-       INNER JOIN "dtString" p ON p."id" = pv."valueId" AND pv."dataTypeId" = 11
-       WHERE p."value" IN ($1, $2)`,
-      ['urn:healthydata:onedb:meta:rdf-term-kind', 'urn:healthydata:onedb:meta:rdf-datatype'],
-    );
-
-    expect(metadataTripleCount.rows[0]?.count).toBe('0');
+    // The only triple of the store, whatever kind an annotation triple would have.
+    const tripleCount = await databaseService.query<{ count: string }>('SELECT COUNT(*)::text AS "count" FROM "Triples"');
+    expect(tripleCount.rows[0]?.count).toBe('1');
   });
 
   it('stores an all-or-nothing batch with more values than one SQL statement takes parameters', async () => {

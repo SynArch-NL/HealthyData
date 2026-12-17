@@ -21,15 +21,6 @@ describe('TripleRepository', () => {
     );
   });
 
-  it('reuses an existing triple id through ON CONFLICT upsert semantics', async () => {
-    const executor = {
-      query: vi.fn().mockResolvedValue({ rows: [{ id: 902 }] }),
-    } as unknown as QueryExecutor;
-    const repository = new TripleRepository({} as DatabaseService);
-
-    await expect(repository.insertTriple('11', '12', '13', executor)).resolves.toBe('902');
-  });
-
   it('upserts multiple triples in one query', async () => {
     const executor = {
       query: vi.fn().mockResolvedValue({

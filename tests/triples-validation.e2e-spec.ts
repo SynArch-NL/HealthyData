@@ -1,6 +1,6 @@
 import { Test } from '@nestjs/testing';
 import { FastifyAdapter, NestFastifyApplication } from '@nestjs/platform-fastify';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { Parser } from 'n3';
 
 import { AppModule } from '../src/app.module';
@@ -17,7 +17,6 @@ import {
 describe('Triples API SHACL validation', () => {
   let app!: NestFastifyApplication;
   let databaseService!: DatabaseService;
-  let oneDbSuiteReady = false;
 
   beforeAll(async () => {
     configureOneDbTestEnv();
@@ -38,19 +37,10 @@ describe('Triples API SHACL validation', () => {
 
     databaseService = testingModule.get(DatabaseService);
     await ensureOneDbTestSchema(databaseService);
-    await resetOneDbTestData(databaseService);
-    oneDbSuiteReady = true;
-  });
-
-  afterEach(async () => {
-    if (!oneDbSuiteReady || !databaseService) {
-      return;
-    }
-
-    await resetOneDbTestData(databaseService);
   });
 
   beforeEach(async () => {
+    await resetOneDbTestData(databaseService);
     const quads = new Parser().parse('@prefix sh: <http://www.w3.org/ns/shacl#>. @prefix ex: <https://example.org/>. @prefix xsd: <http://www.w3.org/2001/XMLSchema#>. <https://example.org/shapes/ObservationShape> a sh:NodeShape;sh:targetClass ex:Observation;sh:property [sh:path ex:hasStatus;sh:nodeKind sh:Literal;sh:datatype xsd:string;sh:in ("draft" "final");sh:minCount 1;sh:maxCount 1].');
     const term = (value: (typeof quads)[number]['object']) => value.termType === 'Literal' ? JSON.stringify(value.value)+'^^<'+value.datatype.value+'>' : '<'+(value.termType === 'BlankNode' ? 'urn:test-shape:'+value.value : value.value)+'>';
     const response = await app.inject({method:'POST',url:'/triples/batch',payload:{mode:'all-or-nothing',items:quads.map(q => ({subject:{term:term(q.subject)},predicate:{term:term(q.predicate)},object:{term:term(q.object)}}))}});

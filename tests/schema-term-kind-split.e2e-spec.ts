@@ -3,7 +3,7 @@ import { join } from 'node:path';
 
 import { Test } from '@nestjs/testing';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { AppModule } from '../src/app.module';
 import { configureHttpApp } from '../src/app.setup';
@@ -50,9 +50,6 @@ const LEGACY_ANNOTATIONS = [
 describe('the split of IRIs and typed literals from the strings (ADR 0002)', () => {
   let app: NestFastifyApplication;
   let db: DatabaseService;
-  // Set once the guard has passed: afterAll applies the schema again, which it must not do to a
-  // database the guard refused.
-  let suiteReady = false;
 
   beforeAll(async () => {
     configureOneDbTestEnv();
@@ -65,16 +62,10 @@ describe('the split of IRIs and typed literals from the strings (ADR 0002)', () 
     await app.getHttpAdapter().getInstance().ready();
     db = module.get(DatabaseService);
     await ensureOneDbTestSchema(db);
-    await resetOneDbTestData(db);
-    suiteReady = true;
   });
-  afterAll(async () => {
-    if (suiteReady) {
-      await db.query(asRole('onedb_owner', schemaSql()));
-      await resetOneDbTestData(db);
-    }
-    await app?.close();
-  });
+  beforeEach(async () => { await resetOneDbTestData(db); });
+  // A schema that a failed test leaves behind is completed by the bootstrap of the next file.
+  afterAll(async () => { await app?.close(); });
 
   const counts = async () => (await db.query<{ table: string; count: string }>(
     `SELECT 'Triples' AS "table", count(*)::text AS "count" FROM "Triples"
@@ -137,14 +128,34 @@ describe('the split of IRIs and typed literals from the strings (ADR 0002)', () 
 
   it('repairs duplicates in a database from before the split without the tables it lacks', async () => {
     const repair = readFileSync(join(process.cwd(), 'sql', 'OneDB Deduplicate Existing Values.sql'), 'utf8');
-    // A database from before ADR 0002 has no dtIri; the repair script runs before the schema adds it.
-    await db.query(asRole('onedb_owner', 'DROP TABLE "dtIri"'));
+    // A database from before ADR 0002 has no dtIri, and one with duplicates lacks the constraints
+    // that would refuse them; the repair script runs before the schema adds both.
+    await db.query(asRole('onedb_owner', `DROP TABLE "dtIri";
+      ALTER TABLE "dtString" DROP CONSTRAINT ex_dtstring_value;
+      ALTER TABLE "valueList" DROP CONSTRAINT uq_valuelist_datatype_valueid;
+      ALTER TABLE "Triples" DROP CONSTRAINT uq_triples_subject_predicate_object`));
     try {
-      await expect(db.query(asRole('onedb_owner', repair))).resolves.toBeDefined();
+      await db.query(`INSERT INTO "dtString" ("id", "value") VALUES (1, 's'), (2, 'p'), (3, 'o'), (4, 's'), (5, 'p'), (6, 'o'), (7, 'once')`);
+      // 18 refers to the same row as 17 does: a duplicate reference without a duplicate value.
+      await db.query(`INSERT INTO "valueList" ("id", "dataTypeId", "valueId") VALUES (11, 11, 1), (12, 11, 2), (13, 11, 3), (14, 11, 4), (15, 11, 5), (16, 11, 6), (17, 11, 7), (18, 11, 7)`);
+      // 22 is 21 in other ids; 23 has a duplicate in each position and no triple like it.
+      await db.query(`INSERT INTO "Triples" ("id", "subjectId", "predicateId", "objectId") VALUES (21, 11, 12, 13), (22, 14, 15, 16), (23, 16, 15, 18)`);
+
+      await db.query(asRole('onedb_owner', repair));
+
+      const rows = async (sql: string) => (await db.query<{ row: string }>(sql)).rows.map(({ row }) => row);
+      expect(await rows(`SELECT concat_ws(' ', "id", "value") AS "row" FROM "dtString" ORDER BY "id"`)).toEqual(['1 s', '2 p', '3 o', '7 once']);
+      expect(await rows(`SELECT concat_ws(' ', "id", "valueId") AS "row" FROM "valueList" ORDER BY "id"`)).toEqual(['11 1', '12 2', '13 3', '17 7']);
+      expect(await rows(`SELECT concat_ws(' ', "id", "subjectId", "predicateId", "objectId") AS "row" FROM "Triples" ORDER BY "id"`)).toEqual(['21 11 12 13', '23 13 12 17']);
+
+      // Without duplicates, the schema adds its constraints and the table.
+      await db.query(asRole('onedb_owner', schemaSql()));
+      expect(await rows(`SELECT to_regclass('"dtIri"')::text AS "row"`)).toEqual(['"dtIri"']);
     } finally {
+      // Emptied first: the schema would fail on a duplicate that the repair left, and hide which one.
+      await db.query(asRole('onedb_owner', 'TRUNCATE "Triples", "valueList", "dtString"'));
       await db.query(asRole('onedb_owner', schemaSql()));
     }
-    expect((await db.query<{ present: boolean }>(`SELECT to_regclass('"dtIri"') IS NOT NULL AS "present"`)).rows[0]?.present).toBe(true);
   });
 
   it('judges absolute IRIs as the API does, with the function the split uses', async () => {

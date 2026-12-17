@@ -3,7 +3,7 @@ import { join } from 'node:path';
 
 import type { TestingModule } from '@nestjs/testing';
 import { Test } from '@nestjs/testing';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { DatabaseModule } from '../src/infrastructure/db/database.module';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
@@ -35,17 +35,16 @@ const DT_TABLES = [
 ];
 
 /**
- * `sql/OneDB Postgres.sql` is applied again to existing databases, by the Docker init, by this
- * test bootstrap, and by consuming applications on every start of their stacks. A run on a
- * database that has the schema already must leave the dt tables alone: `ALTER COLUMN ... TYPE`
- * drops the planner statistics of the column even when the type does not change, after which a
- * lookup of a stored value in a large dtString scanned every value until the next autoanalyze. A
- * column of another type must still be converted.
+ * `sql/OneDB Postgres.sql` is applied again to existing databases: by the stack's `schema` service
+ * on every start, and by the bootstrap of every test file that needs a database. A run on a database
+ * that has the schema already must leave the dt tables alone: `ALTER COLUMN ... TYPE` drops the
+ * planner statistics of the column even when the type does not change, after which a lookup of a
+ * stored value in a large dtString scanned every value until the next autoanalyze. A column of
+ * another type must still be converted.
  */
 describe('applying the OneDB schema again', () => {
   let moduleRef: TestingModule | undefined;
   let databaseService: DatabaseService | undefined;
-  let suiteReady = false;
 
   beforeAll(async () => {
     configureOneDbTestEnv();
@@ -60,55 +59,44 @@ describe('applying the OneDB schema again', () => {
     databaseService = resolvedDatabaseService;
 
     await ensureOneDbTestSchema(resolvedDatabaseService);
-    await resetOneDbTestData(resolvedDatabaseService);
-    suiteReady = true;
   });
 
-  afterAll(async () => {
-    if (suiteReady && databaseService) {
-      // The schema puts back any value type that a test changed.
-      await databaseService.query(asRole('onedb_owner', schemaSql()));
-      await resetOneDbTestData(databaseService);
-    }
+  beforeEach(async () => {
+    await resetOneDbTestData(databaseService!);
+  });
 
+  // A value type that a failed test leaves behind is put back by the bootstrap of the next file.
+  afterAll(async () => {
     await moduleRef?.close();
   });
 
   it('leaves the dt tables and the statistics of their values alone when the types are right', async () => {
-    if (!suiteReady || !databaseService) {
-      return;
-    }
-
-    await databaseService.query(
+    await databaseService!.query(
       `INSERT INTO "dtString" ("value")
        SELECT 'value ' || n FROM generate_series(1, 200) AS n`,
     );
-    await databaseService.query(asRole('onedb_owner', 'ANALYZE "dtString"'));
-    const before = await fileNodes(databaseService);
-    expect(await hasValueStatistics(databaseService, 'dtString')).toBe(true);
+    await databaseService!.query(asRole('onedb_owner', 'ANALYZE "dtString"'));
+    const before = await fileNodes(databaseService!);
+    expect(await hasValueStatistics(databaseService!, 'dtString')).toBe(true);
 
-    await databaseService.query(asRole('onedb_owner', schemaSql()));
+    await databaseService!.query(asRole('onedb_owner', schemaSql()));
 
     // No table is rewritten, and the statistics of the column are still there.
-    expect(await fileNodes(databaseService)).toEqual(before);
-    expect(await hasValueStatistics(databaseService, 'dtString')).toBe(true);
+    expect(await fileNodes(databaseService!)).toEqual(before);
+    expect(await hasValueStatistics(databaseService!, 'dtString')).toBe(true);
   });
 
   it('still converts a value column of another type', async () => {
-    if (!suiteReady || !databaseService) {
-      return;
-    }
+    await databaseService!.query(asRole('onedb_owner', 'ALTER TABLE "dtInt" ALTER COLUMN "value" TYPE bigint'));
+    await databaseService!.query(asRole('onedb_owner', 'ALTER TABLE "dtDecimal" ALTER COLUMN "value" TYPE numeric(10, 2)'));
+    expect(await valueType(databaseService!, 'dtInt')).toBe('bigint');
+    expect(await valueType(databaseService!, 'dtDecimal')).toBe('numeric(10,2)');
 
-    await databaseService.query(asRole('onedb_owner', 'ALTER TABLE "dtInt" ALTER COLUMN "value" TYPE bigint'));
-    await databaseService.query(asRole('onedb_owner', 'ALTER TABLE "dtDecimal" ALTER COLUMN "value" TYPE numeric(10, 2)'));
-    expect(await valueType(databaseService, 'dtInt')).toBe('bigint');
-    expect(await valueType(databaseService, 'dtDecimal')).toBe('numeric(10,2)');
+    await databaseService!.query(asRole('onedb_owner', schemaSql()));
 
-    await databaseService.query(asRole('onedb_owner', schemaSql()));
-
-    expect(await valueType(databaseService, 'dtInt')).toBe('integer');
-    expect(await valueType(databaseService, 'dtDecimal')).toBe('numeric');
-    expect(await valueType(databaseService, 'dtTime')).toBe('time without time zone');
+    expect(await valueType(databaseService!, 'dtInt')).toBe('integer');
+    expect(await valueType(databaseService!, 'dtDecimal')).toBe('numeric');
+    expect(await valueType(databaseService!, 'dtTime')).toBe('time without time zone');
   });
 });
 

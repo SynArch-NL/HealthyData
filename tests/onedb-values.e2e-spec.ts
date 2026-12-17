@@ -3,7 +3,7 @@ import { join } from 'node:path';
 
 import type { TestingModule } from '@nestjs/testing';
 import { Test } from '@nestjs/testing';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { DatabaseModule } from '../src/infrastructure/db/database.module';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
@@ -11,7 +11,6 @@ import {
   normalizeOneDbDataTypeId,
   normalizeOneDbId,
 } from '../src/infrastructure/onedb-values/one-db-value.db.util';
-import { getOneDbValueMappingByDataTypeId } from '../src/infrastructure/onedb-values/one-db-value.mapping';
 import { OneDbTypedValuesModule } from '../src/infrastructure/onedb-values/onedb-typed-values.module';
 import { ValueReadService } from '../src/infrastructure/onedb-values/value-read.service';
 import { ValueStorageService } from '../src/infrastructure/onedb-values/value-storage.service';
@@ -28,8 +27,6 @@ describe('OneDB typed values integration', () => {
   let databaseService: DatabaseService | undefined;
   let valueStorageService: ValueStorageService | undefined;
   let valueReadService: ValueReadService | undefined;
-  const createdValueListIds: string[] = [];
-  let oneDbSuiteReady = false;
 
   beforeAll(async () => {
     configureOneDbTestEnv();
@@ -46,44 +43,12 @@ describe('OneDB typed values integration', () => {
     valueReadService = moduleRef.get(ValueReadService);
 
     await ensureOneDbTestSchema(resolvedDatabaseService);
-    await resetOneDbTestData(resolvedDatabaseService);
-    oneDbSuiteReady = true;
   });
 
-  afterEach(async () => {
-    if (!oneDbSuiteReady || !databaseService) {
-      return;
-    }
-
-    while (createdValueListIds.length > 0) {
-      const valueListId = createdValueListIds.pop();
-
-      if (!valueListId) {
-        continue;
-      }
-
-      const valueListRow = await databaseService.query<{
-        dataTypeId: string | number | bigint;
-        valueId: string | number | bigint;
-      }>('SELECT "dataTypeId", "valueId" FROM "valueList" WHERE "id" = $1', [valueListId]);
-      const row = valueListRow.rows[0];
-
-      if (!row) {
-        continue;
-      }
-
-      const dataTypeId = normalizeOneDbDataTypeId(row.dataTypeId, 'valueList.dataTypeId');
-      const valueId = normalizeOneDbId(row.valueId, 'valueList.valueId');
-      const mapping = getOneDbValueMappingByDataTypeId(dataTypeId);
-
-      await databaseService.transaction(async (executor) => {
-        await executor.query('DELETE FROM "valueList" WHERE "id" = $1', [valueListId]);
-
-        if (mapping) {
-          await executor.query(`DELETE FROM "${mapping.tableName}" WHERE "id" = $1`, [valueId]);
-        }
-      });
-    }
+  // TRUNCATE also drops the rows that a test deleted: the btree index of an older database, below, has no
+  // room for the long text of another test, not even as a dead row that a snapshot still holds.
+  beforeEach(async () => {
+    await resetOneDbTestData(databaseService!);
   });
 
   afterAll(async () => {
@@ -97,8 +62,6 @@ describe('OneDB typed values integration', () => {
       type: 'string',
       value: 'openEHR value',
     });
-
-    createdValueListIds.push(valueListId);
 
     const valueListRow = await databaseService!.query<{
       dataTypeId: string | number | bigint;
@@ -198,8 +161,6 @@ describe('OneDB typed values integration', () => {
   ])('round-trips $input.type values through the mapped dt-table', async ({ input, expected }) => {
     const valueListId = await valueStorageService!.storeValue(input);
 
-    createdValueListIds.push(valueListId);
-
     await expect(valueReadService!.readValue(valueListId)).resolves.toEqual({ valueListId, ...expected });
   });
 
@@ -208,8 +169,6 @@ describe('OneDB typed values integration', () => {
     const longText = pseudoRandomText(100_000);
     const firstValueListId = await valueStorageService!.storeValue({ type: 'string', value: longText });
     const secondValueListId = await valueStorageService!.storeValue({ type: 'string', value: longText });
-
-    createdValueListIds.push(firstValueListId);
 
     expect(secondValueListId).toBe(firstValueListId);
     await expect(valueReadService!.readValue(firstValueListId)).resolves.toMatchObject({
@@ -227,8 +186,6 @@ describe('OneDB typed values integration', () => {
     const bytes = pseudoRandomText(65_536, '0123456789ABCDEF').slice(0, 65_536);
     const firstValueListId = await valueStorageService!.storeValue({ type: 'hexBinary', value: bytes });
     const secondValueListId = await valueStorageService!.storeValue({ type: 'hexBinary', value: bytes });
-
-    createdValueListIds.push(firstValueListId);
 
     expect(secondValueListId).toBe(firstValueListId);
     await expect(valueReadService!.readValue(firstValueListId)).resolves.toMatchObject({
@@ -248,8 +205,6 @@ describe('OneDB typed values integration', () => {
         { type: 'string', value: longText },
       ]),
     );
-
-    createdValueListIds.push(...ids);
 
     expect(ids[2]).toBe(existingId);
     expect(ids[3]).toBe(ids[1]);
@@ -276,7 +231,6 @@ describe('OneDB typed values integration', () => {
 
   it('replaces the btree constraint of a database from before, keeping its values', async () => {
     const valueListId = await valueStorageService!.storeValue({ type: 'string', value: 'kept' });
-    createdValueListIds.push(valueListId);
     // The state of a database from before the exclusion constraints.
     await databaseService!.query(
       asRole('onedb_owner', 'ALTER TABLE "dtString" DROP CONSTRAINT "ex_dtstring_value"; ALTER TABLE "dtString" ADD CONSTRAINT "uq_dtstring_value" UNIQUE ("value")'),
@@ -301,8 +255,6 @@ describe('OneDB typed values integration', () => {
       type: 'uri',
       value: 'https://example.org/fhir/Patient/reused',
     });
-
-    createdValueListIds.push(firstValueListId, secondValueListId);
 
     expect(secondValueListId).toBe(firstValueListId);
 

@@ -1,6 +1,6 @@
 import type { TestingModule } from '@nestjs/testing';
 import { Test } from '@nestjs/testing';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { DatabaseModule } from '../src/infrastructure/db/database.module';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
@@ -23,9 +23,6 @@ describe('OneDB triples integration', () => {
   let valueStorageService: ValueStorageService | undefined;
   let tripleRepository: TripleRepository | undefined;
   let tripleService: TripleService | undefined;
-  const createdTripleIds: string[] = [];
-  const createdValueListIds: string[] = [];
-  let oneDbSuiteReady = false;
 
   beforeAll(async () => {
     configureOneDbTestEnv();
@@ -43,18 +40,10 @@ describe('OneDB triples integration', () => {
     tripleService = moduleRef.get(TripleService);
 
     await ensureOneDbTestSchema(resolvedDatabaseService);
-    await resetOneDbTestData(resolvedDatabaseService);
-    oneDbSuiteReady = true;
   });
 
-  afterEach(async () => {
-    if (!oneDbSuiteReady || !databaseService) {
-      return;
-    }
-
-    createdTripleIds.length = 0;
-    createdValueListIds.length = 0;
-    await resetOneDbTestData(databaseService);
+  beforeEach(async () => {
+    await resetOneDbTestData(databaseService!);
   });
 
   afterAll(async () => {
@@ -77,15 +66,11 @@ describe('OneDB triples integration', () => {
       value: 'final',
     });
 
-    createdValueListIds.push(subjectValueListId, predicateValueListId, objectValueListId);
-
     const tripleId = await tripleRepository!.insertTriple(
       subjectValueListId,
       predicateValueListId,
       objectValueListId,
     );
-
-    createdTripleIds.push(tripleId);
 
     await expect(tripleRepository!.findTripleById(tripleId)).resolves.toEqual({
       id: tripleId,
@@ -105,13 +90,6 @@ describe('OneDB triples integration', () => {
         predicate: 'uri',
         object: 'boolean',
       },
-    );
-
-    createdTripleIds.push(createdTriple.tripleId);
-    createdValueListIds.push(
-      createdTriple.subjectValueListId,
-      createdTriple.predicateValueListId,
-      createdTriple.objectValueListId,
     );
 
     const tripleRow = await databaseService!.query<{
@@ -176,25 +154,16 @@ describe('OneDB triples integration', () => {
       value: 'https://example.org/fhir/Observation/900',
     });
 
-    createdValueListIds.push(
-      subjectValueListId,
-      predicateValueListId,
-      literalObjectValueListId,
-      resourceObjectValueListId,
-    );
-
-    const tripleIdOne = await tripleRepository!.insertTriple(
+    await tripleRepository!.insertTriple(
       subjectValueListId,
       predicateValueListId,
       literalObjectValueListId,
     );
-    const tripleIdTwo = await tripleRepository!.insertTriple(
+    await tripleRepository!.insertTriple(
       subjectValueListId,
       predicateValueListId,
       resourceObjectValueListId,
     );
-
-    createdTripleIds.push(tripleIdOne, tripleIdTwo);
 
     const bySubject = await tripleService!.getExpandedTriplesBySubject(subjectValueListId);
     const bySubjectAndPredicate = await tripleService!.getExpandedTriplesBySubjectAndPredicate(
@@ -247,39 +216,11 @@ describe('OneDB triples integration', () => {
       },
     );
 
-    createdTripleIds.push(firstTriple.tripleId, secondTriple.tripleId);
-    createdValueListIds.push(
-      firstTriple.subjectValueListId,
-      firstTriple.predicateValueListId,
-      firstTriple.objectValueListId,
-      secondTriple.subjectValueListId,
-      secondTriple.predicateValueListId,
-      secondTriple.objectValueListId,
-    );
-
     expect(secondTriple).toEqual(firstTriple);
 
-    const tripleCount = await databaseService!.query<{ count: string }>(
-      'SELECT COUNT(*)::text AS "count" FROM "Triples" WHERE "subjectId" = $1 AND "predicateId" = $2 AND "objectId" = $3',
-      [
-        firstTriple.subjectValueListId,
-        firstTriple.predicateValueListId,
-        firstTriple.objectValueListId,
-      ],
-    );
-
+    // The only triple of the store, whatever kind an annotation triple would have.
+    const tripleCount = await databaseService!.query<{ count: string }>('SELECT COUNT(*)::text AS "count" FROM "Triples"');
     expect(tripleCount.rows[0]?.count).toBe('1');
-
-    const metadataTripleCount = await databaseService!.query<{ count: string }>(
-      `SELECT COUNT(*)::text AS "count"
-       FROM "Triples" t
-       INNER JOIN "valueList" pv ON pv."id" = t."predicateId"
-       INNER JOIN "dtString" p ON p."id" = pv."valueId" AND pv."dataTypeId" = 11
-       WHERE p."value" IN ($1, $2)`,
-      ['urn:healthydata:onedb:meta:rdf-term-kind', 'urn:healthydata:onedb:meta:rdf-datatype'],
-    );
-
-    expect(metadataTripleCount.rows[0]?.count).toBe('0');
   });
 
   it('looks up more IDs than one SQL statement takes parameters', async () => {

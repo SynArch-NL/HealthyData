@@ -7,7 +7,9 @@ import { DatabaseService } from '../src/infrastructure/db/database.service';
 import { OneDbTriplesModule } from '../src/infrastructure/onedb-triples/onedb-triples.module';
 import { TripleRepository } from '../src/infrastructure/onedb-triples/triple.repository';
 import { TripleService } from '../src/infrastructure/onedb-triples/triple.service';
+import type { TripleCreateInput } from '../src/infrastructure/onedb-triples/triple.types';
 import { normalizeOneDbId } from '../src/infrastructure/onedb-values/one-db-value.db.util';
+import type { ValueStorageInput } from '../src/infrastructure/onedb-values/one-db-value.types';
 import { OneDbTypedValuesModule } from '../src/infrastructure/onedb-values/onedb-typed-values.module';
 import { ValueStorageService } from '../src/infrastructure/onedb-values/value-storage.service';
 import {
@@ -52,16 +54,26 @@ describe('OneDB triples integration', () => {
     }
   });
 
+  /** Stores one value as a write does, in a transaction. */
+  const storeValue = (input: ValueStorageInput) =>
+    databaseService!.transaction((executor) => valueStorageService!.storeValueInTransaction(executor, input));
+  /** A triple with a boolean object, as the API's mapper gives it to the service. */
+  const booleanTriple = (subject: string, predicate: string, value: boolean): TripleCreateInput => ({
+    subject: { type: 'uri', value: subject, rdfTermType: 'iri' },
+    predicate: { type: 'uri', value: predicate, rdfTermType: 'iri' },
+    object: { type: 'boolean', value, rdfTermType: 'literal', rdfDatatype: 'xsd:boolean' },
+  });
+
   it('writes and reads triples through Triples with valueList references', async () => {
-    const subjectValueListId = await valueStorageService!.storeValue({
+    const subjectValueListId = await storeValue({
       type: 'uri',
       value: 'https://example.org/spec/Observation/1',
     });
-    const predicateValueListId = await valueStorageService!.storeValue({
+    const predicateValueListId = await storeValue({
       type: 'uri',
       value: 'https://example.org/spec/status',
     });
-    const objectValueListId = await valueStorageService!.storeValue({
+    const objectValueListId = await storeValue({
       type: 'string',
       value: 'final',
     });
@@ -80,17 +92,8 @@ describe('OneDB triples integration', () => {
     });
   });
 
-  it('creates expanded triples from raw values without exposing dt-table details to callers', async () => {
-    const createdTriple = await tripleService!.createTripleFromRawValues(
-      'https://example.org/fhir/Patient/42',
-      'https://example.org/openEHR/value',
-      true,
-      {
-        subject: 'uri',
-        predicate: 'uri',
-        object: 'boolean',
-      },
-    );
+  it('creates expanded triples without exposing dt-table details to callers', async () => {
+    const createdTriple = await tripleService!.createTriple(booleanTriple('https://example.org/fhir/Patient/42', 'https://example.org/openEHR/value', true));
 
     const tripleRow = await databaseService!.query<{
       subjectId: string | number | bigint;
@@ -137,19 +140,19 @@ describe('OneDB triples integration', () => {
   });
 
   it('expands shared-subject triples for both literal and resource objects', async () => {
-    const subjectValueListId = await valueStorageService!.storeValue({
+    const subjectValueListId = await storeValue({
       type: 'uri',
       value: 'https://example.org/fhir/Patient/99',
     });
-    const predicateValueListId = await valueStorageService!.storeValue({
+    const predicateValueListId = await storeValue({
       type: 'uri',
       value: 'https://example.org/openEHR/value',
     });
-    const literalObjectValueListId = await valueStorageService!.storeValue({
+    const literalObjectValueListId = await storeValue({
       type: 'boolean',
       value: false,
     });
-    const resourceObjectValueListId = await valueStorageService!.storeValue({
+    const resourceObjectValueListId = await storeValue({
       type: 'uri',
       value: 'https://example.org/fhir/Observation/900',
     });
@@ -195,26 +198,8 @@ describe('OneDB triples integration', () => {
   });
 
   it('reuses existing RDF-term records and avoids duplicate triples on repeated create without writing metadata triples', async () => {
-    const firstTriple = await tripleService!.createTripleFromRawValues(
-      'https://example.org/fhir/Patient/dedup',
-      'https://example.org/openEHR/value',
-      true,
-      {
-        subject: 'uri',
-        predicate: 'uri',
-        object: 'boolean',
-      },
-    );
-    const secondTriple = await tripleService!.createTripleFromRawValues(
-      'https://example.org/fhir/Patient/dedup',
-      'https://example.org/openEHR/value',
-      true,
-      {
-        subject: 'uri',
-        predicate: 'uri',
-        object: 'boolean',
-      },
-    );
+    const firstTriple = await tripleService!.createTriple(booleanTriple('https://example.org/fhir/Patient/dedup', 'https://example.org/openEHR/value', true));
+    const secondTriple = await tripleService!.createTriple(booleanTriple('https://example.org/fhir/Patient/dedup', 'https://example.org/openEHR/value', true));
 
     expect(secondTriple).toEqual(firstTriple);
 

@@ -1,7 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 
-import { DatabaseService, type QueryExecutor } from '../db/database.service';
-import { isUniqueViolation } from '../db/sql-state.util';
+import type { QueryExecutor } from '../db/database.service';
 import { resolveOneDbWriteMapping } from './one-db-value.mapping';
 import { OneDbValueRepository } from './one-db-value.repository';
 import type { OneDbWriteValue, ValueStorageInput } from './one-db-value.types';
@@ -10,17 +9,11 @@ import { ValueLookupService } from './value-lookup.service';
 @Injectable()
 export class ValueStorageService {
   constructor(
-    @Inject(DatabaseService)
-    private readonly databaseService: DatabaseService,
     @Inject(OneDbValueRepository)
     private readonly valueRepository: OneDbValueRepository,
     @Inject(ValueLookupService)
     private readonly valueLookupService: ValueLookupService,
   ) {}
-
-  async storeValue(input: ValueStorageInput): Promise<string> {
-    return this.databaseService.transaction((executor) => this.storeValueInTransaction(executor, input));
-  }
 
   async storeValueInTransaction(
     executor: QueryExecutor,
@@ -42,7 +35,7 @@ export class ValueStorageService {
       ...(resolvedValue.qualifier !== undefined ? [resolvedValue.qualifier] : []),
     );
 
-    return this.insertValueListOrReuseExisting(
+    return this.valueRepository.insertValueList(
       executor,
       resolvedValue.mapping.dataTypeId,
       storedValueId,
@@ -87,31 +80,5 @@ export class ValueStorageService {
     }
 
     return storedIds;
-  }
-
-  private async insertValueListOrReuseExisting(
-    executor: QueryExecutor,
-    dataTypeId: number,
-    valueId: string,
-  ): Promise<string> {
-    try {
-      return await this.valueRepository.insertValueList(executor, dataTypeId, valueId);
-    } catch (error: unknown) {
-      if (!isUniqueViolation(error, 'uq_valuelist_datatype_valueid')) {
-        throw error;
-      }
-
-      const existingValueList = await this.valueRepository.findValueListByDataTypeAndValueId(
-        dataTypeId,
-        valueId,
-        executor,
-      );
-
-      if (!existingValueList?.id) {
-        throw error;
-      }
-
-      return existingValueList.id;
-    }
   }
 }

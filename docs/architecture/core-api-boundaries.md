@@ -64,7 +64,7 @@ The codebase maintains the following interfaces:
 
 - Controllers stay generic and speak only in terms of triples, shapes and validation.
 - `CoreValidationService` validates RDF terms (`CoreTriple`); it does not know OneDB tables. `CoreDatasetRepository` is the adapter that reads OneDB rows into RDF terms, for both full and targeted reads; the table that holds a value gives its term kind and datatype (ADR 0002).
-- The legacy validation services talk to generic contracts such as `ShapeCatalog` and `SubjectGraphRepository`.
+- The legacy JSON shape adapters (`SubjectShapeValidationService`, `ShapeResolutionService`) read through the contracts `SubjectGraphRepository` and `ShapeCatalog`, and take every verdict from `CoreValidationService`.
 - OneDB/PostgreSQL-specific SQL stays in concrete adapters and repositories.
 - The mapping from a stored value to its RDF term (`inferRdfSemanticsFromStoredValue`) is the one place that knows which table holds which term kind; readers do not duplicate it.
 - The API logic may know that it works with triples and typed values, but does not need to know that only PostgreSQL is possible.
@@ -76,9 +76,9 @@ The codebase maintains the following interfaces:
   - computes the shape fingerprint; the same module computes the state hash of affected subject graphs for `POST /triples/transaction`
 - `ShapeCatalog` (legacy adapters)
   - supplies shape summaries in the JSON shape format to the shape resolution layer
-  - can be implemented by code/config, triple-backed storage or another source
+  - its implementation, `ShapeRepository`, reads them from the stored shapes; no shape comes from code or configuration
 - `SubjectGraphRepository` (legacy adapters)
-  - supplies subject graphs and generic class checks to the legacy validation orchestration
+  - supplies the graph of one subject to the legacy JSON shape adapters
   - shields the OneDB/PostgreSQL read details from that logic
 
 The concrete implementations in this repository read exclusively from `Triples`, `valueList`, `dataTypes` and the existing `dt*` tables with their lookup tables.

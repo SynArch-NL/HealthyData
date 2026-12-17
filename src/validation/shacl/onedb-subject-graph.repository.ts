@@ -4,9 +4,7 @@ import {
   inferRdfSemanticsFromStoredValue,
 } from '../../domain/rdf/rdf-term-semantics';
 import { DatabaseService, type QueryExecutor } from '../../infrastructure/db/database.service';
-import { ValueLookupService } from '../../infrastructure/onedb-values/value-lookup.service';
 import { ValueReadService } from '../../infrastructure/onedb-values/value-read.service';
-import { RDF_TYPE_PREDICATE_URI } from './shacl.constants';
 import type { SubjectGraphRepository } from './subject-graph.repository';
 import type {
   SubjectValidationGraph,
@@ -28,8 +26,6 @@ export class OneDbSubjectGraphRepository implements SubjectGraphRepository {
     private readonly databaseService: DatabaseService,
     @Inject(ValueReadService)
     private readonly valueReadService: ValueReadService,
-    @Inject(ValueLookupService)
-    private readonly valueLookupService: ValueLookupService,
   ) {}
 
   async readSubjectGraph(
@@ -52,37 +48,6 @@ export class OneDbSubjectGraphRepository implements SubjectGraphRepository {
       subject,
       triples,
     };
-  }
-
-  async hasResourceClass(
-    objectValueListId: string,
-    expectedClass: string,
-    executor: QueryExecutor = this.databaseService,
-  ): Promise<boolean> {
-    const rdfTypeIds = await this.valueLookupService.findMatchingValueListIds(
-      { type: 'uri', value: RDF_TYPE_PREDICATE_URI },
-      executor,
-    );
-    const classIds = await this.valueLookupService.findMatchingValueListIds(
-      { type: 'uri', value: expectedClass },
-      executor,
-    );
-
-    if (rdfTypeIds.length === 0 || classIds.length === 0) {
-      return false;
-    }
-
-    const result = await executor.query<{ present: number }>(
-      `SELECT 1 AS "present"
-       FROM "Triples"
-       WHERE "subjectId" = $1
-         AND "predicateId" = ANY($2::bigint[])
-         AND "objectId" = ANY($3::bigint[])
-       LIMIT 1`,
-      [objectValueListId, [...rdfTypeIds], [...classIds]],
-    );
-
-    return (result.rowCount ?? 0) > 0;
   }
 
   private async expandTripleRow(

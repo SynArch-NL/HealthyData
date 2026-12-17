@@ -56,10 +56,3 @@ export interface ShapeValidationResult {
   truncated?: true;
   shapeTriples?: import('./core-dataset').CoreTriple[];
 }
-
-export interface ValidationServiceOptions {
-  hasResourceClass?: (
-    objectValueListId: string,
-    expectedClass: string,
-  ) => Promise<boolean>;
-}

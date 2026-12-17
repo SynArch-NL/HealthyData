@@ -5,7 +5,7 @@ import { REPORT_CODES, REPORT_MAX_CHARACTERS } from './validation-errors';
 export const coreWorkerSource = String.raw`
 const { parentPort } = require('node:worker_threads');
 const { createHash } = require('node:crypto');
-let cachedHash, cachedValidator, factory, parseRegex;
+let cachedHash, cachedValidator, factory, parseRegex, toNT;
 // The IRI of a term as the caller knows it: a node of the shapes' lists and paths is a blank node to
 // the engine, labelled by a hash of its IRI (see structuralNodes); refusals, reports and filters use the
 // IRI. labels has the IRI of each label in the current validation.
@@ -211,11 +211,34 @@ function namedText(text, budget) {
   }
   return named+text.slice(from);
 }
+// The messages of a result with the values in them, or undefined when they are too long for the report.
+// The engine makes them when they are first read: it puts each value of result.args in each message, with
+// String.replace. A value is given to it as a function that returns the text, for two reasons. JavaScript
+// reads $$ and $& in a replacement string as instructions, and not in what a function returns. And one
+// value can occur in each of many messages: the functions count, and return nothing once the messages are
+// too long, because a text of hundreds of millions of characters ends the whole process. The limit is
+// twice what still fits, as a value can be shorter than its placeholder; serialize measures the result
+// itself. The engine makes the messages of a result once, so the outcome is kept for when a nested result
+// is tried again: the report then has less room left, so what was too long still is.
+const messages = new WeakMap();
+function messageOf(result, budget) {
+  if (messages.has(result)) return messages.get(result);
+  let left = 2 * budget.characters, text;
+  const counted = part => { left -= part.length; return left < 0 ? '' : part; };
+  for (const template of result.shape.message) counted(template.value);
+  for (const [name, value] of Object.entries(result.args)) result.args[name] = () => counted(String(value?.termType ? toNT(value) : value));
+  if (left >= 0) text = result.message.map(m => m.value).join('; ');
+  if (left < 0) text = undefined;
+  messages.set(result, text);
+  return text;
+}
 // budget.left is the number of results, nested details included, that the report may still hold, and
 // budget.characters the length of their JSON: a shape's sh:message or an IRI can be long. budget.search is
 // what namedText may still look through. A result that does not fit is left out (undefined), and the
 // report is marked truncated.
 function serialize(result, budget) {
+  const message = messageOf(result, budget);
+  if (message === undefined) { budget.truncated = true; return undefined; }
   const component = result.constraintComponent.value;
   const name = component.slice(SH.length).replace('ConstraintComponent','');
   const path = pathText(result.path);
@@ -225,7 +248,7 @@ function serialize(result, budget) {
   if (name === 'Class') extras.expectedClass = parameter('class');
   if (name === 'Datatype') { extras.expectedDatatype = parameter('datatype')?.replace('http://www.w3.org/2001/XMLSchema#','xsd:').replace(RDF,'rdf:'); extras.actualDatatype = result.value?.term.datatype?.value.replace('http://www.w3.org/2001/XMLSchema#','xsd:').replace(RDF,'rdf:'); }
   if (name === 'NodeKind') { extras.expectedNodeKind = parameter('nodeKind')?.replace(SH,'sh:'); extras.actualNodeKind = result.value?.term.termType === 'NamedNode' ? 'iri' : result.value?.term.termType === 'BlankNode' ? 'blank' : 'literal'; }
-  const own = { code: REPORT_CODES[name] || name+'Violation', shapeId: nameOf(result.shape.ptr.term), sourceShape: nameOf(result.shape.ptr.term), subject: nameOf(result.focusNode.term), focusNode: nameOf(result.focusNode.term), constraintComponent: component, severity: result.severity.value, ...(path ? {path} : {}), ...extras, message: result.message.map(m => m.value).join('; ') || 'SHACL '+name+' constraint failed' };
+  const own = { code: REPORT_CODES[name] || name+'Violation', shapeId: nameOf(result.shape.ptr.term), sourceShape: nameOf(result.shape.ptr.term), subject: nameOf(result.focusNode.term), focusNode: nameOf(result.focusNode.term), constraintComponent: component, severity: result.severity.value, ...(path ? {path} : {}), ...extras, message: message || 'SHACL '+name+' constraint failed' };
   // Its fields, the details key with an empty list ,"details":[] and the comma before it in its list.
   const sizeOf = () => JSON.stringify(own).length + 14;
   let size = sizeOf();
@@ -312,10 +335,11 @@ function refuseTakeover(triples, after, change) {
 parentPort.on('message', async ({ triples, explicitShapes, subject, inspect, focus, change, maxResults }) => {
   try {
     if (!factory) {
-      const [model, datasets, regex] = await Promise.all([import('@rdfjs/data-model'), import('@rdfjs/dataset'), import('ret')]);
+      const [model, datasets, regex, ntriples] = await Promise.all([import('@rdfjs/data-model'), import('@rdfjs/dataset'), import('ret'), import('@rdfjs/to-ntriples')]);
       factory = Object.create(model.default);
       factory.dataset = datasets.default.dataset.bind(datasets.default);
       parseRegex = regex.default;
+      toNT = ntriples.default;
     }
     const structuralNodes = shapeStructure([...triples,...(explicitShapes || [])]);
     if (change) refuseTakeover(triples, structuralNodes, change);

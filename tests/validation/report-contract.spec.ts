@@ -115,6 +115,55 @@ describe('the validation report contract (#129)', () => {
 
   // The worker gives the nodes of the shapes' lists and paths a hash of their IRI as label; a client
   // knows only the IRI (#216). ex:l is such a node in each case.
+  describe('the messages of a result (#220)', () => {
+    const messagesOf = async (turtle: string) => (await service().validate(dataset(turtle))).errors.map((error) => error.message);
+    const shape = (constraint: string) => `ex:S a sh:NodeShape; sh:targetNode ex:x; ${constraint}. `;
+
+    // What JavaScript reads as an instruction in a replacement string: the text before the match, the text
+    // after it, the match, and a dollar sign.
+    it.each(['$`', "$'", '$&', '$$'])('have a value as it is when it contains %s', async (sequence) => {
+      const value = `a${sequence}b`;
+      expect(await messagesOf(shape(`sh:hasValue "${value}"; sh:message "want {$hasValue} or {?hasValue} here"`))).toEqual([`want "${value}" or "${value}" here`]);
+      expect(await messagesOf(shape(`sh:hasValue "${value}"`))).toEqual([`Value must be "${value}"`]);
+      expect(await messagesOf(shape(`sh:in ("${value}" "c")`))).toEqual([`Value is not in ${value}, c`]);
+      expect(await messagesOf(shape(`sh:pattern "${value}"; sh:flags "i"; sh:message "{$pattern} with {$flags}"`))).toEqual([`${value} with i`]);
+      expect(await messagesOf(shape(`sh:maxExclusive "${value}"`))).toEqual([`Value is not less than "${value}"`]);
+      if (sequence !== '$`') expect(await messagesOf(`${shape(`sh:not <${EX}${value}>`)}<${EX}${value}> sh:nodeKind sh:IRI.`)).toEqual([`Value does have shape <${EX}${value}>`]);
+    });
+
+    it('have a value as the engine writes it: a number, a language, a datatype, escapes', async () => {
+      expect(await messagesOf(shape('sh:property [sh:path ex:p; sh:minCount 2; sh:message "{$minCount} of {?minCount}"]'))).toEqual(['2 of 2']);
+      expect(await messagesOf(shape('sh:hasValue "ja"@nl'))).toEqual(['Value must be "ja"@nl']);
+      expect(await messagesOf(shape('sh:hasValue 5'))).toEqual(['Value must be "5"^^<http://www.w3.org/2001/XMLSchema#integer>']);
+      expect(await messagesOf(shape('sh:hasValue "a\\"b\\nc"'))).toEqual(['Value must be "a\\"b\\nc"']);
+    });
+
+    // Each of these ended the whole process: a warning shape of this kind can be stored before any data
+    // matches its target.
+    const long = 4_000_000;
+    it.each<[string, () => string]>([
+      ['a value that repeats the text before it', () => shape(`sh:severity sh:Warning; sh:hasValue "${'$`'.repeat(130)}"; sh:message "${'a'.repeat(long)}{$hasValue}"`)],
+      ['one long value in many messages', () => shape(`sh:severity sh:Warning; sh:hasValue <${EX}${'a'.repeat(long)}>; sh:message ${Array.from({ length: 60 }, (_, i) => `"${i} {$hasValue}{?hasValue}"`).join(', ')}`)],
+      ['many long messages', () => shape(`sh:severity sh:Warning; sh:hasValue "v"; sh:message ${Array.from({ length: 60 }, (_, i) => `"${i}${'a'.repeat(long)}"`).join(', ')}`)],
+    ])('are not made when a report cannot hold them: %s', async (_name, turtle) => {
+      expect(await service().validate(dataset(turtle()))).toMatchObject({ valid: true, conforms: false, warnings: [], truncated: true });
+    }, 30_000);
+
+    it('are kept when they just fit', async () => {
+      const value = 'a'.repeat(1_990_000);
+      const result = await service().validate(dataset(shape(`sh:hasValue "${value}"; sh:message "{$hasValue} {?hasValue}"`)));
+      expect(result).not.toHaveProperty('truncated');
+      expect(result.errors.map((error) => error.message === `"${value}" "${value}"`)).toEqual([true]);
+    });
+
+    // Both results have the same nested result, and the engine makes its message once.
+    it('stay out when they are too long and their nested result is tried again', async () => {
+      const nested = `ex:N sh:hasValue "${'a'.repeat(9_000_000)}"; sh:message "only {$hasValue}". `;
+      const result = await service().validate(dataset(nested + ['S1', 'S2'].map((name) => `ex:${name} sh:targetNode ex:x; sh:node ex:N; sh:message "no".`).join(' ')));
+      expect(result).toMatchObject({ valid: false, truncated: true, errors: [{ message: 'no', details: [] }, { message: 'no', details: [] }] });
+    });
+  });
+
   describe('a node of the lists and paths of the shapes', () => {
     const list = 'ex:L a sh:NodeShape; sh:in ex:l. ex:l rdf:first ex:m; rdf:rest rdf:nil. ';
     const shape = (constraint: string) => `${list}ex:S a sh:NodeShape; sh:targetNode ex:x; ${constraint}. `;

@@ -23,13 +23,10 @@ import {
 } from './shacl.constants';
 import { shaclNodeKindIriToPrefixed } from './shacl-node-kind';
 import type { ShapeCatalog } from './shape-catalog';
-import { SHAPE_DEFINITION_PROVIDER, type ShapeDefinitionProvider } from './shape-definition.provider';
 
 @Injectable()
 export class ShapeRepository implements ShapeCatalog {
   constructor(
-    @Inject(SHAPE_DEFINITION_PROVIDER)
-    private readonly shapeDefinitionProvider: ShapeDefinitionProvider,
     @Inject(DatabaseService)
     private readonly databaseService: DatabaseService,
     @Inject(ValueLookupService)
@@ -38,27 +35,8 @@ export class ShapeRepository implements ShapeCatalog {
     private readonly valueReadService: ValueReadService,
   ) {}
 
+  /** The stored node shapes with a target class, as the legacy JSON shape summaries describe them. */
   async getShapeDefinitions(
-    executor: QueryExecutor = this.databaseService,
-  ): Promise<ShapeDefinition[]> {
-    const [codeShapes, tripleShapes] = await Promise.all([
-      this.shapeDefinitionProvider.getShapeDefinitions(),
-      this.readShapeDefinitionsFromTriples(executor),
-    ]);
-
-    return deduplicateShapes([...codeShapes, ...tripleShapes]);
-  }
-
-  async findDefinitionsForTargetClass(
-    targetClass: string,
-    executor?: QueryExecutor,
-  ): Promise<ShapeDefinition[]> {
-    const definitions = await this.getShapeDefinitions(executor);
-
-    return definitions.filter((definition) => definition.targetClass === targetClass);
-  }
-
-  async readShapeDefinitionsFromTriples(
     executor: QueryExecutor = this.databaseService,
   ): Promise<ShapeDefinition[]> {
     const shapeSubjectValueListIds = await this.findNodeShapeSubjectIds(executor);
@@ -76,7 +54,7 @@ export class ShapeRepository implements ShapeCatalog {
     const propertyValueIds = valueListIdsForTriples(propertyTriples);
     const propertyValues = propertyValueIds.length === 0
       ? []
-      : await this.readValues(propertyValueIds, executor);
+      : await this.valueReadService.readValues(propertyValueIds, executor);
     const values = new Map([
       ...shapeValues,
       ...propertyValues.map((value) => [value.valueListId, value] as const),
@@ -87,7 +65,7 @@ export class ShapeRepository implements ShapeCatalog {
     while(pending.length) {
       const id=pending.shift()!; if(visited.has(id))continue;visited.add(id);
       const listTriples=await this.findTriplesBySubjects([id],executor);
-      for(const value of await this.readValues(valueListIdsForTriples(listTriples),executor))values.set(value.valueListId,value);
+      for(const value of await this.valueReadService.readValues(valueListIdsForTriples(listTriples),executor))values.set(value.valueListId,value);
       propertyTriples.push(...listTriples);
       for(const triple of listTriples)if(valueIri(values.get(triple.predicateValueListId)) === 'http://www.w3.org/1999/02/22-rdf-syntax-ns#rest' && valueIri(values.get(triple.objectValueListId)) !== 'http://www.w3.org/1999/02/22-rdf-syntax-ns#nil')pending.push(triple.objectValueListId);
     }
@@ -157,27 +135,11 @@ export class ShapeRepository implements ShapeCatalog {
     triples: readonly TripleRecord[],
     executor: QueryExecutor,
   ) {
-    const values = await this.readValues(
+    const values = await this.valueReadService.readValues(
       [...subjectValueListIds, ...valueListIdsForTriples(triples)],
       executor,
     );
     return new Map(values.map((value) => [value.valueListId, value] as const));
-  }
-
-  private async readValues(
-    valueListIds: readonly string[],
-    executor: QueryExecutor,
-  ) {
-    const bulkRead = (this.valueReadService as Partial<ValueReadService>).readValues;
-    if (bulkRead) {
-      return bulkRead.call(this.valueReadService, valueListIds, executor);
-    }
-    // One value at a time: the executor can be a transaction's client.
-    const values: ValueReadResult[] = [];
-    for (const valueListId of valueListIds) {
-      values.push(await this.valueReadService.readValue(valueListId, executor));
-    }
-    return values;
   }
 
   private async findTriplesByPredicateAndObject(
@@ -361,14 +323,4 @@ function mapTripleRow(row: {
     predicateValueListId: String(row.predicateId),
     objectValueListId: String(row.objectId),
   };
-}
-
-function deduplicateShapes(shapes: readonly ShapeDefinition[]): ShapeDefinition[] {
-  const byId = new Map<string, ShapeDefinition>();
-
-  for (const shape of shapes) {
-    byId.set(shape.id, shape);
-  }
-
-  return [...byId.values()];
 }

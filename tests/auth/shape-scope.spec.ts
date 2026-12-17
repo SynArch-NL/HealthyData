@@ -87,9 +87,12 @@ describe('the shapes:write scope in TripleService', () => {
       datasets,
       validatePlanned: vi.fn().mockRejectedValue(new Error('validation reached')),
     } as unknown as CoreValidationService;
-    const writes = { storeValueInTransaction: vi.fn().mockRejectedValue(new Error('write reached')) };
+    const writes = {
+      storeValueInTransaction: vi.fn().mockRejectedValue(new Error('write reached')),
+      storeValuesInTransaction: vi.fn().mockRejectedValue(new Error('write reached')),
+    };
     const reads = { plannedReadValues: async (resolved: ResolvedValueWrite[]) => resolved.map(plannedReadValue) };
-    const service = new TripleService({ exclusiveTransaction, transaction, query: vi.fn() } as unknown as DatabaseService, {} as never, writes as never, {} as never, reads as never, {} as never, core);
+    const service = new TripleService({ exclusiveTransaction, transaction, query: vi.fn() } as unknown as DatabaseService, {} as never, writes as never, {} as never, reads as never, core);
     return { service, statements, touchesStoredShapes, writes };
   }
 
@@ -107,6 +110,7 @@ describe('the shapes:write scope in TripleService', () => {
     });
     expect(statements).toEqual([validationLock]);
     expect(writes.storeValueInTransaction).not.toHaveBeenCalled();
+    expect(writes.storeValuesInTransaction).not.toHaveBeenCalled();
   });
 
   it('refuses a best-effort batch with a shape insert before its first item, and checks each item again under the lock', async () => {

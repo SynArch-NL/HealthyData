@@ -134,12 +134,6 @@ export interface TripleBatchCreateResult {
   items: TripleBatchResultItem[];
 }
 
-export interface TripleRawDatatypes {
-  subject: TripleRawDatatype;
-  predicate: TripleRawDatatype;
-  object: TripleRawDatatype;
-}
-
 export interface TripleFilterInput {
   tripleId?: string;
   subjectValueListId?: string;

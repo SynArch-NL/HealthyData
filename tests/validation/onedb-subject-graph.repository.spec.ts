@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 
 import type { DatabaseService } from '../../src/infrastructure/db/database.service';
 import { OneDbSubjectGraphRepository } from '../../src/validation/shacl/onedb-subject-graph.repository';
-import type { ValueLookupService } from '../../src/infrastructure/onedb-values/value-lookup.service';
 import type { ValueReadService } from '../../src/infrastructure/onedb-values/value-read.service';
 
 describe('OneDbSubjectGraphRepository', () => {
@@ -47,9 +46,6 @@ describe('OneDbSubjectGraphRepository', () => {
           return value;
         },
       } as unknown as ValueReadService,
-      {
-        findMatchingValueListIds: async () => [],
-      } as unknown as ValueLookupService,
     );
 
     await expect(repository.readSubjectGraph('101')).resolves.toEqual({
@@ -91,46 +87,6 @@ describe('OneDbSubjectGraphRepository', () => {
         },
       ],
     });
-  });
-
-  it('checks class membership through Triples without exposing SQL to the validation service', async () => {
-    const executedParams: unknown[][] = [];
-    const repository = new OneDbSubjectGraphRepository(
-      {
-        query: async (sql: string, params?: readonly unknown[]) => {
-          if (sql.includes('SELECT 1 AS "present"')) {
-            executedParams.push([...(params ?? [])]);
-
-            return {
-              rows: [{ present: 1 }],
-              rowCount: 1,
-            };
-          }
-
-          return { rows: [] };
-        },
-      } as unknown as DatabaseService,
-      {} as ValueReadService,
-      {
-        findMatchingValueListIds: async ({ value }: { value: string }) => {
-          if (value === 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type') {
-            return ['201'];
-          }
-
-          if (value === 'https://example.org/Observation') {
-            return ['301'];
-          }
-
-          return [];
-        },
-      } as unknown as ValueLookupService,
-    );
-
-    await expect(
-      repository.hasResourceClass('101', 'https://example.org/Observation'),
-    ).resolves.toBe(true);
-
-    expect(executedParams).toEqual([['101', ['201'], ['301']]]);
   });
 });
 

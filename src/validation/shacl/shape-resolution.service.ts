@@ -13,17 +13,6 @@ export class ShapeResolutionService {
     private readonly shapeCatalog: ShapeCatalog,
   ) {}
 
-  async findDefinitionsForTargetClass(
-    targetClass: string,
-    executor?: QueryExecutor,
-  ): Promise<ShapeDefinition[]> {
-    return [...(await this.shapeCatalog.findDefinitionsForTargetClass(targetClass, executor))];
-  }
-
-  async getDefinitions(executor?: QueryExecutor): Promise<readonly ShapeDefinition[]> {
-    return this.shapeCatalog.getShapeDefinitions(executor);
-  }
-
   async findDefinitionsForSubjectGraph(
     graph: SubjectValidationGraph,
     executor?: QueryExecutor,
@@ -34,13 +23,13 @@ export class ShapeResolutionService {
       return [];
     }
 
-    const definitions = await this.getDefinitions(executor);
+    const definitions = await this.shapeCatalog.getShapeDefinitions(executor);
 
     return definitions.filter((definition) => subjectClasses.includes(definition.targetClass));
   }
 }
 
-export function getSubjectClassIris(graph: SubjectValidationGraph): string[] {
+function getSubjectClassIris(graph: SubjectValidationGraph): string[] {
   const classSet = new Set<string>();
 
   for (const triple of graph.triples) {

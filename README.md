@@ -267,13 +267,13 @@ Each statement becomes one item of the batch, with full IRIs in the `term` input
 
 Three older routes remain for existing clients. They run on the same SHACL Core engine; the JSON shape format itself can only express `sh:targetClass`, `sh:path`, `sh:class`, `sh:nodeKind`, `sh:datatype`, `sh:in`, `sh:minCount` and `sh:maxCount`.
 
-- `POST /validation/subjects/:subjectValueListId` validates an existing subject against a JSON shape in the request. The shape is converted to RDF with the subject as `sh:targetNode`; a subject without the shape's `targetClass` as `rdf:type` returns a `TargetClassMismatch` error in the report.
+- `POST /validation/subjects/:subjectValueListId` validates an existing subject against a JSON shape in the request. The shape is converted to RDF with the subject as `sh:targetNode`; a subject without the shape's `targetClass` as `rdf:type` returns a `TargetClassMismatch` error in the report. The target class and `sh:class` look at the stated `rdf:type` only: unlike for a stored shape, an instance of a subclass (`rdfs:subClassOf`) does not count.
 - `POST /validation/subjects/:subjectValueListId/resolved` validates the whole dataset against the stored shapes and returns the results for this subject.
 - `GET /validation/subjects/:subjectValueListId/shapes` returns summaries of the stored shapes whose `sh:targetClass` matches an `rdf:type` of the subject, in the JSON shape format. Constructs the format cannot express are left out, so the summaries are not the validation source. With `includeGraph=true` the response also contains the subject graph and the complete stored shape graph (`shapeTriples`), read without a validation run; the client then needs `triples:read` as well, since the subject graph is data.
 
 Both `POST` routes read the whole store and hold the validation lock for their validation, as an audit does (see [Limits on waiting](#limits-on-waiting)); an unknown subject answers `404` before the lock is waited for.
 
-The summaries come from `ShapeRepository`, behind the `ShapeCatalog` port, and the subject graphs from `OneDbSubjectGraphRepository`, behind the `SubjectGraphRepository` port.
+`CoreValidationService` gives the verdict of both `POST` routes, as it does for a write; there is no second validator. The summaries come from the stored shapes only, through `ShapeRepository` behind the `ShapeCatalog` port, and the subject graphs from `OneDbSubjectGraphRepository`, behind the `SubjectGraphRepository` port.
 
 ## Limits on waiting
 

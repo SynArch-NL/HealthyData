@@ -12,9 +12,6 @@ import { scopeRequiredMessage } from '../../auth/auth.config';
 import { currentRequestClient, markCommitted } from '../../auth/request-context';
 import { buildRdfTerm } from '../../domain/rdf/rdf-term-renderer';
 import {
-  defaultRdfSemanticsForDatatype,
-} from '../../domain/rdf/rdf-term-semantics';
-import {
   toHttpErrorSummary,
   toHttpExceptionFromSummary,
 } from '../../common/errors/http-error.util';
@@ -24,14 +21,12 @@ import type { ValueStorageInput } from '../onedb-values/one-db-value.types';
 import { ValueLookupService } from '../onedb-values/value-lookup.service';
 import { ValueReadService } from '../onedb-values/value-read.service';
 import { ValueStorageService } from '../onedb-values/value-storage.service';
-import { SubjectShapeValidationService } from '../../validation/shacl/subject-shape-validation.service';
-import type { SubjectValidationGraph, ValidationGraphTriple, ValidationGraphValue } from '../../validation/shacl/validation.types';
+import type { SubjectValidationGraph } from '../../validation/shacl/validation.types';
 import { TripleRepository } from './triple.repository';
 import { validationLock, inputTriple, stateHash, storedTerm, type CoreTriple } from '../../validation/shacl/core-dataset';
 import { UnreadableNode, uniqueTerms } from '../../validation/shacl/core-incremental';
 import { CoreValidationService } from '../../validation/shacl/core-validation.service';
 import { containsShapeTriples, listNodeSubjects } from '../../validation/shacl/core-read-patterns';
-import { ValidationFailedException } from '../../validation/shacl/validation.exception';
 import { isReservedMetadataTriple, RESERVED_NAMESPACE_MESSAGE } from './triple-rdf-metadata';
 import { inferRdfSemanticsFromStoredValue } from '../../domain/rdf/rdf-term-semantics';
 import { rdfDatatypeToIri } from '../../domain/rdf/rdf-datatype-registry';
@@ -51,9 +46,6 @@ import type {
   ExpandedTriple,
   ExpandedTripleCollection,
   ExpandedTripleValue,
-  TripleRawDatatypes,
-  TripleRawDatatype,
-  TripleRawValue,
   TripleValueInput,
   TripleRecord,
 } from './triple.types';
@@ -71,13 +63,11 @@ export class TripleService {
     private readonly valueLookupService: ValueLookupService,
     @Inject(ValueReadService)
     private readonly valueReadService: ValueReadService,
-    @Inject(SubjectShapeValidationService)
-    private readonly subjectShapeValidationService: SubjectShapeValidationService,
-    @Inject(CoreValidationService) private readonly core?: CoreValidationService,
+    @Inject(CoreValidationService)
+    private readonly core: CoreValidationService,
   ) {}
 
   async mutateTriples(request: {deleteTripleIds:string[];insert:TripleCreateInput[];expectedStateHash?:string;dryRun:boolean}) {
-    if (!this.core) throw new InternalServerErrorException('Core validator unavailable');
     const core = this.core;
     assertNotReserved(request.insert);
     const result = await this.databaseService.exclusiveTransaction(validationLock, async executor => {
@@ -148,19 +138,6 @@ export class TripleService {
     }
 
     return this.createBestEffortBatch(items, input.includeItems ?? true);
-  }
-
-  async createTripleFromRawValues(
-    subject: TripleRawValue,
-    predicate: TripleRawValue,
-    object: TripleRawValue,
-    theirDatatypes: TripleRawDatatypes,
-  ): Promise<ExpandedTriple> {
-    return this.createTripleFromInputs({
-      subject: createDefaultTripleValueInput(theirDatatypes.subject, subject),
-      predicate: createDefaultTripleValueInput(theirDatatypes.predicate, predicate),
-      object: createDefaultTripleValueInput(theirDatatypes.object, object),
-    });
   }
 
   async getExpandedTriplesBySubject(
@@ -356,7 +333,7 @@ export class TripleService {
 
     const changed = [...inserted, ...deleted];
     const touches = containsShapeTriples(changed)
-      || (this.core !== undefined && await this.core.datasets.touchesStoredShapes(executor, changed.map((triple) => triple.subject.value), listNodeSubjects(changed)));
+      || await this.core.datasets.touchesStoredShapes(executor, changed.map((triple) => triple.subject.value), listNodeSubjects(changed));
     if (touches) throw new ForbiddenException(scopeRequiredMessage('shapes:write'));
   }
 
@@ -389,45 +366,25 @@ export class TripleService {
     const tripleIds = await this.databaseService.exclusiveTransaction(validationLock, async (executor) => {
       await this.assertShapeScope(executor, preparedInputs.map((input, index) => inputTriple(input, `pending-${index}`)));
       const createdTripleIds: string[] = [];
-      const affectedSubjectValueListIds = new Set<string>();
-      const existingSubjects = new Map<string, boolean>();
-      const newSubjectGraphs = new Map<string, SubjectValidationGraph>();
       const valueInputs = preparedInputs.flatMap((input) => [
         toStoredValueInput(input.subject, 'subject'),
         toStoredValueInput(input.predicate, 'predicate'),
         toStoredValueInput(input.object, 'object'),
       ]);
-      const bulkStore = (this.valueStorageService as Partial<ValueStorageService>).storeValuesInTransaction;
-      const valueListIds = bulkStore
-        ? await bulkStore.call(this.valueStorageService, executor, valueInputs)
-        : await storeValuesWithLocalCache(this.valueStorageService, executor, valueInputs);
-      let valueListIdIndex = 0;
-      const resolvedInputs = preparedInputs.map((input) => ({
-        input,
-        values: {
-          subjectValueListId: valueListIds[valueListIdIndex++]!,
-          predicateValueListId: valueListIds[valueListIdIndex++]!,
-          objectValueListId: valueListIds[valueListIdIndex++]!,
-        },
+      const valueListIds = await this.valueStorageService.storeValuesInTransaction(executor, valueInputs);
+      const resolvedInputs = preparedInputs.map((_, index): ResolvedTripleValueListIds => ({
+        subjectValueListId: valueListIds[3 * index]!,
+        predicateValueListId: valueListIds[3 * index + 1]!,
+        objectValueListId: valueListIds[3 * index + 2]!,
       }));
 
-      // The subject graphs serve only the legacy subject validation. The core validator checks the
-      // whole dataset once, so it needs neither the per-subject lookups nor the graphs.
-      const legacyValidation = !this.core;
-      if (legacyValidation) {
-        for (const { values: resolvedValues } of resolvedInputs) {
-          const subjectAlreadyExists = existingSubjects.get(resolvedValues.subjectValueListId)
-            ?? await this.tripleRepository.hasBySubject(resolvedValues.subjectValueListId, executor);
-          existingSubjects.set(resolvedValues.subjectValueListId, subjectAlreadyExists);
-        }
-      }
       // PostgreSQL cannot upsert the same unique triple twice in one statement.
       // Keep the request-level result shape intact while issuing one write per unique triple.
       const uniqueValuesByKey = new Map<string, ResolvedTripleValueListIds>();
-      for (const { values } of resolvedInputs) {
+      for (const values of resolvedInputs) {
         uniqueValuesByKey.set(tripleValueListKey(values), values);
       }
-      const since = this.core ? await this.core.datasets.lastTripleId(executor) : '0';
+      const since = await this.core.datasets.lastTripleId(executor);
       const createdTriples = await this.tripleRepository.insertTriples(
         [...uniqueValuesByKey.values()],
         executor,
@@ -436,40 +393,15 @@ export class TripleService {
         createdTriples.map((triple) => [tripleValueListKey(triple), triple]),
       );
 
-      for (const { input: preparedInput, values: resolvedValues } of resolvedInputs) {
-        const createdRecord = createdTriplesByKey.get(tripleValueListKey(resolvedValues));
+      for (const values of resolvedInputs) {
+        const createdRecord = createdTriplesByKey.get(tripleValueListKey(values));
         if (!createdRecord) {
           throw new InternalServerErrorException('Bulk triple insert did not return a stored triple.');
         }
-        const createdTriple = {
-          tripleId: createdRecord.id,
-          ...resolvedValues,
-        };
-        if (legacyValidation && !existingSubjects.get(resolvedValues.subjectValueListId)) {
-          appendNewSubjectGraphTriple(newSubjectGraphs, preparedInput, createdTriple);
-        }
-        createdTripleIds.push(createdTriple.tripleId);
-        affectedSubjectValueListIds.add(createdTriple.subjectValueListId);
+        createdTripleIds.push(createdRecord.id);
       }
 
-      if (this.core) {
-        const core = this.core;
-        await core.assertWritten(executor, { deleted: [], insertedIds: [...new Set(createdTripleIds)], since });
-      } else {
-        const graphs: SubjectValidationGraph[] = [];
-        for (const subjectValueListId of affectedSubjectValueListIds) {
-          const graph = newSubjectGraphs.get(subjectValueListId);
-          if (graph) {
-            graphs.push(graph);
-          } else {
-            graphs.push(await this.subjectShapeValidationService.getSubjectValidationGraph(
-              subjectValueListId,
-              executor,
-            ));
-          }
-        }
-        await this.subjectShapeValidationService.assertRelevantShapesForGraphs(graphs, executor);
-      }
+      await this.core.assertWritten(executor, { deleted: [], insertedIds: [...new Set(createdTripleIds)], since });
 
       return createdTripleIds;
     });
@@ -549,17 +481,9 @@ export class TripleService {
   ): Promise<string> {
     // The caller holds the validation lock (createValidatedTriple).
     await this.assertShapeScope(executor, [inputTriple(input, 'pending-0')]);
-    const since = this.core ? await this.core.datasets.lastTripleId(executor) : '0';
+    const since = await this.core.datasets.lastTripleId(executor);
     const createdTriple = await this.createTripleInTransaction(input, executor);
-
-    if (this.core) {
-      await this.core.assertWritten(executor, { deleted: [], insertedIds: [createdTriple.tripleId], since });
-    } else {
-      await this.subjectShapeValidationService.assertRelevantShapesForSubject(
-        createdTriple.subjectValueListId,
-        executor,
-      );
-    }
+    await this.core.assertWritten(executor, { deleted: [], insertedIds: [createdTriple.tripleId], since });
 
     return createdTriple.tripleId;
   }
@@ -692,91 +616,10 @@ function tripleValueListKey(values: ResolvedTripleValueListIds): string {
   return `${values.subjectValueListId}\u0000${values.predicateValueListId}\u0000${values.objectValueListId}`;
 }
 
-async function storeValuesWithLocalCache(
-  valueStorageService: ValueStorageService,
-  executor: QueryExecutor,
-  inputs: readonly ValueStorageInput[],
-): Promise<string[]> {
-  const valueListIdsByValue = new Map<string, string>();
-  const storedIds: string[] = [];
-  for (const input of inputs) {
-    const key = storageInputKey(input);
-    const cached = valueListIdsByValue.get(key);
-    if (cached) {
-      storedIds.push(cached);
-      continue;
-    }
-    const stored = await valueStorageService.storeValueInTransaction(executor, input);
-    valueListIdsByValue.set(key, stored);
-    storedIds.push(stored);
-  }
-  return storedIds;
-}
-
 interface ResolvedTripleValueListIds {
   subjectValueListId: string;
   predicateValueListId: string;
   objectValueListId: string;
-}
-
-function appendNewSubjectGraphTriple(
-  graphs: Map<string, SubjectValidationGraph>,
-  input: TripleCreateInput,
-  created: {
-    tripleId: string;
-    subjectValueListId: string;
-    predicateValueListId: string;
-    objectValueListId: string;
-  },
-): void {
-  const triple: ValidationGraphTriple = {
-    tripleId: created.tripleId,
-    subjectValueListId: created.subjectValueListId,
-    predicateValueListId: created.predicateValueListId,
-    objectValueListId: created.objectValueListId,
-    subject: validationGraphValue(input.subject, created.subjectValueListId, 'subject'),
-    predicate: validationGraphValue(input.predicate, created.predicateValueListId, 'predicate'),
-    object: validationGraphValue(input.object, created.objectValueListId, 'object'),
-  };
-  const graph = graphs.get(created.subjectValueListId);
-  if (graph) {
-    graph.triples.push(triple);
-    return;
-  }
-  graphs.set(created.subjectValueListId, {
-    subjectValueListId: created.subjectValueListId,
-    subject: triple.subject,
-    triples: [triple],
-  });
-}
-
-function validationGraphValue(
-  input: TripleValueInput,
-  valueListId: string,
-  component: 'subject' | 'predicate' | 'object',
-): ValidationGraphValue {
-  const stored = resolveOneDbWriteMapping(toStoredValueInput(input, component));
-  return {
-    valueListId,
-    dataTypeId: stored.mapping.dataTypeId,
-    dataType: stored.mapping.dataType,
-    rawValue: Buffer.isBuffer(stored.rawValue) ? stored.rawValue.toString('hex').toUpperCase() : stored.rawValue,
-    ...(stored.qualifier !== undefined && stored.mapping.qualifier ? { [stored.mapping.qualifier.field]: stored.qualifier } : {}),
-    rdfTermType: input.rdfTermType,
-    ...(input.rdfDatatype ? { rdfDatatype: input.rdfDatatype } : {}),
-    ...(input.language !== undefined ? { language: input.language } : {}),
-  };
-}
-
-function createDefaultTripleValueInput(datatype: TripleRawDatatype, value: TripleRawValue): TripleValueInput {
-  const semantics = defaultRdfSemanticsForDatatype(datatype);
-
-  return {
-    type: datatype,
-    value,
-    rdfTermType: semantics.rdfTermType,
-    ...(semantics.rdfDatatype ? { rdfDatatype: semantics.rdfDatatype } : {}),
-  };
 }
 
 /**
@@ -800,110 +643,9 @@ function toStoredValueInput(input: TripleValueInput, position: 'subject' | 'pred
     return { type: 'langString', value: String(input.value), language: input.language };
   }
 
-  return toValueStorageInput(input.type, input.value, position);
-}
-
-function toValueStorageInput(
-  datatype: TripleRawDatatype,
-  value: TripleRawValue,
-  position: 'subject' | 'predicate' | 'object',
-): ValueStorageInput {
-  switch (datatype) {
-    case 'boolean':
-      if (typeof value !== 'boolean') {
-        throw new BadRequestException(`${position} must be a boolean for datatype boolean`);
-      }
-
-      return { type: 'boolean', value };
-    case 'short':
-      if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'bigint') {
-        throw new BadRequestException(`${position} must be a string, number or bigint for datatype short`);
-      }
-
-      return { type: 'short', value };
-    case 'int':
-      if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'bigint') {
-        throw new BadRequestException(`${position} must be a string, number or bigint for datatype int`);
-      }
-
-      return { type: 'int', value };
-    case 'long':
-      if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'bigint') {
-        throw new BadRequestException(`${position} must be a string, number or bigint for datatype long`);
-      }
-
-      return { type: 'long', value };
-    case 'integer':
-      if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'bigint') {
-        throw new BadRequestException(`${position} must be a string, number or bigint for datatype integer`);
-      }
-
-      return { type: 'integer', value };
-    case 'decimal':
-      if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'bigint') {
-        throw new BadRequestException(
-          `${position} must be a string, number or bigint for datatype decimal`,
-        );
-      }
-
-      return { type: 'decimal', value };
-    case 'numeric':
-      if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'bigint') {
-        throw new BadRequestException(
-          `${position} must be a string, number or bigint for datatype numeric`,
-        );
-      }
-
-      return { type: 'numeric', value };
-    case 'double':
-      if (typeof value !== 'string' && typeof value !== 'number') {
-        throw new BadRequestException(`${position} must be a string or number for datatype double`);
-      }
-
-      return { type: 'double', value };
-    case 'float':
-      if (typeof value !== 'string' && typeof value !== 'number') {
-        throw new BadRequestException(`${position} must be a string or number for datatype float`);
-      }
-
-      return { type: 'float', value };
-    case 'date':
-      if (typeof value !== 'string') {
-        throw new BadRequestException(`${position} must be a string for datatype date`);
-      }
-
-      return { type: 'date', value };
-    case 'time':
-      if (typeof value !== 'string') {
-        throw new BadRequestException(`${position} must be a string for datatype time`);
-      }
-
-      return { type: 'time', value };
-    case 'dateTime':
-      if (typeof value !== 'string') {
-        throw new BadRequestException(`${position} must be a string for datatype dateTime`);
-      }
-
-      return { type: 'dateTime', value };
-    case 'hexBinary':
-      if (typeof value !== 'string') {
-        throw new BadRequestException(`${position} must be a string for datatype hexBinary`);
-      }
-
-      return { type: 'hexBinary', value };
-    case 'string':
-      if (typeof value !== 'string') {
-        throw new BadRequestException(`${position} must be a string for datatype string`);
-      }
-
-      return { type: 'string', value };
-    case 'uri':
-      if (typeof value !== 'string') {
-        throw new BadRequestException(`${position} must be a string for datatype uri`);
-      }
-
-      return { type: 'uri', value };
-  }
+  // The API's parser gives each legacy datatype a value of its JavaScript type (`parsePrimitiveValue`);
+  // the storage mapping checks the lexical form.
+  return { type: input.type, value: input.value } as ValueStorageInput;
 }
 
 function intersectIdSets(left: string[] | undefined, right: string[]): string[] {

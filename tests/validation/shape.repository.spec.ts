@@ -2,23 +2,12 @@ import { describe, expect, it } from 'vitest';
 
 import type { DatabaseService } from '../../src/infrastructure/db/database.service';
 import { ShapeRepository } from '../../src/validation/shacl/shape.repository';
-import type { ShapeDefinitionProvider } from '../../src/validation/shacl/shape-definition.provider';
 import type { ValueLookupService } from '../../src/infrastructure/onedb-values/value-lookup.service';
 import type { ValueReadService } from '../../src/infrastructure/onedb-values/value-read.service';
 
 describe('ShapeRepository', () => {
-  it('materializes a pragmatic SHACL subset from triples plus code-backed shapes', async () => {
+  it('reads the stored node shapes in the format of the legacy JSON shapes', async () => {
     const repository = new ShapeRepository(
-      {
-        getShapeDefinitions: async () => [
-          {
-            id: 'https://example.org/shapes/CodeOnlyShape',
-            targetClass: 'https://example.org/CodeOnly',
-            properties: [],
-            source: 'code',
-          },
-        ],
-      } satisfies ShapeDefinitionProvider,
       {
         query: async (sql: string, params?: readonly unknown[]) => {
           if (sql.includes('WHERE "predicateId" = ANY')) {
@@ -106,7 +95,7 @@ describe('ShapeRepository', () => {
         },
       } as unknown as ValueLookupService,
       {
-        readValue: async (valueListId: string) => {
+        readValues: async (valueListIds: readonly string[]) => {
           const values = new Map<string, Awaited<ReturnType<ValueReadService['readValue']>>>([
             ['101', iriValue('101', 'https://example.org/shapes/ObservationShape')],
             ['201', iriValue('201', 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type')],
@@ -130,13 +119,14 @@ describe('ShapeRepository', () => {
             ['406', stringValue('406', 'final')],
           ]);
 
-          const value = values.get(valueListId);
+          return [...new Set(valueListIds)].map((valueListId) => {
+            const value = values.get(valueListId);
+            if (!value) {
+              throw new Error(`Unexpected valueListId ${valueListId}`);
+            }
 
-          if (!value) {
-            throw new Error(`Unexpected valueListId ${valueListId}`);
-          }
-
-          return value;
+            return value;
+          });
         },
       } as unknown as ValueReadService,
     );
@@ -144,12 +134,6 @@ describe('ShapeRepository', () => {
     const result = await repository.getShapeDefinitions();
 
     expect(result).toEqual([
-      {
-        id: 'https://example.org/shapes/CodeOnlyShape',
-        targetClass: 'https://example.org/CodeOnly',
-        properties: [],
-        source: 'code',
-      },
       {
         id: 'https://example.org/shapes/ObservationShape',
         targetClass: 'https://example.org/Observation',

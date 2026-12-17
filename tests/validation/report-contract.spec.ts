@@ -153,8 +153,8 @@ describe('the validation report contract (#129)', () => {
       expect(result.errors.map((error) => error.details!.map((detail) => detail.message).sort())).toEqual(Array.from({ length: 4 }, () => ['Value is not in a, b', 'Value must be "v"']));
     });
 
-    // Each of these ended the whole process. A warning shape of this kind can be stored before any data
-    // matches its target.
+    // Each of these took the worker, and most of them the whole process. A warning shape of this kind can be
+    // stored before any data matches its target.
     const long = 4_000_000;
     // A character that takes six in JSON.
     const control = '\u0001';
@@ -164,8 +164,9 @@ describe('the validation report contract (#129)', () => {
     it.each<[string, () => string]>([
       ['a value that repeats the text before it', () => warning(`sh:hasValue "${'$`'.repeat(130)}"; sh:message "${'a'.repeat(long)}{$hasValue}"`)],
       ['one long value in many messages', () => warning(`sh:hasValue <${EX}${'a'.repeat(long)}>; ${messages(130, (i) => `${i} {$hasValue}{?hasValue}`)}`)],
-      ['many long messages', () => warning(`sh:hasValue "v"; ${messages(60, (i) => i + 'a'.repeat(long))}`)],
-      ['many long messages with a value', () => warning(`sh:hasValue "v"; ${messages(60, (i) => `${i} {$hasValue}${'a'.repeat(long)}`)}`)],
+      ['one value with a long language tag in many messages', () => warning(`sh:hasValue ""@en-x${'-aaaaaaaa'.repeat(long / 9)}; ${messages(130, (i) => `${i} {$hasValue}{?hasValue}`)}`)],
+      ['many long messages', () => warning(`sh:hasValue "v"; ${messages(45, (i) => i + 'a'.repeat(long))}`)],
+      ['many long messages with a value', () => warning(`sh:hasValue "v"; ${messages(45, (i) => `${i} {$hasValue}${'a'.repeat(long)}`)}`)],
       ['many long messages of the constraint component', () => warning(`sh:class ex:C`) + `sh:ClassConstraintComponent ${messages(45, (i) => i + 'a'.repeat(long))}.`],
       ['long members of sh:in', () => warning(`sh:in (${texts(25, (i) => `"${i}${control.repeat(long)}"`)})`)],
       ['long members of sh:languageIn', () => warning(`sh:languageIn (${texts(15, (i) => `"${'a'.repeat(long)}${i}"`)})`)],

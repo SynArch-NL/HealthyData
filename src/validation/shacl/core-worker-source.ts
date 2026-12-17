@@ -212,17 +212,16 @@ function namedText(text, budget) {
   }
   return named+text.slice(from);
 }
-// A value as a message shows it: a term in N-Triples, a list by the values of its terms. Its length is a
-// lower bound, as N-Triples adds escapes and a datatype; serialize measures the finished result.
-const total = lengths => lengths.reduce((sum, length) => sum+length, 0);
+// A value as a message shows it: a term in N-Triples, a list by the values of its terms.
 const valueText = value => Array.isArray(value) ? value.map(term => term.value).join(', ') : String(value?.termType ? toNT(value) : value);
-const valueLength = value => Array.isArray(value) ? total(value.map(term => term.value.length)) : value?.termType ? value.value.length : String(value).length;
+const total = lengths => lengths.reduce((sum, length) => sum+length, 0);
 // The messages of a result, joined, or undefined when they are too long for the report. The engine makes
 // them when they are first read, from result.args: in each message it replaces the first {$name} and the
 // first {?name} of each value. It would take $$ or {?name} in a value as instructions, and put one long
 // value in any number of messages; a text of hundreds of millions of characters ends the whole process. So
 // the engine gets a mark for each value, its number between two U+0000 (which no stored text can have),
-// and the values go in here, when their length is known to fit.
+// and the values go in here, when the length of the whole is known to fit. A term is written once for
+// that, and a list, which can be long, is only measured.
 function messageOf(result, budget) {
   const names = Object.keys(result.args), values = Object.values(result.args);
   // The engine copies each message of the shape that has a placeholder, so first their length without any.
@@ -231,9 +230,11 @@ function messageOf(result, budget) {
   names.forEach((name, i) => { result.args[name] = '\0'+i+'\0'; });
   const messages = result.message.map(message => message.value.split('\0'));
   names.forEach((name, i) => { result.args[name] = values[i]; });
+  const texts = values.map(value => Array.isArray(value) ? undefined : valueText(value));
+  const lengths = values.map((value, i) => texts[i]?.length ?? Math.max(0, total(value.map(term => term.value.length+2))-2));
   // The odd parts are the numbers.
-  if (total(messages.flatMap(parts => parts.map((part, i) => i % 2 ? valueLength(values[part]) : part.length))) > budget.characters) return undefined;
-  return messages.map(parts => parts.map((part, i) => i % 2 ? valueText(values[part]) : part).join('')).join('; ');
+  if (total(messages.flatMap(parts => parts.map((part, i) => i % 2 ? lengths[part] : part.length))) > budget.characters) return undefined;
+  return messages.map(parts => parts.map((part, i) => i % 2 ? texts[part] ??= valueText(values[part]) : part).join('')).join('; ');
 }
 // budget.left is the number of results, nested details included, that the report may still hold, and
 // budget.characters the length of their JSON: a shape's sh:message or an IRI can be long. budget.search is
@@ -365,7 +366,7 @@ parentPort.on('message', async ({ triples, explicitShapes, subject, inspect, foc
     const source = explicitShapes ? factory.dataset(explicitShapes.map(t => factory.quad(term(t.subject), term(t.predicate), term(t.object)))) : data;
     const shapes = checkShapes(source);
     // A hash per triple first: the shapes as one text can be too long for the process.
-    const hash = sha256(shapes.quads.map(q => sha256(JSON.stringify([q.subject.value,q.predicate.value,q.object.value,q.object.datatype?.value,q.object.language]))).sort().join());
+    const hash = sha256(shapes.quads.map(q => sha256(JSON.stringify([q.subject.termType,q.subject.value,q.predicate.value,q.object.value,q.object.datatype?.value,q.object.language]))).sort().join());
     if (hash !== cachedHash) {
       const { Validator } = await import('shacl-engine');
       cachedValidator = new Validator(factory.dataset(shapes.quads), { factory, details: true, validations: [[factory.namedNode(SH+'in'), compileIn], [factory.namedNode(SH+'languageIn'), compileLanguageIn]] });

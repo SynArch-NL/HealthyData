@@ -41,6 +41,17 @@ describe('generic SHACL Core adapter', () => {
     expect(result.valid).toBe(true);
     expect(new Set(result.shapeTriples?.map((triple) => triple.subject.value))).toEqual(new Set(['https://generic.test/S']));
   });
+  // The worker keeps the compiled shapes for the next validation, and recognizes them by a hash.
+  it.each([
+    ['a subject that was a literal of its spelling', 'ex:S sh:hasValue "v"', 'Value must be "v"', (t: CoreTriple) => ({...t,subject:{type:'literal' as const,value:t.subject.value,datatype:'http://www.w3.org/2001/XMLSchema#string'}})],
+    ['the language of a value', 'ex:S sh:hasValue "v"@nl', 'Value must be "v"@nl', (t: CoreTriple) => ({...t,object:{...t.object,language:'en'}})],
+    ['the datatype of a value', 'ex:S sh:hasValue "1"', 'Value must be "1"', (t: CoreTriple) => ({...t,object:{...t.object,datatype:'http://www.w3.org/2001/XMLSchema#integer'}})],
+  ])('judges with the shapes it is given after shapes that differ in one respect: %s',async (_name,value,message,other) => {
+    const [own,...shape] = dataset(`${value}. ex:S a sh:NodeShape; sh:targetNode ex:x.`);
+    const core = service();
+    expect((await core.validate([other(own!),...shape])).errors.map((error) => error.message)).not.toEqual([message]);
+    expect((await core.validate([own!,...shape])).errors.map((error) => error.message)).toEqual([message]);
+  });
   it('reports warnings without blocking writes',async () => {
     const result = await service().validate(dataset('ex:S a sh:NodeShape;sh:targetNode ex:a;sh:severity sh:Warning;sh:class ex:Person.'));
     expect(result.valid).toBe(true); expect(result.warnings).toHaveLength(1); expect(result.conforms).toBe(false);

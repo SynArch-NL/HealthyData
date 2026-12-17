@@ -10,7 +10,6 @@ export default defineConfig({
   plugins: [swc.vite({ module: { type: 'es6' } })],
   test: {
     environment: 'node',
-    globals: true,
     setupFiles: ['./tests/setup.ts'],
     include: ['tests/**/*.ts'],
     exclude: ['tests/setup.ts', 'tests/onedb-test-db.ts', 'tests/**/*.helper.ts', 'tests/**/*.d.ts'],

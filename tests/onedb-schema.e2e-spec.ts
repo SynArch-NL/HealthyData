@@ -9,7 +9,9 @@ import { DatabaseModule } from '../src/infrastructure/db/database.module';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
 import {
   asRole,
+  assertDisposableTestConnection,
   configureOneDbTestEnv,
+  connectAsSuperuser,
   ensureOneDbTestDatabase,
   ensureOneDbTestSchema,
   resetOneDbTestData,
@@ -39,8 +41,7 @@ const DT_TABLES = [
  * on every start, and by the bootstrap of every test file that needs a database. A run on a database
  * that has the schema already must leave the dt tables alone: `ALTER COLUMN ... TYPE` drops the
  * planner statistics of the column even when the type does not change, after which a lookup of a
- * stored value in a large dtString scanned every value until the next autoanalyze. A column of
- * another type must still be converted.
+ * stored value in a large dtString scanned every value until the next autoanalyze.
  */
 describe('applying the OneDB schema again', () => {
   let moduleRef: TestingModule | undefined;
@@ -65,7 +66,6 @@ describe('applying the OneDB schema again', () => {
     await resetOneDbTestData(databaseService!);
   });
 
-  // A value type that a failed test leaves behind is put back by the bootstrap of the next file.
   afterAll(async () => {
     await moduleRef?.close();
   });
@@ -77,31 +77,71 @@ describe('applying the OneDB schema again', () => {
     );
     await databaseService!.query(asRole('onedb_owner', 'ANALYZE "dtString"'));
     const before = await fileNodes(databaseService!);
+    const catalog = await catalogRows(databaseService!);
+    expect(catalog).toHaveLength(DT_TABLES.length);
     expect(await hasValueStatistics(databaseService!, 'dtString')).toBe(true);
 
     await databaseService!.query(asRole('onedb_owner', schemaSql()));
 
-    // No table is rewritten, and the statistics of the column are still there.
+    // No table is rewritten, no row of the catalog is written again, and the statistics of the column
+    // are still there.
     expect(await fileNodes(databaseService!)).toEqual(before);
+    expect(await catalogRows(databaseService!)).toEqual(catalog);
     expect(await hasValueStatistics(databaseService!, 'dtString')).toBe(true);
   });
 
-  it('still converts a value column of another type', async () => {
-    await databaseService!.query(asRole('onedb_owner', 'ALTER TABLE "dtInt" ALTER COLUMN "value" TYPE bigint'));
-    await databaseService!.query(asRole('onedb_owner', 'ALTER TABLE "dtDecimal" ALTER COLUMN "value" TYPE numeric(10, 2)'));
-    expect(await valueType(databaseService!, 'dtInt')).toBe('bigint');
-    expect(await valueType(databaseService!, 'dtDecimal')).toBe('numeric(10,2)');
+  it.each([
+    ['of October, without row 14', 'DELETE FROM "dataTypes" WHERE "id" >= 14', /commit ae4abce once, as onedb_owner/],
+    ['of before 16 April, with another table as row 14', `UPDATE "dataTypes" SET "value" = 'dtNChar' WHERE "id" = 14`, /no version of this file converts/],
+  ])('refuses a database from before ADR 0002, whose IRIs HD would read as strings: one %s', async (_case, asBefore, hint) => {
+    const client = await connectAsSuperuser();
+    try {
+      await assertDisposableTestConnection((sql) => client.query(sql));
+      // Everything in one transaction that is never committed, so that a stopped run leaves nothing behind.
+      await client.query('BEGIN');
+      await client.query('SET LOCAL ROLE onedb_owner');
+      await client.query(asBefore);
+      await expect(client.query(schemaStatements())).rejects.toMatchObject({
+        message: 'This OneDB database is from before ADR 0002: its IRIs are not yet split from its strings',
+        hint: expect.stringMatching(hint) as unknown,
+      });
+    } finally {
+      await client.query('ROLLBACK');
+      await client.end();
+    }
+  });
 
-    await databaseService!.query(asRole('onedb_owner', schemaSql()));
+  it('is one transaction, so that a refusal leaves the database as it was', () => {
+    // At the start of a line and without more: other uses of END close a block or an expression.
+    const transactionControl = schemaSql().match(/^(BEGIN|COMMIT|ROLLBACK|END|START TRANSACTION)\s*;/gim);
+    expect(transactionControl).toEqual(['BEGIN;', 'COMMIT;']);
+    expect(schemaSql().replace(/^--.*$/gm, '').trim()).toMatch(/^BEGIN;[^]*\nCOMMIT;$/);
+  });
 
-    expect(await valueType(databaseService!, 'dtInt')).toBe('integer');
-    expect(await valueType(databaseService!, 'dtDecimal')).toBe('numeric');
-    expect(await valueType(databaseService!, 'dtTime')).toBe('time without time zone');
+  it('fills the datatype catalog of an empty database', async () => {
+    const client = await connectAsSuperuser();
+    try {
+      await assertDisposableTestConnection((sql) => client.query(sql));
+      // In a schema of its own that is never committed: the tables of the file have no schema name.
+      await client.query('BEGIN');
+      await client.query('CREATE SCHEMA empty_database; SET LOCAL search_path TO empty_database');
+      await client.query(schemaStatements());
+      const { rows } = await client.query<{ value: string }>('SELECT "value" FROM "dataTypes" ORDER BY "id"');
+      expect(rows.map((row) => row.value)).toEqual(DT_TABLES);
+    } finally {
+      await client.query('ROLLBACK');
+      await client.end();
+    }
   });
 });
 
 function schemaSql(): string {
   return readFileSync(join(process.cwd(), 'sql', 'OneDB Postgres.sql'), 'utf8');
+}
+
+/** The schema file without its own transaction, for a test that rolls it back. */
+function schemaStatements(): string {
+  return schemaSql().replace(/^BEGIN;$/m, '').replace(/^COMMIT;$/m, '');
 }
 
 /** The file node of every dt table, which a rewrite of the table changes. */
@@ -131,15 +171,11 @@ async function hasValueStatistics(
   return (result.rowCount ?? 0) > 0;
 }
 
-async function valueType(databaseService: DatabaseService, tableName: string): Promise<string> {
-  const result = await databaseService.query<{ typeName: string }>(
-    `SELECT format_type(a.atttypid, a.atttypmod) AS "typeName"
-     FROM pg_attribute a
-     WHERE a.attrelid = format('%I', $1::text)::regclass
-       AND a.attname = 'value'
-       AND NOT a.attisdropped`,
-    [tableName],
+/** The rows of the datatype catalog, each with the transaction that last wrote it. */
+async function catalogRows(databaseService: DatabaseService): Promise<string[]> {
+  const result = await databaseService.query<{ row: string }>(
+    `SELECT concat_ws(' ', "id", "value", xmin) AS "row" FROM "dataTypes" ORDER BY "id"`,
   );
 
-  return result.rows[0]?.typeName ?? '';
+  return result.rows.map((row) => row.row);
 }

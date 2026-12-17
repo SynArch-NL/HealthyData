@@ -40,7 +40,7 @@ const NAMESPACES: Record<string, string> = {
 /** The namespace IRIs in the literals of src/, also as the start of a longer IRI, written with their prefix. */
 const namespaces = (source: Source) =>
   literals(source, /http:\/\/www\.w3\.org\/(?:ns\/shacl|1999\/02\/22-rdf-syntax-ns|2001\/XMLSchema)#\w*/g)
-    .map((line) => line.replace(/http.*#/, (namespace) => NAMESPACES[namespace]!));
+    .map((line) => line.replace(/http:.*#/, (namespace) => NAMESPACES[namespace]!));
 const integerLimits = (source: Source) => literals(source, /(?<!\d)(?:32767|32768|2147483647|2147483648|9223372036854775807|9223372036854775808)(?!\d)/g);
 const advisoryLocks = (source: Source) => literals(source, /pg_\w*advisory\w*|184702/g);
 
@@ -143,24 +143,24 @@ describe('The rules for the code of src/', () => {
       known: {
         '#88': [
           `${DB}: "PostgreSQL rollback failed…" with rollbackError.stack`,
-          `${DB}: "Cannot connect with the replaced database TLS files…; keeping the curr" with error.message`,
-          `${DB}: "Cannot load the replaced database TLS files; keeping the current pool…" with error.message`,
-          `${DB}: "Ending a database pool failed: …" with error.message`,
-          `${DB}: "Reloading the database TLS files failed: …" with error.message`,
+          `${DB}: "Cannot connect with the replaced database TLS files…; keeping the curr" with error.message, error`,
+          `${DB}: "Cannot load the replaced database TLS files; keeping the current pool…" with error.message, error`,
+          `${DB}: "Ending a database pool failed: …" with error.message, error`,
+          `${DB}: "Reloading the database TLS files failed: …" with error.message, error`,
           // The callback that watchFiles gives its warnings to.
-          `${DB}: "message" with error.message`,
+          `${DB}: "message" with error.message, error`,
         ],
         [NO_ISSUE]: [
-          `${TLS}: "Cannot apply the replaced TLS certificate; keeping the current one: …" with error.message`,
-          `${TLS}: "Cannot load the replaced TLS certificate; still serving … (valid until" with error.message`,
-          `${TLS}: "Cannot watch … (…); checking every … s" with error.message`,
+          `${TLS}: "Cannot apply the replaced TLS certificate; keeping the current one: …" with error.message, error`,
+          `${TLS}: "Cannot load the replaced TLS certificate; still serving … (valid until" with error.message, error`,
+          `${TLS}: "Cannot watch … (…); checking every … s" with error.message, error`,
           `${TLS}: "Watching … failed (…); checking every … s" with error.message`,
-          'src/main.ts: "message" with error.stack',
+          'src/main.ts: "message" with error.stack, error.message, error',
         ],
       },
       accepted: {
-        'src/common/filters/all-exceptions.filter.ts: "Unhandled exception on … …: …" with exception':
-          'no HttpException reaches that line, so its message is one of the two fixed texts of resolveErrorMessage',
+        'src/common/filters/all-exceptions.filter.ts: "Unhandled exception on … …: …" with exception, message, exception.message':
+          "only an error that is no HttpException and has a status of 500 or above reaches that line, so its message is always 'Internal server error'",
       },
     });
   });
@@ -168,6 +168,13 @@ describe('The rules for the code of src/', () => {
   // The lists above show that a check sees what src/ has today; these samples, that it keeps seeing each
   // form of a violation when its list is empty, and leaves alone what only looks like one.
   describe('see a violation in new code', () => {
+    const STATEMENTS = [
+      'SELECT 1', 'INSERT INTO t VALUES ($1)', 'UPDATE "t" SET "a" = 1', 'UPDATE t AS u SET "a" = 1', 'DELETE FROM t', 'MERGE INTO t', 'TRUNCATE t', 'LOCK TABLE t', 'CREATE TABLE t', 'ALTER TABLE t', 'DROP INDEX t',
+      'SET LOCAL a TO 1', 'SET ROLE a', 'SET statement_timeout = 1', 'WITH "a" AS', 'WITH RECURSIVE "a" AS', 'BEGIN', 'COMMIT', 'ROLLBACK', 'SAVEPOINT a', 'START TRANSACTION', "nextval(pg_get_serial_sequence('t', 'id'))",
+      ...['FROM', 'JOIN', 'INTO', 'WHERE', 'AND', 'ON', 'ORDER BY', 'GROUP BY'].map((clause) => `x ${clause} "t"`),
+      'select 1', 'insert into t', 'update t set a = 1', 'delete from t', 'truncate t',
+    ];
+    const NO_STATEMENTS = ['Select a value from the list', 'Cannot update the set', 'delete', 'where and from', 'commit', 'rollback', 'The write is kept after COMMIT'];
     const SAMPLES: Record<string, string> = {
       'src/domain/sample.ts': `
         import type { A } from '../infrastructure/onedb-triples/triple.types';
@@ -176,7 +183,16 @@ describe('The rules for the code of src/', () => {
         export const d = () => import('../auth/public.decorator');
         import { e } from '@nestjs/common';
         import { f } from './rdf/rdf-language-tag';
+        import { Pool } from 'pg';
+        import h = require('../app.setup');
+        const i = require('../main');
+        import '..';
         // import { g } from '../api/health/health.module';`,
+      'src/domain/rdf/sample.ts': "import '..';",
+      'src/infrastructure/sample.ts': `
+        import { a } from '../api';
+        import { b } from '../auth/request-context';
+        export const c = 'SELECT 2';`,
       'src/infrastructure/db/sample.ts': `
         import { a } from '../../auth/request-context';
         import { b } from '../../api/health/health.module';
@@ -185,15 +201,12 @@ describe('The rules for the code of src/', () => {
         import { a } from '../infrastructure/db/sql-state.util';
         import { b } from '../infrastructure/tls/tls.module';`,
       'src/api/sql.sample.ts': `
-        export const a = 'SELECT 1';
-        export const b = (table: string) => \`
+        export const a = (table: string) => \`
           update "\${table}" set "id" = 1\`;
-        export const c = 'INSERT ' + 'INTO "Triples" VALUES ($1)';
-        export const d = (where: string) => \`\${where} ORDER BY "id"\`;
-        export const e = "nextval(pg_get_serial_sequence('t', 'id'))";
-        export const f = 'ROLLBACK';
+        export const b = 'INSERT ' + 'INTO "Triples" VALUES ($1)';
+        export const c = (a: string, b: string) => \`\${a} ORDER BY "id" \${b}\`;
         // SELECT 2
-        export const texts = ['Select a value from the list', 'Cannot update the set', 'delete', 'where and from'];`,
+        export const texts = ${JSON.stringify([...STATEMENTS, ...NO_STATEMENTS])};`,
       'src/api/injection.sample.ts': `
         import { Inject, Injectable, Optional } from '@nestjs/common';
         import { TripleService } from '../infrastructure/onedb-triples/triple.service';
@@ -210,23 +223,26 @@ describe('The rules for the code of src/', () => {
           }
           probe(socket: TripleService) {
             const service = this.e;
-            return [(this.e as Partial<TripleService>).planInserts, (service as unknown as Partial<TripleService>).planInserts, (socket as Partial<TripleService>).planInserts];
+            return [(this.e as Partial<TripleService>).planInserts, (service as unknown as Partial<TripleService>).planInserts, (socket as Partial<TripleService>).planInserts, (this.e as Partial<TripleService> | undefined)?.planInserts];
           }
         }
-        export class Plain { constructor(readonly limit = 1, readonly name?: string) {} }`,
+        export class Plain {
+          constructor(readonly service: TripleService, readonly limit = 1, readonly name?: string) { void (service as Partial<TripleService>).planInserts; }
+        }`,
       'src/api/constants.sample.ts': `
         export const a = 'http://www.w3.org/ns/shacl#';
         export const b = (name: string) => \`<http://www.w3.org/2001/XMLSchema#\${name}>\`;
         export const c = "WHERE p = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type'";
-        export const d = [2_147_483_647, 0x7fff, -9223372036854775808n, 'at most 32767', 132767];
+        export const d = [2_147_483_647, 0x7fff, -9223372036854775808n, 0x7fff_ffffn, 'at most 32767', 132767];
         export const e = 'SELECT pg_try_advisory_lock(184702, 2)';
+        export const f = (name: string) => \`\${name} 32768 \${name} 32768\`;
         // http://www.w3.org/ns/shacl# and 32768`,
       'src/api/logs.sample.ts': `
-        import { Logger } from '@nestjs/common';
+        import { ConsoleLogger, Logger } from '@nestjs/common';
         import { boundedText, escapeLogText, stackForLog } from '../common/log-text';
         const logger = new Logger('Sample');
         const text = (error: unknown): string => { if (error instanceof Error) return error.message; return 'unknown'; };
-        const line = (name: string, value: string): string => name + ': ' + value;
+        const line = (name: string, ...values: string[]): string => name + ': ' + values.join();
         const run = (warn: (message: string) => void, error: Error): void => warn('b ' + error.message);
         function report(value: string): void { logger.warn(\`c \${value}\`); }
         export function violations(error: Error, unknownError: unknown): void {
@@ -246,8 +262,34 @@ describe('The rules for the code of src/', () => {
           logger.fatal(\`k \${boundedText(error.message)}\`);
           console.error('l', error);
           logger.warn(['m', error.message].join(' '));
+          new ConsoleLogger('Sample').warn({ text: error.message });
+          logger.log('q', 'context', error.message ?? '', error.stack || '', error.message);
+          logger.error('r ' + line('r', 'r', line('r', error.message)));
+          logger.error('s ' + escapeLogText(error.stack ?? '', true));
+          console.info('t', state.last);
         }
-        export function fine(error: Error, status: number): void {
+        const state = { last: '' };
+        export function remember(error: Error): void { state.last += error.message; }
+        export function lists(errors: Error[]): void {
+          logger.error('u ' + errors.map((error) => error.message).join());
+          logger.error('v ' + errors.map(text).join());
+          logger.error('w ' + errors.join());
+          logger.error('x ' + errors.map(({ message }) => message).join());
+          const texts: string[] = [];
+          for (const error of errors) texts.push(error.message);
+          for (const later of texts) console.trace('y', later);
+        }
+        export async function settled(result: Promise<string>): Promise<void> {
+          logger.error('z ' + await result.catch((error: unknown) => text(error)));
+        }
+        export function disguised(error: Error): void {
+          function stackForLog(value: Error): string { return value.stack ?? ''; }
+          logger.error('A', stackForLog(error));
+        }
+        const shown = (value: unknown): string => String(value);
+        export function fine(error: Error, errors: Error[], status: number): void {
+          console.log();
+          logger.error(\`n \${shown(status)} \${[status, error.message].map((part) => escapeLogText(String(part))).join()}\`, errors.map(stackForLog).join());
           logger.error(\`n \${escapeLogText(boundedText(error.message))}\`, stackForLog(error));
           logger.error(\`o \${line('status', String(status))} \${error.message.length} \${error.name}\`);
           const escaped = escapeLogText(text(error));
@@ -265,31 +307,39 @@ describe('The rules for the code of src/', () => {
       ['layers', forbiddenImports, [
         'src/auth/sample.ts imports src/infrastructure/db/sql-state.util',
         'src/domain/sample.ts imports @nestjs/common',
+        'src/domain/sample.ts imports pg',
+        'src/domain/sample.ts imports src',
+        'src/domain/sample.ts imports src/app.setup',
         'src/domain/sample.ts imports src/auth/public.decorator',
         'src/domain/sample.ts imports src/common/log-text',
         'src/domain/sample.ts imports src/infrastructure/onedb-triples/triple.types',
+        'src/domain/sample.ts imports src/main',
         'src/domain/sample.ts imports src/validation/env.schema',
         'src/infrastructure/db/sample.ts imports src/api/health/health.module',
         'src/infrastructure/db/sample.ts imports src/auth/request-context',
+        'src/infrastructure/sample.ts imports src/api',
       ]],
       ['optional injections', optionalInjections, ['a', 'b', 'c'].map((name) => `src/api/injection.sample.ts: Sample.${name}`)],
-      ['probed collaborators', probedCollaborators, ['e as Partial', 'service as unknown as Partial', 'this.e as Partial'].map((cast) => `src/api/injection.sample.ts: ${cast}<TripleService>`)],
+      ['probed collaborators', probedCollaborators, ['e as Partial<TripleService>', 'service as unknown as Partial<TripleService>', 'this.e as Partial<TripleService>', 'this.e as Partial<TripleService> | undefined'].map((cast) => `src/api/injection.sample.ts: ${cast}`)],
       ['namespaces', namespaces, ['rdf:type', 'sh:', 'xsd:'].map((name) => `src/api/constants.sample.ts: ${name}`)],
-      ['integer limits', integerLimits, ['2147483647', '32767', '32767', '9223372036854775808'].map((limit) => `src/api/constants.sample.ts: ${limit}`)],
+      ['integer limits', integerLimits, ['2147483647', '2147483647', '32767', '32767', '32768', '32768', '9223372036854775808'].map((limit) => `src/api/constants.sample.ts: ${limit}`)],
       ['advisory locks', advisoryLocks, ['184702', 'pg_try_advisory_lock'].map((name) => `src/api/constants.sample.ts: ${name}`)],
       ['error texts in logs', unescapedErrorsInLogs, [
         '"a …" with error.message', '"message" with error.message', '"c …" with error.message', '"d" with error.stack', '"e …" with unknownError', '"f …" with error',
         '"text(unknownError)" with error.message', '"later" with error.message', '"i …" with error.message', '"j …" with (unknownError as { message?: string }).message',
-        '"k …" with error.message', '"l" with error', `"['m', error.message].join(' ')" with error.message`,
+        '"k …" with error.message', '"l" with error', `"['m', error.message].join(' ')" with error.message`, '"{ text: error.message }" with error.message', '"q" with error.message, error.stack, error.message',
+        '"r …" with error.message', '"s …" with error.stack', '"t" with error.message', '"u …" with error.message', '"v …" with error.message', '"w …" with errors', '"x …" with { message }.message',
+        '"y" with error.message', '"z …" with error.message', '"A" with value.stack',
       ].map((found) => `src/api/logs.sample.ts: ${found}`)],
     ])('%s', (_rule, find, expected) => {
       expect(inSamples(find).sort()).toEqual([...expected].sort());
     });
 
     it('SQL', () => {
-      expect(inSamples(sqlOutsideAdapters).filter((found) => found.includes('sql.sample'))).toEqual([
-        'INSERT INTO "Triples" VALUES ($1)', 'ROLLBACK', 'SELECT 1', "nextval(pg_get_serial_sequence('t', 'id'))", 'update "…" set "id" = 1', '… ORDER BY "id"',
-      ].map((found) => `src/api/sql.sample.ts: ${found}`));
+      expect(inSamples(sqlOutsideAdapters).filter((found) => !found.includes('constants.sample'))).toEqual([
+        'src/infrastructure/sample.ts: SELECT 2',
+        ...[...STATEMENTS, 'update "…" set "id" = 1', 'INSERT INTO "Triples" VALUES ($1)', '… ORDER BY "id" …'].map((found) => `src/api/sql.sample.ts: ${found}`),
+      ].sort());
     });
   });
 });

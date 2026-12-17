@@ -61,9 +61,9 @@ function moduleOf(node: ts.Node): string | undefined {
   return name && ts.isStringLiteralLike(name) ? name.text : undefined;
 }
 
-/** Imports that a layer may not have: the layer, and what it may not import. */
+/** Imports that a layer may not have: the layer, and what it may not import, with a slash at its end. */
 const FORBIDDEN_IMPORTS: ReadonlyArray<readonly [layer: RegExp, imported: RegExp]> = [
-  [/^src\/domain\//, /^src\/(?!domain\/)|^@nestjs\/|^pg$/],
+  [/^src\/domain\//, /^src\/(?!domain\/)|^@nestjs\/|^pg\//],
   [/^src\/infrastructure\//, /^src\/api\//],
   [/^src\/auth\//, /^src\/infrastructure\/db\//],
   [/^src\/infrastructure\/db\//, /^src\/auth\//],
@@ -74,7 +74,7 @@ export function forbiddenImports(source: Source): string[] {
     const module = moduleOf(node);
     if (module === undefined) return undefined;
     const target = module.startsWith('.') ? pathOf(join(ROOT, dirname(path), module)) : module;
-    return FORBIDDEN_IMPORTS.some(([layer, imported]) => layer.test(path) && imported.test(target)) ? `${path} imports ${target}` : undefined;
+    return FORBIDDEN_IMPORTS.some(([layer, imported]) => layer.test(path) && imported.test(`${target}/`)) ? `${path} imports ${target}` : undefined;
   });
 }
 
@@ -83,10 +83,11 @@ export function forbiddenImports(source: Source): string[] {
 /** The repositories, and the adapters that hold SQL without being called a repository. */
 const SQL_FILES = /^src\/(infrastructure|validation\/shacl)\/(.*\/)?[^/]+\.repository\.ts$|^src\/infrastructure\/db\/database\.service\.ts$|^src\/validation\/shacl\/core-dataset\.ts$/;
 /**
- * A statement, or a part of one with a quoted name. In upper case anywhere in the text, with single
- * spaces; in lower case, where English has the same words, only at its start.
+ * A statement, or a part of one with a quoted name, in a text with single spaces. In upper case
+ * anywhere in the text; in lower case, where English has the same words, only at its start, and so
+ * are the statements of a transaction, which a message may name.
  */
-const SQL = /(^|[\s(;])(SELECT |INSERT INTO |UPDATE \S+ SET |DELETE FROM |MERGE INTO |TRUNCATE |LOCK TABLE |(CREATE|ALTER|DROP) [A-Z]+ |SET (LOCAL|ROLE) |WITH (RECURSIVE )?"|(FROM|JOIN|INTO|WHERE|AND|ON|ORDER BY|GROUP BY) "|(BEGIN|COMMIT|ROLLBACK|SAVEPOINT)\b)|\bpg_\w+\(|^(select |insert into |update \S+ set |delete from |truncate |(begin|commit|rollback)$)/;
+const SQL = /(^|[\s(;])(SELECT |INSERT INTO |UPDATE (\S+ ){1,3}SET |DELETE FROM |MERGE INTO |TRUNCATE |LOCK TABLE |(CREATE|ALTER|DROP) [A-Z]+ |SET (LOCAL |ROLE |\w+ (=|TO) )|WITH (RECURSIVE )?"|(FROM|JOIN|INTO|WHERE|AND|ON|ORDER BY|GROUP BY) ")|\bpg_\w+\(|^(BEGIN|COMMIT|ROLLBACK|SAVEPOINT|START TRANSACTION)\b|^(select |insert into |update \S+ set |delete from |truncate )/;
 
 /** The text of a literal, a template (`…` for what it fills in) or a concatenation of them. */
 function textOf(node: ts.Node): string {
@@ -112,13 +113,16 @@ export function sqlOutsideAdapters(source: Source): string[] {
 const decoratorsOf = (node: ts.Node): string[] =>
   (ts.canHaveDecorators(node) ? ts.getDecorators(node) ?? [] : []).map(({ expression }) => (ts.isCallExpression(expression) ? expression.expression : expression).getText());
 
+/** Whether Nest fills the parameters of a constructor. */
+const isInjectable = (constructor: ts.ConstructorDeclaration): boolean =>
+  decoratorsOf(constructor.parent).length > 0 || constructor.parameters.some((parameter) => decoratorsOf(parameter).includes('Inject'));
+
 /** Constructor parameters of an injectable that may be undefined or have a default, without `@Optional()`: Nest always fills them or fails. */
 export function optionalInjections(source: Source): string[] {
   return collect(source, (node, path) => {
-    if (!ts.isConstructorDeclaration(node)) return undefined;
-    const injectable = decoratorsOf(node.parent).length > 0 || node.parameters.some((parameter) => decoratorsOf(parameter).includes('Inject'));
+    if (!ts.isConstructorDeclaration(node) || !isInjectable(node)) return undefined;
     return node.parameters
-      .filter((parameter) => injectable && !decoratorsOf(parameter).includes('Optional')
+      .filter((parameter) => !decoratorsOf(parameter).includes('Optional')
         && (parameter.questionToken || parameter.initializer || hasFlag(source.checker.getTypeAtLocation(parameter), ts.TypeFlags.Undefined)))
       .map((parameter) => `${path}: ${node.parent.name?.text ?? 'class'}.${parameter.name.getText()}`);
   });
@@ -131,21 +135,21 @@ function unwrap(node: ts.Expression): ts.Expression {
 }
 
 /**
- * `x as Partial<…>` where x is an injected collaborator: a constructor parameter, or a constant that
- * holds one. It asks whether a method exists that the injected class always has. The same cast of
- * anything else is a type guard: the socket, the stream or the server that a library hands over is
- * typed wider than what it may be.
+ * `x as Partial<…>` where x is an injected collaborator: a constructor parameter of an injectable, or
+ * a constant that holds one. It asks whether a method exists that the injected class always has. The
+ * same cast of anything else is a type guard: the socket, the stream or the server that a library
+ * hands over is typed wider than what it may be.
  */
 export function probedCollaborators(source: Source): string[] {
   const injected = (node: ts.Expression): boolean => {
     const expression = unwrap(node);
     const declaration = source.checker.getSymbolAtLocation(ts.isPropertyAccessExpression(expression) ? expression.name : expression)?.valueDeclaration;
     if (!declaration) return false;
-    if (ts.isParameter(declaration)) return ts.isConstructorDeclaration(declaration.parent);
+    if (ts.isParameter(declaration)) return ts.isConstructorDeclaration(declaration.parent) && isInjectable(declaration.parent);
     return ts.isVariableDeclaration(declaration) && declaration.initializer !== undefined && injected(declaration.initializer);
   };
   return collect(source, (node, path) =>
-    (ts.isAsExpression(node) || ts.isTypeAssertionExpression(node)) && ts.isTypeReferenceNode(node.type) && node.type.typeName.getText() === 'Partial' && injected(node.expression)
+    (ts.isAsExpression(node) || ts.isTypeAssertionExpression(node)) && /\bPartial</.test(node.type.getText()) && injected(node.expression)
       ? `${path}: ${node.getText()}` : undefined);
 }
 
@@ -155,8 +159,10 @@ export function probedCollaborators(source: Source): string[] {
 export function literals(source: Source, pattern: RegExp): string[] {
   return collect(source, (node, path) => {
     const literal = ts.isStringLiteralLike(node) || ts.isNumericLiteral(node) || ts.isBigIntLiteral(node) || ts.isTemplateHead(node) || ts.isTemplateMiddleOrTemplateTail(node);
-    // TypeScript writes a number without separators and in decimal, whatever the source has.
-    return literal ? [...node.text.matchAll(pattern)].map(([match]) => `${path}: ${match}`) : undefined;
+    if (!literal) return undefined;
+    // TypeScript writes a number without separators and in decimal, whatever the source has, except a hexadecimal bigint.
+    const text = ts.isBigIntLiteral(node) ? String(BigInt(node.text.slice(0, -1))) : node.text;
+    return [...text.matchAll(pattern)].map(([match]) => `${path}: ${match}`);
   });
 }
 
@@ -167,13 +173,15 @@ const LOGGERS = new Set(['Logger', 'ConsoleLogger', 'LoggerService', 'Console'])
 const ESCAPING = new Set(['escapeLogText', 'stackForLog']);
 const LOG_TEXT = 'src/common/log-text.ts';
 
-/** The parameters of the functions entered so far, with the argument each one has. */
-type Scope = ReadonlyMap<ts.Symbol, { argument: ts.Expression | undefined; scope: Scope }>;
+/** The parameters of the functions entered so far, with the error texts each one holds, and those it gives when it is written as text. */
+type Scope = ReadonlyMap<ts.Symbol, { held: string[]; written: string[] }>;
 
 /**
  * Logger calls that receive the text of an error without `escapeLogText` or `stackForLog`: its
- * message, its stack, or the error itself as text. The text is followed through constants,
- * assignments, the results of functions in src/, and parameters to the calls that fill them.
+ * message, its stack, or the error itself as text; one line per call, with every such text. The text
+ * is followed through constants, assignments, `push`, the results of functions in src/ and of
+ * callbacks, and parameters to the calls that fill them. An object literal is followed as a whole,
+ * not by the property that is read from it.
  */
 export function unescapedErrorsInLogs(source: Source): string[] {
   const { checker } = source;
@@ -181,27 +189,28 @@ export function unescapedErrorsInLogs(source: Source): string[] {
     const symbol = checker.getSymbolAtLocation(node);
     return symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
   };
-  const nameOfCallee = (call: ts.CallExpression): ts.Node => (ts.isPropertyAccessExpression(call.expression) ? call.expression.name : call.expression);
 
   const calls = new Map<ts.Symbol, ts.CallExpression[]>();
   const assignments = new Map<ts.Symbol, ts.Expression[]>();
-  const add = <T>(map: Map<ts.Symbol, T[]>, symbol: ts.Symbol | undefined, item: T) => symbol && map.set(symbol, [...(map.get(symbol) ?? []), item]);
+  const add = <T>(map: Map<ts.Symbol, T[]>, symbol: ts.Symbol | undefined, ...items: T[]) => symbol && map.set(symbol, [...(map.get(symbol) ?? []), ...items]);
   for (const file of source.files) {
     walk(file, (node) => {
-      if (ts.isCallExpression(node)) add(calls, symbolOf(nameOfCallee(node)), node);
-      if (ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment) add(assignments, symbolOf(ts.isPropertyAccessExpression(node.left) ? node.left.name : node.left), node.right);
+      if (ts.isCallExpression(node)) add(calls, symbolOf(node.expression), node);
+      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'push') add(assignments, symbolOf(node.expression.expression), ...node.arguments);
+      if (ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment) add(assignments, symbolOf(node.left), node.right);
     });
   }
 
-  /** An `Error`, or a value that may be one because its type says nothing about it. */
-  const mayBeError = (node: ts.Expression): boolean => [node, unwrap(node)].some((expression) => {
+  /** An `Error`, a list of them, or a value that may be one because its type says nothing about it. */
+  const mayBeError = (node: ts.Node): boolean => [node, unwrap(node as ts.Expression)].some((expression) => {
     const type = checker.getTypeAtLocation(expression);
-    return hasFlag(type, ts.TypeFlags.Any | ts.TypeFlags.Unknown)
-      || (type.isUnion() ? type.types : [type]).some((part) => ['name', 'message', 'stack'].every((property) => checker.getPropertyOfType(part, property)));
+    return [type, checker.getIndexTypeOfType(type, ts.IndexKind.Number) ?? type].some((one) => hasFlag(one, ts.TypeFlags.Any | ts.TypeFlags.Unknown)
+      || (one.isUnion() ? one.types : [one]).some((part) => ['name', 'message', 'stack'].every((property) => checker.getPropertyOfType(part, property))));
   });
 
-  const functionOf = (symbol: ts.Symbol | undefined): ts.FunctionLikeDeclaration | undefined => {
-    for (const declaration of symbol?.declarations ?? []) {
+  /** The function of src/ that an expression is or names. */
+  const functionOf = (node: ts.Node): ts.FunctionLikeDeclaration | undefined => {
+    for (const declaration of ts.isFunctionLike(node) ? [node] : symbolOf(node)?.declarations ?? []) {
       const candidate = ts.isVariableDeclaration(declaration) || ts.isPropertyDeclaration(declaration) ? declaration.initializer : declaration;
       if (candidate && ts.isFunctionLike(candidate) && 'body' in candidate && candidate.body && pathOf(candidate.getSourceFile().fileName).startsWith('src/')) return candidate as ts.FunctionLikeDeclaration;
     }
@@ -227,43 +236,42 @@ export function unescapedErrorsInLogs(source: Source): string[] {
     const callers = name ? calls.get(symbolOf(name)!) ?? [] : [];
     // A callback given to a function of src/: the calls of the parameter that holds it there.
     if (ts.isCallExpression(fn.parent)) {
-      const holder = functionOf(symbolOf(nameOfCallee(fn.parent)))?.parameters[fn.parent.arguments.indexOf(fn as unknown as ts.Expression)];
+      const holder = functionOf(fn.parent.expression)?.parameters[fn.parent.arguments.indexOf(fn as unknown as ts.Expression)];
       if (holder) callers.push(...(calls.get(symbolOf(holder.name)!) ?? []));
     }
     return callers.flatMap((call) => call.arguments[index] ?? []);
   };
 
   const visiting = new Set<ts.Node>();
-  const first = (nodes: Iterable<ts.Expression | undefined>, find: (node: ts.Expression) => string | undefined): string | undefined => {
-    for (const node of nodes) {
-      const text = node && find(node);
-      if (text) return text;
-    }
-    return undefined;
+  const all = (nodes: ReadonlyArray<ts.Expression | undefined>, find: (node: ts.Expression) => string[]): string[] => nodes.flatMap((node) => (node ? find(node) : []));
+  /** The unescaped error texts that become part of a line when `node` is written as text. */
+  const written = (node: ts.Expression, scope: Scope): string[] => {
+    const entered = scope.get(symbolOf(unwrap(node))!);
+    if (entered) return entered.written;
+    const held = errorTexts(node, scope);
+    return held.length > 0 || !mayBeError(node) ? held : [node.getText()];
   };
-  /** The unescaped error text that becomes part of a line when `node` is written as text. */
-  const written = (node: ts.Expression, scope: Scope): string | undefined => errorText(node, scope) ?? (mayBeError(node) ? node.getText() : undefined);
 
-  /** The unescaped error text that `node` holds, as the code that takes it from the error. */
-  const errorText = (expression: ts.Expression, scope: Scope): string | undefined => {
+  /** The unescaped error texts that `node` holds, as the code that takes them from the error. */
+  const errorTexts = (expression: ts.Expression, scope: Scope): string[] => {
     const node = unwrap(expression);
-    if (visiting.has(node) || !hasText(node)) return undefined;
+    if (visiting.has(node) || !hasText(node)) return [];
     visiting.add(node);
     try {
       if (ts.isPropertyAccessExpression(node)) {
-        if (['message', 'stack'].includes(node.name.text) && mayBeError(node.expression)) return node.getText();
-        return first(assignments.get(symbolOf(node.name)!) ?? [], (value) => errorText(value, scope));
+        if (['message', 'stack'].includes(node.name.text) && mayBeError(node.expression)) return [node.getText()];
+        return all(assignments.get(symbolOf(node)!) ?? [], (value) => errorTexts(value, scope));
       }
-      if (ts.isTemplateExpression(node)) return first(node.templateSpans.map((span) => span.expression), (span) => written(span, scope));
-      if (isConcatenation(node)) return first([node.left, node.right], (side) => written(side, scope));
-      if (ts.isBinaryExpression(node)) return first([node.left, node.right], (side) => errorText(side, scope));
-      if (ts.isConditionalExpression(node)) return first([node.whenTrue, node.whenFalse], (branch) => errorText(branch, scope));
-      if (ts.isArrayLiteralExpression(node)) return first(node.elements, (element) => written(ts.isSpreadElement(element) ? element.expression : element, scope));
+      if (ts.isTemplateExpression(node)) return all(node.templateSpans.map((span) => span.expression), (span) => written(span, scope));
+      if (isConcatenation(node)) return all([node.left, node.right], (side) => written(side, scope));
+      if (ts.isBinaryExpression(node)) return all([node.left, node.right], (side) => errorTexts(side, scope));
+      if (ts.isConditionalExpression(node)) return all([node.whenTrue, node.whenFalse], (branch) => errorTexts(branch, scope));
+      if (ts.isArrayLiteralExpression(node)) return all(node.elements.map((element) => (ts.isSpreadElement(element) ? element.expression : element)), (element) => written(element, scope));
       if (ts.isObjectLiteralExpression(node)) {
-        return first(node.properties.map((property) => (ts.isPropertyAssignment(property) ? property.initializer : ts.isShorthandPropertyAssignment(property) ? property.name : ts.isSpreadAssignment(property) ? property.expression : undefined)), (value) => written(value, scope));
+        return all(node.properties.map((property) => (ts.isPropertyAssignment(property) ? property.initializer : ts.isShorthandPropertyAssignment(property) ? property.name : ts.isSpreadAssignment(property) ? property.expression : undefined)), (value) => written(value, scope));
       }
       if (ts.isCallExpression(node)) return resultOf(node, scope);
-      return ts.isIdentifier(node) ? valueOf(node, scope) : undefined;
+      return ts.isIdentifier(node) ? valueOf(node, scope) : [];
     } finally {
       visiting.delete(node);
     }
@@ -272,39 +280,57 @@ export function unescapedErrorsInLogs(source: Source): string[] {
     const type = checker.getTypeAtLocation(node);
     return !(type.isUnion() ? type.types : [type]).every((part) => part.flags & (ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike | ts.TypeFlags.BigIntLike | ts.TypeFlags.Undefined | ts.TypeFlags.Null));
   };
-  const resultOf = (call: ts.CallExpression, scope: Scope): string | undefined => {
-    const symbol = symbolOf(nameOfCallee(call));
-    const fn = functionOf(symbol);
-    if (fn && ESCAPING.has(symbol!.name) && pathOf(fn.getSourceFile().fileName) === LOG_TEXT) return undefined;
-    if (fn) {
-      const inner = new Map(scope);
-      fn.parameters.forEach((parameter, index) => inner.set(symbolOf(parameter.name)!, { argument: call.arguments[index], scope }));
-      return first(resultsOf(fn), (result) => errorText(result, inner));
-    }
-    // A function of a library, such as String(error), error.toString() or text.slice(…).
-    return first([...call.arguments, ts.isPropertyAccessExpression(call.expression) ? call.expression.expression : undefined], (part) => written(part, scope));
+  /** What a function of src/ returns for parameters with these values. With a second argument, escapeLogText keeps line breaks. */
+  const enter = (fn: ts.FunctionLikeDeclaration, argumentCount: number, values: ReadonlyArray<{ held: string[]; written: string[] }>, scope: Scope): string[] => {
+    if (argumentCount === 1 && ESCAPING.has(fn.name?.getText() ?? '') && pathOf(fn.getSourceFile().fileName) === LOG_TEXT) return [];
+    const inner = new Map(scope);
+    values.forEach((value, index) => {
+      const symbol = fn.parameters[index] && symbolOf(fn.parameters[index].name);
+      if (symbol) inner.set(symbol, value);
+    });
+    return all(resultsOf(fn), (result) => errorTexts(result, inner));
   };
-  const valueOf = (node: ts.Identifier, scope: Scope): string | undefined => {
+  const resultOf = (call: ts.CallExpression, scope: Scope): string[] => {
+    const fn = functionOf(call.expression);
+    if (fn) {
+      return enter(fn, call.arguments.length, fn.parameters.map((parameter, index) => {
+        const given = call.arguments.slice(index, parameter.dotDotDotToken ? undefined : index + 1);
+        return { held: all(given, (argument) => errorTexts(argument, scope)), written: all(given, (argument) => written(argument, scope)) };
+      }), scope);
+    }
+    // A function of a library, such as String(error), text.slice(…) or errors.map(…), which gives its callback what the list holds.
+    const receiver = ts.isPropertyAccessExpression(call.expression) ? call.expression : undefined;
+    const held = receiver ? written(receiver.expression, scope) : [];
+    const callbacks = call.arguments.flatMap((argument) => functionOf(argument) ?? []);
+    return [
+      ...(callbacks.length > 0 && ['map', 'flatMap'].includes(receiver?.name.text ?? '') ? [] : held),
+      ...callbacks.flatMap((callback) => enter(callback, 1, [{ held, written: held }], scope)),
+      ...all(call.arguments, (argument) => written(argument, scope)),
+    ];
+  };
+  const valueOf = (node: ts.Identifier, scope: Scope): string[] => {
     const symbol = ts.isShorthandPropertyAssignment(node.parent) ? checker.getShorthandAssignmentValueSymbol(node.parent) : symbolOf(node);
     const declaration = symbol?.valueDeclaration;
-    if (!symbol || !declaration) return undefined;
+    if (!symbol || !declaration) return [];
     const entered = scope.get(symbol);
-    if (entered) return entered.argument && errorText(entered.argument, entered.scope);
+    if (entered) return entered.held;
     if (ts.isBindingElement(declaration)) {
       const name = (declaration.propertyName ?? declaration.name).getText();
-      const holder = declaration.parent.parent;
-      return ['message', 'stack'].includes(name) && ts.isVariableDeclaration(holder) && holder.initializer && mayBeError(holder.initializer) ? `${holder.initializer.getText()}.${name}` : undefined;
+      const holder = declaration.parent.parent.initializer ?? declaration.parent;
+      return ['message', 'stack'].includes(name) && mayBeError(holder) ? [`${holder.getText()}.${name}`] : [];
     }
-    const values = [...(assignments.get(symbol) ?? []), ts.isVariableDeclaration(declaration) ? declaration.initializer : undefined, ...(ts.isParameter(declaration) ? argumentsFor(declaration) : [])];
-    return first(values, (value) => errorText(value, scope));
+    const list = ts.isVariableDeclaration(declaration) && ts.isForOfStatement(declaration.parent.parent) ? declaration.parent.parent.expression : undefined;
+    const values = [...(assignments.get(symbol) ?? []), ts.isVariableDeclaration(declaration) ? declaration.initializer : undefined, list, ...(ts.isParameter(declaration) ? argumentsFor(declaration) : [])];
+    return all(values, (value) => errorTexts(value, scope));
   };
 
   return collect(source, (node, path) => {
     if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression) || !LOG_METHODS.has(node.expression.name.text)) return undefined;
     const receiver = checker.getNonNullableType(checker.getTypeAtLocation(node.expression.expression));
     if (!LOGGERS.has(receiver.symbol?.name ?? '')) return undefined;
-    const text = first(node.arguments, (argument) => written(argument, new Map()));
+    const texts = all(node.arguments, (argument) => [...new Set(written(argument, new Map()))]);
+    if (texts.length === 0) return undefined;
     const line = textOf(node.arguments[0]!);
-    return text && `${path}: "${start(line === '…' ? node.arguments[0]!.getText() : line)}" with ${text}`;
+    return `${path}: "${start(line === '…' ? node.arguments[0]!.getText() : line)}" with ${texts.join(', ')}`;
   });
 }

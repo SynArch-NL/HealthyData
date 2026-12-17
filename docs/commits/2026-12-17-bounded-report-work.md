@@ -12,7 +12,7 @@ The length of a text, its place in the order and its identity are now worked out
 
 All in `src/validation/shacl/core-worker-source.ts`:
 
-- **The messages of a constraint are measured once.** They are the same for each constraint of one shape and component, apart from the values. HD splits a message into its texts and values once, adds up the lengths of the texts, and counts the places of each value. The length for a result is that sum plus the length of each value times its places, so a value of its own for each result costs no more work. The text itself is made only for a result that the report keeps.
+- **The messages of a constraint are measured once.** They are the same for each constraint of one shape and component, apart from the values. HD splits a message into its texts and values once, adds up the lengths of the texts, and counts the places of each value. The length for a result is that sum plus the length of each value times its places, so a value of its own for each result costs no more work. The length of a value is known once, also for a value that is a text, such as a pattern. The text itself is made only for a result that the report keeps.
 - **HD fills in the placeholders itself,** where it let the engine fill in marks before. The engine made and kept a text for each result. Which messages apply, and which placeholders are filled in, stays as the engine has it.
 - **Sort keys have a long text by its start and a hash.** The order stays the same for texts that differ in their first 300 characters; for a value, these start with its term kind. The short text is a copy, as a slice of a long text would keep the whole text in memory.
 - **The engine tells validations apart by short texts.** The worker replaces its method `Context.prototype.id`; [ADR 0006](../architecture/adr-0006-deviations-from-shacl-core.md) describes it. A test fails when an update of the engine changes that method or the text it makes of the paths.
@@ -20,12 +20,12 @@ All in `src/validation/shacl/core-worker-source.ts`:
 
 Besides that:
 
-- **Tests** in `report-contract.spec.ts`: eight shapes and datasets that take the time or memory of the worker without this change, results that fit after long ones that do not, the order of long texts, validations that reach one value by other paths or from other focus nodes, the length of each result to the character, the message of each constraint of a shape and of a constraint component, and a label in a message after any character.
+- **Tests** in `report-contract.spec.ts`: ten shapes and datasets that took the time or memory of the worker on `main` or on an earlier version of this change, results that fit after long ones that do not, the order of long texts, validations that reach one value by other paths or from other focus nodes, the length of each result to the character, the message of each constraint of a shape and of a constraint component, and a label in a message after any character.
 - **ADR 0006, its row in the index, and `docs/api/api-layer.md`** describe the replaced method and the order of long texts.
 
 ## Verification
 
-- `npm run typecheck`, `npm run build`, `npm run check:build` and `npm test` (96 files, 1,578 tests) against a disposable PostgreSQL.
+- `npm run typecheck`, `npm run build`, `npm run check:build` and `npm test` (96 files, 1,580 tests) against a disposable PostgreSQL.
 - The reports of `main` and of this branch are the same, byte for byte, for 20,000 random sets of shapes and data (about 350,000 results, about 5,900 of the reports cut), before and after the fixes of the review.
 - An ordinary dataset takes the same time and memory as on `main`: 2.2 seconds for 110,000 triples, with a thousand results in the report.
 - Behaviour broken on purpose, one change at a time and restored afterwards. Of 27 changes, 26 fail a test:
@@ -41,6 +41,7 @@ Besides that:
   - The order of a long value was described wrongly.
   - A slice kept the whole long text in memory.
   - A comment and the status line of ADR 0006 were out of date.
+- A second own review, of the fixes, found one more step back from `main`. A value that is a text was measured again for each result. HD's own `sh:pattern` passes its pattern as a text, so a pattern of 4,000,000 characters with 3,000 results took 29.5 seconds where `main` took 1.2 seconds. Its length is now known once; a test holds it. It also found that the test of the length of each result let a count one to three characters too long pass, and that no test held the copy of a short text. Both have a test now: the copy is the difference between 100 long values that fit in the worker's heap and values that do not.
 - One finding stays without a test: what is known of the shapes is forgotten after each validation. Only a contrived case shows it. The same shapes, given with the request, would have to name a label in a `sh:message`, and the data would have to make that node a list node between two validations.
 
 ## Remarks

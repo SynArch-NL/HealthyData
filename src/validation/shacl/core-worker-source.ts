@@ -192,10 +192,17 @@ function pathText(steps) {
 // A term as the engine tells terms apart: by kind, value, language and datatype.
 function termKey(term) { return [term.termType, term.value, term.language || '', term.datatype?.value || ''].join(' '); }
 // What is worked out for a term, path, list or shape of the current validation, once for each and not for
-// each result that names it. An IRI, value or message can have millions of characters, and a result that
-// does not fit in the report is tried again for each result above it (#222).
-let facts = new WeakMap();
+// each result that names it, and for a value that is a text, such as a pattern. An IRI, value or message
+// can have millions of characters, and a result that does not fit in the report is tried again for each
+// result above it (#222).
+let facts = new WeakMap(), texts = new Map();
 function once(object, name, make) {
+  if (object === null || typeof object !== 'object') {
+    if (!texts.has(name)) texts.set(name, new Map());
+    const known = texts.get(name);
+    if (!known.has(object)) known.set(object, make(object));
+    return known.get(object);
+  }
   let known = facts.get(object);
   if (!known) facts.set(object, known = {});
   return known[name] ??= make(object);
@@ -242,7 +249,7 @@ function named(text) {
 const valueParts = value => value?.termType ? once(value, 'value', () => value.value.length > MAX_CHARACTERS ? [field(value.value)] : named(toNT(value)))
   : Array.isArray(value) ? once(value, 'value', () => value.flatMap((term, i) => [...(i ? [field(', ')] : []), ...named(term.value)]))
   : named(String(value));
-const valueSize = value => value && typeof value === 'object' ? once(value, 'size', () => total(valueParts(value))) : total(valueParts(value));
+const valueSize = value => once(value, 'size', () => total(valueParts(value)));
 // The messages of a constraint before its values go in: those of its shape, else its own, else those of
 // its component, as the engine chooses them. The engine gives its own with a shape that has none, and as
 // they are without arguments.
@@ -474,7 +481,7 @@ parentPort.on('message', async ({ triples, explicitShapes, subject, inspect, foc
     parentPort.postMessage({ error: { code: error.code === 'InvalidShapesGraph' ? 'InvalidShapesGraph' : 'ValidationEngineFailure', message: error.message } });
   } finally {
     // The shapes stay for the next validation, and what is known of them refers to the data of this one.
-    facts = new WeakMap();
+    facts = new WeakMap(); texts = new Map();
   }
 });
 `;

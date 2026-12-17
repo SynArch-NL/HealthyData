@@ -78,13 +78,13 @@ describe('the validation report contract (#129)', () => {
       expect(JSON.stringify(result.errors).length + JSON.stringify(result.warnings).length).toBeLessThanOrEqual(4_000_000 + 4);
     });
 
-    // 999 results of 4,005 characters each, with the comma before each: one more than fits.
+    // 2,001 results of 2,000 characters each, with the comma before each: 2,000 fit exactly.
     it('counts each result to the character', async () => {
-      const records = Array.from({ length: 999 }, (_, i) => `ex:r${String(i).padStart(4, '0')} a ex:R.`).join(' ');
-      const result = await service({ SHACL_MAX_REPORT_RESULTS: '100000' }).validate(dataset(`ex:S a sh:NodeShape; sh:targetClass ex:R; sh:property ex:P. ex:P sh:path ex:a; sh:minCount 1; sh:message "${'x'.repeat(3_619)}". ${records}`));
-      expect(JSON.stringify(result.errors[0]).length + 1).toBe(4_005);
+      const records = Array.from({ length: 2_001 }, (_, i) => `ex:r${String(i).padStart(4, '0')} a ex:R.`).join(' ');
+      const result = await service({ SHACL_MAX_REPORT_RESULTS: '100000' }).validate(dataset(`ex:S a sh:NodeShape; sh:targetClass ex:R; sh:property ex:P. ex:P sh:path ex:a; sh:minCount 1; sh:message "${'x'.repeat(1_614)}". ${records}`));
+      expect(JSON.stringify(result.errors[0]).length + 1).toBe(2_000);
       expect(result).toMatchObject({ valid: false, truncated: true });
-      expect(result.errors).toHaveLength(998);
+      expect(result.errors).toHaveLength(2_000);
     });
 
     it('keeps the results in the order of their focus nodes, whatever order the engine found them in', async () => {
@@ -372,6 +372,26 @@ describe('the validation report contract (#129)', () => {
       expect(await reported([...names].reverse(), '1000')).toEqual(all);
       expect(await reported([...names].reverse(), '3')).toEqual(all.slice(0, 3));
     });
+
+    it('does not grow with the results that have a long text: a pattern', async () => {
+      const triples = dataset(warning('ex:S', 'sh:node ex:N') + targets(3_000));
+      const pattern = { id: String(triples.length + 1), subject: { type: 'iri' as const, value: `${EX}N` }, predicate: { type: 'iri' as const, value: `${SH}pattern` }, object: { type: 'literal' as const, value: `[${'q'.repeat(3_999_988)}]`, datatype: 'http://www.w3.org/2001/XMLSchema#string' } };
+      const result = await service({ SHACL_MUTATION_TIMEOUT_MS: '10000', SHACL_MAX_REPORT_RESULTS: '3000' }).validate([...triples, pattern]);
+      expect(result).toMatchObject({ valid: true, conforms: false, truncated: true });
+      expect(result.warnings).toHaveLength(3_000);
+      expect(result.warnings!.every((each) => each.details!.length === 0)).toBe(true);
+    }, 30_000);
+
+    // A value is kept in the order of the results by the start and hash of its text, not by a slice that
+    // keeps the whole text: without that, these values take more than the worker's heap of 512 MB.
+    it('keeps no more of a long value than its start and hash', async () => {
+      const triples = dataset(`ex:S a sh:NodeShape; sh:targetClass ex:T; sh:property [sh:path ex:p; sh:datatype xsd:integer]. ${targets(100)}`);
+      const long = 'v'.repeat(2_000_000);
+      const values = Array.from({ length: 100 }, (_, i) => ({ id: String(triples.length + i + 1), subject: { type: 'iri' as const, value: `${EX}x${i}` }, predicate: { type: 'iri' as const, value: `${EX}p` }, object: { type: 'literal' as const, value: long + i, datatype: 'http://www.w3.org/2001/XMLSchema#string' } }));
+      const result = await service().validate([...triples, ...values]);
+      expect(result).toMatchObject({ valid: false });
+      expect(result.errors).toHaveLength(100);
+    }, 30_000);
 
     it('orders texts by their first 300 characters, and texts that are the same for those by a hash', async () => {
       const iri = (fill: string, at: number, character: string) => EX + fill.repeat(at - EX.length) + character + 'z'.repeat(100);

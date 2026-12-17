@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { dtoParameters, hasValidationRules } from '../scripts/dto-validation-metadata';
 import { TripleQueryDto } from '../src/api/triples/triples.contracts';
 import { AppModule } from '../src/app.module';
+import { expectOnly } from './known-violations.helper';
 
 // The global ValidationPipe finds a DTO through the design:paramtypes metadata of the route handler.
 // Without it (a transform that emits no decorator metadata, or a parameter typed as an interface)
@@ -27,26 +28,72 @@ describe('DTO validation metadata', () => {
   it('marks every nested DTO field as required (@IsDefined) or optional, and as an object, so a missing or wrong one answers 400', () => {
     // @ValidateNested alone lets an absent field through to the mapper, where it is a TypeError (500),
     // and validates the elements of an array given where one object belongs.
-    type Constructor = new (...args: never[]) => unknown;
-    const seen = new Set<Constructor>();
-    const unmarked: string[] = [];
-    const visit = (dto: Constructor): void => {
-      if (seen.has(dto)) return;
-      seen.add(dto);
-      const metadata = getMetadataStorage().getTargetValidationMetadatas(dto, '', true, false);
-      const types = (property: string) => new Set(metadata.filter((rule) => rule.propertyName === property).map((rule) => rule.name ?? rule.type));
-      for (const property of new Set(metadata.filter((rule) => rule.type === 'nestedValidation').map((rule) => rule.propertyName))) {
-        const rules = types(property);
-        const conditional = metadata.some((rule) => rule.propertyName === property && rule.type === 'conditionalValidation');
-        if (!rules.has('isDefined') && !conditional) unmarked.push(`${dto.name}.${property}`);
-        if (!rules.has('isObject')) unmarked.push(`${dto.name}.${property} (no @IsObject)`);
-        const nested = defaultMetadataStorage.findTypeMetadata(dto, property)?.typeFunction() as Constructor | undefined;
-        if (nested) visit(nested);
-        else unmarked.push(`${dto.name}.${property} (no @Type)`);
-      }
-    };
-    for (const parameter of dtoParameters(AppModule)) visit(parameter.type as Constructor);
+    const unmarked = requestFields().filter((field) => field.rules.has('nestedValidation')).flatMap(({ name, rules, nested }) => [
+      ...(rules.has('isDefined') || rules.has('conditionalValidation') ? [] : [name]),
+      ...(rules.has('isObject') ? [] : [`${name} (no @IsObject)`]),
+      ...(nested ? [] : [`${name} (no @Type)`]),
+    ]);
 
     expect(unmarked).toEqual([]);
   });
+
+  it('gives every array of a request a maximum length', () => {
+    const arrays = requestFields().filter((field) => field.isArray);
+    expect(arrays.filter(({ rules }) => !rules.has('isArray')).map(({ name }) => `${name} (no @IsArray)`)).toEqual([]);
+    expectOnly(arrays.filter(({ rules }) => !rules.has('arrayMaxSize')).map(({ name }) => name), {
+      known: {
+        // Bounded by HTTP_BODY_LIMIT_BYTES alone, until #151 decides on their maximum.
+        '#151': [
+          'CreateTripleBatchDto.items', 'TripleTransactionDto.deleteTripleIds', 'TripleTransactionDto.insert',
+          'ShapeDefinitionDto.properties', 'ShapePropertyDefinitionDto.in',
+        ],
+      },
+      accepted: {
+        'SubjectGraphSearchDto.patterns': 'the limit is a setting, TRIPLE_SEARCH_MAX_PATTERNS, which the search checks',
+        'SubjectGraphPatternDto.objects': 'the limit is a setting over all patterns, TRIPLE_SEARCH_MAX_OBJECTS, which the search checks',
+      },
+    });
+  });
+
+  it('checks every id and cursor of a request with @IsDatabaseId()', () => {
+    // Without it PostgreSQL refuses the value, which answers 500 (#67).
+    const ids = requestFields().filter(({ property }) => /(^|[a-z])Ids?$|[cC]ursor$/.test(property));
+    expect(ids.map(({ name }) => name)).toContain('TripleTransactionDto.deleteTripleIds');
+    expect(ids.filter(({ rules }) => !rules.has('isDatabaseId')).map(({ name }) => name)).toEqual([]);
+  });
 });
+
+type Constructor = new (...args: never[]) => unknown;
+
+interface RequestField {
+  /** `Dto.property` */
+  name: string;
+  property: string;
+  /** The types and the names of its class-validator rules. */
+  rules: Set<string>;
+  isArray: boolean;
+  /** The DTO of the field, or of the items of the array. */
+  nested: Constructor | undefined;
+}
+
+/** The fields of every DTO that a body or a query has, those of nested DTOs included. A field without a rule is refused (`forbidNonWhitelisted`). */
+function requestFields(): RequestField[] {
+  const seen = new Set<Constructor>();
+  const fields: RequestField[] = [];
+  const visit = (dto: Constructor): void => {
+    if (seen.has(dto)) return;
+    seen.add(dto);
+    const metadata = getMetadataStorage().getTargetValidationMetadatas(dto, '', true, false);
+    for (const property of new Set(metadata.map((rule) => rule.propertyName))) {
+      const rules = new Set(metadata.filter((rule) => rule.propertyName === property).flatMap((rule) => [rule.type, ...(rule.name ? [rule.name] : [])]));
+      const nested = defaultMetadataStorage.findTypeMetadata(dto, property)?.typeFunction() as Constructor | undefined;
+      fields.push({
+        name: `${dto.name}.${property}`, property, rules, nested,
+        isArray: rules.has('isArray') || Reflect.getMetadata('design:type', dto.prototype as object, property) === Array,
+      });
+      if (nested) visit(nested);
+    }
+  };
+  for (const parameter of dtoParameters(AppModule)) visit(parameter.type as Constructor);
+  return fields;
+}

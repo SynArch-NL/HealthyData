@@ -81,7 +81,7 @@ export function forbiddenImports(source: Source): string[] {
 // ------------------------------------------------------------------------------------------- SQL
 
 /** The repositories, and the adapters that hold SQL without being called a repository. */
-const SQL_FILES = /^src\/(infrastructure|validation\/shacl)\/(.*\/)?[^/]+\.repository\.ts$|^src\/infrastructure\/db\/database\.service\.ts$|^src\/validation\/shacl\/core-dataset\.ts$/;
+export const SQL_FILES = /^src\/(infrastructure|validation\/shacl)\/(.*\/)?[^/]+\.repository\.ts$|^src\/infrastructure\/db\/database\.service\.ts$|^src\/validation\/shacl\/core-dataset\.ts$/;
 /**
  * A statement, or a part of one with a quoted name, in a text with single spaces. In upper case
  * anywhere in the text; in lower case, where English has the same words, only at its start, and so

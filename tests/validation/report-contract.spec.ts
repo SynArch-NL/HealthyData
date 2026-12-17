@@ -158,6 +158,36 @@ describe('the validation report contract (#129)', () => {
 
       expect(await service().validate(shapes)).toMatchObject({ valid: false, errors: [], truncated: true });
     });
+
+    it('counts the IRI, not the label, against the length of the report', async () => {
+      const node = `${EX}${'l'.repeat(2_500_000)}`;
+      const result = await service().validate(dataset(`@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>. ex:L a sh:NodeShape; sh:in <${node}>. <${node}> rdf:first ex:m; rdf:rest rdf:nil.
+        ex:S a sh:NodeShape; sh:targetNode ex:x, ex:y; sh:hasValue <${node}>.`));
+      expect(result).toMatchObject({ valid: false, truncated: true });
+      expect(result.errors.map((error) => error.message === `Value must be <${node}>`)).toEqual([true]);
+    });
+
+    // Each of 100 results tries the same nested result, which fits with the label and not with its IRI. To
+    // look through its 3.3 million characters each time takes over half a minute.
+    it('looks through a limited number of characters for one report', async () => {
+      const node = `${EX}${'l'.repeat(900_000)}`;
+      const message = `${'a'.repeat(3_300_000)} ${createHash('sha256').update(node).digest('hex')}`;
+      const shapes = dataset(`@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>. ex:L a sh:NodeShape; sh:in <${node}>. <${node}> rdf:first ex:m; rdf:rest rdf:nil.
+        ex:N sh:nodeKind sh:Literal; sh:message "${message}". ${Array.from({ length: 100 }, (_, i) => `ex:S${i} sh:targetNode ex:x; sh:node ex:N; sh:message "no".`).join(' ')}`);
+
+      const result = await service({ SHACL_MUTATION_TIMEOUT_MS: '15000' }).validate(shapes);
+      expect(result).toMatchObject({ valid: false, truncated: true });
+      expect(result.errors).toHaveLength(100);
+      expect(result.errors.every((error) => error.details?.length === 0)).toBe(true);
+    }, 30_000);
+
+    it('is named by its IRI after other shapes were validated on the same service', async () => {
+      const core = service();
+      for (const name of ['l', 'k']) {
+        const turtle = `@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>. ex:L a sh:NodeShape; sh:in ex:${name}. ex:${name} rdf:first ex:m; rdf:rest rdf:nil. ex:S a sh:NodeShape; sh:targetNode ex:x; sh:hasValue ex:${name}.`;
+        expect((await core.validate(dataset(turtle))).errors.map((error) => error.message)).toEqual([`Value must be <${EX}${name}>`]);
+      }
+    });
   });
 
   it('counts values as terms: two language tags of one lexical form are two values', async () => {

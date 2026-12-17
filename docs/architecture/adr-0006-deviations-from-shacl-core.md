@@ -34,13 +34,15 @@ HD replaces the engine's check of `sh:pattern` with its own (amended 2026-12-17,
 
 HD also replaces the engine's checks of `sh:in` and `sh:languageIn` (amended 2026-12-17, [#220](https://github.com/SynArch-NL/HealthyData/issues/220)), with the same verdicts and messages, so this is no deviation. The engine joins the members of the list into one text for each result, also when no message shows it. With a list of long members that ended the whole process. In HD's checks the results refer to one list, and the text is made only for a message that fits in the report.
 
+HD also gives the engine its own way to tell validations apart (amended 2026-12-17, [#222](https://github.com/SynArch-NL/HealthyData/issues/222)). This too changes no verdict. The engine remembers which pairs of a shape and a focus node it has validated, and the results of each, by a text with the whole terms and the quads of the value's paths. With a shape whose IRI has a million characters, the texts for a thousand focus nodes took more memory than the worker has. The worker replaces the method that makes that text, `Context.prototype.id`, with one that has a long term by its start and a hash. The engine has no option for this, so the worker reaches into its file `lib/Context.js`. HD pins the version of the engine, and a test fails when an update moves that method.
+
 The other deviations stay as the engine has them. The README lists them under "Storing shapes", and #142 holds a draft upstream report for each:
 - the allowed properties of a closed shape;
 - the implicit class targets of node and property shapes;
 - the prefix match of `sh:languageIn`;
 - the JavaScript dialect of `sh:pattern`.
 
-The refusals, the check of `sh:pattern` and the list end when shacl-engine follows SHACL Core there, and the checks of `sh:in` and `sh:languageIn` when it no longer makes that text for each result; a new decision then supersedes this one.
+The refusals, the check of `sh:pattern` and the list end when shacl-engine follows SHACL Core there, the checks of `sh:in` and `sh:languageIn` when it no longer makes that text for each result, and the replaced method when it no longer keeps whole terms; a new decision then supersedes this one.
 
 `sh:qualifiedValueShapesDisjoint false` counts every qualified value, as without the parameter, so it no longer switches incremental validation off; `true` stays refused ([ADR 0004](adr-0004-refuse-disjoint-qualified-value-shapes.md)).
 

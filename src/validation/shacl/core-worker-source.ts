@@ -220,21 +220,21 @@ const total = lengths => lengths.reduce((sum, length) => sum+length, 0);
 // first {?name} of each value. It would take $$ or {?name} in a value as instructions, and put one long
 // value in any number of messages; a text of hundreds of millions of characters ends the whole process. So
 // the engine gets a mark for each value, its number between two U+0000 (which no stored text can have),
-// and the values go in here, when the length of the whole is known to fit. A term is written once for
-// that, and a list, which can be long, is only measured.
+// and the values go in here, when the length of the whole is known to fit.
 function messageOf(result, budget) {
-  const names = Object.keys(result.args), values = Object.values(result.args);
-  // The engine copies each message of the shape that has a placeholder, so first their length without any.
-  const placeholders = total(names.map(name => 2*(name.length+3)));
-  if (total(result.shape.message.map(message => message.value.length-placeholders)) > budget.characters) return undefined;
+  const names = Object.keys(result.args), values = Object.values(result.args), texts = [], lengths = [];
+  const textOf = i => texts[i] ??= valueText(values[i]);
+  // Only a value that a message shows is written out, and then once. A list, which can be long, is measured.
+  const lengthOf = i => lengths[i] ??= Array.isArray(values[i]) ? Math.max(0, total(values[i].map(term => term.value.length+2))-2) : textOf(i).length;
+  // First with the messages of the shape as they are: the engine keeps what it makes, for each result.
+  const added = text => total(names.flatMap((name, i) => ['{$'+name+'}', '{?'+name+'}'].map(placeholder => text.includes(placeholder) ? lengthOf(i)-placeholder.length : 0)));
+  if (total(result.shape.message.map(({ value }) => value.length+added(value))) > budget.characters) return undefined;
   names.forEach((name, i) => { result.args[name] = '\0'+i+'\0'; });
   const messages = result.message.map(message => message.value.split('\0'));
   names.forEach((name, i) => { result.args[name] = values[i]; });
-  const texts = values.map(value => Array.isArray(value) ? undefined : valueText(value));
-  const lengths = values.map((value, i) => texts[i]?.length ?? Math.max(0, total(value.map(term => term.value.length+2))-2));
-  // The odd parts are the numbers.
-  if (total(messages.flatMap(parts => parts.map((part, i) => i % 2 ? lengths[part] : part.length))) > budget.characters) return undefined;
-  return messages.map(parts => parts.map((part, i) => i % 2 ? texts[part] ??= valueText(values[part]) : part).join('')).join('; ');
+  // Then the messages of the constraint and its component, which the shape does not have. The odd parts are the numbers.
+  if (total(messages.flatMap(parts => parts.map((part, i) => i % 2 ? lengthOf(part) : part.length))) > budget.characters) return undefined;
+  return messages.map(parts => parts.map((part, i) => i % 2 ? textOf(part) : part).join('')).join('; ');
 }
 // budget.left is the number of results, nested details included, that the report may still hold, and
 // budget.characters the length of their JSON: a shape's sh:message or an IRI can be long. budget.search is
@@ -382,7 +382,7 @@ parentPort.on('message', async ({ triples, explicitShapes, subject, inspect, foc
     const source = explicitShapes ? factory.dataset(explicitShapes.map(t => factory.quad(term(t.subject), term(t.predicate), term(t.object)))) : data;
     const shapes = checkShapes(source);
     // A hash per triple first: the shapes as one text can be too long for the process.
-    const hash = sha256(shapes.quads.map(q => sha256(JSON.stringify([q.subject.termType,q.subject.value,q.predicate.value,q.object.value,q.object.datatype?.value,q.object.language]))).sort().join());
+    const hash = sha256(shapes.quads.map(q => sha256(JSON.stringify([q.subject.termType,q.subject.value,q.predicate.termType,q.predicate.value,q.object.value,q.object.datatype?.value,q.object.language]))).sort().join());
     if (hash !== cachedHash) {
       const { Validator } = await import('shacl-engine');
       cachedValidator = new Validator(factory.dataset(shapes.quads), { factory, details: true, validations: [[factory.namedNode(SH+'pattern'), compilePattern], [factory.namedNode(SH+'in'), compileIn], [factory.namedNode(SH+'languageIn'), compileLanguageIn]] });

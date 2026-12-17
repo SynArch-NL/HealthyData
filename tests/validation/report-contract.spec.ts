@@ -196,6 +196,15 @@ describe('the validation report contract (#129)', () => {
       expect(result.errors.map((error) => error.message.length)).toEqual([3_994_500, 1_988]);
     });
 
+    // Without their value the messages would fit, and the engine keeps each text that it makes.
+    it('are not made for any of many results when only their values make them too long', async () => {
+      const nested = `ex:N sh:hasValue "${'v'.repeat(200_000)}"; ${messages(2, (i) => `${i}{?hasValue}${'a'.repeat(1_850_000)}`)}. `;
+      const shapes = `ex:S a sh:NodeShape; sh:severity sh:Warning; sh:targetNode ${Array.from({ length: 300 }, (_, i) => `ex:x${i}`).join(', ')}; sh:node ex:N. `;
+      const result = await service().validate(dataset(shapes + nested));
+      expect(result).toMatchObject({ valid: true, truncated: true });
+      expect(result.warnings).toHaveLength(300);
+    }, 30_000);
+
     // Each of 200 results tries the same nested constraint. To keep its 4.2 million characters for each of
     // them takes more memory than the worker has.
     it('stay out of each result when they are nested and too long', async () => {

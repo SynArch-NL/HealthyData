@@ -44,6 +44,7 @@ describe('generic SHACL Core adapter', () => {
   // The worker keeps the compiled shapes for the next validation, and recognizes them by a hash.
   it.each([
     ['a subject that was a literal of its spelling', 'ex:S sh:hasValue "v"', 'Value must be "v"', (t: CoreTriple) => ({...t,subject:{type:'literal' as const,value:t.subject.value,datatype:'http://www.w3.org/2001/XMLSchema#string'}})],
+    ['a predicate that was a literal of its spelling', 'ex:S sh:hasValue "v"', 'Value must be "v"', (t: CoreTriple) => ({...t,predicate:{type:'literal' as const,value:t.predicate.value,datatype:'http://www.w3.org/2001/XMLSchema#string'}})],
     ['the language of a value', 'ex:S sh:hasValue "v"@nl', 'Value must be "v"@nl', (t: CoreTriple) => ({...t,object:{...t.object,language:'en'}})],
     ['the datatype of a value', 'ex:S sh:hasValue "1"', 'Value must be "1"', (t: CoreTriple) => ({...t,object:{...t.object,datatype:'http://www.w3.org/2001/XMLSchema#integer'}})],
   ])('judges with the shapes it is given after shapes that differ in one respect: %s',async (_name,value,message,other) => {

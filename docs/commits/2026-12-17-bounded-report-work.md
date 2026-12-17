@@ -12,23 +12,36 @@ The length of a text, its place in the order and its identity are now worked out
 
 All in `src/validation/shacl/core-worker-source.ts`:
 
-- **The messages of a constraint are measured once.** They are the same for each result of a constraint: its shape, component and values decide them. HD splits a message into its texts and values and adds up their lengths. The text itself is made only for a result that the report keeps.
+- **The messages of a constraint are measured once.** They are the same for each constraint of one shape and component, apart from the values. HD splits a message into its texts and values once, adds up the lengths of the texts, and counts the places of each value. The length for a result is that sum plus the length of each value times its places, so a value of its own for each result costs no more work. The text itself is made only for a result that the report keeps.
 - **HD fills in the placeholders itself,** where it let the engine fill in marks before. The engine made and kept a text for each result. Which messages apply, and which placeholders are filled in, stays as the engine has it.
-- **Sort keys have a long text by its start and a hash.** The order stays the same for texts that differ in their first 300 characters.
-- **The engine tells validations apart by short texts.** The worker replaces its method `Context.prototype.id`; [ADR 0006](../architecture/adr-0006-deviations-from-shacl-core.md) describes it.
+- **Sort keys have a long text by its start and a hash.** The order stays the same for texts that differ in their first 300 characters; for a value, these start with its term kind. The short text is a copy, as a slice of a long text would keep the whole text in memory.
+- **The engine tells validations apart by short texts.** The worker replaces its method `Context.prototype.id`; [ADR 0006](../architecture/adr-0006-deviations-from-shacl-core.md) describes it. A test fails when an update of the engine changes that method or the text it makes of the paths.
 - **The limit on looking through messages (`budget.search`) is gone.** Each text is looked through once, so it is no longer needed. It could leave out a result that did fit.
 
 Besides that:
 
-- **Tests** in `report-contract.spec.ts`: five shapes with a long text that take the time or memory of the worker without this change, results that fit after long ones that do not, long texts that differ only at the end, the message of each constraint of a shape and of a constraint component, and a label after a character that a label can have.
+- **Tests** in `report-contract.spec.ts`: eight shapes and datasets that take the time or memory of the worker without this change, results that fit after long ones that do not, the order of long texts, validations that reach one value by other paths or from other focus nodes, the length of each result to the character, the message of each constraint of a shape and of a constraint component, and a label in a message after any character.
 - **ADR 0006, its row in the index, and `docs/api/api-layer.md`** describe the replaced method and the order of long texts.
 
 ## Verification
 
-- `npm run typecheck`, `npm run build`, `npm run check:build` and `npm test` (96 files, 1,570 tests) against a disposable PostgreSQL.
-- The reports of `main` and of this branch are the same, byte for byte, for 20,000 random sets of shapes and data (about 350,000 results, about 5,900 of the reports cut).
+- `npm run typecheck`, `npm run build`, `npm run check:build` and `npm test` (96 files, 1,578 tests) against a disposable PostgreSQL.
+- The reports of `main` and of this branch are the same, byte for byte, for 20,000 random sets of shapes and data (about 350,000 results, about 5,900 of the reports cut), before and after the fixes of the review.
 - An ordinary dataset takes the same time and memory as on `main`: 2.2 seconds for 110,000 triples, with a thousand results in the report.
-- Behaviour broken on purpose, one change at a time and restored afterwards. Seventeen of eighteen changes fail a test: the engine's own identity; an identity without its hash or the focus node; a long text without its hash; the length of a label where that of its IRI counts; a long path whole in the sort key; the message of another constraint or component; the separators, the values, the escapes or one character of a field not counted; the arguments or the shape not put back; the component's message or one form of placeholder not used; a label after a hexadecimal character not seen. An identity without the paths shows only in the random comparison.
+- Behaviour broken on purpose, one change at a time and restored afterwards. Of 27 changes, 26 fail a test:
+  - the engine's identity: its own method, or one without its hash, the focus node, the paths or the subject of a path, or with the whole focus node;
+  - long texts: without their hash, by their hash alone, long from 30 or from 900 characters, the length of a label where that of its IRI counts, a long path or focus node whole in the sort key;
+  - messages: those of another component, or the parts of another constraint; the separators, the values, the places of a value, the escapes, one character of a field or of a result not counted; the arguments or the shape not put back; the component's message or one form of placeholder not used; a label after a hexadecimal character not seen.
+
+  The one that no test sees measures the messages again for each result: the parts of each message are still known, so it costs little time.
+- Own review by two reviewers, one on the worker and one on the tests and documents, with each finding checked before it was fixed. One finding was a step back from `main`. The messages were measured again for each new set of values, and kept for each set. So a constraint with a value of its own for each result took 33 seconds where `main` took 1 second (six long messages and `sh:uniqueLang`, with a language for each of 990 focus nodes). With 50,000 messages it ran out of memory. They are now measured once for each shape and component, and the two cases take 0.7 and 1.2 seconds; two tests hold them.
+- The other findings, all fixed:
+  - Tests were missing for the paths and the focus node in the engine's identity, the order of long texts, the length of each result to the character, the message of each component of a shape, and a long focus node.
+  - A test now holds the engine's method that the worker replaces.
+  - The order of a long value was described wrongly.
+  - A slice kept the whole long text in memory.
+  - A comment and the status line of ADR 0006 were out of date.
+- One finding stays without a test: what is known of the shapes is forgotten after each validation. Only a contrived case shows it. The same shapes, given with the request, would have to name a label in a `sh:message`, and the data would have to make that node a list node between two validations.
 
 ## Remarks
 

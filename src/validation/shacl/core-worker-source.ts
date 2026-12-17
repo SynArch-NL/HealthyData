@@ -201,9 +201,9 @@ function once(object, name, make) {
   return known[name] ??= make(object);
 }
 // A text in a sort key or an identity: a long one by its start and a hash. Only a long one is kept, as
-// there can be as many terms as the data has.
+// there can be as many terms as the data has, and as a new text: a slice would keep the whole one.
 const LONG = 300;
-const brief = text => text.length > LONG ? text.slice(0, LONG)+sha256(text) : text;
+const brief = text => text.length > LONG ? [text.slice(0, LONG), sha256(text)].join('') : text;
 const briefOf = (term, name, text) => nameOf(term).length+(term.language?.length || 0)+(term.datatype?.value.length || 0) > LONG ? once(term, name, () => brief(text(term))) : text(term);
 const idOf = term => briefOf(term, 'id', toNT);
 // The engine knows each pair of a shape and a focus node, and each result, by a text with their terms and
@@ -242,6 +242,7 @@ function named(text) {
 const valueParts = value => value?.termType ? once(value, 'value', () => value.value.length > MAX_CHARACTERS ? [field(value.value)] : named(toNT(value)))
   : Array.isArray(value) ? once(value, 'value', () => value.flatMap((term, i) => [...(i ? [field(', ')] : []), ...named(term.value)]))
   : named(String(value));
+const valueSize = value => value && typeof value === 'object' ? once(value, 'size', () => total(valueParts(value))) : total(valueParts(value));
 // The messages of a constraint before its values go in: those of its shape, else its own, else those of
 // its component, as the engine chooses them. The engine gives its own with a shape that has none, and as
 // they are without arguments.
@@ -264,21 +265,27 @@ function messageParts(text, names) {
   for (const { at, length, i } of places) { parts.push(...named(text.slice(from, at)), i); from = at+length; }
   return [...parts, ...named(text.slice(from))];
 }
-// The message of a result: all messages of its constraint, joined. They are the same for each result of a
-// constraint, which its shape, component and values tell apart.
+// A message, with the length of its text and the number of places of each value.
+function messageOf(text, names) {
+  const parts = messageParts(text, names), places = names.map(() => 0);
+  let size = 0;
+  for (const part of parts) typeof part === 'number' ? places[part]++ : size += part.size;
+  return { parts, size, places };
+}
+// The message of a result: all messages of its constraint, joined. They are the same for each constraint
+// of a shape and component, but for the values: so the length of a message is that of its text, and for
+// each value its length times its places. A value can differ for each result.
 function messageField(result, fallback) {
-  const names = Object.keys(result.args), values = Object.values(result.args), component = result.constraintComponent.value;
-  let known = once(result.shape, 'messages', () => ({ next: new Map() }));
-  for (const key of [component, ...values]) {
-    if (!known.next.has(key)) known.next.set(key, { next: new Map() });
-    known = known.next.get(key);
-  }
-  return known.message ??= (() => {
-    const messages = templatesOf(result).map(term => once(term, component, () => messageParts(term.value, names)));
-    const partsOf = parts => parts.flatMap(part => typeof part === 'number' ? valueParts(values[part]) : part);
-    const size = messages.reduce((sum, parts) => sum+total(partsOf(parts)), 2*Math.max(0, messages.length-1));
-    return size ? { size, get text() { return messages.map(parts => textOf(partsOf(parts))).join('; '); } } : field(fallback);
-  })();
+  const names = Object.keys(result.args), values = Object.values(result.args);
+  const key = [result.constraintComponent.value, ...names].join(' ');
+  const { messages, size: fixed, places } = once(result.shape, key, () => {
+    const messages = templatesOf(result).map(term => once(term, key, () => messageOf(term.value, names)));
+    const places = names.map((_, i) => messages.reduce((sum, message) => sum+message.places[i], 0));
+    return { messages, size: messages.reduce((sum, message) => sum+message.size, 2*Math.max(0, messages.length-1)), places };
+  });
+  const size = places.reduce((sum, count, i) => count ? sum+count*valueSize(values[i]) : sum, fixed);
+  const partsOf = parts => parts.flatMap(part => typeof part === 'number' ? valueParts(values[part]) : part);
+  return size ? { size, get text() { return messages.map(({ parts }) => textOf(partsOf(parts))).join('; '); } } : field(fallback);
 }
 // budget.left is the number of results, nested details included, that the report may still hold, and
 // budget.characters the length of their JSON: a shape's sh:message or an IRI can be long. A result that
@@ -361,7 +368,7 @@ function shapeStructure(triples, refusePredicates = true) {
   return structural;
 }
 // sh:in and sh:languageIn in place of the engine's, with the same verdicts. The engine joins the members
-// into one text for each result, for the message; here a result has the list itself, and messageOf makes
+// into one text for each result, for the message; here a result has the list itself, and messageField makes
 // the text when it fits. A language matches as a prefix (ADR 0006).
 const members = (shape, name) => [...shape.ptr.out([factory.namedNode(SH+name)]).list()].map(item => item.term);
 const listConstraint = (component, message, test, args) => ({ generic: context => context.test(test(context.valueOrNode.term), factory.namedNode(SH+component), { args, message: [factory.literal(message)], value: context.valueOrNode }) });

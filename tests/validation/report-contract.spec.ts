@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { DatabaseService } from '../../src/infrastructure/db/database.service';
@@ -74,6 +76,15 @@ describe('the validation report contract (#129)', () => {
       expect(result.truncated).toBe(true);
       // Two lists, each with its brackets around the results.
       expect(JSON.stringify(result.errors).length + JSON.stringify(result.warnings).length).toBeLessThanOrEqual(4_000_000 + 4);
+    });
+
+    // 999 results of 4,005 characters each, with the comma before each: one more than fits.
+    it('counts each result to the character', async () => {
+      const records = Array.from({ length: 999 }, (_, i) => `ex:r${String(i).padStart(4, '0')} a ex:R.`).join(' ');
+      const result = await service({ SHACL_MAX_REPORT_RESULTS: '100000' }).validate(dataset(`ex:S a sh:NodeShape; sh:targetClass ex:R; sh:property ex:P. ex:P sh:path ex:a; sh:minCount 1; sh:message "${'x'.repeat(3_619)}". ${records}`));
+      expect(JSON.stringify(result.errors[0]).length + 1).toBe(4_005);
+      expect(result).toMatchObject({ valid: false, truncated: true });
+      expect(result.errors).toHaveLength(998);
     });
 
     it('keeps the results in the order of their focus nodes, whatever order the engine found them in', async () => {
@@ -246,6 +257,11 @@ describe('the validation report contract (#129)', () => {
       expect(result.errors.map((error) => error.shapeId)).toEqual([`${EX}a`, `${EX}l`, `${EX}z`]);
     });
 
+    it('is named by its IRI in the message of each constraint of a shape', async () => {
+      const result = await service().validate(dataset(`@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>. ${shape('sh:hasValue ex:l; sh:class ex:C; sh:message "a {$hasValue} b"')}`));
+      expect(result.errors.map((error) => error.message).sort()).toEqual([`a <${EX}l> b`, 'a {$hasValue} b']);
+    });
+
     it('is named by its IRI after any character of a message, also one that a label can have', async () => {
       const label = createHash('sha256').update(`${EX}l`).digest('hex');
       expect((await only(shape(`sh:nodeKind sh:Literal; sh:message "ab${label} _:${label}"`))).message).toBe(`ab${EX}l <${EX}l>`);
@@ -297,7 +313,7 @@ describe('the validation report contract (#129)', () => {
     });
   });
 
-  // At these sizes each of the four took the time or the memory of the worker, for what no report can hold.
+  // Each of these sizes has taken the time or the memory of the worker, for what no report can hold.
   describe('the work for a report', () => {
     const rdf = '@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>. ';
     const targets = (n: number) => Array.from({ length: n }, (_, i) => `ex:x${i} a ex:T.`).join(' ');
@@ -307,6 +323,12 @@ describe('the validation report contract (#129)', () => {
     const withLong = (turtle: string, iri: string) => {
       const term = (t: CoreTriple['object']) => t.value === `${EX}long` ? { ...t, value: iri } : t;
       return dataset(turtle).map((t) => ({ ...t, subject: term(t.subject), object: term(t.object) }));
+    };
+    const languages = (n: number) => list + warning('ex:S', 'sh:node ex:N') + `ex:N sh:property ex:P. ex:P sh:path ex:p; sh:uniqueLang true. ${targets(n)} ` + Array.from({ length: n }, (_, i) => `ex:x${i} ex:p "a"@a-${i.toString(36)}, "b"@a-${i.toString(36)}.`).join(' ');
+    /** The triples with n messages of ex:P, made without Turtle. */
+    const withMessages = (turtle: string, n: number, message: (k: number) => string) => {
+      const triples = dataset(turtle);
+      return [...triples, ...Array.from({ length: n }, (_, k) => ({ id: String(triples.length + k + 1), subject: { type: 'iri' as const, value: `${EX}P` }, predicate: { type: 'iri' as const, value: `${SH}message` }, object: { type: 'literal' as const, value: message(k), datatype: 'http://www.w3.org/2001/XMLSchema#string' } }))];
     };
     // A character that takes six in JSON.
     const control = '\u0001';
@@ -318,6 +340,10 @@ describe('the validation report contract (#129)', () => {
       ['the IRI of a shape', 1, () => withLong(warning('ex:long', 'sh:nodeKind sh:Literal') + targets(1_000), EX + 's'.repeat(1_000_000))],
       ['the IRI of a list node that is a shape', 1, () => withLong(list + warning('ex:long', 'sh:nodeKind sh:Literal') + targets(1_000), EX + 'l'.repeat(1_000_000))],
       ['the predicate of a path', 3, () => withLong(warning('ex:S', 'sh:property ex:P') + `ex:P sh:path ex:long; sh:severity sh:Warning; sh:minCount 1. ${targets(1_000)}`, EX + 'p'.repeat(1_000_000))],
+      ['the IRI of a focus node', 1, () => withLong(warning('ex:S', Array.from({ length: 600 }, (_, i) => `sh:property [sh:path ex:p${i}; sh:minCount 1; sh:severity sh:Warning]`).join('; ')) + 'ex:long a ex:T.', EX + 'f'.repeat(1_000_000))],
+      // A value of its own for each result, in long messages with labels, or in many messages.
+      ['the values of long messages', 990, () => withMessages(languages(990), 6, (k) => k + createHash('sha256').update(`${EX}long`).digest('hex').repeat(60_000))],
+      ['the values of many messages', 990, () => withMessages(languages(990), 50_000, (k) => 'm'.repeat(80) + k)],
     ])('does not grow with the results that have a long text: %s', async (_name, kept, triples) => {
       const result = await service({ SHACL_MUTATION_TIMEOUT_MS: '10000' }).validate(triples());
       expect(result).toMatchObject({ valid: true, conforms: false, truncated: true });
@@ -347,6 +373,37 @@ describe('the validation report contract (#129)', () => {
       expect(await reported([...names].reverse(), '3')).toEqual(all.slice(0, 3));
     });
 
+    it('orders texts by their first 300 characters, and texts that are the same for those by a hash', async () => {
+      const iri = (fill: string, at: number, character: string) => EX + fill.repeat(at - EX.length) + character + 'z'.repeat(100);
+      const differ = [...'hgfedcba'].map((character) => iri('a', 299, character));
+      const same = [...'hgfedcba'].map((character) => iri('b', 300, character));
+      const hash = (text: string) => createHash('sha256').update(text).digest('hex');
+      const byHash = [...same].sort((a, b) => hash(a) < hash(b) ? -1 : 1);
+      expect(byHash).not.toEqual([...same].sort());
+      const result = await service().validate(dataset(`ex:S a sh:NodeShape; sh:targetNode ${[...same, ...differ].map((each) => `<${each}>`).join(', ')}; sh:nodeKind sh:Literal.`));
+      expect(result.errors.map((error) => error.focusNode)).toEqual([...[...differ].sort(), ...byHash]);
+    });
+
+    // The engine knows a validation by its shape, its focus node and the paths by which it reached the value.
+    it('keeps validations apart that reach one value by other paths or from other focus nodes', async () => {
+      const nested = 'ex:N a sh:NodeShape; sh:property [sh:path ex:r; sh:minCount 1]. ';
+      const paths = await service().validate(dataset(`${nested}ex:S a sh:NodeShape; sh:targetNode ex:x; sh:property [sh:path ex:p; sh:node ex:N; sh:severity sh:Warning], [sh:path ex:q; sh:node ex:N]. ex:x ex:p ex:v; ex:q ex:v.`));
+      expect(paths).toMatchObject({ valid: false, errors: [expect.objectContaining({ path: `${EX}q` })], warnings: [expect.objectContaining({ path: `${EX}p` })] });
+      const nodes = await service().validate(dataset(`${nested}ex:S a sh:NodeShape; sh:targetNode ex:x1, ex:x2; sh:property [sh:path ex:p; sh:node ex:N]. ex:x1 ex:p ex:v. ex:x2 ex:p ex:v.`));
+      expect(nodes.errors.map((error) => error.focusNode)).toEqual([`${EX}x1`, `${EX}x2`]);
+    });
+
+    // The worker replaces the engine's Context.prototype.id (ADR 0006). An update of the engine that changes
+    // the file of that method, or the text it makes of the paths, has to be looked at again.
+    it('replaces a method of the engine that is as it was when it was replaced', () => {
+      const source = (file: string) => readFileSync(join(process.cwd(), 'node_modules/shacl-engine/lib', file), 'utf8');
+      expect(source('Context.js')).toContain('  id ({ shape = this.shape } = {}) {\n    return `${toNT(shape.ptr.term)} - ${toNT(this.focusNode.term)} - ${pathsToString(this.valuePaths)}`\n  }');
+      expect(['Context.js', 'pathsToString.js'].map((file) => createHash('sha256').update(source(file)).digest('hex'))).toEqual([
+        'd990ad78d1a7edf2530675dc1815c829f4f66d66187238ae4484c67872957024',
+        'd7a7f1905935dd9893ab1c30759f66dd98d2822cf4733409bf78c4e790c558ee',
+      ]);
+    });
+
     it('counts long values as terms', async () => {
       const long = 'v'.repeat(1_000);
       const result = await service().validate(dataset(`ex:S a sh:NodeShape; sh:targetNode ex:x; sh:property [sh:path ex:p; sh:maxCount 1]. ex:x ex:p "${long}1", "${long}2", "${long}1"@nl, "${long}1"@en.`));
@@ -355,9 +412,9 @@ describe('the validation report contract (#129)', () => {
 
     // What is known of the messages of one constraint must not reach another one of the same shape.
     it('gives each constraint of a shape its own message', async () => {
-      const result = await service().validate(dataset('ex:S a sh:NodeShape; sh:targetNode ex:x; sh:node ex:A, ex:B; sh:hasValue ex:C; sh:nodeKind sh:Literal; sh:class ex:C; sh:or (ex:A ex:B). ex:A sh:nodeKind sh:Literal. ex:B sh:nodeKind sh:Literal.'));
+      const result = await service().validate(dataset('ex:S a sh:NodeShape; sh:targetNode ex:x; sh:node ex:A, ex:B; sh:hasValue ex:C; sh:nodeKind sh:Literal; sh:class ex:C; sh:or (ex:A ex:B); sh:closed true. ex:x ex:p 1. ex:A sh:nodeKind sh:Literal. ex:B sh:nodeKind sh:Literal.'));
       expect(result.errors.map((error) => error.message).sort()).toEqual([
-        'SHACL Class constraint failed', 'SHACL Or constraint failed', `Value does not have node kind <${SH}Literal>`, `Value does not have shape <${EX}A>`, `Value does not have shape <${EX}B>`, `Value must be <${EX}C>`,
+        'Predicate is not allowed (closed shape)', 'SHACL Class constraint failed', 'SHACL Or constraint failed', `Value does not have node kind <${SH}Literal>`, `Value does not have shape <${EX}A>`, `Value does not have shape <${EX}B>`, `Value must be <${EX}C>`,
       ].sort());
     });
 

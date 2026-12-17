@@ -29,7 +29,6 @@ function expectOnly(found: string[], { known = {}, accepted = {} }: Expected): v
   expect({ newViolations: without(found, expected), listedButGone: without(expected, found) }).toEqual({ newViolations: [], listedButGone: [] });
 }
 
-const NO_ISSUE = 'no issue yet';
 const SHACL = 'src/validation/shacl';
 const DB = 'src/infrastructure/db/database.service.ts';
 const TLS = 'src/infrastructure/tls/tls-context.service.ts';
@@ -150,7 +149,7 @@ describe('The rules for the code of src/', () => {
           // The callback that watchFiles gives its warnings to.
           `${DB}: "message" with error.message, error`,
         ],
-        [NO_ISSUE]: [
+        '#214': [
           `${TLS}: "Cannot apply the replaced TLS certificate; keeping the current one: …" with error.message, error`,
           `${TLS}: "Cannot load the replaced TLS certificate; still serving … (valid until" with error.message, error`,
           `${TLS}: "Cannot watch … (…); checking every … s" with error.message, error`,

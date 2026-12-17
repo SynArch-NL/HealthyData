@@ -27,7 +27,7 @@ The violations of today, 55 in all:
 | Probed collaborators | `storeValuesInTransaction` in `TripleService` and `readValues` in `ShapeRepository` | #139 |
 | Namespaces | 28 copies in eight files of `src/validation/shacl` | #141 |
 | Logs | six lines of `DatabaseService`, one of them a failed `ROLLBACK` | #88 |
-| | four lines of `TlsContextService` and one of `main.ts` | none yet |
+| | four lines of `TlsContextService` and one of `main.ts` | #214 |
 
 Each violation below was applied alone to `src/` and reverted. The test of that rule failed each time, and no other test of the file.
 

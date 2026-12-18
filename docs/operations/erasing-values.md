@@ -77,6 +77,13 @@ After the `COMMIT`, refresh the planner statistics of the table, which can hold 
 
 ```sql
 ANALYZE :"table";
+SELECT count(*) AS "rows" FROM :"table";
+```
+
+PostgreSQL records no statistics for an empty table and keeps the ones it had. So when `rows` is 0, the superuser removes them, over the local socket (in HD's stack `docker compose exec postgres psql -U onedb -d onedb`), with the table set as in step 2; `onedb_owner` may not:
+
+```sql
+DELETE FROM pg_statistic WHERE starelid = quote_ident(:'table')::regclass;
 ```
 
 The value is then gone for every reader. PostgreSQL removes its bytes from the table's files at the next `VACUUM` of the table (autovacuum runs it), and from the write-ahead log and the backups only when they expire. A value that PostgreSQL could not read in the form of the column (SQLSTATE `22P02`) is in the message of that error, and so in the server log. Erasing it from those is up to whoever runs the database. HD writes no audit line for the procedure; record it where requests for erasure are recorded.

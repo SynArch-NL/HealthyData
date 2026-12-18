@@ -33,7 +33,7 @@ function sqlBlocks(heading: string): string[] {
 
 const [FIND_TRIPLES] = sqlBlocks('3. ');
 const [ERASE] = sqlBlocks('4. ');
-const [ANALYZE] = sqlBlocks('5. ');
+const [ANALYZE, REMOVE_STATISTICS] = sqlBlocks('5. ');
 const BIND = /\n\\bind :value \\g\n$/;
 
 /**
@@ -47,7 +47,7 @@ function asRun(client: Client, block: string, table: string): { before: string; 
     .replaceAll(`:"table"`, client.escapeIdentifier(table))
     .replaceAll(`:'table'`, client.escapeLiteral(table));
   // No other variable, and the value only as the parameter.
-  expect(text).not.toMatch(/:['"]?[a-z]\w*/);
+  expect(text).not.toMatch(/(?<!:):['"]?[a-z]\w*/);
   const split = text.lastIndexOf(';') + 1;
   return { before: text.slice(0, split), bound: text.slice(split) };
 }
@@ -115,6 +115,22 @@ describe('the erasure procedure of docs/operations/erasing-values.md', () => {
     }
   }
 
+  /** Runs a block of step 5 with the table in its place, as `role`, and returns its last rows. */
+  async function afterwards(block: string, role: string): Promise<Array<Record<string, unknown>>> {
+    const text = block
+      .replaceAll(`:"table"`, client.escapeIdentifier('dtString'))
+      .replaceAll(`:'table'`, client.escapeLiteral('dtString'));
+    expect(text).not.toMatch(/(?<!:):['"]?[a-z]\w*/);
+    await client.query(`SET ROLE ${role}`);
+    try {
+      const results = await client.query(text);
+      const last = Array.isArray(results) ? results.at(-1) : results;
+      return (last as { rows: Array<Record<string, unknown>> }).rows;
+    } finally {
+      await client.query('RESET ROLE');
+    }
+  }
+
   /** Whether the planner statistics of dtString name `value`. */
   async function inStatistics(value: string): Promise<boolean> {
     const result = await client.query<{ found: boolean }>(
@@ -149,7 +165,8 @@ describe('the erasure procedure of docs/operations/erasing-values.md', () => {
   it('has a statement to find the triples, one to erase the value under the validation lock, and one to analyze', () => {
     expect(FIND_TRIPLES).toBeDefined();
     expect(ERASE).toContain(`${validationLock};`);
-    expect(ANALYZE?.trim()).toBe('ANALYZE :"table";');
+    expect(ANALYZE).toContain('ANALYZE :"table";');
+    expect(REMOVE_STATISTICS).toContain('pg_statistic');
   });
 
   it('finds the triples that use a value, and erases it only after they are gone', async () => {
@@ -212,13 +229,27 @@ describe('the erasure procedure of docs/operations/erasing-values.md', () => {
 
     expect(await erase('dtString', 'Erasure Marker')).toEqual({ values: 1, entries: 1 });
     expect(await inStatistics('Erasure Marker')).toBe(true);
-    await client.query('SET ROLE onedb_owner');
-    try {
-      await client.query(ANALYZE!.replaceAll(':"table"', client.escapeIdentifier('dtString')));
-    } finally {
-      await client.query('RESET ROLE');
-    }
+    expect(await afterwards(ANALYZE!, 'onedb_owner')).toEqual([{ rows: '40' }]);
     expect(await inStatistics('Erasure Marker')).toBe(false);
+  });
+
+  it('has the superuser remove the statistics of a table that the erasure left empty', async () => {
+    await storeValue('dtString', 'Erasure Marker A');
+    await storeValue('dtString', 'Erasure Marker B');
+    await client.query('ANALYZE "dtString"');
+    expect(await inStatistics('Erasure Marker A')).toBe(true);
+
+    expect(await erase('dtString', 'Erasure Marker A')).toEqual({ values: 1, entries: 1 });
+    expect(await erase('dtString', 'Erasure Marker B')).toEqual({ values: 1, entries: 1 });
+    // PostgreSQL keeps the statistics of a table that it finds empty.
+    expect(await afterwards(ANALYZE!, 'onedb_owner')).toEqual([{ rows: '0' }]);
+    expect(await inStatistics('Erasure Marker A')).toBe(true);
+    // 42501: onedb_owner may not; the superuser (the user this suite logged in as) may.
+    await expect(afterwards(REMOVE_STATISTICS!, 'onedb_owner')).rejects.toMatchObject({
+      code: '42501',
+    });
+    await afterwards(REMOVE_STATISTICS!, 'none');
+    expect(await inStatistics('Erasure Marker A')).toBe(false);
   });
 
   it('waits for the validation lock that the writes of HD hold', async () => {

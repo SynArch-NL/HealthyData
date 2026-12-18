@@ -78,7 +78,7 @@ describe('The rules for the code of src/', () => {
           ...copies('core-incremental.ts', 'xsd:string'),
           ...copies('core-read-patterns.ts', 'sh:', 'rdf:'),
           ...copies('core-validation.service.ts', 'sh:', 'rdf:', 'xsd:'),
-          ...copies('core-worker-source.ts', 'sh:', 'rdf:', 'xsd:', 'xsd:', 'xsd:boolean', 'xsd:integer', 'xsd:string', 'xsd:string', 'xsd:string'),
+          ...copies('core-worker-source.ts', 'sh:', 'rdf:', 'xsd:', 'xsd:boolean', 'xsd:integer', 'xsd:string', 'xsd:string', 'xsd:string'),
           ...copies('shacl-node-kind.ts', 'sh:'),
           ...copies('shacl.constants.ts', 'rdf:type'),
           ...copies('shape.repository.ts', 'rdf:first', 'rdf:nil', 'rdf:nil', 'rdf:rest', 'rdf:rest'),

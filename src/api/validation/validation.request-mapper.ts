@@ -40,7 +40,10 @@ function toShapePropertyDefinition(
   };
 }
 
-/** The DTO's rule again, as a second line (#200): `@IsOptional()` lets null through, and a caller may skip the pipe. */
+/**
+ * The DTO's rule again, as a second line (#200): `@IsOptional()` lets null through, and a caller
+ * may skip the pipe.
+ */
 function resolveCount(
   property: ValidateSubjectAgainstShapeDto['shape']['properties'][number],
   name: 'minCount' | 'maxCount',

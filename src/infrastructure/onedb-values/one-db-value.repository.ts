@@ -42,13 +42,19 @@ interface ValueListRow {
   valueId: string;
 }
 
-/** A value to store in a typed value table, with the value of the table's qualifier column if it has one. */
+/**
+ * A value to store in a typed value table, with the value of the table's qualifier column if it has
+ * one.
+ */
 export interface TypedValueWrite {
   rawValue: OneDbWriteValue;
   qualifier?: string;
 }
 
-/** A row of a typed value table: the value, and the qualifier it is stored under if the table has one. */
+/**
+ * A row of a typed value table: the value, and the qualifier it is stored under if the table has
+ * one.
+ */
 export interface StoredValueRow {
   value: StoredPrimitiveValue;
   qualifier?: string;
@@ -199,9 +205,9 @@ export class OneDbValueRepository {
   ): Promise<Array<{ id: string; valueId: string }>> {
     if (valueIds.length === 0) return [];
     // Two inputs can resolve to one stored value that only the database decides, such as strings
-    // that differ only in a lone surrogate, which PostgreSQL stores as U+FFFD. Naming that row twice
-    // would make the upsert affect it twice in one statement (SQLSTATE 21000), so each value id goes
-    // in once.
+    // that differ only in a lone surrogate, which PostgreSQL stores as U+FFFD. Naming that row
+    // twice would make the upsert affect it twice in one statement (SQLSTATE 21000), so each value
+    // id goes in once.
     const distinctValueIds = [...new Set(valueIds)];
     const result = await executor.query<{
       id: string | number | bigint;
@@ -342,9 +348,9 @@ export class OneDbValueRepository {
   }
 
   /**
-   * The valueList IDs of many values of one table, per input position (an empty list for a value that
-   * is not stored), in one statement with one array parameter per column: its shape does not depend on
-   * the number of values.
+   * The valueList IDs of many values of one table, per input position (an empty list for a value
+   * that is not stored), in one statement with one array parameter per column: its shape does not
+   * depend on the number of values.
    */
   async findValueListIdsByExactValues(
     mapping: OneDbValueMapping,

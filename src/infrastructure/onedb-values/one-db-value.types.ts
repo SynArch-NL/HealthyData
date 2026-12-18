@@ -38,7 +38,10 @@ export type ValueStorageInput =
   | { type: 'uri'; value: string }
   /** A literal of a datatype without a value table of its own; `datatype` is its absolute IRI. */
   | { type: 'typedLiteral'; value: string; datatype: string }
-  /** A language-tagged literal (rdf:langString); `language` is its well-formed BCP 47 tag in lower case. */
+  /**
+   * A language-tagged literal (rdf:langString); `language` is its well-formed BCP 47 tag in lower
+   * case.
+   */
   | { type: 'langString'; value: string; language: string };
 
 /**

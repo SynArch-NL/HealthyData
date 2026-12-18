@@ -3,7 +3,10 @@ import type { ValueReadResult } from '../../infrastructure/onedb-values/one-db-v
 import type { SupportedShaclNodeKind } from './shacl-node-kind';
 import type { REPORT_CODES } from './validation-errors';
 
-/** The codes of `REPORT_CODES`, `<Name>Violation` for any other component, and the explicit route's `TargetClassMismatch`. */
+/**
+ * The codes of `REPORT_CODES`, `<Name>Violation` for any other component, and the explicit route's
+ * `TargetClassMismatch`.
+ */
 export type ShapeValidationErrorCode =
   'TargetClassMismatch' | (typeof REPORT_CODES)[keyof typeof REPORT_CODES] | `${string}Violation`;
 
@@ -50,7 +53,9 @@ export interface ShapeValidationResult {
   errors: ShapeValidationError[];
   warnings?: ShapeValidationError[];
   conforms?: boolean;
-  /** Set when the report was cut at SHACL_MAX_REPORT_RESULTS; valid and conforms count every result. */
+  /**
+   * Set when the report was cut at SHACL_MAX_REPORT_RESULTS; valid and conforms count every result.
+   */
   truncated?: true;
   shapeTriples?: import('./core-dataset').CoreTriple[];
 }

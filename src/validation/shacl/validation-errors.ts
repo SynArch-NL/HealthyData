@@ -28,9 +28,10 @@ export type ValidationUnavailableCode =
 /**
  * Whether the same request can succeed when it is sent again unchanged. None of the three can: the
  * engine's time and memory for a dataset and its shapes do not depend on other requests (a request
- * waits for the worker before its time starts), and an engine failure on the same input fails again.
- * A client changes the request, the shapes or a limit instead. The one exception is a worker that
- * ended without an error, stopped from outside (at shutdown), which the caller marks retryable.
+ * waits for the worker before its time starts), and an engine failure on the same input fails
+ * again. A client changes the request, the shapes or a limit instead. The one exception is a worker
+ * that ended without an error, stopped from outside (at shutdown), which the caller marks
+ * retryable.
  */
 const RETRYABLE: Record<ValidationUnavailableCode, boolean> = {
   ValidationEngineFailure: false,
@@ -47,5 +48,8 @@ export function validationUnavailable(
   return new ServiceUnavailableException({ code, message, retryable });
 }
 
-/** The fixed message of an engine failure: the engine's own can name paths of the installation; it goes to the log. */
+/**
+ * The fixed message of an engine failure: the engine's own can name paths of the installation; it
+ * goes to the log.
+ */
 export const ENGINE_FAILURE_MESSAGE = 'SHACL validation engine failure';

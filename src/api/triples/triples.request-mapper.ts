@@ -86,7 +86,10 @@ export function toCreateTripleBatchInput(dto: CreateTripleBatchDto): TripleBatch
   };
 }
 
-/** The maxima of a subject graph search: patterns (`TRIPLE_SEARCH_MAX_PATTERNS`), and objects over all patterns (`TRIPLE_SEARCH_MAX_OBJECTS`). */
+/**
+ * The maxima of a subject graph search: patterns (`TRIPLE_SEARCH_MAX_PATTERNS`), and objects over
+ * all patterns (`TRIPLE_SEARCH_MAX_OBJECTS`).
+ */
 export interface SubjectGraphSearchLimits {
   maxPatterns: number;
   maxObjects: number;
@@ -118,8 +121,8 @@ export function toSubjectGraphSearchInput(
     ...(cursor ? { cursor } : {}),
     includeMetadata: dto.includeMetadata ?? false,
     // The ValidationPipe checks the DTO limit first; this check stays for null, which @IsOptional()
-    // lets through, and for a caller without the pipe. A JSON body may carry any value, so the limit
-    // is passed on unnarrowed.
+    // lets through, and for a caller without the pipe. A JSON body may carry any value, so the
+    // limit is passed on unnarrowed.
     limit: resolveLimit(dto.limit as unknown),
   };
 }
@@ -184,7 +187,8 @@ function toOptionalQueryValueInput(
 }
 
 function resolveLimit(value: unknown): number {
-  // A JSON body may send null for an optional field; like a missing limit, it gives the default page.
+  // A JSON body may send null for an optional field; like a missing limit, it gives the default
+  // page.
   if (value === undefined || value === null) {
     return TRIPLE_DEFAULT_LIMIT;
   }
@@ -226,7 +230,8 @@ function parseQueryInteger(value: unknown, fieldName: 'limit' | 'offset'): numbe
     throw new BadRequestException(`${fieldName} must be an integer`);
   }
 
-  // Decimal digits only, as the DTO takes them (#187): no spaces, sign, exponent, prefix or fraction.
+  // Decimal digits only, as the DTO takes them (#187): no spaces, sign, exponent, prefix or
+  // fraction.
   if (!/^\d+$/.test(value)) {
     throw new BadRequestException(`${fieldName} must be an integer`);
   }

@@ -86,9 +86,9 @@ export class CoreValidationService implements OnModuleDestroy {
   }
 
   /**
-   * Runs an audit that reads the store under the validation lock, for its whole validation, so writes
-   * wait for it with the limit of DB_LOCK_TIMEOUT_MS rather than in the validator's queue, which has
-   * none (README, "Limits on waiting"; #165).
+   * Runs an audit that reads the store under the validation lock, for its whole validation, so
+   * writes wait for it with the limit of DB_LOCK_TIMEOUT_MS rather than in the validator's queue,
+   * which has none (README, "Limits on waiting"; #165).
    */
   underValidationLock<T>(audit: (executor: QueryExecutor) => Promise<T>): Promise<T> {
     return this.database.exclusiveTransaction(validationLock, audit);
@@ -223,7 +223,10 @@ export class CoreValidationService implements OnModuleDestroy {
     return this.keepShapes(result, fingerprint, []);
   }
 
-  /** Validates a planned dataset in full; its shapes are those stored unless the change touches them. */
+  /**
+   * Validates a planned dataset in full; its shapes are those stored unless the change touches
+   * them.
+   */
   private async validatePlannedFully(
     executor: QueryExecutor,
     change: DatasetChange,
@@ -362,8 +365,8 @@ export class CoreValidationService implements OnModuleDestroy {
   }
 
   /**
-   * `change`, for a write, lets the worker refuse a write that makes stored list or path triples part
-   * of the shapes (#163); only its triples that can shape the structure are sent.
+   * `change`, for a write, lets the worker refuse a write that makes stored list or path triples
+   * part of the shapes (#163); only its triples that can shape the structure are sent.
    */
   validate(
     triples: CoreTriple[],
@@ -423,13 +426,15 @@ export class CoreValidationService implements OnModuleDestroy {
               : this.engineFailure(error.message),
           );
         };
-        // An exit without an error event: the worker was stopped from outside, so a retry finds a new one.
+        // An exit without an error event: the worker was stopped from outside, so a retry finds a
+        // new one.
         const onExit = (code: number) => {
           cleanup();
           this.worker = undefined;
           reject(this.engineFailure('Validation worker exited: ' + code, true));
         };
-        // Before the listeners of startWorker, which then see that this validation has handled the end.
+        // Before the listeners of startWorker, which then see that this validation has handled the
+        // end.
         worker.once('message', onMessage);
         worker.prependOnceListener('error', onError);
         worker.prependOnceListener('exit', onExit);
@@ -449,9 +454,9 @@ export class CoreValidationService implements OnModuleDestroy {
   }
 
   /**
-   * Starts a worker and forgets it when it fails or ends between two validations, so that the next one
-   * starts another instead of waiting for an answer until its time limit (#216). An `error` without a
-   * listener would end the process.
+   * Starts a worker and forgets it when it fails or ends between two validations, so that the next
+   * one starts another instead of waiting for an answer until its time limit (#216). An `error`
+   * without a listener would end the process.
    */
   private startWorker(): Worker {
     const worker = new Worker(coreWorkerSource, {
@@ -484,7 +489,8 @@ export class CoreValidationService implements OnModuleDestroy {
   }
 }
 
-// The predicates that shape the structure of the shapes' lists and paths, as the worker's STRUCTURE_PREDICATES.
+// The predicates that shape the structure of the shapes' lists and paths, as the worker's
+// STRUCTURE_PREDICATES.
 const STRUCTURE_PREDICATES = new Set([
   RDF_FIRST,
   RDF_REST,
@@ -504,7 +510,10 @@ const STRUCTURE_PREDICATES = new Set([
   ].map((name) => SHACL_NAMESPACE + name),
 ]);
 
-/** A write as the caller made it: the deleted triples, the IDs of the inserted ones, and `lastTripleId` before it inserted. */
+/**
+ * A write as the caller made it: the deleted triples, the IDs of the inserted ones, and
+ * `lastTripleId` before it inserted.
+ */
 export interface WrittenChange {
   readonly deleted: readonly CoreTriple[];
   readonly insertedIds: readonly string[];
@@ -527,7 +536,10 @@ function structureTriples(triples: readonly CoreTriple[]): CoreTriple[] {
   return triples.filter((triple) => STRUCTURE_PREDICATES.has(triple.predicate.value));
 }
 
-/** A planned change creates every triple it inserts; the dataset it validates holds them beside the stored ones. */
+/**
+ * A planned change creates every triple it inserts; the dataset it validates holds them beside the
+ * stored ones.
+ */
 function plannedStructure(change: DatasetChange): StructureChange {
   const inserted = change.inserted.map((triple) => triple.id);
   return { deleted: structureTriples(change.deleted), inserted, created: inserted };

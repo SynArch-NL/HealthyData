@@ -26,7 +26,9 @@ export interface TlsStatus {
   notAfter: string | null;
 }
 
-/** The certificate and key of the listener, checked to belong together, and the root of its clients. */
+/**
+ * The certificate and key of the listener, checked to belong together, and the root of its clients.
+ */
 export interface TlsMaterial {
   cert: Buffer;
   key: Buffer;
@@ -39,7 +41,9 @@ export interface TlsMaterial {
   digest: string;
 }
 
-/** A server whose TLS context can be replaced while it runs: Node's `https.Server` and `tls.Server`. */
+/**
+ * A server whose TLS context can be replaced while it runs: Node's `https.Server` and `tls.Server`.
+ */
 export interface SecureContextTarget {
   setSecureContext(options: SecureContextOptions): void;
 }
@@ -60,7 +64,10 @@ function contentDigest(...files: Buffer[]): string {
   return hash.digest('hex');
 }
 
-/** The files of the listener: its certificate and key, and the root of its clients when they present certificates. */
+/**
+ * The files of the listener: its certificate and key, and the root of its clients when they present
+ * certificates.
+ */
 function listenerFiles(settings: TlsSettings): string[] {
   return [
     settings.TLS_CERT_FILE,
@@ -148,7 +155,9 @@ export class TlsContextService implements OnModuleDestroy {
   private watchers: FSWatcher[] = [];
   private poll: NodeJS.Timeout | undefined;
   private debounce: NodeJS.Timeout | undefined;
-  /** Content of the last replacement that failed to load, so it is reported once, not on every poll. */
+  /**
+   * Content of the last replacement that failed to load, so it is reported once, not on every poll.
+   */
   private failedDigest: string | undefined;
 
   constructor(@Inject(APP_CONFIG) private readonly config: AppConfig) {

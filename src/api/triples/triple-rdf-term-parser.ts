@@ -516,8 +516,8 @@ const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[
 
 /**
  * Text that PostgreSQL stores as sent, or a 400 that names the field. Its text types cannot hold
- * U+0000 (SQLSTATE 22021), and the driver encodes a lone surrogate, which is not well-formed Unicode,
- * as U+FFFD, so HD would store another string than the one it validated (#176).
+ * U+0000 (SQLSTATE 22021), and the driver encodes a lone surrogate, which is not well-formed
+ * Unicode, as U+FFFD, so HD would store another string than the one it validated (#176).
  */
 export function assertStorableText(value: unknown, fieldName: string): void {
   if (typeof value !== 'string') {

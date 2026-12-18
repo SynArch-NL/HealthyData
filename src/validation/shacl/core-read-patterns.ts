@@ -6,7 +6,10 @@ const RDFS_SUBCLASS_OF = 'http://www.w3.org/2000/01/rdf-schema#subClassOf';
 const OWL_IMPORTS = 'http://www.w3.org/2002/07/owl#imports';
 const RDF_TYPE = RDF + 'type';
 
-/** One step of a SHACL path: from a node to the objects (forward) or subjects (inverse) of a predicate. */
+/**
+ * One step of a SHACL path: from a node to the objects (forward) or subjects (inverse) of a
+ * predicate.
+ */
 export interface PathStep {
   readonly predicate: string;
   readonly inverse: boolean;
@@ -42,9 +45,9 @@ class Unbounded extends Error {}
  * always reads its own triples, which covers its targets, `sh:closed` and the pair constraints.
  * A nested shape reads only what its constraints read at the node it applies to, since targets do
  * not apply there: all of that node's triples only for `sh:closed` and the pair constraints, so a
- * change to a node that is checked only with `sh:class` affects its referrers only through `rdf:type`.
- * The term kind of a node does not depend on its own triples: the worker turns only the RDF lists and
- * paths of the shapes into blank nodes, and those are part of the shape triples.
+ * change to a node that is checked only with `sh:class` affects its referrers only through
+ * `rdf:type`. The term kind of a node does not depend on its own triples: the worker turns only the
+ * RDF lists and paths of the shapes into blank nodes, and those are part of the shape triples.
  */
 export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
   const bySubject = new Map<string, CoreTriple[]>();
@@ -118,12 +121,14 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
       const name = triple.predicate.value.startsWith(SH)
         ? triple.predicate.value.slice(SH.length)
         : undefined;
-      // false counts every qualified value, as without the parameter; true compares each value with the
-      // sibling shapes, which the analysis does not model (the worker refuses it while ADR 0004 stands).
+      // false counts every qualified value, as without the parameter; true compares each value with
+      // the sibling shapes, which the analysis does not model (the worker refuses it while ADR 0004
+      // stands).
       if (name === 'qualifiedValueShapesDisjoint' && ['true', '1'].includes(triple.object.value))
         throw new Unbounded('sh:qualifiedValueShapesDisjoint');
-      // Apart from the paths below and the rdf:type of sh:class, these are the only constraints that
-      // read triples of the node the shape applies to; the others look only at the value node's term.
+      // Apart from the paths below and the rdf:type of sh:class, these are the only constraints
+      // that read triples of the node the shape applies to; the others look only at the value
+      // node's term.
       if (
         name === 'closed' ||
         name === 'equals' ||
@@ -135,8 +140,8 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
       }
     }
     const hasClass = objects(shape, SH + 'class').length > 0;
-    // Like sh:node, sh:property applies to the value nodes: the focus node of a node shape, the path
-    // values of a property shape.
+    // Like sh:node, sh:property applies to the value nodes: the focus node of a node shape, the
+    // path values of a property shape.
     const nested = [
       ...objects(shape, SH + 'node'),
       ...objects(shape, SH + 'property'),
@@ -156,8 +161,9 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
       );
       const values = [...prefix, ...branch];
       if (hasClass) add(values, RDF_TYPE, false);
-      // Since shacl-engine 1.1.3 a qualified value shape, like the nested shapes, applies to the values
-      // themselves (below a value node, 1.1.2 applied it to the value node of the enclosing context).
+      // Since shacl-engine 1.1.3 a qualified value shape, like the nested shapes, applies to the
+      // values themselves (below a value node, 1.1.2 applied it to the value node of the enclosing
+      // context).
       for (const member of [...nested, ...objects(shape, SH + 'qualifiedValueShape')])
         collect(member, values, inner);
     }
@@ -214,7 +220,10 @@ export function containsShapeTriples(triples: readonly CoreTriple[]): boolean {
   );
 }
 
-/** Subjects that a change shows to be RDF list nodes: those of its `rdf:first` and `rdf:rest` triples. */
+/**
+ * Subjects that a change shows to be RDF list nodes: those of its `rdf:first` and `rdf:rest`
+ * triples.
+ */
 export function listNodeSubjects(triples: readonly CoreTriple[]): string[] {
   return [
     ...new Set(
@@ -230,8 +239,8 @@ export function listNodeSubjects(triples: readonly CoreTriple[]): string[] {
 /**
  * Whether a changed triple changes the shapes or their ontology, so that only a full validation
  * can judge the write: SHACL terms, RDF lists, `rdfs:subClassOf`, `owl:imports`, or a triple with a
- * subject of the shape triples as subject or predicate (the worker refuses a node of the shapes' lists
- * and paths as a predicate, and only a full validation sees every predicate).
+ * subject of the shape triples as subject or predicate (the worker refuses a node of the shapes'
+ * lists and paths as a predicate, and only a full validation sees every predicate).
  */
 export function isShapeChange(triple: CoreTriple, model: ReadModel): boolean {
   const predicate = triple.predicate.value;

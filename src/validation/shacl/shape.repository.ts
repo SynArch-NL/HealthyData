@@ -35,7 +35,9 @@ export class ShapeRepository implements ShapeCatalog {
     private readonly valueReadService: ValueReadService,
   ) {}
 
-  /** The stored node shapes with a target class, as the legacy JSON shape summaries describe them. */
+  /**
+   * The stored node shapes with a target class, as the legacy JSON shape summaries describe them.
+   */
   async getShapeDefinitions(
     executor: QueryExecutor = this.databaseService,
   ): Promise<ShapeDefinition[]> {

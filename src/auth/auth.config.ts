@@ -1,6 +1,8 @@
 import { z } from 'zod';
 
-/** The scopes a client can hold (ADR 0001, decision 2). They name operations, not domain concepts. */
+/**
+ * The scopes a client can hold (ADR 0001, decision 2). They name operations, not domain concepts.
+ */
 export const ALL_SCOPES = [
   'triples:read',
   'triples:write',
@@ -17,10 +19,15 @@ export function scopeRequiredMessage(scope: Scope): string {
   return `${scope} scope required`;
 }
 
-/** No `.`: it separates the client id from the secret in `Authorization: Bearer <clientId>.<secret>`. */
+/**
+ * No `.`: it separates the client id from the secret in `Authorization: Bearer
+ * <clientId>.<secret>`.
+ */
 export const CLIENT_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
-/** The shortest secret `scripts/hash-client-secret.ts` hashes; a generated one has 43 characters. */
+/**
+ * The shortest secret `scripts/hash-client-secret.ts` hashes; a generated one has 43 characters.
+ */
 export const MIN_SECRET_LENGTH = 32;
 
 /** Lowercase hex SHA-256 of the secret's UTF-8 bytes (`scripts/hash-client-secret.ts`). */
@@ -43,7 +50,10 @@ const REMOVED_MUTATION_TOKEN_CLIENT_ID = 'triple-mutation-token';
 export const ANONYMOUS_CLIENT_ID = 'anonymous';
 /** Client id of HD's own work outside a request (`runAsSystem`). */
 export const SYSTEM_CLIENT_ID = 'system';
-/** Ids that HD uses or has used itself; a configured client may not take one, or the audit trail would be ambiguous. */
+/**
+ * Ids that HD uses or has used itself; a configured client may not take one, or the audit trail
+ * would be ambiguous.
+ */
 export const RESERVED_CLIENT_IDS: readonly string[] = [
   REMOVED_MUTATION_TOKEN_CLIENT_ID,
   ANONYMOUS_CLIENT_ID,
@@ -52,7 +62,8 @@ export const RESERVED_CLIENT_IDS: readonly string[] = [
 
 /**
  * One entry of `AUTH_CLIENTS`. A client authenticates with a bearer secret (`secretHashes`, one to
- * four, for rotation) or with a client certificate whose CN is `certificateSubject` (TLS_CLIENT_CERT).
+ * four, for rotation) or with a client certificate whose CN is `certificateSubject`
+ * (TLS_CLIENT_CERT).
  */
 export const authClientSchema = z
   .object({

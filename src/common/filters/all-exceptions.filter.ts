@@ -85,9 +85,9 @@ function resolveErrorMessage(exception: unknown, statusCode: number): string {
 
 /**
  * Logs a request that Fastify refused before HD's handler: an unsupported media type, an empty or
- * invalid JSON body, a wrong `Content-Length`, a body above the limit. Since NestJS 11 such an error
- * reaches the filter as an `HttpException` with Fastify's message and without its code, so the
- * line is written here, where Fastify still hands over its own error. Like Nest, only a
+ * invalid JSON body, a wrong `Content-Length`, a body above the limit. Since NestJS 11 such an
+ * error reaches the filter as an `HttpException` with Fastify's message and without its code, so
+ * the line is written here, where Fastify still hands over its own error. Like Nest, only a
  * `FastifyError` counts, so no request is logged twice. The line names the code, not the message.
  */
 export function logRefusedRequests(fastify: FastifyInstance): void {
@@ -107,7 +107,10 @@ export function logRefusedRequests(fastify: FastifyInstance): void {
 
 const refusedRequestLogger = new Logger(AllExceptionsFilter.name);
 
-/** The warning line of a request that Fastify refused before HD's handler; it names the error code only. */
+/**
+ * The warning line of a request that Fastify refused before HD's handler; it names the error code
+ * only.
+ */
 export function logRefusedRequest(
   request: FastifyRequest,
   statusCode: number,
@@ -118,7 +121,10 @@ export function logRefusedRequest(
   );
 }
 
-/** The error code of a refused request, such as `FST_ERR_CTP_INVALID_MEDIA_TYPE`, when it has a plain one. */
+/**
+ * The error code of a refused request, such as `FST_ERR_CTP_INVALID_MEDIA_TYPE`, when it has a
+ * plain one.
+ */
 function errorCode(exception: unknown): string {
   const code =
     typeof exception === 'object' && exception !== null

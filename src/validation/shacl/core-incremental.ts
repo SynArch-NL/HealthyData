@@ -58,7 +58,10 @@ export interface DatasetChange {
   readonly inserted: readonly CoreTriple[];
 }
 
-/** The dataset after a planned change: the stored triples without the deleted ones, plus the inserted ones. */
+/**
+ * The dataset after a planned change: the stored triples without the deleted ones, plus the
+ * inserted ones.
+ */
 export function plannedReader(reader: GraphReader, change: DatasetChange): GraphReader {
   const deleted = new Set(change.deleted.map((triple) => triple.id));
   return {

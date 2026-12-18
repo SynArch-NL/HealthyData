@@ -11,7 +11,10 @@ import {
 import type { Scope } from './auth.config';
 
 export const REQUIRED_SCOPES = 'healthydata:auth:scopes';
-/** OpenAPI extension that lists an operation's scopes; `configureHttpApp` names them in the description. */
+/**
+ * OpenAPI extension that lists an operation's scopes; `configureHttpApp` names them in the
+ * description.
+ */
 export const REQUIRED_SCOPES_EXTENSION = 'x-required-scopes';
 /** Fastify route config key with the route's scopes, for hooks that run before Nest's guard. */
 export const ROUTE_CONFIG_SCOPES = 'healthydataScopes';

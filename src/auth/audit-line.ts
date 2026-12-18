@@ -40,8 +40,8 @@ export { boundedText, routeForLog as auditRoute };
 /**
  * The JSON of an audit line, with the characters that can disguise a line in a log viewer written
  * as `\uXXXX` escapes (`escapeLogText`; `JSON.stringify` already escapes C0). It parses to the same
- * value, so a reader that compares values is unaffected; JSON syntax itself is ASCII, so only string
- * contents are touched.
+ * value, so a reader that compares values is unaffected; JSON syntax itself is ASCII, so only
+ * string contents are touched.
  */
 export function auditJson(line: Record<string, unknown>): string {
   return escapeLogText(JSON.stringify(line));

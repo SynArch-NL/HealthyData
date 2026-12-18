@@ -114,7 +114,8 @@ export class ShapeAllowedValueDto {
     description: 'Structured RDF form for an allowed sh:in value.',
   })
   @IsOptional()
-  // The kinds of a triple component (TripleComponentDto): an unknown one is refused, not compared (#174).
+  // The kinds of a triple component (TripleComponentDto): an unknown one is refused, not compared
+  // (#174).
   @IsIn(RDF_TERM_TYPES)
   termType?: RdfTermType;
 

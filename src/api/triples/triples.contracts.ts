@@ -203,8 +203,8 @@ export class SubjectGraphSearchDto {
     description: 'Subjects per page: a JSON integer, or a string of decimal digits such as "10".',
   })
   @IsOptional()
-  // A JSON integer, or a string of decimal digits as GET /triples takes it (#193): a boolean, a hexadecimal
-  // or exponent string, a sign or spaces stay as sent, so that @IsInt() refuses them.
+  // A JSON integer, or a string of decimal digits as GET /triples takes it (#193): a boolean, a
+  // hexadecimal or exponent string, a sign or spaces stay as sent, so that @IsInt() refuses them.
   @Transform(decimalDigits)
   @IsInt()
   @Min(1)

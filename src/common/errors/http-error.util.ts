@@ -4,7 +4,10 @@ import { boundedText, escapeLogText, stackForLog } from '../log-text';
 
 const unexpectedErrorLogger = new Logger('BatchItem');
 
-/** The fields of an error response beside its status and message: a validation report, and the reason of a `503`. */
+/**
+ * The fields of an error response beside its status and message: a validation report, and the
+ * reason of a `503`.
+ */
 export interface HttpErrorDetails {
   errors?: unknown;
   appliedShapeIds?: unknown;
@@ -35,7 +38,8 @@ export function resolveErrorDetails(exception: unknown): HttpErrorDetails {
     ...(payload.appliedShapeIds !== undefined ? { appliedShapeIds: payload.appliedShapeIds } : {}),
     // A validation report that was cut at SHACL_MAX_REPORT_RESULTS.
     ...(payload.truncated === true ? { truncated: true as const } : {}),
-    // Machine-readable reason of an exception, such as ValidationResourceLimit or ValidationTimeout.
+    // Machine-readable reason of an exception, such as ValidationResourceLimit or
+    // ValidationTimeout.
     ...(typeof payload.code === 'string' ? { code: payload.code } : {}),
     ...(typeof payload.retryable === 'boolean' ? { retryable: payload.retryable } : {}),
   };

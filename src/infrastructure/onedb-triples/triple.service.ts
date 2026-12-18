@@ -84,8 +84,8 @@ export class TripleService {
     const result = await this.databaseService.exclusiveTransaction(
       validationLock,
       async (executor) => {
-        // With incremental validation, only the triples that the change touches are read: the deleted
-        // ones and the graphs of the touched subjects. Otherwise the whole dataset, once.
+        // With incremental validation, only the triples that the change touches are read: the
+        // deleted ones and the graphs of the touched subjects. Otherwise the whole dataset, once.
         const before = core.config.SHACL_INCREMENTAL_VALIDATION
           ? undefined
           : await core.datasets.read(executor, core.config.SHACL_MAX_DATA_TRIPLES);
@@ -113,8 +113,9 @@ export class TripleService {
           ...deletedTriples.map((t) => t.subject),
           ...inserts.map((t) => t.subject),
         ]);
-        // The graphs of the touched subjects, read by term. A literal subject that cannot be looked up
-        // by its value (UnreadableNode) is found in the whole dataset, as full validation reads it.
+        // The graphs of the touched subjects, read by term. A literal subject that cannot be looked
+        // up by its value (UnreadableNode) is found in the whole dataset, as full validation reads
+        // it.
         const graphs =
           before ??
           (await core.datasets
@@ -158,8 +159,8 @@ export class TripleService {
           insertedIds.push(
             (await this.createTripleInTransaction(input, executor, valueCache)).tripleId,
           );
-        // A commit validates once: the dataset as written, inside the transaction. A violation throws,
-        // which rolls the whole transaction back.
+        // A commit validates once: the dataset as written, inside the transaction. A violation
+        // throws, which rolls the whole transaction back.
         const validation = await core.assertWritten(executor, {
           deleted: deletedTriples,
           insertedIds,
@@ -429,9 +430,9 @@ export class TripleService {
    * whose subject is part of the stored shapes (`touchesStoredShapes`: a shape, a path node, a node
    * of a list of `sh:in`, `sh:and`, ...). The writes call it inside their transaction, right after
    * the validation lock and before anything is written: the stored shapes cannot change in between,
-   * and a refusal rolls back an empty transaction. A dry run is refused too. Without a request client
-   * the check fails closed, as for a client without the scope; HD's own work outside a request
-   * declares itself with `runAsSystem`.
+   * and a refusal rolls back an empty transaction. A dry run is refused too. Without a request
+   * client the check fails closed, as for a client without the scope; HD's own work outside a
+   * request declares itself with `runAsSystem`.
    */
   private async assertShapeScope(
     executor: QueryExecutor,
@@ -558,8 +559,8 @@ export class TripleService {
     items: TripleBatchPreparedItem[],
     includeItems: boolean,
   ): Promise<TripleBatchCreateResult> {
-    // The whole batch is refused before its first item is written. Each item checks again in its own
-    // transaction, under the lock, in case the shapes change in between.
+    // The whole batch is refused before its first item is written. Each item checks again in its
+    // own transaction, under the lock, in case the shapes change in between.
     await this.assertShapeScope(
       this.databaseService,
       items
@@ -799,8 +800,9 @@ function toStoredValueInput(
     return { type: 'langString', value: String(input.value), language: input.language };
   }
 
-  // The API's parser gives each legacy datatype a value of its JavaScript type (`parsePrimitiveValue`).
-  // The storage mapping checks the lexical form again, but not of a boolean or a string.
+  // The API's parser gives each legacy datatype a value of its JavaScript type
+  // (`parsePrimitiveValue`). The storage mapping checks the lexical form again, but not of a
+  // boolean or a string.
   return { type: input.type, value: input.value } as ValueStorageInput;
 }
 

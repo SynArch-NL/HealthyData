@@ -224,16 +224,16 @@ function requireMapping(dataTypeId: number): OneDbValueMapping {
 
 /**
  * The digits that PostgreSQL's unconstrained `numeric` holds before the decimal point and after it.
- * The canonical value is checked, so leading and trailing zeros do not count; a value beyond the limits
- * would fail in PostgreSQL (SQLSTATE 22003), after a dry run had accepted it (#178).
+ * The canonical value is checked, so leading and trailing zeros do not count; a value beyond the
+ * limits would fail in PostgreSQL (SQLSTATE 22003), after a dry run had accepted it (#178).
  */
 export const NUMERIC_MAX_INTEGER_DIGITS = 131072;
 const NUMERIC_MAX_FRACTION_DIGITS = 16383;
 
 /**
- * The digits of a whole-number token without its sign and leading zeros. Counted before `BigInt`, whose
- * parse of a token of the body's size takes seconds, so a value beyond the limit costs no more than its
- * length (#178).
+ * The digits of a whole-number token without its sign and leading zeros. Counted before `BigInt`,
+ * whose parse of a token of the body's size takes seconds, so a value beyond the limit costs no
+ * more than its length (#178).
  */
 export function integerDigitCount(token: string): number {
   let start = token.startsWith('+') || token.startsWith('-') ? 1 : 0;

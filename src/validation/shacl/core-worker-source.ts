@@ -11,9 +11,9 @@ const { parentPort } = require('node:worker_threads');
 const { createHash } = require('node:crypto');
 const sha256 = text => createHash('sha256').update(text).digest('hex');
 let cachedHash, cachedValidator, factory, parseRegex, toNT;
-// The IRI of a term as the caller knows it: a node of the shapes' lists and paths is a blank node to
-// the engine, labelled by a hash of its IRI (see structuralNodes); refusals, reports and filters use the
-// IRI. labels has the IRI of each label in the current validation.
+// The IRI of a term as the caller knows it: a node of the shapes' lists and paths is a blank node
+// to the engine, labelled by a hash of its IRI (see structuralNodes); refusals, reports and filters
+// use the IRI. labels has the IRI of each label in the current validation.
 let labels = new Map();
 const iriOf = label => labels.get(label)?.text ?? label;
 const nameOf = term => term.termType === 'BlankNode' ? iriOf(term.value) : term.value;
@@ -23,13 +23,14 @@ const allowed = new Set(${JSON.stringify(SHACL_CORE_PARAMETERS)});
 const REPORT_CODES = ${JSON.stringify(REPORT_CODES)};
 const MAX_CHARACTERS = ${REPORT_MAX_CHARACTERS};
 function fail(message) { const error = new Error(message); error.code = 'InvalidShapesGraph'; throw error; }
-// Whether a pattern can backtrack exponentially (ADR 0006). A JavaScript expression backtracks when a
-// part that repeats (a quantifier with a maximum above one) holds a quantifier whose count varies, as in
-// ^(a+)+$ or ^(a?){25}a{25}$: the repetitions can split a value in exponentially many ways. A part
-// that is only optional (?), or a fixed count ({2}), cannot. More than 25 varying quantifiers in one
-// pattern, and syntax the parser (ret, as safe-regex2 uses it) cannot read, such as lookbehind, which
-// the XPath patterns of SHACL lack too, are refused as well. Overlapping alternatives (^(a|a)*$) and
-// polynomial patterns (.*.*=.*) are not caught; the mutation timeout bounds them.
+// Whether a pattern can backtrack exponentially (ADR 0006). A JavaScript expression backtracks when
+// a part that repeats (a quantifier with a maximum above one) holds a quantifier whose count
+// varies, as in ^(a+)+$ or ^(a?){25}a{25}$: the repetitions can split a value in exponentially many
+// ways. A part that is only optional (?), or a fixed count ({2}), cannot. More than 25 varying
+// quantifiers in one pattern, and syntax the parser (ret, as safe-regex2 uses it) cannot read, such
+// as lookbehind, which the XPath patterns of SHACL lack too, are refused as well. Overlapping
+// alternatives (^(a|a)*$) and polynomial patterns (.*.*=.*) are not caught; the mutation timeout
+// bounds them.
 function riskyPattern(source) {
   let tree;
   try { tree = parseRegex(source); } catch { return true; }
@@ -54,8 +55,8 @@ function riskyPattern(source) {
 }
 // Whether a quad types its subject with the class IRI; a literal object of that spelling does not.
 const isType = (q, iri) => q.predicate.value === RDF+'type' && q.object.termType === 'NamedNode' && q.object.value === iri;
-// The identity of a term, as termKey in core-incremental.ts gives it: kind and value, and a literal's
-// language or else its datatype. A node of the shapes' lists and paths counts by its IRI.
+// The identity of a term, as termKey in core-incremental.ts gives it: kind and value, and a
+// literal's language or else its datatype. A node of the shapes' lists and paths counts by its IRI.
 const keyOf = t => JSON.stringify(t.termType === 'Literal' ? ['literal', t.value, t.language ? '@'+t.language : t.datatype.value] : ['iri', nameOf(t)]);
 function checkShapes(dataset) {
   const all = [...dataset];
@@ -77,15 +78,17 @@ function checkShapes(dataset) {
     }
     return result;
   }
-  // The path forms that shacl-engine evaluates (its parsePath): one step, or a sequence of two or more
-  // steps; a step is a predicate, one operator around a predicate (sh:inversePath, sh:zeroOrOnePath,
-  // sh:zeroOrMorePath, sh:oneOrMorePath), or sh:alternativePath of predicates. The engine reads any
-  // other operand as a predicate and finds no or too few values, so a constraint on such a path would
-  // not be checked: an operator around another operator, a sequence inside a step, an alternative with
-  // a member that is not a predicate. Those are refused (ADR 0006, #116). within: undefined for the
-  // path itself, 'step' for a member of a sequence, 'operand' where only a predicate is evaluated.
+  // The path forms that shacl-engine evaluates (its parsePath): one step, or a sequence of two or
+  // more steps; a step is a predicate, one operator around a predicate (sh:inversePath,
+  // sh:zeroOrOnePath, sh:zeroOrMorePath, sh:oneOrMorePath), or sh:alternativePath of predicates.
+  // The engine reads any other operand as a predicate and finds no or too few values, so a
+  // constraint on such a path would not be checked: an operator around another operator, a sequence
+  // inside a step, an alternative with a member that is not a predicate. Those are refused (ADR
+  // 0006, #116). within: undefined for the path itself, 'step' for a member of a sequence,
+  // 'operand' where only a predicate is evaluated.
   function path(term, within, seen = new Set()) {
-    // An IRI is a predicate path; only a path node of the shapes (see structuralNodes) is a blank node.
+    // An IRI is a predicate path; only a path node of the shapes (see structuralNodes) is a blank
+    // node.
     if (term.termType === 'Literal') fail('Invalid SHACL path: the literal '+term.value);
     if (term.termType === 'NamedNode') {
       // The engine reads rdf:nil as an empty sequence, whose value is the focus node itself.
@@ -127,21 +130,24 @@ function checkShapes(dataset) {
       if (['class','datatype','nodeKind','targetClass','targetSubjectsOf','targetObjectsOf'].includes(name) && q.object.termType !== 'NamedNode') fail('SHACL '+name+' requires an IRI');
       if (name === 'nodeKind' && !['IRI','Literal','BlankNode','BlankNodeOrIRI','BlankNodeOrLiteral','IRIOrLiteral'].some(kind => q.object.value === SH+kind)) fail('Unknown SHACL node kind');
       if (['pattern','flags'].includes(name) && q.object.datatype?.value !== 'http://www.w3.org/2001/XMLSchema#string') fail('SHACL '+name+' requires a string');
-      // The flags that SHACL defines and JavaScript shares. The engine compiles a pattern once per shape
-      // and reuses it, so a stateful flag (g, y) would make the verdict depend on the order of the values.
+      // The flags that SHACL defines and JavaScript shares. The engine compiles a pattern once per
+      // shape and reuses it, so a stateful flag (g, y) would make the verdict depend on the order
+      // of the values.
       if (name === 'flags' && !/^[ims]*$/.test(q.object.value)) fail('SHACL flags support only i, m and s');
       if (['minCount','maxCount','minLength','maxLength','qualifiedMinCount','qualifiedMaxCount'].includes(name) && (!/^\d+$/.test(q.object.value) || q.object.datatype?.value !== 'http://www.w3.org/2001/XMLSchema#integer')) fail('Invalid SHACL count '+name);
       if (['deactivated','closed','uniqueLang','qualifiedValueShapesDisjoint'].includes(name) && (q.object.datatype?.value !== 'http://www.w3.org/2001/XMLSchema#boolean' || !['true','false','1','0'].includes(q.object.value))) fail('Invalid SHACL boolean '+name);
-      // Until shacl-engine's result cache stops replaying a nested failure as conforming, a disjoint
-      // count can leave out a value it should count, so the construct is refused rather than trusted.
+      // Until shacl-engine's result cache stops replaying a nested failure as conforming, a
+      // disjoint count can leave out a value it should count, so the construct is refused rather
+      // than trusted.
       if (name === 'qualifiedValueShapesDisjoint' && ['true','1'].includes(q.object.value)) fail('Unsupported SHACL construct sh:qualifiedValueShapesDisjoint true: the engine can miscount disjoint qualified values');
       if (name === 'path') path(q.object);
       if (['equals','disjoint','lessThan','lessThanOrEquals','severity'].includes(name) && q.object.termType !== 'NamedNode') fail('SHACL '+name+' requires an IRI');
       if (['and','or','xone','in','languageIn','ignoredProperties'].includes(name)) {
         const members = list(q.object);
         if (name === 'languageIn' && members.some(t => t.datatype?.value !== 'http://www.w3.org/2001/XMLSchema#string')) fail('languageIn requires string list members');
-        // HD stores language tags in lower case, and the engine compares them by case: an upper-case
-        // member could never match. Nor could the wildcard, which the engine compares as a prefix.
+        // HD stores language tags in lower case, and the engine compares them by case: an
+        // upper-case member could never match. Nor could the wildcard, which the engine compares as
+        // a prefix.
         if (name === 'languageIn' && members.some(t => t.value !== t.value.toLowerCase())) fail('languageIn requires lower-case language tags');
         if (name === 'languageIn' && members.some(t => t.value === '*')) fail('languageIn does not support the wildcard *');
         if (name === 'ignoredProperties' && members.some(t => t.termType !== 'NamedNode')) fail('ignoredProperties requires IRI list members');
@@ -180,9 +186,10 @@ function checkShapes(dataset) {
   all.filter(q => q.predicate.value === 'http://www.w3.org/2000/01/rdf-schema#subClassOf').forEach(q => shapeQuads.add(q));
   return { quads: [...shapeQuads], roots: [...roots] };
 }
-// A property path in SPARQL's property path syntax, with full IRIs: ^<p> for sh:inversePath, <p>*, <p>+
-// and <p>? for the repeated paths, (<p>|<q>) for sh:alternativePath, a sequence joined by /. A path of
-// one predicate stays the bare IRI. The engine has a step per member of a sequence (parsePath).
+// A property path in SPARQL's property path syntax, with full IRIs: ^<p> for sh:inversePath, <p>*,
+// <p>+ and <p>? for the repeated paths, (<p>|<q>) for sh:alternativePath, a sequence joined by /. A
+// path of one predicate stays the bare IRI. The engine has a step per member of a sequence
+// (parsePath).
 function pathText(steps) {
   if (!steps?.length) return undefined;
   if (steps.length === 1 && steps[0].predicates.length === 1 && steps[0].quantifier === 'one' && steps[0].start === 'subject') return steps[0].predicates[0].value;
@@ -195,10 +202,10 @@ function pathText(steps) {
 }
 // A term as the engine tells terms apart: by kind, value, language and datatype.
 function termKey(term) { return [term.termType, term.value, term.language || '', term.datatype?.value || ''].join(' '); }
-// What is worked out for a term, path, list or shape of the current validation, once for each and not for
-// each result that names it, and for a value that is a text, such as a pattern. An IRI, value or message
-// can have millions of characters, and a result that does not fit in the report is tried again for each
-// result above it (#222).
+// What is worked out for a term, path, list or shape of the current validation, once for each and
+// not for each result that names it, and for a value that is a text, such as a pattern. An IRI,
+// value or message can have millions of characters, and a result that does not fit in the report is
+// tried again for each result above it (#222).
 let facts = new WeakMap(), texts = new Map();
 function once(object, name, make) {
   if (object === null || typeof object !== 'object') {
@@ -211,28 +218,31 @@ function once(object, name, make) {
   if (!known) facts.set(object, known = {});
   return known[name] ??= make(object);
 }
-// A text in a sort key or an identity: a long one by its start and a hash. Only a long one is kept, as
-// there can be as many terms as the data has, and as a new text: a slice would keep the whole one.
+// A text in a sort key or an identity: a long one by its start and a hash. Only a long one is kept,
+// as there can be as many terms as the data has, and as a new text: a slice would keep the whole
+// one.
 const LONG = 300;
 const brief = text => text.length > LONG ? [text.slice(0, LONG), sha256(text)].join('') : text;
 const briefOf = (term, name, text) => nameOf(term).length+(term.language?.length || 0)+(term.datatype?.value.length || 0) > LONG ? once(term, name, () => brief(text(term))) : text(term);
 const idOf = term => briefOf(term, 'id', toNT);
-// The engine knows each pair of a shape and a focus node, and each result, by a text with their terms and
-// the quads of the value's paths. With a long IRI, those of a thousand results are more than the heap holds.
+// The engine knows each pair of a shape and a focus node, and each result, by a text with their
+// terms and the quads of the value's paths. With a long IRI, those of a thousand results are more
+// than the heap holds.
 function contextId({ shape = this.shape } = {}) {
   const paths = (this.valuePaths || []).map(path => '{'+(path ? [...path.quads()].map(quad => [quad.subject, quad.predicate, quad.object].map(idOf).join(' ')).join(' . ') : '')+'}');
   return idOf(shape.ptr.term)+' - '+idOf(this.focusNode.term)+' - {'+paths.join(' ')+'}';
 }
-// A text of the report, with its length as JSON without the quotes. One that is longer than the report
-// fits nowhere, and is not looked at. The text of a message is only made for a result that is kept.
+// A text of the report, with its length as JSON without the quotes. One that is longer than the
+// report fits nowhere, and is not looked at. The text of a message is only made for a result that
+// is kept.
 const field = text => ({ text, size: text.length > MAX_CHARACTERS ? Infinity : JSON.stringify(text).length-2 });
 const total = parts => parts.reduce((sum, part) => sum+part.size, 0);
 const textOf = parts => parts.map(part => part.text).join('');
 const nameField = term => once(term, 'name', () => field(nameOf(term)));
-// A text as the report has it, in parts: an IRI in place of each label of a node of the shapes' lists and
-// paths. _:<label>, as the engine writes a term, becomes <IRI>, and a bare label, as a member of a list,
-// the IRI alone. A label can follow any character, a hexadecimal one included, so a label can end at each
-// position with 64 of them before it.
+// A text as the report has it, in parts: an IRI in place of each label of a node of the shapes'
+// lists and paths. _:<label>, as the engine writes a term, becomes <IRI>, and a bare label, as a
+// member of a list, the IRI alone. A label can follow any character, a hexadecimal one included, so
+// a label can end at each position with 64 of them before it.
 function named(text) {
   if (!labels.size || text.length > MAX_CHARACTERS) return [field(text)];
   const parts = [];
@@ -254,9 +264,9 @@ const valueParts = value => value?.termType ? once(value, 'value', () => value.v
   : Array.isArray(value) ? once(value, 'value', () => value.flatMap((term, i) => [...(i ? [field(', ')] : []), ...named(term.value)]))
   : named(String(value));
 const valueSize = value => once(value, 'size', () => total(valueParts(value)));
-// The messages of a constraint before its values go in: those of its shape, else its own, else those of
-// its component, as the engine chooses them. The engine gives its own with a shape that has none, and as
-// they are without arguments.
+// The messages of a constraint before its values go in: those of its shape, else its own, else
+// those of its component, as the engine chooses them. The engine gives its own with a shape that
+// has none, and as they are without arguments.
 function templatesOf(result) {
   const { shape, args } = result, values = { ...args };
   if (shape.message.length) return shape.message;
@@ -267,8 +277,8 @@ function templatesOf(result) {
   return own.length ? own : shape.ptr.node([result.constraintComponent]).out([factory.namedNode(SH+'message')]).terms;
 }
 // A message in parts, with the number of a value where one goes: at the first {$name} and the first
-// {?name} of each, as the engine does. The engine's own way with them is not used: it takes $$ or {?name}
-// in a value as instructions (#220), and makes and keeps a text for each result.
+// {?name} of each, as the engine does. The engine's own way with them is not used: it takes $$ or
+// {?name} in a value as instructions (#220), and makes and keeps a text for each result.
 function messageParts(text, names) {
   const places = names.flatMap((name, i) => ['{$'+name+'}', '{?'+name+'}'].map(placeholder => ({ at: text.indexOf(placeholder), length: placeholder.length, i }))).filter(({ at }) => at >= 0).sort((a, b) => a.at-b.at);
   const parts = [];
@@ -283,9 +293,9 @@ function messageOf(text, names) {
   for (const part of parts) typeof part === 'number' ? places[part]++ : size += part.size;
   return { parts, size, places };
 }
-// The message of a result: all messages of its constraint, joined. They are the same for each constraint
-// of a shape and component, but for the values: so the length of a message is that of its text, and for
-// each value its length times its places. A value can differ for each result.
+// The message of a result: all messages of its constraint, joined. They are the same for each
+// constraint of a shape and component, but for the values: so the length of a message is that of
+// its text, and for each value its length times its places. A value can differ for each result.
 function messageField(result, fallback) {
   const names = Object.keys(result.args), values = Object.values(result.args);
   const key = [result.constraintComponent.value, ...names].join(' ');
@@ -298,9 +308,9 @@ function messageField(result, fallback) {
   const partsOf = parts => parts.flatMap(part => typeof part === 'number' ? valueParts(values[part]) : part);
   return size ? { size, get text() { return messages.map(({ parts }) => textOf(partsOf(parts))).join('; '); } } : field(fallback);
 }
-// budget.left is the number of results, nested details included, that the report may still hold, and
-// budget.characters the length of their JSON: a shape's sh:message or an IRI can be long. A result that
-// does not fit is left out (undefined), and the report is marked truncated.
+// budget.left is the number of results, nested details included, that the report may still hold,
+// and budget.characters the length of their JSON: a shape's sh:message or an IRI can be long. A
+// result that does not fit is left out (undefined), and the report is marked truncated.
 function serialize(result, budget) {
   const component = result.constraintComponent.value;
   const name = component.slice(SH.length).replace('ConstraintComponent','');
@@ -318,8 +328,8 @@ function serialize(result, budget) {
   if (name === 'NodeKind') { fields.expectedNodeKind = parameter('nodeKind', term => term.value.replace(SH,'sh:')); fields.actualNodeKind = field(value?.termType === 'NamedNode' ? 'iri' : value?.termType === 'BlankNode' ? 'blank' : 'literal'); }
   fields.message = messageField(result, 'SHACL '+name+' constraint failed');
   const own = Object.entries(fields).filter(([, text]) => text);
-  // {"key":"text",…,"details":[]} and the comma before the result in its list: six characters around each
-  // field, and 15 more.
+  // {"key":"text",…,"details":[]} and the comma before the result in its list: six characters
+  // around each field, and 15 more.
   const size = own.reduce((sum, [key, text]) => sum+key.length+text.size+6, 15);
   if (budget.left <= 0 || size > budget.characters) { budget.truncated = true; return undefined; }
   budget.left--; budget.characters -= size;
@@ -331,26 +341,28 @@ function serialize(result, budget) {
   }
   return { ...Object.fromEntries(own.map(([key, { text }]) => [key, text])), details };
 }
-// Results in a fixed order (focus node, shape, path, component, then the value, which only orders them
-// and is not reported), so that a cut report keeps the same results whichever order the engine found
-// them in, in full and in incremental validation. Texts that are the same for LONG characters have the
-// order of their hashes.
+// Results in a fixed order (focus node, shape, path, component, then the value, which only orders
+// them and is not reported), so that a cut report keeps the same results whichever order the engine
+// found them in, in full and in incremental validation. Texts that are the same for LONG characters
+// have the order of their hashes.
 function sortedResults(results) {
   const path = steps => steps?.length ? once(steps, 'order', () => brief(pathText(steps))) : '';
   const key = r => [briefOf(r.focusNode.term, 'order', nameOf), briefOf(r.shape.ptr.term, 'order', nameOf), path(r.path), r.constraintComponent.value, r.value ? briefOf(r.value.term, 'key', termKey) : ''].join(' ');
   return results.map(r => [key(r), r]).sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0).map(([, r]) => r);
 }
-// OneDB has no blank nodes, so the RDF lists and paths of the shapes are stored under IRIs. These are the
-// nodes the worker turns back into blank nodes: the nodes of the lists that sh:in, sh:and, sh:or, sh:xone,
-// sh:languageIn and sh:ignoredProperties name, and the path nodes that sh:path reaches (sequence and
-// alternative lists, inverse and repeated paths). An RDF list in the data stays an IRI, and so does an
-// IRI with list triples that no shape names: a triple outside the shapes cannot change what they mean.
-// Such a node may not occur as a predicate, where a blank node cannot stand.
+// OneDB has no blank nodes, so the RDF lists and paths of the shapes are stored under IRIs. These
+// are the nodes the worker turns back into blank nodes: the nodes of the lists that sh:in, sh:and,
+// sh:or, sh:xone, sh:languageIn and sh:ignoredProperties name, and the path nodes that sh:path
+// reaches (sequence and alternative lists, inverse and repeated paths). An RDF list in the data
+// stays an IRI, and so does an IRI with list triples that no shape names: a triple outside the
+// shapes cannot change what they mean. Such a node may not occur as a predicate, where a blank node
+// cannot stand.
 const LIST_PARAMETERS = ['in','and','or','xone','languageIn','ignoredProperties'].map(name => SH+name);
 const PATH_OPERATORS = ['inversePath','alternativePath','zeroOrMorePath','oneOrMorePath','zeroOrOnePath'].map(name => SH+name);
 function shapeStructure(triples, refusePredicates = true) {
   const bySubject = new Map();
-  // Only an IRI is a node of a list or path: a triple with the literal subject "L" is not about the IRI L.
+  // Only an IRI is a node of a list or path: a triple with the literal subject "L" is not about the
+  // IRI L.
   for (const t of triples) { if (t.subject.type !== 'iri') continue; const a = bySubject.get(t.subject.value) || []; a.push(t); bySubject.set(t.subject.value, a); }
   const structural = new Set();
   const one = (node, predicate) => (bySubject.get(node) || []).find(t => t.predicate.value === predicate)?.object;
@@ -378,9 +390,9 @@ function shapeStructure(triples, refusePredicates = true) {
   if (predicate) fail('A node of an RDF list or path of the shapes is used as a predicate: '+predicate.predicate.value);
   return structural;
 }
-// sh:in and sh:languageIn in place of the engine's, with the same verdicts. The engine joins the members
-// into one text for each result, for the message; here a result has the list itself, and messageField makes
-// the text when it fits. A language matches as a prefix (ADR 0006).
+// sh:in and sh:languageIn in place of the engine's, with the same verdicts. The engine joins the
+// members into one text for each result, for the message; here a result has the list itself, and
+// messageField makes the text when it fits. A language matches as a prefix (ADR 0006).
 const members = (shape, name) => [...shape.ptr.out([factory.namedNode(SH+name)]).list()].map(item => item.term);
 const listConstraint = (component, message, test, args) => ({ generic: context => context.test(test(context.valueOrNode.term), factory.namedNode(SH+component), { args, message: [factory.literal(message)], value: context.valueOrNode }) });
 function compileIn(shape) {
@@ -391,9 +403,10 @@ function compileLanguageIn(shape) {
   const tags = new Map(members(shape, 'languageIn').map(term => [term.value, term]));
   return listConstraint('LanguageInConstraintComponent', 'Language does not match any of {$languageIn}', ({ language }) => Boolean(language) && [...tags.keys()].some(tag => language.startsWith(tag)), { languageIn: [...tags.values()] });
 }
-// sh:pattern in place of the engine's, which tests the value of every term. The value of a blank node, a
-// node of the shapes' lists and paths, is its label, a hash of its IRI that no report shows; in SHACL a
-// blank node violates every pattern, as it does every sh:minLength and sh:maxLength (#221, ADR 0006).
+// sh:pattern in place of the engine's, which tests the value of every term. The value of a blank
+// node, a node of the shapes' lists and paths, is its label, a hash of its IRI that no report
+// shows; in SHACL a blank node violates every pattern, as it does every sh:minLength and
+// sh:maxLength (#221, ADR 0006).
 function compilePattern(shape) {
   const parameter = name => shape.ptr.out([factory.namedNode(SH+name)]).value;
   const pattern = parameter('pattern'), flags = parameter('flags'), regex = new RegExp(pattern, flags);
@@ -407,18 +420,19 @@ function compilePattern(shape) {
     });
   } };
 }
-// The triples that make a node part of the shapes' structure, and those that extend the structure from it.
+// The triples that make a node part of the shapes' structure, and those that extend the structure
+// from it.
 const STRUCTURE_PREDICATES = [SH+'path', ...LIST_PARAMETERS, RDF+'first', RDF+'rest', ...PATH_OPERATORS];
 const NODE_STRUCTURE_PREDICATES = [RDF+'first', RDF+'rest', ...PATH_OPERATORS];
 // A triple by its three complete terms: a literal subject "L" is not the IRI L.
 const termOf = t => [t.type, t.value, t.datatype, t.language];
 const tripleKey = t => JSON.stringify([termOf(t.subject), termOf(t.predicate), termOf(t.object)]);
-// A write must not make a node part of the shapes' lists or paths while that node carries list or path
-// triples that the write did not send itself (#163): a client without shapes:write could have planted
-// them before any shape named the node. The structure before the write is that of the validated
-// triples without those the write created, and with the deleted ones; a stored triple that the write
-// sent again was there before. A triple counts as sent when the write inserted a triple with its
-// content, so sending planted triples with the shape makes them part of it.
+// A write must not make a node part of the shapes' lists or paths while that node carries list or
+// path triples that the write did not send itself (#163): a client without shapes:write could have
+// planted them before any shape named the node. The structure before the write is that of the
+// validated triples without those the write created, and with the deleted ones; a stored triple
+// that the write sent again was there before. A triple counts as sent when the write inserted a
+// triple with its content, so sending planted triples with the shape makes them part of it.
 function refuseTakeover(triples, after, change) {
   const inserted = new Set(change.inserted), created = new Set(change.created);
   const sentTriples = triples.filter(t => inserted.has(t.id));
@@ -481,10 +495,12 @@ parentPort.on('message', async ({ triples, explicitShapes, subject, inspect, foc
     const shapeSubjects = new Set(shapes.quads.map(q => q.subject.value));
     parentPort.postMessage({ result: { valid: violations.length === 0, conforms: relevant.length === 0, errors, warnings, appliedShapeIds, ...(budget.truncated ? {truncated:true} : {}), ...(inspect ? {shapeTriples:triples.filter(t => shapeSubjects.has(term(t.subject).value))} : {}) } });
   } catch (error) {
-    // Only the worker's own refusal passes its code; anything else, a Node error code included, is an engine failure.
+    // Only the worker's own refusal passes its code; anything else, a Node error code included, is
+    // an engine failure.
     parentPort.postMessage({ error: { code: error.code === 'InvalidShapesGraph' ? 'InvalidShapesGraph' : 'ValidationEngineFailure', message: error.message } });
   } finally {
-    // The shapes stay for the next validation, and what is known of them refers to the data of this one.
+    // The shapes stay for the next validation, and what is known of them refers to the data of this
+    // one.
     facts = new WeakMap(); texts = new Map();
   }
 });

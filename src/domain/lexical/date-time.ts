@@ -2,7 +2,9 @@ import { BadRequestException } from '@nestjs/common';
 
 const DATE_TIME_LOOKALIKE_PATTERN =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+\-]\d{2}:\d{2})?$/;
-/** The lexical form of `xsd:dateTime` that HD accepts: a four-digit year and an explicit time zone. */
+/**
+ * The lexical form of `xsd:dateTime` that HD accepts: a four-digit year and an explicit time zone.
+ */
 const DATE_TIME_PATTERN =
   /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(Z|[+\-]\d{2}:\d{2})$/;
 /**
@@ -40,8 +42,8 @@ export function isCalendarDate(year: number, month: number, day: number): boolea
 }
 
 /**
- * Validates an `xsd:dateTime` against its lexical form, with a time zone (`Z` or `±hh:mm`) and a year
- * from 0001 to 9999, and returns the instant in UTC in its canonical form, to the millisecond:
+ * Validates an `xsd:dateTime` against its lexical form, with a time zone (`Z` or `±hh:mm`) and a
+ * year from 0001 to 9999, and returns the instant in UTC in its canonical form, to the millisecond:
  * `YYYY-MM-DDThh:mm:ss.fffZ`. `24:00:00` is the start of the next day, as XSD defines.
  */
 export function normalizeAndValidateDateTimeLiteral(value: string, fieldName: string): string {

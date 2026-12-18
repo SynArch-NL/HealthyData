@@ -71,8 +71,8 @@ export function auditCounts(body: unknown): AuditCounts {
  * One structured log line per write request (ADR 0001, decision 4), and per read request with
  * `AUDIT_LOG_READS=true`: the client, its credential type, `x-on-behalf-of`, method, route
  * pattern, status, duration, the counts of the write and whether it committed. Logger context
- * `Audit`, on the audit channel that every LOG_LEVEL writes; requests the guard refuses are logged by
- * the guard.
+ * `Audit`, on the audit channel that every LOG_LEVEL writes; requests the guard refuses are logged
+ * by the guard.
  */
 @Injectable()
 export class AuditInterceptor implements NestInterceptor {

@@ -61,8 +61,8 @@ export class ValueReadService {
   }
 
   /**
-   * `plannedReadValue` for several values, with each float as PostgreSQL reads it back: one query on
-   * `executor` for all of them, none without a float.
+   * `plannedReadValue` for several values, with each float as PostgreSQL reads it back: one query
+   * on `executor` for all of them, none without a float.
    */
   async plannedReadValues(
     resolved: readonly ResolvedValueWrite[],
@@ -153,8 +153,9 @@ export class ValueReadService {
  * What reading a value back gives once it is stored, computed from what the mapping writes
  * (`resolveOneDbWriteMapping`). A dry run of a transaction validates these, so that it judges what
  * the commit stores and reads back (#121). Every column returns what was written, apart from a
- * `real`, whose read-back `plannedReadValues` asks the database for, and text with a lone surrogate:
- * node-postgres encodes it as UTF-8 with U+FFFD in its place (#176), as `asStoredText` does.
+ * `real`, whose read-back `plannedReadValues` asks the database for, and text with a lone
+ * surrogate: node-postgres encodes it as UTF-8 with U+FFFD in its place (#176), as `asStoredText`
+ * does.
  */
 export function plannedReadValue(resolved: ResolvedValueWrite): ValueReadResult {
   const { mapping, qualifier } = resolved;
@@ -217,9 +218,9 @@ function normalizeReadValue(
 }
 
 /**
- * A stored float or double. HD stores finite values only, but a value that an earlier version stored
- * as infinity (#182) reads back in the canonical XSD form, `INF` or `-INF`, not as JavaScript's
- * `Infinity`, which is no XSD lexical form.
+ * A stored float or double. HD stores finite values only, but a value that an earlier version
+ * stored as infinity (#182) reads back in the canonical XSD form, `INF` or `-INF`, not as
+ * JavaScript's `Infinity`, which is no XSD lexical form.
  */
 function normalizeFloatingPointReadValue(rawValue: StoredPrimitiveValue): SupportedPrimitiveValue {
   if (rawValue === Number.POSITIVE_INFINITY) return 'INF';
@@ -257,8 +258,8 @@ function normalizeTimeReadValue(rawValue: StoredPrimitiveValue): string {
 
 /**
  * The stored `timestamp`, in UTC, as an `xsd:dateTime`. `DatabaseService` reads it as PostgreSQL's
- * text: a `Date` that node-postgres would build from it goes through the process's local time, which
- * moves the instants in a daylight-saving gap and loses the microseconds.
+ * text: a `Date` that node-postgres would build from it goes through the process's local time,
+ * which moves the instants in a daylight-saving gap and loses the microseconds.
  */
 function normalizeDateTimeReadValue(rawValue: StoredPrimitiveValue): string {
   const dateTime = typeof rawValue === 'string' ? dateTimeFromStoredTimestamp(rawValue) : undefined;

@@ -150,13 +150,13 @@ export function loadPgSslMaterial(settings: PgSslSettings): PgSslMaterial {
  *
  * With `require` and `verify-full`, HD presents its client certificate when `DB_SSL_CERT` and
  * `DB_SSL_KEY` are set. `verify-full` checks the certificate against `pgVerifiedName` itself and
- * ignores the name Node passes. Node checks against `servername`, else `host`, else the DNS name the
- * socket connected to, else `localhost`. node-postgres sets `servername` to a DNS `DB_HOST` itself,
- * replacing HD's, and since 8.23.1 also passes `host`. Before that, Node checked an IP address
- * without `DB_SSL_SERVERNAME` against `localhost`, so without this check a certificate for `localhost`
- * would have passed; since 8.23.1 Node checks the same name as `pgVerifiedName`. HD keeps its own
- * check so that the verified name does not depend on the node-postgres version, which `package.json`
- * allows from 8.13.1, and is decided in one place.
+ * ignores the name Node passes. Node checks against `servername`, else `host`, else the DNS name
+ * the socket connected to, else `localhost`. node-postgres sets `servername` to a DNS `DB_HOST`
+ * itself, replacing HD's, and since 8.23.1 also passes `host`. Before that, Node checked an IP
+ * address without `DB_SSL_SERVERNAME` against `localhost`, so without this check a certificate for
+ * `localhost` would have passed; since 8.23.1 Node checks the same name as `pgVerifiedName`. HD
+ * keeps its own check so that the verified name does not depend on the node-postgres version, which
+ * `package.json` allows from 8.13.1, and is decided in one place.
  */
 export function pgSslOptions(
   settings: PgSslSettings,
@@ -197,7 +197,10 @@ function readContent(settings: PgSslSettings): PgSslContent {
   };
 }
 
-/** PEM content as given (a `\n` escape, as in a one-line `.env` value, counts as a newline), or the file it names. */
+/**
+ * PEM content as given (a `\n` escape, as in a one-line `.env` value, counts as a newline), or the
+ * file it names.
+ */
 function readCa(value: string): Buffer {
   return isPemContent(value) ? Buffer.from(value.replace(/\\n/g, '\n')) : readFileSync(value);
 }

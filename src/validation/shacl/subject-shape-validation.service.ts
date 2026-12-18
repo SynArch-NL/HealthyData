@@ -6,7 +6,10 @@ import type { ShapeDefinition } from './shape-definition';
 import { SUBJECT_GRAPH_REPOSITORY, type SubjectGraphRepository } from './subject-graph.repository';
 import type { ShapeValidationResult, SubjectValidationGraph } from './validation.types';
 
-/** The legacy subject routes: they read the subject's graph and take their verdict from `CoreValidationService`. */
+/**
+ * The legacy subject routes: they read the subject's graph and take their verdict from
+ * `CoreValidationService`.
+ */
 @Injectable()
 export class SubjectShapeValidationService {
   constructor(
@@ -38,11 +41,11 @@ export class SubjectShapeValidationService {
   }
 
   /**
-   * The legacy subject routes read the whole store and validate it, as an audit does, so they take the
-   * validation lock for it: a write then waits for them at most DB_LOCK_TIMEOUT_MS instead of without a
-   * limit in the validator's queue (#165). An unknown subject answers 404 before the lock is waited
-   * for; the graph is read again under it. A caller must not hold the lock already: the in-process
-   * queue of the lock would make it wait for itself until DB_LOCK_TIMEOUT_MS.
+   * The legacy subject routes read the whole store and validate it, as an audit does, so they take
+   * the validation lock for it: a write then waits for them at most DB_LOCK_TIMEOUT_MS instead of
+   * without a limit in the validator's queue (#165). An unknown subject answers 404 before the lock
+   * is waited for; the graph is read again under it. A caller must not hold the lock already: the
+   * in-process queue of the lock would make it wait for itself until DB_LOCK_TIMEOUT_MS.
    */
   private async auditUnderLock(
     subjectValueListId: string,

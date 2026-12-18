@@ -48,7 +48,10 @@ export function attributionParameters(client: RequestClient): [string, string, s
 /** What `/health` reports about the TLS of the database connection. */
 export interface DatabaseSslStatus {
   mode: DbSslMode;
-  /** Expiry of the server certificate seen at the most recent TLS handshake (ISO 8601); null before one, or without TLS. */
+  /**
+   * Expiry of the server certificate seen at the most recent TLS handshake (ISO 8601); null before
+   * one, or without TLS.
+   */
   serverCertificateNotAfter: string | null;
   /** Expiry of the client certificate new connections present (ISO 8601); null without one. */
   clientCertificateNotAfter: string | null;
@@ -71,19 +74,24 @@ const KEEPALIVE_INITIAL_DELAY_MS = 10_000;
 
 /**
  * How much longer than `statement_timeout` HD waits for the reply to a statement before it ends the
- * connection itself. PostgreSQL cancels a statement that runs too long and answers; this limit is for
- * a reply that never comes. A server or proxy that keeps the connection open without answering
- * acknowledges HD's data and keepalive probes, so TCP never gives up on it; a host that has gone while
- * HD's data is unacknowledged, TCP gives up on only after minutes.
+ * connection itself. PostgreSQL cancels a statement that runs too long and answers; this limit is
+ * for a reply that never comes. A server or proxy that keeps the connection open without answering
+ * acknowledges HD's data and keepalive probes, so TCP never gives up on it; a host that has gone
+ * while HD's data is unacknowledged, TCP gives up on only after minutes.
  */
 const REPLY_GRACE_MS = 5_000;
 
-/** PostgreSQL's largest value for a time setting in milliseconds, such as idle_in_transaction_session_timeout. */
+/**
+ * PostgreSQL's largest value for a time setting in milliseconds, such as
+ * idle_in_transaction_session_timeout.
+ */
 const MAX_SETTING_MS = 2_147_483_647;
 
 /** Bounds the wait for the lock that follows it to the rest of the caller's time limit. */
 const LOCK_TIMEOUT_SQL = "SELECT set_config('lock_timeout', $1, true)";
-/** After the lock: the database's or role's own lock_timeout again, for the rest of the transaction. */
+/**
+ * After the lock: the database's or role's own lock_timeout again, for the rest of the transaction.
+ */
 const RESET_LOCK_TIMEOUT_SQL = 'SET LOCAL lock_timeout TO DEFAULT';
 /** pg-pool's error when no pooled connection becomes free within connectionTimeoutMillis. */
 const POOL_WAIT_TIMEOUT = 'timeout exceeded when trying to connect';
@@ -138,9 +146,13 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
   private readonly fileWatch: FileWatch | undefined;
   private serverCertificateNotAfter: string | null = null;
   private reloading: Promise<boolean> | undefined;
-  /** Content of the last replacement that failed to load; tried again only when the files change. */
+  /**
+   * Content of the last replacement that failed to load; tried again only when the files change.
+   */
   private failedDigest: string | undefined;
-  /** Content of the last replacement that loaded but could not connect, so the error is logged once. */
+  /**
+   * Content of the last replacement that loaded but could not connect, so the error is logged once.
+   */
   private unconnectedDigest: string | undefined;
   private destroyed = false;
   /** Transactions that take an exclusive lock wait here, without a pooled connection. */
@@ -187,7 +199,8 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
         return await this.executeQuery<T>(client, sql, params);
       } catch (error: unknown) {
         failure ??= error instanceof Error ? error : new Error(String(error));
-        // As in a transaction: an ended connection is the database's unavailability, not HD's fault.
+        // As in a transaction: an ended connection is the database's unavailability, not HD's
+        // fault.
         if (connectionLost && !(error instanceof HttpException && error.getStatus() < 500)) {
           throw new ServiceUnavailableException('Database connection lost');
         }
@@ -303,9 +316,11 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
         await this.rollbackQuietly(client, () => connectionError !== undefined);
       }
 
-      // A caller's error (4xx) stays what it is; anything else on a lost connection is the database's.
+      // A caller's error (4xx) stays what it is; anything else on a lost connection is the
+      // database's.
       if (connectionError && !(error instanceof HttpException && error.getStatus() < 500)) {
-        // executeQuery has logged an HttpException already; BEGIN, the attribution and COMMIT have not.
+        // executeQuery has logged an HttpException already; BEGIN, the attribution and COMMIT have
+        // not.
         if (!(error instanceof HttpException)) {
           this.logger.error(
             `PostgreSQL transaction failed on a lost connection${describeSqlState(error)}${committing ? '; whether its COMMIT took effect is unknown' : ''}`,
@@ -547,8 +562,8 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
     try {
       return await pool.connect();
     } catch (error: unknown) {
-      // A busy pool is a time limit, like a cancelled statement: a warning without a stack. A database
-      // that cannot be reached or refuses the connection is an error.
+      // A busy pool is a time limit, like a cancelled statement: a warning without a stack. A
+      // database that cannot be reached or refuses the connection is an error.
       if (error instanceof Error && error.message === POOL_WAIT_TIMEOUT) {
         this.logger.warn(
           `No pooled PostgreSQL connection became free within ${this.config.DB_POOL_ACQUIRE_TIMEOUT_MS} ms`,
@@ -573,8 +588,8 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
   }
 
   /**
-   * PostgreSQL's limit on a session idle in a transaction (see createGeneration), at most the largest
-   * value PostgreSQL takes: above it, every connection would fail to start.
+   * PostgreSQL's limit on a session idle in a transaction (see createGeneration), at most the
+   * largest value PostgreSQL takes: above it, every connection would fail to start.
    */
   private idleInTransactionLimitMs(): number {
     return Math.min(
@@ -584,9 +599,9 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
   }
 
   /**
-   * One statement on the health pool's connection, within the reply limit: a database that keeps the
-   * connection open without answering does not hold up `GET /health`. As pg-pool's own pool.query, a
-   * client that failed is removed from the pool.
+   * One statement on the health pool's connection, within the reply limit: a database that keeps
+   * the connection open without answering does not hold up `GET /health`. As pg-pool's own
+   * pool.query, a client that failed is removed from the pool.
    */
   private async checkHealth(pool: Pool): Promise<void> {
     const client = await pool.connect();
@@ -647,7 +662,8 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
     } catch (error: unknown) {
       const sqlState = extractSqlState(error);
 
-      // A time limit, not a fault of the statement: logged as a warning, without the statement's text.
+      // A time limit, not a fault of the statement: logged as a warning, without the statement's
+      // text.
       if (sqlState === QUERY_CANCELED || sqlState === LOCK_NOT_AVAILABLE) {
         this.logger.warn(
           `PostgreSQL ${sqlState === QUERY_CANCELED ? 'cancelled a statement' : 'stopped waiting for a lock'} (SQLSTATE ${sqlState})`,

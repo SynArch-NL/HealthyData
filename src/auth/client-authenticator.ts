@@ -10,7 +10,10 @@ import { isCurrent, type PresentedCertificate, presentedCertificate } from './cl
 import { matchSecret, parseBearer } from './client-credentials';
 import { markAudited, type RequestClient } from './request-context';
 
-/** The body of every 401, whatever the reason, so a caller cannot tell an unknown id from a wrong secret. */
+/**
+ * The body of every 401, whatever the reason, so a caller cannot tell an unknown id from a wrong
+ * secret.
+ */
 export const AUTHENTICATION_REQUIRED_MESSAGE = 'Authentication required';
 export const ON_BEHALF_OF_HEADER = 'x-on-behalf-of';
 const ON_BEHALF_OF_MAX_LENGTH = 256;
@@ -81,8 +84,8 @@ export function refusalDetails(
 
 /**
  * `x-on-behalf-of`: optional and opaque, at most 256 printable characters in UTF-8; anything else
- * is a 400. Node decodes header bytes as Latin-1, so the value is decoded again as UTF-8; bytes that
- * are no valid UTF-8 are refused, not replaced. An empty header counts as absent.
+ * is a 400. Node decodes header bytes as Latin-1, so the value is decoded again as UTF-8; bytes
+ * that are no valid UTF-8 are refused, not replaced. An empty header counts as absent.
  */
 export function parseOnBehalfOf(value: string | string[] | undefined): string | undefined {
   if (value === undefined || value === '') {
@@ -160,7 +163,8 @@ export class ClientAuthenticator {
     const bearerPresented = authorization !== undefined && authorization !== '';
     const mode = this.config.TLS_CLIENT_CERT;
     // A certificate that verified at the handshake but has expired since: the connection outlived
-    // it. The answer closes the connection, so the client's next one presents its renewed certificate.
+    // it. The answer closes the connection, so the client's next one presents its renewed
+    // certificate.
     let certificateExpired: true | undefined;
     const certificate = mode !== 'off' ? presentedCertificate(socket) : undefined;
 
@@ -253,10 +257,10 @@ export class ClientAuthenticator {
   }
 
   /**
-   * One warning line with logger context `Audit` when the bearer credential (or, under AUTH_DISABLED,
-   * the anonymous client) authenticated a request whose connection presented a client certificate
-   * that did not (`TLS_CLIENT_CERT=optional`), once per connection. The request itself is served and
-   * audited as usual.
+   * One warning line with logger context `Audit` when the bearer credential (or, under
+   * AUTH_DISABLED, the anonymous client) authenticated a request whose connection presented a
+   * client certificate that did not (`TLS_CLIENT_CERT=optional`), once per connection. The request
+   * itself is served and audited as usual.
    */
   logIgnoredCertificate(
     request: FastifyRequest,
@@ -290,9 +294,9 @@ export class ClientAuthenticator {
 }
 
 /**
- * One warning line with logger context `Audit` for a refused request, on the audit channel, also for
- * a refusal that a handler makes after the guard; the request counts as audited, so no other line
- * follows.
+ * One warning line with logger context `Audit` for a refused request, on the audit channel, also
+ * for a refusal that a handler makes after the guard; the request counts as audited, so no other
+ * line follows.
  */
 export function writeRefusalLine(
   request: FastifyRequest,

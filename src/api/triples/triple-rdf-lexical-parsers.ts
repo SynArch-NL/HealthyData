@@ -211,8 +211,8 @@ function parseCanonicalIntegerString(
     throw new BadRequestException(`${fieldName} must be a whole-number string`);
   }
 
-  // No integer type holds more digits than PostgreSQL's numeric, and `BigInt` takes seconds to parse a
-  // token of the body's size, so a longer one is refused first (#178).
+  // No integer type holds more digits than PostgreSQL's numeric, and `BigInt` takes seconds to
+  // parse a token of the body's size, so a longer one is refused first (#178).
   if (integerDigitCount(normalized) > NUMERIC_MAX_INTEGER_DIGITS) {
     throw new BadRequestException(
       datatype === 'xsd:integer'

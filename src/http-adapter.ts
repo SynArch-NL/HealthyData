@@ -39,7 +39,10 @@ export function setRouterErrorHandler(fastify: FastifyInstance, handler: RouterE
   routerErrorHandlers.set(fastify, handler);
 }
 
-/** HD's error payload for a request the router refused, with the status text, never the caller's text. */
+/**
+ * HD's error payload for a request the router refused, with the status text, never the caller's
+ * text.
+ */
 export function routerErrorPayload(error: FastifyError, request: FastifyRequest) {
   const statusCode = error.statusCode ?? 400;
   return {

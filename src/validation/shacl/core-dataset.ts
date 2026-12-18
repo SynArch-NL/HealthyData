@@ -67,12 +67,17 @@ const PATH_OPERATORS = [
   'oneOrMorePath',
   'zeroOrOnePath',
 ].map((name) => SH + name);
-/** The predicates that make their subject a shape for the validation worker, and its two shape classes. */
+/**
+ * The predicates that make their subject a shape for the validation worker, and its two shape
+ * classes.
+ */
 const SHAPE_PARAMETERS = new Set(
   [...SHACL_CORE_PARAMETERS, ...SHACL_EXTENSION_ROOTS].map((name) => SH + name),
 );
 const SHAPE_CLASSES = [SH + 'NodeShape', SH + 'PropertyShape'];
-/** Declarations the worker refuses wherever they are stored; their triples are returned as they are. */
+/**
+ * Declarations the worker refuses wherever they are stored; their triples are returned as they are.
+ */
 const REFUSED_CLASSES = SHACL_REFUSED_CLASSES.map((name) => SH + name);
 const OWL_IMPORTS = 'http://www.w3.org/2002/07/owl#imports';
 
@@ -83,12 +88,12 @@ type Role = 'shape' | 'path' | 'list' | 'shape list' | 'path list';
  * The subjects whose triples make up the shapes, from the triples with SHACL, list and subclass
  * predicates: the closure the validation worker's shape check walks (core-worker-source.ts). The
  * roots are the worker's: a subject with a SHACL Core parameter or a predicate of an unsupported
- * extension, or typed `sh:NodeShape` or `sh:PropertyShape`. Each node is walked once per role, whatever the order of the triples, and
- * with a work list rather than recursion, so deep paths and long lists do not exhaust the stack.
- * The subjects of `owl:imports` and of the SHACL classes the worker refuses (`SHACL_REFUSED_CLASSES`)
- * are returned with their triples, not walked: the worker refuses a store that holds them.
- * IRIs only: the worker also counts a literal subject with a SHACL parameter as a shape, which names
- * no node of the store.
+ * extension, or typed `sh:NodeShape` or `sh:PropertyShape`. Each node is walked once per role,
+ * whatever the order of the triples, and with a work list rather than recursion, so deep paths and
+ * long lists do not exhaust the stack. The subjects of `owl:imports` and of the SHACL classes the
+ * worker refuses (`SHACL_REFUSED_CLASSES`) are returned with their triples, not walked: the worker
+ * refuses a store that holds them. IRIs only: the worker also counts a literal subject with a SHACL
+ * parameter as a shape, which names no node of the store.
  */
 export function shapeNodes(structure: readonly CoreTriple[]): Set<string> {
   const bySubject = new Map<string, CoreTriple[]>();
@@ -263,7 +268,8 @@ export class CoreDatasetRepository {
       triplesWithObjects: async (predicates, nodes) => {
         if (predicates.length === 0 || nodes.length === 0) return [];
         // One lookup for the predicates and the IRI nodes together, then one per value table of the
-        // literal nodes: the executor can be a transaction's client, which runs one query at a time.
+        // literal nodes: the executor can be a transaction's client, which runs one query at a
+        // time.
         const iriNodes = nodes.filter((node) => node.type === 'iri').map((node) => node.value);
         const stored = await this.storedIris(executor, [...predicates, ...iriNodes]);
         const wantedPredicates = new Set(predicates),
@@ -311,10 +317,10 @@ export class CoreDatasetRepository {
    * an RDF list that hangs, directly or through enclosing lists, from a triple with a SHACL
    * predicate: the list of `sh:in` or `sh:and`, a sequence `sh:path`, the list under
    * `sh:inversePath` or `sh:alternativePath`, a sequence nested in a sequence. The lists are walked
-   * back over `rdf:rest` (to the head) and `rdf:first` (to the enclosing list). A subject counts as a
-   * list node when it has a stored `rdf:first` or `rdf:rest`, or when it is in `listSubjects` (list
-   * nodes of the change). A class or a property that a shape names is not part of it. Only an IRI
-   * object counts: the IRI table holds IRIs alone, so the string literal
+   * back over `rdf:rest` (to the head) and `rdf:first` (to the enclosing list). A subject counts as
+   * a list node when it has a stored `rdf:first` or `rdf:rest`, or when it is in `listSubjects`
+   * (list nodes of the change). A class or a property that a shape names is not part of it. Only an
+   * IRI object counts: the IRI table holds IRIs alone, so the string literal
    * "http://www.w3.org/ns/shacl#NodeShape" does not make its subject a shape. Reads the triples of
    * the subjects and the list chains behind their list nodes, through the indexes on the `Triples`
    * columns.
@@ -370,16 +376,16 @@ export class CoreDatasetRepository {
   }
 
   /**
-   * The triples of the stored shapes, as the validation worker collects them, without validating: all
-   * triples of every shape (a subject with a SHACL Core parameter, or typed `sh:NodeShape` or
+   * The triples of the stored shapes, as the validation worker collects them, without validating:
+   * all triples of every shape (a subject with a SHACL Core parameter, or typed `sh:NodeShape` or
    * `sh:PropertyShape`), of the shapes they name (`sh:property`, `sh:node`, `sh:not`,
    * `sh:qualifiedValueShape`, the members of `sh:and`, `sh:or`, `sh:xone`), of the nodes of their
    * RDF lists and of their path nodes, and every `rdfs:subClassOf` triple with all triples of its
    * subject (see `shapeNodes`, which also names the one difference with the worker). Reads the
    * triples with those predicates first, at most `limit` (SHACL_MAX_DATA_TRIPLES, as a full read;
-   * 503 ValidationResourceLimit above it), then the triples of the nodes found; without an executor,
-   * both in one read-only snapshot. Only the first read is capped: the second reads the triples of
-   * the shape nodes, a part of a store that validated writes keep below the same limit.
+   * 503 ValidationResourceLimit above it), then the triples of the nodes found; without an
+   * executor, both in one read-only snapshot. Only the first read is capped: the second reads the
+   * triples of the shape nodes, a part of a store that validated writes keep below the same limit.
    */
   async readShapeTriples(limit: number, executor?: QueryExecutor): Promise<CoreTriple[]> {
     // Two phases, so one snapshot: a shape write that commits in between must not mix two states.
@@ -491,9 +497,9 @@ for (const type of TRIPLE_RAW_DATATYPES) {
  * goes to its table with its language, a literal of a datatype with a table of its own to that
  * table, any other literal is a typed literal. A value that the mapping refuses throws
  * {@link UnreadableNode}. Stored literals can read back in such a form: a float that an earlier
- * version stored as infinity reads back as "INF", which the mapping refuses; a dateTime after the year
- * 9999 that an older version wrote, or a date before the common era that SQL outside the API wrote,
- * have no form the mapping takes.
+ * version stored as infinity reads back as "INF", which the mapping refuses; a dateTime after the
+ * year 9999 that an older version wrote, or a date before the common era that SQL outside the API
+ * wrote, have no form the mapping takes.
  */
 export function literalStorageInput(term: CoreTerm): ValueStorageInput {
   const datatype = term.datatype ?? STRING_DATATYPE;
@@ -538,9 +544,10 @@ export function inputTriple(input: TripleCreateInput, id: string): CoreTriple {
 }
 
 /**
- * Hash exact, ordered stored triples of all touched subjects (including empty graphs). A subject is a
- * term: an IRI and a literal of the same spelling have two graphs, in both validation modes. The hash
- * names the subjects by value, so that of IRI subjects does not depend on how they were selected.
+ * Hash exact, ordered stored triples of all touched subjects (including empty graphs). A subject is
+ * a term: an IRI and a literal of the same spelling have two graphs, in both validation modes. The
+ * hash names the subjects by value, so that of IRI subjects does not depend on how they were
+ * selected.
  */
 export function stateHash(triples: CoreTriple[], subjects: readonly CoreTerm[]): string {
   const touched = [...new Set(subjects.map((subject) => subject.value))].sort();

@@ -10,7 +10,9 @@ const booleanFlag = z
   .default('false')
   .transform((value) => value === 'true');
 
-/** A time limit in milliseconds: at least 1 and at most a day, within what a Node timer can hold. */
+/**
+ * A time limit in milliseconds: at least 1 and at most a day, within what a Node timer can hold.
+ */
 const timeLimit = z.coerce
   .number()
   .int()
@@ -63,7 +65,8 @@ const envSchema = z
       .min(1024)
       .max(64 * 1024 * 1024)
       .default(8 * 1024 * 1024),
-    // How long a client may take to send a whole request, headers and body; Fastify's requestTimeout.
+    // How long a client may take to send a whole request, headers and body; Fastify's
+    // requestTimeout.
     HTTP_REQUEST_TIMEOUT_MS: timeLimit.default(60000),
     // HTTPS listener (ADR 0001, decision 6). `off` is for `npm run dev` outside Docker and for the
     // test suites only, and is refused in production.
@@ -75,7 +78,8 @@ const envSchema = z
     TLS_MIN_VERSION: z.enum(['TLSv1.2', 'TLSv1.3']).default('TLSv1.2'),
     // Client certificates (mutual TLS, src/auth/client-authenticator.ts): off, optional (a verified
     // certificate authenticates its client, otherwise the bearer credential) or required (every
-    // request outside /health and /docs needs one). The root they must chain to: a file path, watched.
+    // request outside /health and /docs needs one). The root they must chain to: a file path,
+    // watched.
     TLS_CLIENT_CA_FILE: z.string().trim().default(''),
     TLS_CLIENT_CERT: z.enum(['off', 'optional', 'required']).default('off'),
     // The clients of HD with their scopes and hashed secrets (src/auth/auth.config.ts).
@@ -85,18 +89,19 @@ const envSchema = z
     AUTH_DISABLED: booleanFlag,
     // Writes the audit line for read routes too, not only for writes.
     AUDIT_LOG_READS: booleanFlag,
-    // Maxima of POST /triples/subjects/search: the number of patterns (the statement has one EXISTS per
-    // pattern, whose planning time grows faster than their number), and of objects over all patterns.
+    // Maxima of POST /triples/subjects/search: the number of patterns (the statement has one EXISTS
+    // per pattern, whose planning time grows faster than their number), and of objects over all
+    // patterns.
     TRIPLE_SEARCH_MAX_PATTERNS: z.coerce.number().int().min(1).max(50).default(20),
     TRIPLE_SEARCH_MAX_OBJECTS: z.coerce.number().int().min(1).max(50000).default(10000),
     SHACL_MUTATION_TIMEOUT_MS: z.coerce.number().int().min(1).default(30000),
     SHACL_AUDIT_TIMEOUT_MS: z.coerce.number().int().min(1).default(300000),
     SHACL_MAX_DATA_TRIPLES: z.coerce.number().int().min(1).default(250000),
-    // Results in one validation report, nested details included; a report with more is cut and marked
-    // truncated, violations kept before warnings.
+    // Results in one validation report, nested details included; a report with more is cut and
+    // marked truncated, violations kept before warnings.
     SHACL_MAX_REPORT_RESULTS: z.coerce.number().int().min(1).max(100000).default(1000),
-    // Heap of the SHACL validation worker. A full validation holds the whole dataset in memory, so a
-    // larger SHACL_MAX_DATA_TRIPLES needs a larger heap.
+    // Heap of the SHACL validation worker. A full validation holds the whole dataset in memory, so
+    // a larger SHACL_MAX_DATA_TRIPLES needs a larger heap.
     SHACL_WORKER_MAX_OLD_GENERATION_MB: z.coerce.number().int().min(64).max(65536).default(512),
     // Validate a write against the focus nodes it can affect instead of the whole dataset
     // (src/validation/shacl/core-incremental.ts). Off by default.
@@ -107,7 +112,8 @@ const envSchema = z
       context.addIssue({ code: 'custom', path: [path], message });
     const production = env.NODE_ENV === 'production';
 
-    // A stack without clients fails in its log instead of answering 401 behind a green health check.
+    // A stack without clients fails in its log instead of answering 401 behind a green health
+    // check.
     if (env.AUTH_CLIENTS.length === 0 && !env.AUTH_DISABLED) {
       refuse('AUTH_CLIENTS', 'at least one client is required unless AUTH_DISABLED=true');
     }

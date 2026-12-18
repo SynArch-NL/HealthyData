@@ -42,8 +42,8 @@ export function nestsDeeperThan(value: unknown, limit: number): boolean {
 }
 
 /**
- * Refuses a request body nested deeper than MAX_BODY_DEPTH with 400, after Fastify has parsed it and
- * before any route handler, guard or pipe sees it: the global ValidationPipe walks a body
+ * Refuses a request body nested deeper than MAX_BODY_DEPTH with 400, after Fastify has parsed it
+ * and before any route handler, guard or pipe sees it: the global ValidationPipe walks a body
  * recursively. The refusal is the caller's error, logged as a warning with its code.
  */
 export function limitBodyDepth(fastify: FastifyInstance): void {

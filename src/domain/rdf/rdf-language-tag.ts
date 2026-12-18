@@ -29,7 +29,8 @@ export function normalizeLanguageTag(tag: string): string | undefined {
 
   const normalized = tag.toLowerCase();
   const subtags = normalized.split('-');
-  // The extensions start at the first singleton; the private use part (after `x`) has no uniqueness rule.
+  // The extensions start at the first singleton; the private use part (after `x`) has no uniqueness
+  // rule.
   const firstSingleton = subtags.findIndex((subtag, index) => index > 0 && subtag.length === 1);
   const privateUse = subtags.indexOf('x');
   const variants = subtags

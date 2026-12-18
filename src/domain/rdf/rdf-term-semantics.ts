@@ -50,8 +50,8 @@ export function defaultRdfSemanticsForDatatype(datatype: TripleRawDatatype): Rdf
 }
 
 /**
- * The RDF term that a stored value is: each typed value table holds one term kind (ADR 0002), so the
- * table decides, and `dtTypedLiteral` carries the datatype of its literal.
+ * The RDF term that a stored value is: each typed value table holds one term kind (ADR 0002), so
+ * the table decides, and `dtTypedLiteral` carries the datatype of its literal.
  */
 export function inferRdfSemanticsFromStoredValue(storedValue: ValueReadResult): RdfTermSemantics {
   switch (storedValue.dataType) {

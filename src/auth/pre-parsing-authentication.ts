@@ -23,7 +23,9 @@ import {
 } from './request-context';
 import { ROUTE_CONFIG_SCOPES } from './require-scopes.decorator';
 
-/** Route patterns that need no credentials: `/health` (`@Public()`) and the OpenAPI document and UI. */
+/**
+ * Route patterns that need no credentials: `/health` (`@Public()`) and the OpenAPI document and UI.
+ */
 export const PUBLIC_ROUTES: readonly string[] = ['/health'];
 const PUBLIC_PREFIX = '/docs';
 
@@ -41,8 +43,8 @@ export function isPublicRoute(routeUrl: string | undefined): boolean {
  * Refuses a request without valid credentials in Fastify's `onRequest` hook, before its body is
  * parsed: an anonymous caller cannot make HD parse a body up to HTTP_BODY_LIMIT_BYTES, and gets
  * the same 401 for broken JSON as for any other request. A valid client certificate or bearer
- * credential and AUTH_DISABLED pass; the guard checks the route's scopes. The answer is the body the exception
- * filter writes for the guard's 401.
+ * credential and AUTH_DISABLED pass; the guard checks the route's scopes. The answer is the body
+ * the exception filter writes for the guard's 401.
  *
  * The hook keeps who it authenticated on the request. A request that Fastify answers before the
  * guard and the audit interceptor run (a body it cannot parse, 400; a body above
@@ -127,8 +129,9 @@ export class PreParsingAuthentication implements OnModuleInit {
   /**
    * Authenticates a request before the guard, for the hook and for a request the router refused.
    * Closes a connection that outlived its client certificate, and writes the `certificate-ignored`
-   * line for a client that authenticated otherwise: here too, not only in the guard, because Fastify
-   * answers some requests before the guard runs. One line per connection, whichever logs first.
+   * line for a client that authenticated otherwise: here too, not only in the guard, because
+   * Fastify answers some requests before the guard runs. One line per connection, whichever logs
+   * first.
    */
   private authenticate(request: FastifyRequest, reply: FastifyReply): Authentication {
     const authentication = this.authenticator.authenticate(request.headers, request.raw.socket);

@@ -23,6 +23,10 @@ Use the `docs/commits/` folder for this.
 
 Write documentation and commit notes in English.
 
+## Code style
+
+Biome formats the TypeScript and JavaScript, as `biome.json` sets it. Run `npm run format` before a commit; CI fails on a file that is not in that form (`npm run check:format`). A comment line of `src/` fits in 100 characters as well, which the formatter leaves to you and `tests/source-rules.spec.ts` checks.
+
 ## Local configuration
 
 - Local `.env` files do not belong in Git.

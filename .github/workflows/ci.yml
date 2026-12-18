@@ -123,6 +123,9 @@ jobs:
 
       - run: npm ci
 
+      # The code is in the form of the formatter (biome.json); `npm run format` writes it.
+      - run: npm run check:format
+
       - run: npm run typecheck
 
       - run: npm run build

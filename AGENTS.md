@@ -37,6 +37,7 @@ Each rule names what enforces it. "Review only" means that no test or check does
 | The SHACL, RDF and XSD namespaces, the key of the validation lock and the limits of the bounded integer types are each declared once in `src/`. | `tests/source-rules.spec.ts`. Listed: the copies of the namespaces in `src/validation/shacl` (#141). |
 | A log line has the text of an error (its message, its stack or the error itself) only through `escapeLogText` or `stackForLog`. | `tests/source-rules.spec.ts`, which follows the text through constants, parameters, callbacks and functions of `src/`. Text read from a property of an object, and output without a logger: review only. Listed: six lines of `DatabaseService` (#88), and those about the listener's TLS files and a failed start (#214). |
 | In the documents, links and anchors resolve, the paths and npm scripts they name exist, and their lists of tables, settings and services are complete and name nothing that is gone. | `tests/documents.spec.ts`; in CI also for a pull request that changes only documentation, which skips the tests (`npm run check:documents`). Paths: for this file, the README and `CONTRIBUTING.md`. What is gone: not for the settings in the README and the services in `pki.md`. The notes in `docs/commits/` are left out. |
+| The TypeScript and JavaScript are in the form of the formatter, Biome (`biome.json`, 100 characters a line), and a line of `src/` is longer only for a string, a template or a regular expression. | `npm run check:format`, in CI; the width of the other lines of `src/`, such as comments, which the formatter does not wrap: `tests/source-rules.spec.ts`. |
 | Documentation, commit notes and OpenAPI descriptions are in English; commit messages use Conventional Commits; a pull request with code comes with its note in `docs/commits/`. | Review only. |
 | A pull request with code gets the review of "Review before a pull request is ready". | Review only. |
 
@@ -48,6 +49,7 @@ npm run build               # tsc -p tsconfig.build.json -> dist/src/main.js (sr
 npm run check:build         # after a build: its DTO parameters carry the decorator metadata the ValidationPipe needs
 npm start                   # node dist/src/main.js: the build
 npm run check:mutations     # breaks the lock, the state hash, the incremental fallback and the scope check one line at a time and expects npm test's suites to fail; on demand, needs their PostgreSQL
+npm run check:format        # fails on a TypeScript or JavaScript file that is not in the form of the formatter; npm run format writes it
 npm run check:documents     # links, anchors, named paths and scripts, and the lists in the documents; npm test checks them too
 npm run typecheck           # tsc --noEmit over src, scripts and tests
 npm test                    # vitest run: all of tests/**; needs a disposable PostgreSQL with a superuser, and openssl (see "Tests and the database")
@@ -57,7 +59,7 @@ npm run smoke:renewal       # the certificate sidecars' own renewal, on this rep
 docker compose up --build   # CA, Postgres 16 with TLS, API on https://localhost:3000 (client hd-dev); needs CA_PROVISIONER_PASSWORD and POSTGRES_PASSWORD in .env; `docker compose down -v` resets
 ```
 
-The stack's certificate names `localhost` and not `127.0.0.1`, so a client that verifies it uses `https://localhost:<HD_PUBLISHED_PORT>`. To run one file or one test: `npx vitest run tests/validation/core-validation.spec.ts` or `npx vitest run -t "test name"`; `npx vitest` watches. There is no linter or formatter configured (#153), except ShellCheck on the shell scripts, in CI (README, "Continuous integration").
+The stack's certificate names `localhost` and not `127.0.0.1`, so a client that verifies it uses `https://localhost:<HD_PUBLISHED_PORT>`. To run one file or one test: `npx vitest run tests/validation/core-validation.spec.ts` or `npx vitest run -t "test name"`; `npx vitest` watches. Biome formats the TypeScript and JavaScript (`biome.json`): run `npm run format` before a commit, and CI fails on a file that is not in its form. It runs twice because Biome 2.6 gives some call chains their final form only in a second pass. There is no linter yet (#153), except ShellCheck on the shell scripts, in CI (README, "Continuous integration").
 
 ### Tests and the database
 

@@ -14,8 +14,8 @@ import {
 
 // Phase 2 of docs/architecture/authentication-implementation-plan.md: HD connects as onedb_api,
 // which reads rows, adds rows and deletes triples, and nothing else (ADR 0008); onedb_owner owns
-// the database and applies the schema. The suite connects as the bootstrap user of the test database (a superuser in CI) and
-// takes the roles with SET ROLE, so the roles need no login here.
+// the database and applies the schema. The suite connects as the bootstrap user of the test
+// database (a superuser in CI) and takes the roles with SET ROLE, so the roles need no login here.
 
 const sql = (fileName: string): string =>
   readFileSync(join(process.cwd(), 'sql', fileName), 'utf8');
@@ -242,6 +242,10 @@ describe('database roles onedb_owner and onedb_api', () => {
     expect((await apiPrivileges(client!)).valueList).toBe('SELECT,INSERT,UPDATE,DELETE');
     await client!.query('BEGIN');
     try {
+      // A relation that onedb_owner neither owns nor may use, added by the superuser: the schema
+      // file leaves it alone instead of failing on it.
+      await client!.query('CREATE VIEW roles_e2e_private AS SELECT 1 AS x');
+      await client!.query('REVOKE ALL ON roles_e2e_private FROM PUBLIC');
       await client!.query('SET LOCAL ROLE onedb_owner');
       await client!.query(
         sql('OneDB Postgres.sql')

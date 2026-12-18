@@ -1,8 +1,9 @@
 -- The role HD connects as (phase 2 of docs/architecture/authentication-implementation-plan.md),
--- with only the privileges of HD's statements (ADR 0008): it reads rows, adds rows, and deletes
--- triples. It cannot change a stored row, delete a value, write the datatype catalog "dataTypes"
--- (which the schema file fills), or create, alter, drop or truncate tables. Values are erased by
--- the database owner (docs/operations/erasing-values.md).
+-- with only the privileges of HD's statements on the tables of the schema (ADR 0008): it reads rows,
+-- adds rows, and deletes triples. It cannot change a stored row, delete a value, write the datatype
+-- catalog "dataTypes" (which the schema file fills), or alter, drop or truncate tables, nor create
+-- them in the schema. What PostgreSQL gives PUBLIC, temporary tables and large objects, it keeps
+-- (#235). Values are erased by the database owner (docs/operations/erasing-values.md).
 --
 -- Run as a superuser (the bootstrap user of the image, over the local socket), in the OneDB
 -- database, after "OneDB Owner Role.sql". Idempotent: it creates the role when missing, takes back

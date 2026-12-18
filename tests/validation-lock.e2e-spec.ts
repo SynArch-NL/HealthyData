@@ -289,10 +289,10 @@ describe.each([false, true])('the validation lock, incremental validation %s', (
   );
 
   /*
-   * The test above cannot catch an all-or-nothing batch without the lock: a batch upserts the
-   * `valueList` rows of all its terms, existing ones included, so it holds row locks on the shared
-   * subject and predicate that every other write of that test waits for. Here the batches link to a
-   * node while transactions delete the node's type: the deletion shares no row with a batch.
+   * The writes of the test above share their subject and predicate, so whatever row locks the
+   * storage of a batch takes on the `valueList` rows of its terms can order them without the lock
+   * (an upsert took them on existing rows too). Here the batches link to a node while transactions
+   * delete the node's type: the deletion shares no row with a batch.
    */
   it(
     "lets either the links sent as all-or-nothing batches or the deletion of the linked node's type commit",

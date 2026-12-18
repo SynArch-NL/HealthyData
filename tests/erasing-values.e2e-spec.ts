@@ -5,6 +5,7 @@ import type { Client } from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { schemaTables } from '../scripts/check-documents.mjs';
+import { validationLock } from '../src/validation/shacl/core-dataset';
 import {
   assertDisposableTestConnection,
   configureOneDbTestEnv,
@@ -13,7 +14,8 @@ import {
 } from './onedb-test-db';
 
 // docs/operations/erasing-values.md (ADR 0008): the database owner erases a value that no triple
-// uses, under the validation lock. This suite runs the statements of that document, as onedb_owner.
+// uses, under the validation lock. This suite runs the statements of that document, as onedb_owner,
+// with the table that `\set table` and the value that `\prompt` and `\bind` give them in psql.
 
 const DOCUMENT = readFileSync(
   join(process.cwd(), 'docs', 'operations', 'erasing-values.md'),
@@ -29,17 +31,25 @@ function sqlBlocks(heading: string): string[] {
   return [...section.matchAll(/```sql\n([\s\S]*?)```/g)].map((match) => match[1] ?? '');
 }
 
-const [FIND_TRIPLES] = sqlBlocks('1. ');
-const [ERASE] = sqlBlocks('3. ');
+const [FIND_TRIPLES] = sqlBlocks('3. ');
+const [ERASE] = sqlBlocks('4. ');
+const [ANALYZE] = sqlBlocks('5. ');
+const BIND = /\n\\bind :value \\g\n$/;
 
-/** A block with the variables that `\set table` and `\set value` give it in psql. */
-function withVariables(client: Client, block: string, table: string, value: string): string {
-  const statement = block
+/**
+ * A block as psql runs it: the table in its place, and the statement that ends with `\bind :value
+ * \g` apart from the statements before it, for its parameter.
+ */
+function asRun(client: Client, block: string, table: string): { before: string; bound: string } {
+  expect(block).toMatch(BIND);
+  const text = block
+    .replace(BIND, '\n')
     .replaceAll(`:"table"`, client.escapeIdentifier(table))
-    .replaceAll(`:'table'`, client.escapeLiteral(table))
-    .replaceAll(`:'value'`, client.escapeLiteral(value));
-  expect(statement).not.toMatch(/:['"]\w+['"]/);
-  return statement;
+    .replaceAll(`:'table'`, client.escapeLiteral(table));
+  // No other variable, and the value only as the parameter.
+  expect(text).not.toMatch(/:['"]?[a-z]\w*/);
+  const split = text.lastIndexOf(';') + 1;
+  return { before: text.slice(0, split), bound: text.slice(split) };
 }
 
 describe('the erasure procedure of docs/operations/erasing-values.md', () => {
@@ -73,25 +83,48 @@ describe('the erasure procedure of docs/operations/erasing-values.md', () => {
     return Number(result.rows[0]?.count);
   }
 
+  /** Runs the search of the triples that use a value, as onedb_owner. */
+  async function findTriples(table: string, value: string): Promise<string[]> {
+    const { before, bound } = asRun(client, FIND_TRIPLES!, table);
+    expect(before.trim()).toBe('');
+    await client.query('SET ROLE onedb_owner');
+    try {
+      return (await client.query<{ id: string }>(bound, [value])).rows.map((row) => row.id);
+    } finally {
+      await client.query('RESET ROLE');
+    }
+  }
+
   /** Runs the erasure as onedb_owner and commits, or rolls back on an error and returns its SQLSTATE. */
   async function erase(
     table: string,
     value: string,
   ): Promise<{ values: number; entries: number } | string> {
+    const { before, bound } = asRun(client, ERASE!, table);
     await client.query('SET ROLE onedb_owner');
     try {
-      const results = await client.query(withVariables(client, ERASE!, table, value));
-      const last = (Array.isArray(results) ? results.at(-1) : results) as {
-        rows: Array<{ values: string; entries: string }>;
-      };
+      await client.query(before);
+      const result = await client.query<{ values: string; entries: string }>(bound, [value]);
       await client.query('COMMIT');
-      return { values: Number(last.rows[0]?.values), entries: Number(last.rows[0]?.entries) };
+      return { values: Number(result.rows[0]?.values), entries: Number(result.rows[0]?.entries) };
     } catch (error: unknown) {
       await client.query('ROLLBACK');
       return (error as { code?: string }).code ?? String(error);
     } finally {
       await client.query('RESET ROLE');
     }
+  }
+
+  /** Whether the planner statistics of dtString name `value`. */
+  async function inStatistics(value: string): Promise<boolean> {
+    const result = await client.query<{ found: boolean }>(
+      `SELECT coalesce(bool_or(
+         coalesce(most_common_vals::text, '') || coalesce(histogram_bounds::text, '') LIKE $1
+       ), false) AS "found"
+       FROM pg_stats WHERE schemaname = 'public' AND tablename = 'dtString'`,
+      [`%${value}%`],
+    );
+    return result.rows[0]?.found ?? false;
   }
 
   beforeAll(async () => {
@@ -113,9 +146,10 @@ describe('the erasure procedure of docs/operations/erasing-values.md', () => {
     await client?.end();
   });
 
-  it('has one statement to find the triples and one to erase the value', () => {
+  it('has a statement to find the triples, one to erase the value under the validation lock, and one to analyze', () => {
     expect(FIND_TRIPLES).toBeDefined();
-    expect(ERASE).toContain('pg_advisory_xact_lock(184702, 1)');
+    expect(ERASE).toContain(`${validationLock};`);
+    expect(ANALYZE?.trim()).toBe('ANALYZE :"table";');
   });
 
   it('finds the triples that use a value, and erases it only after they are gone', async () => {
@@ -126,12 +160,7 @@ describe('the erasure procedure of docs/operations/erasing-values.md', () => {
     const triple = await storeTriple(subject, predicate, name);
     await storeTriple(subject, predicate, other);
 
-    await client.query('SET ROLE onedb_owner');
-    const found = await client.query<{ id: string }>(
-      withVariables(client, FIND_TRIPLES!, 'dtString', 'Erasure Example'),
-    );
-    await client.query('RESET ROLE');
-    expect(found.rows.map((row) => row.id)).toEqual([triple]);
+    expect(await findTriples('dtString', 'Erasure Example')).toEqual([triple]);
 
     // A triple uses it: the foreign key of Triples refuses, and nothing is erased.
     expect(await erase('dtString', 'Erasure Example')).toBe('23503');
@@ -153,7 +182,10 @@ describe('the erasure procedure of docs/operations/erasing-values.md', () => {
     expect(await erase('dtString', 'Erasure Example')).toEqual({ values: 0, entries: 0 });
   });
 
-  it('erases an IRI and a language-tagged text in every language', async () => {
+  it('erases a value with quotes and backslashes as typed, an IRI, and a language-tagged text in every language', async () => {
+    const typed = `it's a \\t "quoted" \\x48 value`;
+    await storeValue('dtString', typed);
+    await storeValue('dtString', `it's a \t "quoted" H value`);
     await storeValue('dtIri', 'https://example.org/erasure/person');
     await client.query(`INSERT INTO "languageTags" ("value") VALUES ('en'), ('nl')`);
     await client.query(
@@ -161,6 +193,8 @@ describe('the erasure procedure of docs/operations/erasing-values.md', () => {
        SELECT 'Erasure Example', "id" FROM "languageTags"`,
     );
 
+    expect(await erase('dtString', typed)).toEqual({ values: 1, entries: 1 });
+    expect(await count('SELECT count(*) FROM "dtString"', [])).toBe(1);
     expect(await erase('dtIri', 'https://example.org/erasure/person')).toEqual({
       values: 1,
       entries: 1,
@@ -170,12 +204,29 @@ describe('the erasure procedure of docs/operations/erasing-values.md', () => {
     expect(await count('SELECT count(*) FROM "languageTags"', [])).toBe(2);
   });
 
+  it('takes the value out of the planner statistics with the analyze of step 5', async () => {
+    for (let i = 0; i < 40; i += 1) await storeValue('dtString', `Erasure Filler ${i}`);
+    await storeValue('dtString', 'Erasure Marker');
+    await client.query('ANALYZE "dtString"');
+    expect(await inStatistics('Erasure Marker')).toBe(true);
+
+    expect(await erase('dtString', 'Erasure Marker')).toEqual({ values: 1, entries: 1 });
+    expect(await inStatistics('Erasure Marker')).toBe(true);
+    await client.query('SET ROLE onedb_owner');
+    try {
+      await client.query(ANALYZE!.replaceAll(':"table"', client.escapeIdentifier('dtString')));
+    } finally {
+      await client.query('RESET ROLE');
+    }
+    expect(await inStatistics('Erasure Marker')).toBe(false);
+  });
+
   it('waits for the validation lock that the writes of HD hold', async () => {
     await storeValue('dtString', 'Erasure Example');
     const writer = await connectAsSuperuser();
     try {
       await writer.query('BEGIN');
-      await writer.query('SELECT pg_advisory_xact_lock(184702, 1)');
+      await writer.query(validationLock);
       await client.query(`SET lock_timeout = '200ms'`);
       // 55P03: lock_not_available.
       expect(await erase('dtString', 'Erasure Example')).toBe('55P03');

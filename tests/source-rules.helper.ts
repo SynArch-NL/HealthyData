@@ -282,52 +282,104 @@ export function literals(source: Source, pattern: RegExp): string[] {
 
 // ------------------------------------------------------------------------------------ line width
 
+const WORKER = 'src/validation/shacl/core-worker-source.ts';
+
 /**
- * Lines of src/ longer than `width` characters that are long for more than a string, a template
- * (with its substitutions) or a regular expression, which the formatter leaves as they are: those
- * that are longer also without the characters of those, and those with a comment that ends beyond
- * the width. What is left is a comment or code the formatter did not format. One line per
- * violation: the file and the start of the line.
+ * Lines of src/, and of the program of the validation worker (`workerProgram`), longer than `width`
+ * characters that are long for more than a string, a template (with its substitutions) or a
+ * regular expression, which the formatter leaves as they are: those that are longer also without
+ * the characters of those, and those with a comment that ends beyond the width. What is left is a
+ * comment or code the formatter did not format. One line per violation: the file and the start of
+ * the line.
  */
 export function longLines(source: Source, width: number): string[] {
+  const program = workerProgram(source);
+  return [...source.files, ...(program ? [program] : [])]
+    .flatMap((file) => longLinesOf(file, width))
+    .sort();
+}
+
+function longLinesOf(file: ts.SourceFile, width: number): string[] {
   const found: string[] = [];
-  for (const file of source.files) {
-    const spans: Array<[number, number]> = [];
-    const comments = new Map<number, number>();
-    const comment = (from: number, to: number) => void comments.set(from, to);
-    walk(file, (node) => {
-      ts.forEachLeadingCommentRange(file.text, node.pos, comment);
-      ts.forEachTrailingCommentRange(file.text, node.end, comment);
-      if (
-        ts.isStringLiteralLike(node) ||
-        ts.isTemplateExpression(node) ||
-        ts.isRegularExpressionLiteral(node)
-      ) {
-        const [from, to] = [node.getStart(file), node.getEnd()];
-        // A literal inside a substitution of a template is already counted with the template.
-        const outer = spans.at(-1);
-        if (outer && from < outer[1]) outer[1] = Math.max(outer[1], to);
-        else spans.push([from, to]);
-      }
-    });
-    let start = 0;
-    for (const line of file.text.split('\n')) {
-      const end = start + line.length;
-      if (line.length > width) {
-        const literal = spans.reduce(
-          (sum, [from, to]) => sum + Math.max(0, Math.min(to, end) - Math.max(from, start)),
-          0,
-        );
-        const commentBeyond = [...comments].some(
-          ([from, to]) => from < end && to > start && Math.min(to, end) - start > width,
-        );
-        if (line.length - literal > width || commentBeyond)
-          found.push(`${pathOf(file.fileName)}: ${line.trim().slice(0, 60)}`);
-      }
-      start = end + 1;
+  const spans: Array<[number, number]> = [];
+  walk(file, (node) => {
+    if (
+      ts.isStringLiteralLike(node) ||
+      ts.isTemplateExpression(node) ||
+      ts.isRegularExpressionLiteral(node)
+    ) {
+      const [from, to] = [node.getStart(file), node.getEnd()];
+      // A literal inside a substitution of a template is already counted with the template.
+      const outer = spans.at(-1);
+      if (outer && from < outer[1]) outer[1] = Math.max(outer[1], to);
+      else spans.push([from, to]);
     }
+  });
+  // Comments lie between tokens, also between those that are no node of their own, such as a comma.
+  const comments = new Map<number, number>();
+  const comment = (from: number, to: number) => void comments.set(from, to);
+  const tokens = (node: ts.Node): void => {
+    for (const child of node.getChildren(file)) {
+      if (child.kind >= ts.SyntaxKind.FirstJSDocNode && child.kind <= ts.SyntaxKind.LastJSDocNode)
+        continue;
+      if (child.kind >= ts.SyntaxKind.FirstToken && child.kind <= ts.SyntaxKind.LastToken) {
+        ts.forEachLeadingCommentRange(file.text, child.pos, comment);
+        ts.forEachTrailingCommentRange(file.text, child.end, comment);
+      } else tokens(child);
+    }
+  };
+  tokens(file);
+  let start = 0;
+  for (const line of file.text.split('\n')) {
+    const end = start + line.length;
+    if (line.length > width) {
+      const literal = spans.reduce(
+        (sum, [from, to]) => sum + Math.max(0, Math.min(to, end) - Math.max(from, start)),
+        0,
+      );
+      const commentBeyond = [...comments].some(
+        ([from, to]) => from < end && to > start && Math.min(to, end) - start > width,
+      );
+      if (line.length - literal > width || commentBeyond)
+        found.push(`${pathOf(file.fileName)}: ${line.trim().slice(0, 60)}`);
+    }
+    start = end + 1;
   }
-  return found.sort();
+  return found;
+}
+
+/**
+ * The program of the validation worker, which is JavaScript in a `String.raw` template of the
+ * worker's source file (#141 makes it code of its own), as a file of its own: each substitution
+ * becomes a name of the same length, so that each line is as long as in the source file.
+ */
+export function workerProgram(source: Source): ts.SourceFile | undefined {
+  const file = source.files.find((candidate) => pathOf(candidate.fileName) === WORKER);
+  if (!file) return undefined;
+  let found: ts.TemplateLiteral | undefined;
+  walk(file, (node) => {
+    if (!found && ts.isTaggedTemplateExpression(node) && node.tag.getText(file) === 'String.raw')
+      found = node.template;
+  });
+  const template = found;
+  if (!template) return undefined;
+  const start = template.getStart(file) + 1;
+  let text = file.text.slice(start, template.end - 1);
+  if (ts.isTemplateExpression(template)) {
+    const ranges = template.templateSpans.map((span, index): [number, number] => [
+      (index === 0 ? template.head : template.templateSpans[index - 1]!.literal).end - 2 - start,
+      span.literal.getStart(file) + 1 - start,
+    ]);
+    for (const [index, [from, to]] of [...ranges.entries()].reverse())
+      text = text.slice(0, from) + `$${index}`.padEnd(to - from, '$') + text.slice(to);
+  }
+  return ts.createSourceFile(
+    join(ROOT, `${WORKER} (the program of the worker)`),
+    text,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.JS,
+  );
 }
 
 // ------------------------------------------------------------------------------------------ logs

@@ -5,11 +5,10 @@ import { createRequire } from 'node:module';
 // The program of the validation worker is JavaScript in a template of the file below (#141 makes it
 // code of its own), where the formatter does not see it. This puts that program in the form of the
 // formatter: each substitution becomes a name of the same length, Biome formats the program as a
-// JavaScript file, and the substitutions come back. A comment line of the program has to fit in the
-// width, as in src/ (tests/source-rules.spec.ts), and this names the ones that do not. `npm run
-// format` runs it; with --check, which `npm run check:format` passes, it only fails when the
-// program is not in that form. Node runs this file as it is, so it has only types that Node can
-// strip.
+// JavaScript file, and the substitutions come back. `npm run format` runs it; with --check, which
+// `npm run check:format` passes, it only fails when the program is not in that form. The width of
+// its comments, which Biome does not wrap, is checked with that of src/ (tests/source-rules.spec.ts).
+// Node runs this file as it is, so it has only types that Node can strip.
 
 const FILE = 'src/validation/shacl/core-worker-source.ts';
 const START = 'export const coreWorkerSource = String.raw`';
@@ -21,29 +20,45 @@ const end = text.lastIndexOf(END);
 if (start < START.length || end < start)
   throw new Error(`${FILE}: the template of the worker is gone`);
 
+/** Where the substitution that starts at `at` ends, past its closing brace, skipping strings. */
+function endOfSubstitution(template: string, at: number): number {
+  let depth = 0;
+  for (let index = at + 1; index < template.length; index += 1) {
+    const character = template[index];
+    if (character === '\n') break;
+    if (character === "'" || character === '"' || character === '`') {
+      // A string ends at the next quote of its kind that no backslash escapes.
+      for (index += 1; index < template.length && template[index] !== character; index += 1)
+        if (template[index] === '\\') index += 1;
+    } else if (character === '{') depth += 1;
+    else if (character === '}' && --depth === 0) return index + 1;
+  }
+  throw new Error(
+    `${FILE}: the substitution that starts with ${template.slice(at).split('\n')[0]} does not end on its line`,
+  );
+}
+
 /** The substitutions of the template, in order, and the program with a name in place of each. */
 function withNames(template: string): { program: string; substitutions: string[] } {
   const substitutions: string[] = [];
   let program = '';
   let from = 0;
   for (let at = template.indexOf('${'); at >= 0; at = template.indexOf('${', from)) {
-    let depth = 0;
-    let close = at + 1;
-    for (; close < template.length; close += 1) {
-      if (template[close] === '{') depth += 1;
-      else if (template[close] === '}' && --depth === 0) break;
-    }
-    substitutions.push(template.slice(at, close + 1));
+    const close = endOfSubstitution(template, at);
+    substitutions.push(template.slice(at, close));
     program += template.slice(from, at) + nameOf(substitutions, substitutions.length - 1);
-    from = close + 1;
+    from = close;
   }
   return { program: program + template.slice(from), substitutions };
 }
 
-/** A name as long as the substitution it stands for, so that the formatter measures the real line. */
+/**
+ * A name as long as the substitution it stands for, so that the formatter measures the real line:
+ * `$` and the number of the substitution, filled up with `$`. A substitution has at least four
+ * characters (`${a}`), and that name at most three below the hundredth.
+ */
 function nameOf(substitutions: string[], index: number): string {
-  const name = `__substitution_${index}_`;
-  return name.padEnd(substitutions[index]!.length, '_');
+  return `$${index}`.padEnd(substitutions[index]!.length, '$');
 }
 
 const biome = createRequire(import.meta.url).resolve('@biomejs/biome/bin/biome');
@@ -70,20 +85,7 @@ function format(template: string): string {
   return formatted.startsWith('\n') ? formatted : `\n${formatted}`;
 }
 
-const WIDTH = (
-  JSON.parse(readFileSync('biome.json', 'utf8')) as { formatter: { lineWidth: number } }
-).formatter.lineWidth;
 const template = text.slice(start, end);
-const firstLine = text.slice(0, start).split('\n').length;
-const longComments = template
-  .split('\n')
-  .map((line, index) => [line, firstLine + index] as const)
-  .filter(([line]) => line.length > WIDTH && /^\s*(\/\/|\/\*|\*)/.test(line))
-  .map(([, number]) => `${FILE}:${number}: a comment line longer than ${WIDTH} characters`);
-if (longComments.length > 0) {
-  process.stderr.write(`${longComments.join('\n')}\n`);
-  process.exitCode = 1;
-}
 // Biome gives some call chains their final form only in a second pass, as for the other files.
 const formatted = format(format(template));
 if (formatted === template) process.exit();

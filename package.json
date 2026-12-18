@@ -17,7 +17,7 @@
     "check:format": "biome format . && node scripts/format-worker.mts --check",
     "check:mutations": "node scripts/check-mutations.mts",
     "dev": "node --watch -r @swc-node/register src/main.ts",
-    "format": "biome format --write . && biome format --write . && node scripts/format-worker.mts && biome format .",
+    "format": "biome format --write . && biome format --write . && node scripts/format-worker.mts && npm run -s check:format",
     "seed": "tsx scripts/seed.ts",
     "start": "node dist/src/main.js",
     "test": "vitest run",

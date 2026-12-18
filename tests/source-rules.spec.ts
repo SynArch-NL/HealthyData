@@ -268,6 +268,18 @@ describe('The rules for the code of src/', () => {
         false,
       ],
       [`export const d = [${'1, '.repeat(40)}1];`, true],
+      // A comment after a comma, which is no node of its own.
+      [`export const j = [`, false],
+      [`  '${'a'.repeat(95)}', // ${'b'.repeat(10)}`, true],
+      [`];`, false],
+    ];
+    // Lines of the program of a worker, and whether the check of the line width sees them.
+    const PROGRAM_LINES: ReadonlyArray<readonly [line: string, seen: boolean]> = [
+      ['const a = ${JSON.stringify(SHACL_CORE_PARAMETERS)};', false],
+      [`const b = 1; // ${'c'.repeat(100)}`, true],
+      [`// ${'d'.repeat(98)}`, true],
+      [`const c = [${'1, '.repeat(40)}1];`, true],
+      [`const d = '${'e'.repeat(120)}';`, false],
     ];
     const SAMPLES: Record<string, string> = {
       'src/api/width.sample.ts': WIDE_LINES.map(([line]) => line).join('\n'),
@@ -490,6 +502,20 @@ describe('The rules for the code of src/', () => {
       expect(longLines(withSamples, 100).filter((found) => found.includes('width.sample'))).toEqual(
         WIDE_LINES.filter(([, seen]) => seen)
           .map(([line]) => `src/api/width.sample.ts: ${line.trim().slice(0, 60)}`)
+          .sort(),
+      );
+    });
+
+    it('line width in the program of the worker', () => {
+      const worker = 'src/validation/shacl/core-worker-source.ts';
+      const program = PROGRAM_LINES.map(([line]) => line).join('\n');
+      const sample = loadSource(
+        { [worker]: `export const coreWorkerSource = String.raw\`\n${program}\n\`;\n` },
+        source,
+      );
+      expect(longLines(sample, 100).filter((found) => found.startsWith(worker))).toEqual(
+        PROGRAM_LINES.filter(([, seen]) => seen)
+          .map(([line]) => `${worker} (the program of the worker): ${line.trim().slice(0, 60)}`)
           .sort(),
       );
     });

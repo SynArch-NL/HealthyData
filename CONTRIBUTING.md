@@ -25,7 +25,7 @@ Write documentation and commit notes in English.
 
 ## Code style
 
-Biome formats the TypeScript and JavaScript, as `biome.json` sets it. Run `npm run format` before a commit; CI fails on a file that is not in that form (`npm run check:format`). An editor that formats on save runs Biome once, and some call chains get their final form only in a second pass, so run `npm run format` all the same. A comment line of `src/` fits in 100 characters as well, which the formatter leaves to you and `tests/source-rules.spec.ts` checks.
+Biome formats the TypeScript and JavaScript, as `biome.json` sets it. Run `npm run format` before a commit; CI fails on a file that is not in that form (`npm run check:format`). An editor that formats on save runs Biome once, and some call chains get their final form only in a second pass, so run `npm run format` all the same. A comment in `src/`, and in the program of the validation worker, ends within 100 characters as well, which the formatter leaves to you and `tests/source-rules.spec.ts` checks.
 
 ## Local configuration
 

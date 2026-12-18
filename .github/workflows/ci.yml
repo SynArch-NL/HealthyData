@@ -62,6 +62,17 @@ jobs:
             echo "code=true" >> "$GITHUB_OUTPUT"
           fi
 
+      # The tests check the documents (tests/documents.spec.ts), and documentation only skips the
+      # tests. A problem found here fails this job, and then the tests run and fail too.
+      - if: steps.filter.outputs.code == 'false'
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Check the documents
+        if: steps.filter.outputs.code == 'false'
+        run: node scripts/check-documents.mts
+
   test:
     name: Typecheck, build and test
     needs: changes
@@ -124,6 +135,10 @@ jobs:
         env:
           DB_PORT: ${{ job.services.postgres.ports['5432'] }}
         run: npm test
+
+      # Advisories of high or critical severity in what HD ships. A new one can come at any time, so
+      # this is last: the results of the steps above are there then too.
+      - run: npm audit --omit=dev --audit-level=high
 
   tls-smoke:
     name: TLS smoke test of the Docker stack

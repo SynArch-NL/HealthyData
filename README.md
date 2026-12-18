@@ -293,7 +293,8 @@ The validation lock serializes the writes, dry runs and audits (the legacy subje
 included) of every HD instance on one database. Within one process they wait for it in a queue, first come first served, without a
 database connection; only the first of them waits in PostgreSQL. So writers that wait cannot take
 the pool from reads. `GET /health` checks the database over a connection of its own, so it answers
-while the pool is busy. PostgreSQL sees up to `DB_POOL_MAX` + 1 connections per instance, plus those
+while the pool is busy. PostgreSQL sees up to `DB_POOL_MAX` + 1 connections per instance (the pool
+closes one that is idle for `DB_IDLE_TIMEOUT_MS`, by default 10 seconds), plus those
 of the previous pool while a renewed client certificate replaces it. The limit on the validation lock
 applies to that lock only: the rest of the write's transaction has the database's own
 `lock_timeout`, and another lock that is not free in time answers `503` `LockTimeout` "Timed out
@@ -519,7 +520,7 @@ npm run seed
 
 Here HD connects as the container's bootstrap superuser, not as `onedb_api` as in the Docker stack. `docker stop hd-devdb` and `docker start hd-devdb` keep the data; `docker rm -f hd-devdb` removes it. After a pull, apply the schema file again: it is an idempotent migration.
 
-Development server (`.env` from `.env.example`: plain HTTP on `127.0.0.1` only with `TLS_MODE=off`, a database connection without TLS with `DB_SSL_MODE=disable`, and the development client `hd-dev`, see [Local Docker workflow](#local-docker-workflow); the warnings about `TLS_MODE=off` and `DB_SSL_MODE=disable` in the log are expected):
+Development server (`.env` from `.env.example`: plain HTTP on `127.0.0.1` only with `TLS_MODE=off`, a database connection without TLS with `DB_SSL_MODE=disable`, and the development client `hd-dev`, see [Local Docker workflow](#local-docker-workflow); the warnings about `TLS_MODE=off` and `DB_SSL_MODE=disable` in the log are expected). HD listens on the address `HOST` (default `0.0.0.0`) and the port `PORT` (default `3000`):
 
 ```bash
 npm run dev
@@ -564,9 +565,9 @@ npm run seed
 Continuous integration:
 
 - GitHub Actions (`.github/workflows/ci.yml`) runs on every pull request and on pushes to `main`.
-- A pull request against `main` that only changes documentation (`docs/**` and Markdown files in the root) skips the tests and the TLS smoke test: the job `changes` classifies the changed files, renames under both names. When that job fails, the tests run anyway, as a skipped required check counts as passed.
+- A pull request against `main` that only changes documentation (`docs/**` and Markdown files in the root) skips the tests and the TLS smoke test: the job `changes` classifies the changed files, renames under both names. For such a pull request that job checks the documents itself (`npm run check:documents`: links, anchors, named paths and scripts, and the lists of tables, settings and services), which the tests do otherwise. When the job fails, the tests run anyway, as a skipped required check counts as passed.
 - It runs on the repository's configured runner: the Actions variable `CI_RUNS_ON` (one runner label), by default the self-hosted runner with the labels `self-hosted`, `Linux` and `X64`. A pull request from a fork goes to a GitHub-hosted runner, unless it changes the workflow, so this is no security boundary. On the self-hosted runner a job cannot install a system package, as it has no `sudo`.
-- On Node 22 it runs `npm ci`, `npm run typecheck`, `npm run build`, `npm run check:build` and the full Vitest suite (`npm test`).
+- On Node 22 it runs `npm ci`, `npm run typecheck`, `npm run build`, `npm run check:build`, the full Vitest suite (`npm test`) and `npm audit`, which fails on an advisory of high or critical severity in the production dependencies.
 - The e2e suites run against a disposable `postgres:16-alpine` service container; `DB_*` is set in the workflow, as there is no `.env` in CI, with `DB_SSL_MODE=disable` because the container has no CA. The container gets a free host port of Docker's choice on `127.0.0.1` only (`DB_PORT` on the test step), because the runner shares the host with other Docker stacks and the container's password is a fixed test value. The suites log in as a superuser for the bootstrap, and run HD's own statements as `onedb_api`, the role HD has in a stack.
 - A second job, `tls-smoke`, writes a `.env` with development settings that the stack's HD must not load, starts a disposable copy of the Docker stack (its own Compose project `hd-ci-<run>`, a free published port, `net-db` on `10.231.9.0/24` through `HD_NET_DB_SUBNET`), exports the CA's root and the development client's certificate, and runs `npm run smoke:tls` with client certificates `optional` (forced renewals of HD's certificate and of its database client certificate, the database checks inside HD's host group, the CA's refusal of a name outside its policy), then recreates HD with `required` and runs it again. Both runs write through HD as `onedb_api` (`HD_WRITE_CHECK=true`). The second time the certificate sidecars have started with certificates of a few minutes, and `npm run smoke:renewal` waits for the renewals by their own daemons ([docs/operations/pki.md](docs/operations/pki.md), "Testing renewal"). The stack is removed with its volumes afterwards, also when the job fails. Before the stack starts, the job checks the repository's shell scripts with ShellCheck, from a pinned image; locally: `git ls-files -z '*.sh' | xargs -0 docker run --rm --network none -v "$PWD:/mnt:ro" koalaman/shellcheck:v0.11.0`.
 
@@ -622,6 +623,7 @@ docker compose up --build
 
 3. Wait until the services are healthy:
    - `ca`: the stack's certificate authority (step-ca)
+   - `ca-fingerprint`: writes the fingerprint of the CA's root certificate for the sidecars, which check the root against it, and exits
    - `postgres`: PostgreSQL with TLS; it publishes no port
    - `api`: HD on `https://localhost:3000` (`HD_PUBLISHED_PORT` in `.env` chooses another port)
    - `schema`: the migration step; applies `sql/OneDB Postgres.sql` as `onedb_owner` on every `up` and exits (`Exited (0)`); HD starts after it

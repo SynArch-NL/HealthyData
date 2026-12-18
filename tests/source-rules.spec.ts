@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+
 import { beforeAll, describe, expect, it } from 'vitest';
 
 import { expectOnly } from './known-violations.helper';
@@ -37,6 +39,10 @@ const integerLimits = (source: Source) =>
     /(?<!\d)(?:32767|32768|2147483647|2147483648|9223372036854775807|9223372036854775808)(?!\d)/g,
   );
 const advisoryLocks = (source: Source) => literals(source, /pg_\w*advisory\w*|184702/g);
+/** The width of a line in the form of the formatter. */
+const WIDTH = (
+  JSON.parse(readFileSync('biome.json', 'utf8')) as { formatter: { lineWidth: number } }
+).formatter.lineWidth;
 
 describe('The rules for the code of src/', () => {
   let source: Source;
@@ -164,8 +170,8 @@ describe('The rules for the code of src/', () => {
     });
   });
 
-  it('a line is longer than 100 characters only for a string, a template or a regular expression', () => {
-    expect(longLines(source, 100)).toEqual([]);
+  it('a line is longer than the width of the formatter only for a string, a template or a regular expression', () => {
+    expect(longLines(source, WIDTH)).toEqual([]);
   });
 
   it('a log line has the text of an error only through escapeLogText or stackForLog', () => {
@@ -240,7 +246,7 @@ describe('The rules for the code of src/', () => {
       'The write is kept after COMMIT',
     ];
     // Lines of a sample, and whether the check of the line width sees them.
-    const WIDTH: ReadonlyArray<readonly [line: string, seen: boolean]> = [
+    const WIDE_LINES: ReadonlyArray<readonly [line: string, seen: boolean]> = [
       [`// ${'x'.repeat(97)}`, false],
       [`// ${'x'.repeat(98)}`, true],
       [`/** ${'doc '.repeat(30)}*/`, true],
@@ -253,6 +259,10 @@ describe('The rules for the code of src/', () => {
         false,
       ],
       [`export const c = /${'x'.repeat(100)}/;`, false],
+      [`export const g = '${'a'.repeat(95)}'; // ${'b'.repeat(10)}`, true],
+      [`/* c */ export const h = '${'a'.repeat(100)}';`, false],
+      // The string inside the template counts once: 136 characters are left, not 76.
+      [`export const i = \`a\${'${'z'.repeat(58)}'}b\` + [${'1, '.repeat(35)}1].length;`, true],
       [
         `export const e = (a: string) => \`\${a.split('').map((x) => \`\${x}\`).join('${'-'.repeat(60)}')}\`;`,
         false,
@@ -260,7 +270,7 @@ describe('The rules for the code of src/', () => {
       [`export const d = [${'1, '.repeat(40)}1];`, true],
     ];
     const SAMPLES: Record<string, string> = {
-      'src/api/width.sample.ts': WIDTH.map(([line]) => line).join('\n'),
+      'src/api/width.sample.ts': WIDE_LINES.map(([line]) => line).join('\n'),
       'src/domain/sample.ts': `
         import type { A } from '../infrastructure/onedb-triples/triple.types';
         export { B } from '../common/log-text';
@@ -478,7 +488,7 @@ describe('The rules for the code of src/', () => {
 
     it('line width', () => {
       expect(longLines(withSamples, 100).filter((found) => found.includes('width.sample'))).toEqual(
-        WIDTH.filter(([, seen]) => seen)
+        WIDE_LINES.filter(([, seen]) => seen)
           .map(([line]) => `src/api/width.sample.ts: ${line.trim().slice(0, 60)}`)
           .sort(),
       );

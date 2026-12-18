@@ -283,16 +283,21 @@ export function literals(source: Source, pattern: RegExp): string[] {
 // ------------------------------------------------------------------------------------ line width
 
 /**
- * Lines of src/ longer than `width` characters, also when the characters of their strings,
- * templates (with their substitutions) and regular expressions are left out: the formatter breaks
- * code and leaves those as they are, so what is left is a comment or code it did not format. One
- * line per violation: the file and the start of the line.
+ * Lines of src/ longer than `width` characters that are long for more than a string, a template
+ * (with its substitutions) or a regular expression, which the formatter leaves as they are: those
+ * that are longer also without the characters of those, and those with a comment that ends beyond
+ * the width. What is left is a comment or code the formatter did not format. One line per
+ * violation: the file and the start of the line.
  */
 export function longLines(source: Source, width: number): string[] {
   const found: string[] = [];
   for (const file of source.files) {
     const spans: Array<[number, number]> = [];
+    const comments = new Map<number, number>();
+    const comment = (from: number, to: number) => void comments.set(from, to);
     walk(file, (node) => {
+      ts.forEachLeadingCommentRange(file.text, node.pos, comment);
+      ts.forEachTrailingCommentRange(file.text, node.end, comment);
       if (
         ts.isStringLiteralLike(node) ||
         ts.isTemplateExpression(node) ||
@@ -313,7 +318,10 @@ export function longLines(source: Source, width: number): string[] {
           (sum, [from, to]) => sum + Math.max(0, Math.min(to, end) - Math.max(from, start)),
           0,
         );
-        if (line.length - literal > width)
+        const commentBeyond = [...comments].some(
+          ([from, to]) => from < end && to > start && Math.min(to, end) - start > width,
+        );
+        if (line.length - literal > width || commentBeyond)
           found.push(`${pathOf(file.fileName)}: ${line.trim().slice(0, 60)}`);
       }
       start = end + 1;

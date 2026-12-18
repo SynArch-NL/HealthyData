@@ -2,7 +2,7 @@
 // langtag, a private-use tag, or one of the irregular grandfathered tags. The regular grandfathered
 // tags, such as zh-min-nan, already match the langtag syntax.
 const LANGTAG =
-  '(?:[a-z]{2,3}(?:-[a-z]{3}){0,3}|[a-z]{4}|[a-z]{5,8})' + // language, with up to three extlang subtags
+  '(?:[a-z]{2,3}(?:-[a-z]{3}){0,3}|[a-z]{4}|[a-z]{5,8})' + // language, up to three extlang subtags
   '(?:-[a-z]{4})?' + // script
   '(?:-(?:[a-z]{2}|\\d{3}))?' + // region
   '(?:-(?:[a-z\\d]{5,8}|\\d[a-z\\d]{3}))*' + // variants

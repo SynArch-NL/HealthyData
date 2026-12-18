@@ -1,0 +1,7 @@
+# Commits that only change the form of the code (#153). git blame skips them with
+# git config blame.ignoreRevsFile .git-blame-ignore-revs; GitHub's blame view reads this file itself.
+
+# style: format the code with Biome
+313d54736d8f3a4fa67b738ca114bf8925fe1ac9
+# style: wrap the comments of src at 100 characters
+51c65b191ef6f29dde50b6c5af9a6d364d8e2dc3

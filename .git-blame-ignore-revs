@@ -1,7 +1,13 @@
 # Commits that only change the form of the code (#153). git blame skips them with
 # git config blame.ignoreRevsFile .git-blame-ignore-revs; GitHub's blame view reads this file itself.
+# The hashes hold because pull requests reach main by a merge commit, not by a squash or a rebase.
 
 # style: format the code with Biome
 313d54736d8f3a4fa67b738ca114bf8925fe1ac9
 # style: wrap the comments of src at 100 characters
 51c65b191ef6f29dde50b6c5af9a6d364d8e2dc3
+
+# style: format the program of the validation worker
+95d848f43b90f1098de0bcea95befec791b31be5
+# style: wrap the comments of the worker program at 100 characters
+fdb906a84912aab15b52512206eee6adc42ea3ff

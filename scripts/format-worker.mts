@@ -20,7 +20,10 @@ const end = text.lastIndexOf(END);
 if (start < START.length || end < start)
   throw new Error(`${FILE}: the template of the worker is gone`);
 
-/** Where the substitution that starts at `at` ends, past its closing brace, skipping strings. */
+/**
+ * Where the substitution that starts at `at` ends, past its closing brace. It skips strings, but it
+ * does not follow a regular expression, a comment or a template in a substitution.
+ */
 function endOfSubstitution(template: string, at: number): number {
   let depth = 0;
   for (let index = at + 1; index < template.length; index += 1) {
@@ -28,13 +31,17 @@ function endOfSubstitution(template: string, at: number): number {
     if (character === '\n') break;
     if (character === "'" || character === '"' || character === '`') {
       // A string ends at the next quote of its kind that no backslash escapes.
-      for (index += 1; index < template.length && template[index] !== character; index += 1)
+      for (
+        index += 1;
+        index < template.length && template[index] !== character && template[index] !== '\n';
+        index += 1
+      )
         if (template[index] === '\\') index += 1;
     } else if (character === '{') depth += 1;
     else if (character === '}' && --depth === 0) return index + 1;
   }
   throw new Error(
-    `${FILE}: the substitution that starts with ${template.slice(at).split('\n')[0]} does not end on its line`,
+    `${FILE}: the substitution that starts with ${template.slice(at).split('\n')[0]} does not end on its line, or holds a regular expression, a comment or a template that this script does not follow`,
   );
 }
 

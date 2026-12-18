@@ -351,18 +351,25 @@ function longLinesOf(file: ts.SourceFile, width: number): string[] {
 /**
  * The program of the validation worker, which is JavaScript in a `String.raw` template of the
  * worker's source file (#141 makes it code of its own), as a file of its own: each substitution
- * becomes a name of the same length, so that each line is as long as in the source file.
+ * becomes a name of the same length, so that each line is as long as in the source file. The
+ * template is the one of `coreWorkerSource`, as `scripts/format-worker.mts` finds it.
  */
 export function workerProgram(source: Source): ts.SourceFile | undefined {
   const file = source.files.find((candidate) => pathOf(candidate.fileName) === WORKER);
   if (!file) return undefined;
   let found: ts.TemplateLiteral | undefined;
   walk(file, (node) => {
-    if (!found && ts.isTaggedTemplateExpression(node) && node.tag.getText(file) === 'String.raw')
-      found = node.template;
+    if (
+      ts.isVariableDeclaration(node) &&
+      node.name.getText(file) === 'coreWorkerSource' &&
+      node.initializer &&
+      ts.isTaggedTemplateExpression(node.initializer) &&
+      node.initializer.tag.getText(file) === 'String.raw'
+    )
+      found = node.initializer.template;
   });
   const template = found;
-  if (!template) return undefined;
+  if (!template) throw new Error(`${WORKER}: the String.raw template of coreWorkerSource is gone`);
   const start = template.getStart(file) + 1;
   let text = file.text.slice(start, template.end - 1);
   if (ts.isTemplateExpression(template)) {

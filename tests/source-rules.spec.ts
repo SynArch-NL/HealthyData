@@ -13,6 +13,7 @@ import {
   type Source,
   sqlOutsideAdapters,
   unescapedErrorsInLogs,
+  workerProgram,
 } from './source-rules.helper';
 
 // Rules of AGENTS.md that the code of src/ can be checked for without running it (#154). The violations
@@ -506,11 +507,17 @@ describe('The rules for the code of src/', () => {
       );
     });
 
+    it('the program of the worker is found in src', () => {
+      expect(workerProgram(source)?.statements.length).toBeGreaterThan(0);
+    });
+
     it('line width in the program of the worker', () => {
       const worker = 'src/validation/shacl/core-worker-source.ts';
       const program = PROGRAM_LINES.map(([line]) => line).join('\n');
       const sample = loadSource(
-        { [worker]: `export const coreWorkerSource = String.raw\`\n${program}\n\`;\n` },
+        {
+          [worker]: `export const pattern = String.raw\`\\d+\`;\nexport const coreWorkerSource = String.raw\`\n${program}\n\`;\n`,
+        },
         source,
       );
       expect(longLines(sample, 100).filter((found) => found.startsWith(worker))).toEqual(

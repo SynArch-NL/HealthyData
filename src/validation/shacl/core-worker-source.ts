@@ -925,7 +925,8 @@ parentPort.on(
       }
       if (!focusSet)
         reportResults.push(...(await cachedValidator.validate({ dataset: data })).results);
-      // For one subject (the resolved route), the report and its verdicts are those of that subject.
+      // For one subject (the resolved route), the report and its verdicts are those of that
+      // subject.
       const relevant = subject
         ? reportResults.filter((r) => nameOf(r.focusNode.term) === subject)
         : reportResults;
@@ -958,8 +959,8 @@ parentPort.on(
         },
       });
     } catch (error) {
-      // Only the worker's own refusal passes its code; anything else, a Node error code included, is
-      // an engine failure.
+      // Only the worker's own refusal passes its code; anything else, a Node error code included,
+      // is an engine failure.
       parentPort.postMessage({
         error: {
           code:
@@ -968,8 +969,8 @@ parentPort.on(
         },
       });
     } finally {
-      // The shapes stay for the next validation, and what is known of them refers to the data of this
-      // one.
+      // The shapes stay for the next validation, and what is known of them refers to the data of
+      // this one.
       facts = new WeakMap();
       texts = new Map();
     }

@@ -309,13 +309,23 @@ describe('the minimum TLS version after a reload', () => {
       .split('=')[1]!;
   }
 
-  /** A handshake capped at `maxVersion`: the negotiated protocol and the served certificate, or the error. */
+  /**
+   * A handshake capped at `maxVersion` that verifies the served certificate, with the certificate
+   * file of the listener, read now, as its trust anchor: the negotiated protocol and the served
+   * certificate, or the code of the error.
+   */
   function handshake(
     maxVersion: 'TLSv1.2' | 'TLSv1.3',
   ): Promise<{ protocol: string | null; fingerprint: string } | { error: string }> {
     return new Promise((resolve) => {
       const socket = connect(
-        { host: '127.0.0.1', port, servername: 'localhost', rejectUnauthorized: false, maxVersion },
+        {
+          host: '127.0.0.1',
+          port,
+          servername: 'localhost',
+          ca: readFileSync(certPath),
+          maxVersion,
+        },
         () => {
           resolve({
             protocol: socket.getProtocol(),
@@ -324,12 +334,16 @@ describe('the minimum TLS version after a reload', () => {
           socket.end();
         },
       );
-      socket.on('error', (error) => resolve({ error: error.message }));
+      socket.on('error', (error: NodeJS.ErrnoException) =>
+        resolve({ error: error.code ?? error.message }),
+      );
     });
   }
 
+  let first: string;
+
   beforeAll(async () => {
-    issue('version-first');
+    first = issue('version-first');
     const config = parseEnv({
       DB_HOST: 'test',
       DB_NAME: 'test',
@@ -357,13 +371,15 @@ describe('the minimum TLS version after a reload', () => {
   });
 
   it('refuses TLS 1.2 with TLS_MIN_VERSION=TLSv1.3, before and after the certificate is replaced', async () => {
-    expect(await handshake('TLSv1.2')).toHaveProperty('error');
-    expect(await handshake('TLSv1.3')).toMatchObject({ protocol: 'TLSv1.3' });
+    // The listener answers a TLS 1.2 client with the alert for a protocol version it does not take.
+    const refused = { error: 'ERR_SSL_TLSV1_ALERT_PROTOCOL_VERSION' };
+    expect(await handshake('TLSv1.2')).toEqual(refused);
+    expect(await handshake('TLSv1.3')).toEqual({ protocol: 'TLSv1.3', fingerprint: first });
 
     const renewed = issue('version-second');
     await waitFor(() => service.current()?.fingerprint === renewed);
 
     expect(await handshake('TLSv1.3')).toEqual({ protocol: 'TLSv1.3', fingerprint: renewed });
-    expect(await handshake('TLSv1.2')).toHaveProperty('error');
+    expect(await handshake('TLSv1.2')).toEqual(refused);
   });
 });

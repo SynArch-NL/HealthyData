@@ -7,7 +7,9 @@ import type { PeerCertificate, TLSSocket } from 'node:tls';
  * connection over it (`rejectUnauthorized: false`), so the guard can answer 401 with a body.
  */
 export interface PresentedCertificate {
-  /** OpenSSL's verdict at the handshake: chains to TLS_CLIENT_CA_FILE and may authenticate a client. */
+  /**
+   * OpenSSL's verdict at the handshake: chains to TLS_CLIENT_CA_FILE and may authenticate a client.
+   */
   verified: boolean;
   /** Why OpenSSL did not verify it, for example `UNABLE_TO_VERIFY_LEAF_SIGNATURE`. */
   verifyError?: string;
@@ -17,19 +19,28 @@ export interface PresentedCertificate {
   notAfter: Date;
   /**
    * SHA-256 fingerprint of the certificate, for the log: lowercase hex without colons, as
-   * `step certificate fingerprint` prints it, so it compares directly with a caller's certificate file.
+   * `step certificate fingerprint` prints it, so it compares directly with a caller's certificate
+   * file.
    */
   fingerprint: string;
 }
 
-/** The certificates of TLS connections, read once per connection: they do not change while it lasts. */
+/**
+ * The certificates of TLS connections, read once per connection: they do not change while it lasts.
+ */
 const certificates = new WeakMap<object, PresentedCertificate | null>();
 
 function isTlsSocket(socket: unknown): socket is TLSSocket {
-  return typeof socket === 'object' && socket !== null && typeof (socket as Partial<TLSSocket>).getPeerCertificate === 'function';
+  return (
+    typeof socket === 'object' &&
+    socket !== null &&
+    typeof (socket as Partial<TLSSocket>).getPeerCertificate === 'function'
+  );
 }
 
-/** Node's `fingerprint256` (`AB:CD:…`) in the form `step certificate fingerprint` prints (`abcd…`). */
+/**
+ * Node's `fingerprint256` (`AB:CD:…`) in the form `step certificate fingerprint` prints (`abcd…`).
+ */
 export function normalizeFingerprint(fingerprint256: string): string {
   return fingerprint256.replaceAll(':', '').toLowerCase();
 }
@@ -65,7 +76,9 @@ export function presentedCertificate(socket: unknown): PresentedCertificate | un
   const commonName = commonNameOf(peer);
   const certificate: PresentedCertificate = {
     verified: socket.authorized === true,
-    ...(verifyError ? { verifyError: verifyError instanceof Error ? verifyError.message : String(verifyError) } : {}),
+    ...(verifyError
+      ? { verifyError: verifyError instanceof Error ? verifyError.message : String(verifyError) }
+      : {}),
     ...(commonName !== undefined ? { commonName } : {}),
     notBefore: new Date(peer.valid_from),
     notAfter: new Date(peer.valid_to),

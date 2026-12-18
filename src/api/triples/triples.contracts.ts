@@ -31,12 +31,19 @@ import {
   TRIPLE_MAX_OFFSET,
   TRIPLE_RAW_DATATYPES,
 } from '../../infrastructure/onedb-triples/triple.types';
-import type { OneDbDataTypeName, SupportedPrimitiveValue } from '../../infrastructure/onedb-values/one-db-value.types';
+import type {
+  OneDbDataTypeName,
+  SupportedPrimitiveValue,
+} from '../../infrastructure/onedb-values/one-db-value.types';
 import { IsDatabaseId, IsScalar } from '../../validation/database-id.validator';
 import { decimalDigits } from '../../validation/decimal-digits.transform';
 import { AreFieldsMutuallyExclusive } from '../../validation/mutually-exclusive-fields.validator';
 import { IsOptionalFieldPairComplete } from '../../validation/optional-field-pair.validator';
-import { RDF_TERM_TYPES, SUPPORTED_RDF_LITERAL_DATATYPES, type RdfTermType } from './triple-rdf-term';
+import {
+  RDF_TERM_TYPES,
+  SUPPORTED_RDF_LITERAL_DATATYPES,
+  type RdfTermType,
+} from './triple-rdf-term';
 
 /**
  * An absent field is fine, a `null` is not: `@IsOptional()` would let `null` through to the mapper,
@@ -80,8 +87,7 @@ export class TripleComponentDto {
   termType?: RdfTermType;
 
   @ApiPropertyOptional({
-    description:
-      `Optional RDF datatype for structured literal input. Supported prefixed names: ${SUPPORTED_RDF_LITERAL_DATATYPES.join(', ')}. The full datatype IRI in <...> form is also allowed. rdf:langString needs a language.`,
+    description: `Optional RDF datatype for structured literal input. Supported prefixed names: ${SUPPORTED_RDF_LITERAL_DATATYPES.join(', ')}. The full datatype IRI in <...> form is also allowed. rdf:langString needs a language.`,
   })
   @IfPresent()
   @IsString()
@@ -151,14 +157,21 @@ export class CreateTripleBatchDto {
 }
 
 export class SubjectGraphPatternDto {
-  @ApiProperty({ type: TripleComponentDto, description: 'Predicate that must occur on the same subject.' })
+  @ApiProperty({
+    type: TripleComponentDto,
+    description: 'Predicate that must occur on the same subject.',
+  })
   @IsDefined()
   @IsObject()
   @ValidateNested()
   @Type(() => TripleComponentDto)
   predicate!: TripleComponentDto;
 
-  @ApiProperty({ type: TripleComponentDto, isArray: true, description: 'One or more allowed object values for this predicate.' })
+  @ApiProperty({
+    type: TripleComponentDto,
+    isArray: true,
+    description: 'One or more allowed object values for this predicate.',
+  })
   @IsArray()
   @ArrayMinSize(1)
   @IsDefined()
@@ -169,7 +182,11 @@ export class SubjectGraphPatternDto {
 }
 
 export class SubjectGraphSearchDto {
-  @ApiProperty({ type: SubjectGraphPatternDto, isArray: true, description: 'All patterns must match on the same subject.' })
+  @ApiProperty({
+    type: SubjectGraphPatternDto,
+    isArray: true,
+    description: 'All patterns must match on the same subject.',
+  })
   @IsArray()
   @ArrayMinSize(1)
   @IsDefined()
@@ -186,8 +203,8 @@ export class SubjectGraphSearchDto {
     description: 'Subjects per page: a JSON integer, or a string of decimal digits such as "10".',
   })
   @IsOptional()
-  // A JSON integer, or a string of decimal digits as GET /triples takes it (#193): a boolean, a hexadecimal
-  // or exponent string, a sign or spaces stay as sent, so that @IsInt() refuses them.
+  // A JSON integer, or a string of decimal digits as GET /triples takes it (#193): a boolean, a
+  // hexadecimal or exponent string, a sign or spaces stay as sent, so that @IsInt() refuses them.
   @Transform(decimalDigits)
   @IsInt()
   @Min(1)
@@ -199,7 +216,10 @@ export class SubjectGraphSearchDto {
   @IsDatabaseId()
   cursor?: string;
 
-  @ApiPropertyOptional({ default: false, description: 'Include RDF term metadata when the client needs it.' })
+  @ApiPropertyOptional({
+    default: false,
+    description: 'Include RDF term metadata when the client needs it.',
+  })
   @IsOptional()
   @IsBoolean()
   includeMetadata?: boolean;
@@ -235,7 +255,9 @@ export class TripleQueryDto {
   @IsIn(TRIPLE_RAW_DATATYPES)
   subjectType?: TripleRawDatatype;
 
-  @ApiPropertyOptional({ description: 'Exact raw subject value. Always use together with subjectType.' })
+  @ApiPropertyOptional({
+    description: 'Exact raw subject value. Always use together with subjectType.',
+  })
   @IsOptional()
   @IsString()
   subjectValue?: string;
@@ -249,7 +271,9 @@ export class TripleQueryDto {
   @IsIn(TRIPLE_RAW_DATATYPES)
   predicateType?: TripleRawDatatype;
 
-  @ApiPropertyOptional({ description: 'Exact raw predicate value. Always use together with predicateType.' })
+  @ApiPropertyOptional({
+    description: 'Exact raw predicate value. Always use together with predicateType.',
+  })
   @IsOptional()
   @IsString()
   predicateValue?: string;
@@ -263,12 +287,19 @@ export class TripleQueryDto {
   @IsIn(TRIPLE_RAW_DATATYPES)
   objectType?: TripleRawDatatype;
 
-  @ApiPropertyOptional({ description: 'Exact raw object value. Always use together with objectType.' })
+  @ApiPropertyOptional({
+    description: 'Exact raw object value. Always use together with objectType.',
+  })
   @IsOptional()
   @IsString()
   objectValue?: string;
 
-  @ApiPropertyOptional({ type: 'integer', default: TRIPLE_DEFAULT_LIMIT, minimum: 1, maximum: TRIPLE_MAX_LIMIT })
+  @ApiPropertyOptional({
+    type: 'integer',
+    default: TRIPLE_DEFAULT_LIMIT,
+    minimum: 1,
+    maximum: TRIPLE_MAX_LIMIT,
+  })
   @IsOptional()
   @Transform(decimalDigits)
   @IsInt()
@@ -389,8 +420,7 @@ export class TripleValueResponseDto {
   rdfTermType?: RdfTermType;
 
   @ApiPropertyOptional({
-    description:
-      `RDF datatype of a literal, which follows from the table that holds the value. Supported values: ${SUPPORTED_RDF_LITERAL_DATATYPES.join(', ')}.`,
+    description: `RDF datatype of a literal, which follows from the table that holds the value. Supported values: ${SUPPORTED_RDF_LITERAL_DATATYPES.join(', ')}.`,
   })
   rdfDatatype?: string;
 
@@ -464,15 +494,16 @@ export class SubjectGraphCollectionResponseDto {
   @ApiProperty()
   limit!: number;
 
-  @ApiPropertyOptional({ description: 'Cursor for the next page when more subjects are available.' })
+  @ApiPropertyOptional({
+    description: 'Cursor for the next page when more subjects are available.',
+  })
   nextCursor?: string;
 }
 
 export class ExpandedTripleRetrievalQueryDto {
   @ApiPropertyOptional({
     default: true,
-    description:
-      'When false, rdfTermType, rdfDatatype and rdfTerm are left out of the response.',
+    description: 'When false, rdfTermType, rdfDatatype and rdfTerm are left out of the response.',
   })
   @IsOptional()
   @Transform(({ value }) => {
@@ -505,19 +536,30 @@ export class TripleBatchItemErrorResponseDto {
   @ApiProperty()
   message!: string;
 
-  @ApiPropertyOptional({ description: 'The violations of an item that fails validation, as in the 400 of a write (docs/api/api-layer.md, "Validation reports").', isArray: true, type: Object })
+  @ApiPropertyOptional({
+    description:
+      'The violations of an item that fails validation, as in the 400 of a write (docs/api/api-layer.md, "Validation reports").',
+    isArray: true,
+    type: Object,
+  })
   errors?: unknown;
 
   @ApiPropertyOptional({ isArray: true, type: String })
   appliedShapeIds?: unknown;
 
-  @ApiPropertyOptional({ description: 'Present and true when the item\'s report was cut at SHACL_MAX_REPORT_RESULTS.' })
+  @ApiPropertyOptional({
+    description: "Present and true when the item's report was cut at SHACL_MAX_REPORT_RESULTS.",
+  })
   truncated?: true;
 
-  @ApiPropertyOptional({ description: 'The machine-readable reason, such as ValidationTimeout or LockTimeout.' })
+  @ApiPropertyOptional({
+    description: 'The machine-readable reason, such as ValidationTimeout or LockTimeout.',
+  })
   code?: string;
 
-  @ApiPropertyOptional({ description: 'Set with code on a 503: whether the same item can succeed when it is sent again.' })
+  @ApiPropertyOptional({
+    description: 'Set with code on a 503: whether the same item can succeed when it is sent again.',
+  })
   retryable?: boolean;
 }
 

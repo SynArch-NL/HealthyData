@@ -52,11 +52,16 @@ const DOCUMENT_ROUTES = [
 
 describe('route scopes', () => {
   it('make every route public or name its scope, as in the plan', () => {
-    expect(Object.fromEntries(collectControllers(AppModule).flatMap(describeRoutes))).toEqual(EXPECTED);
+    expect(Object.fromEntries(collectControllers(AppModule).flatMap(describeRoutes))).toEqual(
+      EXPECTED,
+    );
   });
 
   it('match the public routes of the hook that authenticates before the body is parsed', () => {
-    const publicRoutes = collectControllers(AppModule).flatMap(describeRoutes).filter(([, scope]) => scope === 'public').map(([route]) => route.split(' ')[1]);
+    const publicRoutes = collectControllers(AppModule)
+      .flatMap(describeRoutes)
+      .filter(([, scope]) => scope === 'public')
+      .map(([route]) => route.split(' ')[1]);
     expect(publicRoutes).toEqual([...PUBLIC_ROUTES]);
   });
 
@@ -65,14 +70,25 @@ describe('route scopes', () => {
     process.env.DB_NAME = process.env.DB_NAME ?? 'onedb';
     process.env.DB_USER = process.env.DB_USER ?? 'onedb';
     configureTestAuthEnv();
-    const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).overrideProvider(DatabaseService).useValue({}).compile();
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider(DatabaseService)
+      .useValue({})
+      .compile();
     const app = moduleRef.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
     const served = new Map<string, string[] | undefined>();
-    app.getHttpAdapter().getInstance().addHook('onRoute', (route) => {
-      for (const method of [route.method].flat()) {
-        served.set(`${method} ${route.url}`, (route.config as Record<string, string[] | undefined> | undefined)?.[ROUTE_CONFIG_SCOPES]);
-      }
-    });
+    app
+      .getHttpAdapter()
+      .getInstance()
+      .addHook('onRoute', (route) => {
+        for (const method of [route.method].flat()) {
+          served.set(
+            `${method} ${route.url}`,
+            (route.config as Record<string, string[] | undefined> | undefined)?.[
+              ROUTE_CONFIG_SCOPES
+            ],
+          );
+        }
+      });
     try {
       configureHttpApp(app);
       await app.init();
@@ -83,21 +99,31 @@ describe('route scopes', () => {
 
     // Fastify adds a HEAD route to every GET route, answered like the GET; any other HEAD route counts.
     for (const route of [...served.keys()]) {
-      if (route.startsWith('HEAD ') && served.has(`GET ${route.slice('HEAD '.length)}`)) served.delete(route);
+      if (route.startsWith('HEAD ') && served.has(`GET ${route.slice('HEAD '.length)}`))
+        served.delete(route);
     }
-    expect([...served.keys()].sort()).toEqual([...Object.keys(EXPECTED), ...DOCUMENT_ROUTES].sort());
+    expect([...served.keys()].sort()).toEqual(
+      [...Object.keys(EXPECTED), ...DOCUMENT_ROUTES].sort(),
+    );
     for (const [route, scopes] of served) {
-      if (DOCUMENT_ROUTES.includes(route)) expect(isPublicRoute(route.split(' ')[1]), route).toBe(true);
-      else if (EXPECTED[route] !== 'public') expect(scopes?.join(' + '), route).toBe(EXPECTED[route]);
+      if (DOCUMENT_ROUTES.includes(route))
+        expect(isPublicRoute(route.split(' ')[1]), route).toBe(true);
+      else if (EXPECTED[route] !== 'public')
+        expect(scopes?.join(' + '), route).toBe(EXPECTED[route]);
     }
   });
 });
 
-function collectControllers(moduleClass: Constructor, visited = new Set<Constructor>()): Constructor[] {
+function collectControllers(
+  moduleClass: Constructor,
+  visited = new Set<Constructor>(),
+): Constructor[] {
   if (visited.has(moduleClass)) return [];
   visited.add(moduleClass);
-  const controllers = (Reflect.getMetadata(MODULE_METADATA.CONTROLLERS, moduleClass) ?? []) as Constructor[];
-  const imports = (Reflect.getMetadata(MODULE_METADATA.IMPORTS, moduleClass) ?? []) as Constructor[];
+  const controllers = (Reflect.getMetadata(MODULE_METADATA.CONTROLLERS, moduleClass) ??
+    []) as Constructor[];
+  const imports = (Reflect.getMetadata(MODULE_METADATA.IMPORTS, moduleClass) ??
+    []) as Constructor[];
   return [...controllers, ...imports.flatMap((imported) => collectControllers(imported, visited))];
 }
 
@@ -111,8 +137,10 @@ function describeRoutes(controller: Constructor): [string, string][] {
       if (path === undefined) return [];
       const method = RequestMethod[Reflect.getMetadata(METHOD_METADATA, handler) as RequestMethod];
       const route = `${method} ${`/${prefix}/${path}`.replace(/\/+/g, '/').replace(/(.)\/$/, '$1')}`;
-      const isPublic = Reflect.getMetadata(IS_PUBLIC, handler) ?? Reflect.getMetadata(IS_PUBLIC, controller);
-      const scopes = (Reflect.getMetadata(REQUIRED_SCOPES, handler) ?? Reflect.getMetadata(REQUIRED_SCOPES, controller)) as string[] | undefined;
+      const isPublic =
+        Reflect.getMetadata(IS_PUBLIC, handler) ?? Reflect.getMetadata(IS_PUBLIC, controller);
+      const scopes = (Reflect.getMetadata(REQUIRED_SCOPES, handler) ??
+        Reflect.getMetadata(REQUIRED_SCOPES, controller)) as string[] | undefined;
       const scope = isPublic ? 'public' : scopes ? scopes.join(' + ') : 'none';
       return [[route, scope]];
     });

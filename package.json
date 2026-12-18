@@ -14,8 +14,10 @@
     "build": "node node_modules/@typescript/native/bin/tsc -p tsconfig.build.json",
     "check:build": "node dist/scripts/check-build-metadata.js",
     "check:documents": "node scripts/check-documents.mts",
+    "check:format": "biome format . && node scripts/format-worker.mts --check",
     "check:mutations": "node scripts/check-mutations.mts",
     "dev": "node --watch -r @swc-node/register src/main.ts",
+    "format": "biome format --write . && biome format --write . && node scripts/format-worker.mts && npm run -s check:format",
     "seed": "tsx scripts/seed.ts",
     "start": "node dist/src/main.js",
     "test": "vitest run",
@@ -47,6 +49,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.11",
     "@nestjs/testing": "^11.2.11",
     "@swc-node/register": "^1.12.1",
     "@swc/core": "1.16.2",

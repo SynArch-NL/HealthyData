@@ -1,8 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 
-import {
-  inferRdfSemanticsFromStoredValue,
-} from '../../domain/rdf/rdf-term-semantics';
+import { inferRdfSemanticsFromStoredValue } from '../../domain/rdf/rdf-term-semantics';
 import { DatabaseService, type QueryExecutor } from '../../infrastructure/db/database.service';
 import { ValueReadService } from '../../infrastructure/onedb-values/value-read.service';
 import type { SubjectGraphRepository } from './subject-graph.repository';

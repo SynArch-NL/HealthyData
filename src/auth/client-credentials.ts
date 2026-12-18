@@ -10,7 +10,10 @@ export interface BearerCredential {
 /** RFC 6750 `b64token`: the characters a bearer credential may consist of. */
 const B64TOKEN = /^[A-Za-z0-9\-._~+/]+=*$/;
 const BEARER = /^Bearer +(\S+)$/i;
-/** SHA-256 of the empty string: compared against when the client is unknown, so the time is the same. */
+/**
+ * SHA-256 of the empty string: compared against when the client is unknown, so the time is the
+ * same.
+ */
 const PLACEHOLDER_HASH = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
 
 /**

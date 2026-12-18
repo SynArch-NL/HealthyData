@@ -32,16 +32,27 @@ describe('TripleRepository', () => {
     } as unknown as QueryExecutor;
     const repository = new TripleRepository({} as DatabaseService);
 
-    await expect(repository.insertTriples([
-      { subjectValueListId: '11', predicateValueListId: '12', objectValueListId: '13' },
-      { subjectValueListId: '21', predicateValueListId: '22', objectValueListId: '23' },
-    ], executor)).resolves.toEqual([
+    await expect(
+      repository.insertTriples(
+        [
+          { subjectValueListId: '11', predicateValueListId: '12', objectValueListId: '13' },
+          { subjectValueListId: '21', predicateValueListId: '22', objectValueListId: '23' },
+        ],
+        executor,
+      ),
+    ).resolves.toEqual([
       { id: '901', subjectValueListId: '11', predicateValueListId: '12', objectValueListId: '13' },
       { id: '902', subjectValueListId: '21', predicateValueListId: '22', objectValueListId: '23' },
     ]);
     expect(executor.query).toHaveBeenCalledWith(
-      expect.stringContaining('FROM unnest($1::bigint[], $2::bigint[], $3::bigint[]) WITH ORDINALITY'),
-      [['11', '21'], ['12', '22'], ['13', '23']],
+      expect.stringContaining(
+        'FROM unnest($1::bigint[], $2::bigint[], $3::bigint[]) WITH ORDINALITY',
+      ),
+      [
+        ['11', '21'],
+        ['12', '22'],
+        ['13', '23'],
+      ],
     );
   });
 
@@ -195,10 +206,16 @@ describe('TripleRepository', () => {
     } as unknown as DatabaseService;
     const repository = new TripleRepository(databaseService);
 
-    await expect(repository.findSubjectIdsMatchingPatterns([
-      { predicateValueListIds: ['12'], objectValueListIds: ['13', '14'] },
-      { predicateValueListIds: ['22'], objectValueListIds: ['23'] },
-    ], 50, '10')).resolves.toEqual(['11', '21']);
+    await expect(
+      repository.findSubjectIdsMatchingPatterns(
+        [
+          { predicateValueListIds: ['12'], objectValueListIds: ['13', '14'] },
+          { predicateValueListIds: ['22'], objectValueListIds: ['23'] },
+        ],
+        50,
+        '10',
+      ),
+    ).resolves.toEqual(['11', '21']);
 
     expect(databaseService.query).toHaveBeenCalledWith(
       `SELECT "base"."subjectId"
@@ -212,16 +229,24 @@ describe('TripleRepository', () => {
   });
 
   it('passes the objects of a pattern as one array parameter, however many there are', async () => {
-    const databaseService = { query: vi.fn().mockResolvedValue({ rows: [] }) } as unknown as DatabaseService;
+    const databaseService = {
+      query: vi.fn().mockResolvedValue({ rows: [] }),
+    } as unknown as DatabaseService;
     const repository = new TripleRepository(databaseService);
     const objects = Array.from({ length: 10_000 }, (_, index) => String(100 + index));
 
-    await repository.findSubjectIdsMatchingPatterns([
-      { predicateValueListIds: ['12'], objectValueListIds: objects },
-      { predicateValueListIds: ['22'], objectValueListIds: ['23'] },
-    ], 50);
+    await repository.findSubjectIdsMatchingPatterns(
+      [
+        { predicateValueListIds: ['12'], objectValueListIds: objects },
+        { predicateValueListIds: ['22'], objectValueListIds: ['23'] },
+      ],
+      50,
+    );
 
-    const [sql, params] = vi.mocked(databaseService.query).mock.calls[0] as unknown as [string, unknown[]];
+    const [sql, params] = vi.mocked(databaseService.query).mock.calls[0] as unknown as [
+      string,
+      unknown[],
+    ];
     expect(params).toHaveLength(5);
     expect(params[1]).toHaveLength(10_000);
     expect(sql.match(/\$\d+/g)).toHaveLength(5);

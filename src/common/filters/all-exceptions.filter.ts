@@ -85,16 +85,21 @@ function resolveErrorMessage(exception: unknown, statusCode: number): string {
 
 /**
  * Logs a request that Fastify refused before HD's handler: an unsupported media type, an empty or
- * invalid JSON body, a wrong `Content-Length`, a body above the limit. Since NestJS 11 such an error
- * reaches the filter as an `HttpException` with Fastify's message and without its code, so the
- * line is written here, where Fastify still hands over its own error. Like Nest, only a
+ * invalid JSON body, a wrong `Content-Length`, a body above the limit. Since NestJS 11 such an
+ * error reaches the filter as an `HttpException` with Fastify's message and without its code, so
+ * the line is written here, where Fastify still hands over its own error. Like Nest, only a
  * `FastifyError` counts, so no request is logged twice. The line names the code, not the message.
  */
 export function logRefusedRequests(fastify: FastifyInstance): void {
   fastify.addHook('onError', async (request, _reply, error) => {
     const statusCode = (error as { statusCode?: unknown }).statusCode;
-    if (error instanceof Error && error.name === 'FastifyError' && typeof statusCode === 'number'
-      && statusCode >= HttpStatus.BAD_REQUEST && statusCode < HttpStatus.INTERNAL_SERVER_ERROR) {
+    if (
+      error instanceof Error &&
+      error.name === 'FastifyError' &&
+      typeof statusCode === 'number' &&
+      statusCode >= HttpStatus.BAD_REQUEST &&
+      statusCode < HttpStatus.INTERNAL_SERVER_ERROR
+    ) {
       logRefusedRequest(request, statusCode, error);
     }
   });
@@ -102,14 +107,29 @@ export function logRefusedRequests(fastify: FastifyInstance): void {
 
 const refusedRequestLogger = new Logger(AllExceptionsFilter.name);
 
-/** The warning line of a request that Fastify refused before HD's handler; it names the error code only. */
-export function logRefusedRequest(request: FastifyRequest, statusCode: number, error: unknown): void {
-  refusedRequestLogger.warn(`Refused request ${statusCode} on ${request.method} ${routeForLog(request)}: ${errorCode(error)}`);
+/**
+ * The warning line of a request that Fastify refused before HD's handler; it names the error code
+ * only.
+ */
+export function logRefusedRequest(
+  request: FastifyRequest,
+  statusCode: number,
+  error: unknown,
+): void {
+  refusedRequestLogger.warn(
+    `Refused request ${statusCode} on ${request.method} ${routeForLog(request)}: ${errorCode(error)}`,
+  );
 }
 
-/** The error code of a refused request, such as `FST_ERR_CTP_INVALID_MEDIA_TYPE`, when it has a plain one. */
+/**
+ * The error code of a refused request, such as `FST_ERR_CTP_INVALID_MEDIA_TYPE`, when it has a
+ * plain one.
+ */
 function errorCode(exception: unknown): string {
-  const code = typeof exception === 'object' && exception !== null ? (exception as { code?: unknown }).code : undefined;
+  const code =
+    typeof exception === 'object' && exception !== null
+      ? (exception as { code?: unknown }).code
+      : undefined;
   return typeof code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(code) ? code : 'no error code';
 }
 
@@ -119,12 +139,15 @@ export function resolveStatusCode(exception: unknown): number {
     return exception.getStatus();
   }
 
-  const statusCode = typeof exception === 'object' && exception !== null
-    ? (exception as { statusCode?: unknown }).statusCode
-    : undefined;
+  const statusCode =
+    typeof exception === 'object' && exception !== null
+      ? (exception as { statusCode?: unknown }).statusCode
+      : undefined;
 
-  return typeof statusCode === 'number' && Number.isInteger(statusCode) && statusCode >= 400 && statusCode < 600
+  return typeof statusCode === 'number' &&
+    Number.isInteger(statusCode) &&
+    statusCode >= 400 &&
+    statusCode < 600
     ? statusCode
     : HttpStatus.INTERNAL_SERVER_ERROR;
 }
-

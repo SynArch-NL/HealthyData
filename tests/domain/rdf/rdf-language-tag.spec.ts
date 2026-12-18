@@ -32,19 +32,34 @@ describe('RDF language tags', () => {
   });
 
   // RFC 5646 section 2.2.9: no repeated variant, no repeated extension singleton, whatever the case.
-  it.each(['de-1901-1901', 'de-1901-1996-1901', 'en-a-foo-a-bar', 'en-a-foo-A-bar', 'en-A-foo-a-bar-x-y'])(
-    'refuses the repeated subtag in %s',
-    (tag) => {
-      expect(normalizeLanguageTag(tag)).toBeUndefined();
-    },
-  );
+  it.each([
+    'de-1901-1901',
+    'de-1901-1996-1901',
+    'en-a-foo-a-bar',
+    'en-a-foo-A-bar',
+    'en-A-foo-a-bar-x-y',
+  ])('refuses the repeated subtag in %s', (tag) => {
+    expect(normalizeLanguageTag(tag)).toBeUndefined();
+  });
 
-  it.each(['', 'n', 'nl_NL', 'nl-', '-nl', 'nl--be', 'nl BE', ' nl', 'abcdefghi', '123', 'nl-a', 'en-x', 'nl@be', 'nl"'])(
-    'refuses the malformed tag %j',
-    (tag) => {
-      expect(normalizeLanguageTag(tag)).toBeUndefined();
-    },
-  );
+  it.each([
+    '',
+    'n',
+    'nl_NL',
+    'nl-',
+    '-nl',
+    'nl--be',
+    'nl BE',
+    ' nl',
+    'abcdefghi',
+    '123',
+    'nl-a',
+    'en-x',
+    'nl@be',
+    'nl"',
+  ])('refuses the malformed tag %j', (tag) => {
+    expect(normalizeLanguageTag(tag)).toBeUndefined();
+  });
 
   it('refuses a tag that is not a string, such as null from a JSON body', () => {
     expect(normalizeLanguageTag(null as unknown as string)).toBeUndefined();

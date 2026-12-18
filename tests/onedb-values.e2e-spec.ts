@@ -1,4 +1,3 @@
-
 import type { TestingModule } from '@nestjs/testing';
 import { Test } from '@nestjs/testing';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -55,7 +54,9 @@ describe('OneDB typed values integration', () => {
 
   /** Stores one value as a write does, in a transaction. */
   const storeValue = (input: ValueStorageInput) =>
-    databaseService!.transaction((executor) => valueStorageService!.storeValueInTransaction(executor, input));
+    databaseService!.transaction((executor) =>
+      valueStorageService!.storeValueInTransaction(executor, input),
+    );
 
   it('stores and reads strings through valueList and dtString', async () => {
     const valueListId = await storeValue({
@@ -136,11 +137,24 @@ describe('OneDB typed values integration', () => {
     },
     {
       input: { type: 'uri', value: 'https://example.org/fhir/Patient/42' } as const,
-      expected: { dataTypeId: 14, dataType: 'dtIri', rawValue: 'https://example.org/fhir/Patient/42' },
+      expected: {
+        dataTypeId: 14,
+        dataType: 'dtIri',
+        rawValue: 'https://example.org/fhir/Patient/42',
+      },
     },
     {
-      input: { type: 'typedLiteral', value: 'https://example.org/fhir/Patient/42', datatype: 'http://www.w3.org/2001/XMLSchema#anyURI' } as const,
-      expected: { dataTypeId: 15, dataType: 'dtTypedLiteral', rawValue: 'https://example.org/fhir/Patient/42', datatype: 'http://www.w3.org/2001/XMLSchema#anyURI' },
+      input: {
+        type: 'typedLiteral',
+        value: 'https://example.org/fhir/Patient/42',
+        datatype: 'http://www.w3.org/2001/XMLSchema#anyURI',
+      } as const,
+      expected: {
+        dataTypeId: 15,
+        dataType: 'dtTypedLiteral',
+        rawValue: 'https://example.org/fhir/Patient/42',
+        datatype: 'http://www.w3.org/2001/XMLSchema#anyURI',
+      },
     },
     {
       input: { type: 'langString', value: 'Hallo', language: 'NL' } as const,
@@ -161,7 +175,10 @@ describe('OneDB typed values integration', () => {
   ])('round-trips $input.type values through the mapped dt-table', async ({ input, expected }) => {
     const valueListId = await storeValue(input);
 
-    await expect(valueReadService!.readValue(valueListId)).resolves.toEqual({ valueListId, ...expected });
+    await expect(valueReadService!.readValue(valueListId)).resolves.toEqual({
+      valueListId,
+      ...expected,
+    });
   });
 
   it('stores, reuses, and reads text far above the btree index entry limit', async () => {
@@ -210,7 +227,9 @@ describe('OneDB typed values integration', () => {
     expect(ids[3]).toBe(ids[1]);
     expect(new Set(ids).size).toBe(3);
     await expect(valueReadService!.readValue(ids[0]!)).resolves.toMatchObject({ rawValue: 'new' });
-    await expect(valueReadService!.readValue(ids[1]!)).resolves.toMatchObject({ rawValue: longText });
+    await expect(valueReadService!.readValue(ids[1]!)).resolves.toMatchObject({
+      rawValue: longText,
+    });
   });
 
   it('keeps variable-length values unique with hash exclusion constraints, other values with btree', async () => {
@@ -224,7 +243,17 @@ describe('OneDB typed values integration', () => {
       expect(byName.get(`ex_${table}_value`), table).toBe('x');
       expect(byName.has(`uq_${table}_value`), table).toBe(false);
     }
-    for (const table of ['dtshort', 'dtint', 'dtlong', 'dtfloat', 'dtdouble', 'dtdate', 'dttime', 'dtdatetime', 'dtboolean']) {
+    for (const table of [
+      'dtshort',
+      'dtint',
+      'dtlong',
+      'dtfloat',
+      'dtdouble',
+      'dtdate',
+      'dttime',
+      'dtdatetime',
+      'dtboolean',
+    ]) {
       expect(byName.get(`uq_${table}_value`), table).toBe('u');
     }
   });
@@ -256,7 +285,10 @@ describe('OneDB typed values integration', () => {
 });
 
 /** Deterministic text that does not compress well. */
-function pseudoRandomText(length: number, alphabet = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .,;'): string {
+function pseudoRandomText(
+  length: number,
+  alphabet = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .,;',
+): string {
   let seed = 20261009;
   let text = '';
   while (text.length < length) {

@@ -38,7 +38,10 @@ export type ValueStorageInput =
   | { type: 'uri'; value: string }
   /** A literal of a datatype without a value table of its own; `datatype` is its absolute IRI. */
   | { type: 'typedLiteral'; value: string; datatype: string }
-  /** A language-tagged literal (rdf:langString); `language` is its well-formed BCP 47 tag in lower case. */
+  /**
+   * A language-tagged literal (rdf:langString); `language` is its well-formed BCP 47 tag in lower
+   * case.
+   */
   | { type: 'langString'; value: string; language: string };
 
 /**
@@ -70,7 +73,9 @@ export interface ValueReadResult {
   language?: string;
 }
 
-export function isBooleanValueInput(input: ValueStorageInput): input is { type: 'boolean'; value: boolean } {
+export function isBooleanValueInput(
+  input: ValueStorageInput,
+): input is { type: 'boolean'; value: boolean } {
   return input.type === 'boolean';
 }
 
@@ -122,15 +127,21 @@ export function isFloatValueInput(
   return input.type === 'float';
 }
 
-export function isDateValueInput(input: ValueStorageInput): input is { type: 'date'; value: string } {
+export function isDateValueInput(
+  input: ValueStorageInput,
+): input is { type: 'date'; value: string } {
   return input.type === 'date';
 }
 
-export function isTimeValueInput(input: ValueStorageInput): input is { type: 'time'; value: string } {
+export function isTimeValueInput(
+  input: ValueStorageInput,
+): input is { type: 'time'; value: string } {
   return input.type === 'time';
 }
 
-export function isDateTimeValueInput(input: ValueStorageInput): input is { type: 'dateTime'; value: string } {
+export function isDateTimeValueInput(
+  input: ValueStorageInput,
+): input is { type: 'dateTime'; value: string } {
   return input.type === 'dateTime';
 }
 
@@ -140,7 +151,9 @@ export function isHexBinaryValueInput(
   return input.type === 'hexBinary';
 }
 
-export function isStringValueInput(input: ValueStorageInput): input is { type: 'string'; value: string } {
+export function isStringValueInput(
+  input: ValueStorageInput,
+): input is { type: 'string'; value: string } {
   return input.type === 'string';
 }
 

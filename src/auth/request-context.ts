@@ -1,6 +1,11 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
-import { type CallHandler, type ExecutionContext, Injectable, type NestInterceptor } from '@nestjs/common';
+import {
+  type CallHandler,
+  type ExecutionContext,
+  Injectable,
+  type NestInterceptor,
+} from '@nestjs/common';
 import type { Observable } from 'rxjs';
 
 import { ALL_SCOPES, ANONYMOUS_CLIENT_ID, type Scope, SYSTEM_CLIENT_ID } from './auth.config';
@@ -13,7 +18,10 @@ export { ANONYMOUS_CLIENT_ID, SYSTEM_CLIENT_ID };
  */
 export type CredentialType = 'bearer' | 'certificate' | 'none' | 'system';
 
-/** The client certificate that authenticated a request (`credential: certificate`), for the audit line. */
+/**
+ * The client certificate that authenticated a request (`credential: certificate`), for the audit
+ * line.
+ */
 export interface AuthenticatingCertificate {
   /** Lowercase hex without colons, as `step certificate fingerprint` prints it. */
   readonly fingerprint: string;
@@ -26,7 +34,10 @@ export interface RequestClient {
   readonly id: string;
   readonly scopes: ReadonlySet<Scope>;
   readonly credential: CredentialType;
-  /** With `credential: certificate`: the certificate, which shows whether a caller uses its renewed one. */
+  /**
+   * With `credential: certificate`: the certificate, which shows whether a caller uses its renewed
+   * one.
+   */
   readonly certificate?: AuthenticatingCertificate;
   /** The opaque end-user identifier of `x-on-behalf-of`, verbatim. */
   readonly onBehalfOf?: string;
@@ -37,7 +48,11 @@ export interface RequestClient {
  * directly declare it with `runAsSystem`. Code that finds no client at all treats it as a client
  * without scopes (fail closed).
  */
-export const SYSTEM_CLIENT: RequestClient = { id: SYSTEM_CLIENT_ID, scopes: new Set(ALL_SCOPES), credential: 'system' };
+export const SYSTEM_CLIENT: RequestClient = {
+  id: SYSTEM_CLIENT_ID,
+  scopes: new Set(ALL_SCOPES),
+  credential: 'system',
+};
 
 const storage = new AsyncLocalStorage<RequestClient>();
 const clientsByRequest = new WeakMap<object, RequestClient>();
@@ -47,7 +62,8 @@ const committedByClient = new WeakSet<RequestClient>();
 
 /**
  * Records that the current request committed a write, so that its audit line says so whatever its
- * response becomes afterwards (a failed read-back, a lost connection). Outside a request it does nothing.
+ * response becomes afterwards (a failed read-back, a lost connection). Outside a request it does
+ * nothing.
  */
 export function markCommitted(): void {
   const client = storage.getStore();
@@ -59,7 +75,9 @@ export function wasCommitted(client: RequestClient): boolean {
   return committedByClient.has(client);
 }
 
-/** Records who the `onRequest` hook authenticated, before the body is parsed and before the guard. */
+/**
+ * Records who the `onRequest` hook authenticated, before the body is parsed and before the guard.
+ */
 export function setAuthenticatedBeforeParsing(request: object, client: RequestClient): void {
   authenticatedBeforeParsing.set(request, client);
 }
@@ -68,7 +86,9 @@ export function getAuthenticatedBeforeParsing(request: object): RequestClient | 
   return authenticatedBeforeParsing.get(request);
 }
 
-/** Records that a request has its audit line (a request line or a refusal), so no other is written. */
+/**
+ * Records that a request has its audit line (a request line or a refusal), so no other is written.
+ */
 export function markAudited(request: object): void {
   audited.add(request);
 }
@@ -113,7 +133,10 @@ export function runAsSystem<T>(callback: () => T): T {
 @Injectable()
 export class RequestContextInterceptor implements NestInterceptor {
   intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
-    const client = context.getType() === 'http' ? getRequestClient(context.switchToHttp().getRequest<object>()) : undefined;
+    const client =
+      context.getType() === 'http'
+        ? getRequestClient(context.switchToHttp().getRequest<object>())
+        : undefined;
 
     return client ? storage.run(client, () => next.handle()) : next.handle();
   }

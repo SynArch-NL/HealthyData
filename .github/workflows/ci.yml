@@ -136,6 +136,10 @@ jobs:
           DB_PORT: ${{ job.services.postgres.ports['5432'] }}
         run: npm test
 
+      # The code is in the form of the formatter (biome.json); `npm run format` writes it. After the
+      # tests, so that a run with a formatting slip still shows their results.
+      - run: npm run check:format
+
       # Advisories of high or critical severity in what HD ships. A new one can come at any time, so
       # this is last: the results of the steps above are there then too.
       - run: npm audit --omit=dev --audit-level=high

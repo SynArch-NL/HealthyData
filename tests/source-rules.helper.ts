@@ -15,8 +15,19 @@ export interface Source {
 
 /** The code of src/, with `extra` files (path from the repository root to content) added to it. */
 export function loadSource(extra: Record<string, string> = {}, previous?: Source): Source {
-  const config = ts.getParsedCommandLineOfConfigFile(join(ROOT, 'tsconfig.json'), { noEmit: true }, { ...ts.sys, onUnRecoverableConfigFileDiagnostic: (diagnostic) => { throw new Error(String(diagnostic.messageText)); } })!;
-  const added = new Map(Object.entries(extra).map(([path, text]) => [toPosix(join(ROOT, path)), text]));
+  const config = ts.getParsedCommandLineOfConfigFile(
+    join(ROOT, 'tsconfig.json'),
+    { noEmit: true },
+    {
+      ...ts.sys,
+      onUnRecoverableConfigFileDiagnostic: (diagnostic) => {
+        throw new Error(String(diagnostic.messageText));
+      },
+    },
+  )!;
+  const added = new Map(
+    Object.entries(extra).map(([path, text]) => [toPosix(join(ROOT, path)), text]),
+  );
   const host = ts.createCompilerHost(config.options);
   const { fileExists, readFile } = host;
   host.fileExists = (path) => added.has(toPosix(path)) || fileExists(path);
@@ -24,11 +35,20 @@ export function loadSource(extra: Record<string, string> = {}, previous?: Source
   const getSourceFile = host.getSourceFile.bind(host);
   host.getSourceFile = (path, options, ...rest) => {
     const text = added.get(toPosix(path));
-    return text === undefined ? previous?.program.getSourceFile(path) ?? getSourceFile(path, options, ...rest) : ts.createSourceFile(path, text, options, true);
+    return text === undefined
+      ? (previous?.program.getSourceFile(path) ?? getSourceFile(path, options, ...rest))
+      : ts.createSourceFile(path, text, options, true);
   };
-  const names = [...config.fileNames.filter((path) => pathOf(path).startsWith('src/')), ...added.keys()];
+  const names = [
+    ...config.fileNames.filter((path) => pathOf(path).startsWith('src/')),
+    ...added.keys(),
+  ];
   const program = ts.createProgram(names, config.options, host);
-  return { program, checker: program.getTypeChecker(), files: program.getSourceFiles().filter((file) => pathOf(file.fileName).startsWith('src/')) };
+  return {
+    program,
+    checker: program.getTypeChecker(),
+    files: program.getSourceFiles().filter((file) => pathOf(file.fileName).startsWith('src/')),
+  };
 }
 
 const toPosix = (path: string): string => path.split(sep).join('/');
@@ -40,7 +60,10 @@ function walk(node: ts.Node, visit: (node: ts.Node) => void): void {
   ts.forEachChild(node, (child) => walk(child, visit));
 }
 
-function collect(source: Source, find: (node: ts.Node, path: string) => string | readonly string[] | undefined): string[] {
+function collect(
+  source: Source,
+  find: (node: ts.Node, path: string) => string | readonly string[] | undefined,
+): string[] {
   const found: string[] = [];
   for (const file of source.files) {
     const path = pathOf(file.fileName);
@@ -56,8 +79,14 @@ function moduleOf(node: ts.Node): string | undefined {
   let name: ts.Node | undefined;
   if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) name = node.moduleSpecifier;
   else if (ts.isExternalModuleReference(node)) name = node.expression;
-  else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)) name = node.argument.literal;
-  else if (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword || node.expression.getText() === 'require')) name = node.arguments[0];
+  else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument))
+    name = node.argument.literal;
+  else if (
+    ts.isCallExpression(node) &&
+    (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+      node.expression.getText() === 'require')
+  )
+    name = node.arguments[0];
   return name && ts.isStringLiteralLike(name) ? name.text : undefined;
 }
 
@@ -74,35 +103,47 @@ export function forbiddenImports(source: Source): string[] {
     const module = moduleOf(node);
     if (module === undefined) return undefined;
     const target = module.startsWith('.') ? pathOf(join(ROOT, dirname(path), module)) : module;
-    return FORBIDDEN_IMPORTS.some(([layer, imported]) => layer.test(path) && imported.test(`${target}/`)) ? `${path} imports ${target}` : undefined;
+    return FORBIDDEN_IMPORTS.some(
+      ([layer, imported]) => layer.test(path) && imported.test(`${target}/`),
+    )
+      ? `${path} imports ${target}`
+      : undefined;
   });
 }
 
 // ------------------------------------------------------------------------------------------- SQL
 
 /** The repositories, and the adapters that hold SQL without being called a repository. */
-const SQL_FILES = /^src\/(infrastructure|validation\/shacl)\/(.*\/)?[^/]+\.repository\.ts$|^src\/infrastructure\/db\/database\.service\.ts$|^src\/validation\/shacl\/core-dataset\.ts$/;
+const SQL_FILES =
+  /^src\/(infrastructure|validation\/shacl)\/(.*\/)?[^/]+\.repository\.ts$|^src\/infrastructure\/db\/database\.service\.ts$|^src\/validation\/shacl\/core-dataset\.ts$/;
 /**
  * A statement, or a part of one with a quoted name, in a text with single spaces. In upper case
  * anywhere in the text; in lower case, where English has the same words, only at its start, and so
  * are the statements of a transaction, which a message may name.
  */
-const SQL = /(^|[\s(;])(SELECT |INSERT INTO |UPDATE (\S+ ){1,3}SET |DELETE FROM |MERGE INTO |TRUNCATE |LOCK TABLE |(CREATE|ALTER|DROP) [A-Z]+ |SET (LOCAL |ROLE |\w+ (=|TO) )|WITH (RECURSIVE )?"|(FROM|JOIN|INTO|WHERE|AND|ON|ORDER BY|GROUP BY) ")|\bpg_\w+\(|^(BEGIN|COMMIT|ROLLBACK|SAVEPOINT|START TRANSACTION)\b|^(select |insert into |update \S+ set |delete from |truncate )/;
+const SQL =
+  /(^|[\s(;])(SELECT |INSERT INTO |UPDATE (\S+ ){1,3}SET |DELETE FROM |MERGE INTO |TRUNCATE |LOCK TABLE |(CREATE|ALTER|DROP) [A-Z]+ |SET (LOCAL |ROLE |\w+ (=|TO) )|WITH (RECURSIVE )?"|(FROM|JOIN|INTO|WHERE|AND|ON|ORDER BY|GROUP BY) ")|\bpg_\w+\(|^(BEGIN|COMMIT|ROLLBACK|SAVEPOINT|START TRANSACTION)\b|^(select |insert into |update \S+ set |delete from |truncate )/;
 
 /** The text of a literal, a template (`…` for what it fills in) or a concatenation of them. */
 function textOf(node: ts.Node): string {
   if (ts.isStringLiteralLike(node)) return node.text;
-  if (ts.isTemplateExpression(node)) return node.head.text + node.templateSpans.map((span) => '…' + span.literal.text).join('');
+  if (ts.isTemplateExpression(node))
+    return node.head.text + node.templateSpans.map((span) => '…' + span.literal.text).join('');
   if (isConcatenation(node)) return textOf(node.left) + textOf(node.right);
   return '…';
 }
-const isConcatenation = (node: ts.Node): node is ts.BinaryExpression => ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken;
+const isConcatenation = (node: ts.Node): node is ts.BinaryExpression =>
+  ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken;
 const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim();
 const start = (text: string): string => oneLine(text).slice(0, 70);
 
 /** The text of a whole literal, template or concatenation that is SQL. */
 function sqlOf(node: ts.Node): string | undefined {
-  if (!(ts.isStringLiteralLike(node) || ts.isTemplateExpression(node) || isConcatenation(node)) || isConcatenation(node.parent)) return undefined;
+  if (
+    !(ts.isStringLiteralLike(node) || ts.isTemplateExpression(node) || isConcatenation(node)) ||
+    isConcatenation(node.parent)
+  )
+    return undefined;
   const text = textOf(node);
   return SQL.test(oneLine(text)) ? text : undefined;
 }
@@ -124,40 +165,71 @@ export function sqlHolders(source: Source): string[] {
     for (let parent = node.parent; parent; parent = parent.parent) {
       if (ts.isClassElement(parent)) name = parent.name?.getText() ?? 'constructor';
       else if (ts.isClassDeclaration(parent)) return `${parent.name?.text}.${name}`;
-      else if ((ts.isFunctionDeclaration(parent) || ts.isVariableDeclaration(parent)) && (ts.isSourceFile(parent.parent) || ts.isSourceFile(parent.parent.parent.parent))) return parent.name?.getText();
+      else if (
+        (ts.isFunctionDeclaration(parent) || ts.isVariableDeclaration(parent)) &&
+        (ts.isSourceFile(parent.parent) || ts.isSourceFile(parent.parent.parent.parent))
+      )
+        return parent.name?.getText();
     }
     return undefined;
   };
-  return [...new Set(collect(source, (node, path) => {
-    const runs = ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'query';
-    return runs || sqlOf(node) !== undefined ? nameOf(node) ?? `${path}: ${start(node.getText())}` : undefined;
-  }))].sort();
+  return [
+    ...new Set(
+      collect(source, (node, path) => {
+        const runs =
+          ts.isCallExpression(node) &&
+          ts.isPropertyAccessExpression(node.expression) &&
+          node.expression.name.text === 'query';
+        return runs || sqlOf(node) !== undefined
+          ? (nameOf(node) ?? `${path}: ${start(node.getText())}`)
+          : undefined;
+      }),
+    ),
+  ].sort();
 }
 
 // ------------------------------------------------------------------------------------- injection
 
 const decoratorsOf = (node: ts.Node): string[] =>
-  (ts.canHaveDecorators(node) ? ts.getDecorators(node) ?? [] : []).map(({ expression }) => (ts.isCallExpression(expression) ? expression.expression : expression).getText());
+  (ts.canHaveDecorators(node) ? (ts.getDecorators(node) ?? []) : []).map(({ expression }) =>
+    (ts.isCallExpression(expression) ? expression.expression : expression).getText(),
+  );
 
 /** Whether Nest fills the parameters of a constructor. */
 const isInjectable = (constructor: ts.ConstructorDeclaration): boolean =>
-  decoratorsOf(constructor.parent).length > 0 || constructor.parameters.some((parameter) => decoratorsOf(parameter).includes('Inject'));
+  decoratorsOf(constructor.parent).length > 0 ||
+  constructor.parameters.some((parameter) => decoratorsOf(parameter).includes('Inject'));
 
 /** Constructor parameters of an injectable that may be undefined or have a default, without `@Optional()`: Nest always fills them or fails. */
 export function optionalInjections(source: Source): string[] {
   return collect(source, (node, path) => {
     if (!ts.isConstructorDeclaration(node) || !isInjectable(node)) return undefined;
     return node.parameters
-      .filter((parameter) => !decoratorsOf(parameter).includes('Optional')
-        && (parameter.questionToken || parameter.initializer || hasFlag(source.checker.getTypeAtLocation(parameter), ts.TypeFlags.Undefined)))
-      .map((parameter) => `${path}: ${node.parent.name?.text ?? 'class'}.${parameter.name.getText()}`);
+      .filter(
+        (parameter) =>
+          !decoratorsOf(parameter).includes('Optional') &&
+          (parameter.questionToken ||
+            parameter.initializer ||
+            hasFlag(source.checker.getTypeAtLocation(parameter), ts.TypeFlags.Undefined)),
+      )
+      .map(
+        (parameter) => `${path}: ${node.parent.name?.text ?? 'class'}.${parameter.name.getText()}`,
+      );
   });
 }
 
-const hasFlag = (type: ts.Type, flag: ts.TypeFlags): boolean => (type.isUnion() ? type.types : [type]).some((part) => (part.flags & flag) !== 0);
+const hasFlag = (type: ts.Type, flag: ts.TypeFlags): boolean =>
+  (type.isUnion() ? type.types : [type]).some((part) => (part.flags & flag) !== 0);
 
 function unwrap(node: ts.Expression): ts.Expression {
-  return ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isTypeAssertionExpression(node) || ts.isNonNullExpression(node) || ts.isSatisfiesExpression(node) || ts.isAwaitExpression(node) ? unwrap(node.expression) : node;
+  return ts.isParenthesizedExpression(node) ||
+    ts.isAsExpression(node) ||
+    ts.isTypeAssertionExpression(node) ||
+    ts.isNonNullExpression(node) ||
+    ts.isSatisfiesExpression(node) ||
+    ts.isAwaitExpression(node)
+    ? unwrap(node.expression)
+    : node;
 }
 
 /**
@@ -169,14 +241,25 @@ function unwrap(node: ts.Expression): ts.Expression {
 export function probedCollaborators(source: Source): string[] {
   const injected = (node: ts.Expression): boolean => {
     const expression = unwrap(node);
-    const declaration = source.checker.getSymbolAtLocation(ts.isPropertyAccessExpression(expression) ? expression.name : expression)?.valueDeclaration;
+    const declaration = source.checker.getSymbolAtLocation(
+      ts.isPropertyAccessExpression(expression) ? expression.name : expression,
+    )?.valueDeclaration;
     if (!declaration) return false;
-    if (ts.isParameter(declaration)) return ts.isConstructorDeclaration(declaration.parent) && isInjectable(declaration.parent);
-    return ts.isVariableDeclaration(declaration) && declaration.initializer !== undefined && injected(declaration.initializer);
+    if (ts.isParameter(declaration))
+      return ts.isConstructorDeclaration(declaration.parent) && isInjectable(declaration.parent);
+    return (
+      ts.isVariableDeclaration(declaration) &&
+      declaration.initializer !== undefined &&
+      injected(declaration.initializer)
+    );
   };
   return collect(source, (node, path) =>
-    (ts.isAsExpression(node) || ts.isTypeAssertionExpression(node)) && /\bPartial</.test(node.type.getText()) && injected(node.expression)
-      ? `${path}: ${node.getText()}` : undefined);
+    (ts.isAsExpression(node) || ts.isTypeAssertionExpression(node)) &&
+    /\bPartial</.test(node.type.getText()) &&
+    injected(node.expression)
+      ? `${path}: ${node.getText()}`
+      : undefined,
+  );
 }
 
 // ------------------------------------------------------------------------------------- constants
@@ -184,12 +267,126 @@ export function probedCollaborators(source: Source): string[] {
 /** Each place in a string, template, number or bigint of src/ where `pattern` matches, with the text it matched. */
 export function literals(source: Source, pattern: RegExp): string[] {
   return collect(source, (node, path) => {
-    const literal = ts.isStringLiteralLike(node) || ts.isNumericLiteral(node) || ts.isBigIntLiteral(node) || ts.isTemplateHead(node) || ts.isTemplateMiddleOrTemplateTail(node);
+    const literal =
+      ts.isStringLiteralLike(node) ||
+      ts.isNumericLiteral(node) ||
+      ts.isBigIntLiteral(node) ||
+      ts.isTemplateHead(node) ||
+      ts.isTemplateMiddleOrTemplateTail(node);
     if (!literal) return undefined;
     // TypeScript writes a number without separators and in decimal, whatever the source has, except a hexadecimal bigint.
     const text = ts.isBigIntLiteral(node) ? String(BigInt(node.text.slice(0, -1))) : node.text;
     return [...text.matchAll(pattern)].map(([match]) => `${path}: ${match}`);
   });
+}
+
+// ------------------------------------------------------------------------------------ line width
+
+const WORKER = 'src/validation/shacl/core-worker-source.ts';
+
+/**
+ * Lines of src/, and of the program of the validation worker (`workerProgram`), longer than `width`
+ * characters that are long for more than a string, a template (with its substitutions) or a
+ * regular expression, which the formatter leaves as they are: those that are longer also without
+ * the characters of those, and those with a comment that ends beyond the width. What is left is a
+ * comment or code the formatter did not format. One line per violation: the file and the start of
+ * the line.
+ */
+export function longLines(source: Source, width: number): string[] {
+  const program = workerProgram(source);
+  return [...source.files, ...(program ? [program] : [])]
+    .flatMap((file) => longLinesOf(file, width))
+    .sort();
+}
+
+function longLinesOf(file: ts.SourceFile, width: number): string[] {
+  const found: string[] = [];
+  const spans: Array<[number, number]> = [];
+  walk(file, (node) => {
+    if (
+      ts.isStringLiteralLike(node) ||
+      ts.isTemplateExpression(node) ||
+      ts.isRegularExpressionLiteral(node)
+    ) {
+      const [from, to] = [node.getStart(file), node.getEnd()];
+      // A literal inside a substitution of a template is already counted with the template.
+      const outer = spans.at(-1);
+      if (outer && from < outer[1]) outer[1] = Math.max(outer[1], to);
+      else spans.push([from, to]);
+    }
+  });
+  // Comments lie between tokens, also between those that are no node of their own, such as a comma.
+  const comments = new Map<number, number>();
+  const comment = (from: number, to: number) => void comments.set(from, to);
+  const tokens = (node: ts.Node): void => {
+    for (const child of node.getChildren(file)) {
+      if (child.kind >= ts.SyntaxKind.FirstJSDocNode && child.kind <= ts.SyntaxKind.LastJSDocNode)
+        continue;
+      if (child.kind >= ts.SyntaxKind.FirstToken && child.kind <= ts.SyntaxKind.LastToken) {
+        ts.forEachLeadingCommentRange(file.text, child.pos, comment);
+        ts.forEachTrailingCommentRange(file.text, child.end, comment);
+      } else tokens(child);
+    }
+  };
+  tokens(file);
+  let start = 0;
+  for (const line of file.text.split('\n')) {
+    const end = start + line.length;
+    if (line.length > width) {
+      const literal = spans.reduce(
+        (sum, [from, to]) => sum + Math.max(0, Math.min(to, end) - Math.max(from, start)),
+        0,
+      );
+      const commentBeyond = [...comments].some(
+        ([from, to]) => from < end && to > start && Math.min(to, end) - start > width,
+      );
+      if (line.length - literal > width || commentBeyond)
+        found.push(`${pathOf(file.fileName)}: ${line.trim().slice(0, 60)}`);
+    }
+    start = end + 1;
+  }
+  return found;
+}
+
+/**
+ * The program of the validation worker, which is JavaScript in a `String.raw` template of the
+ * worker's source file (#141 makes it code of its own), as a file of its own: each substitution
+ * becomes a name of the same length, so that each line is as long as in the source file. The
+ * template is the one of `coreWorkerSource`, as `scripts/format-worker.mts` finds it.
+ */
+export function workerProgram(source: Source): ts.SourceFile | undefined {
+  const file = source.files.find((candidate) => pathOf(candidate.fileName) === WORKER);
+  if (!file) return undefined;
+  let found: ts.TemplateLiteral | undefined;
+  walk(file, (node) => {
+    if (
+      ts.isVariableDeclaration(node) &&
+      node.name.getText(file) === 'coreWorkerSource' &&
+      node.initializer &&
+      ts.isTaggedTemplateExpression(node.initializer) &&
+      node.initializer.tag.getText(file) === 'String.raw'
+    )
+      found = node.initializer.template;
+  });
+  const template = found;
+  if (!template) throw new Error(`${WORKER}: the String.raw template of coreWorkerSource is gone`);
+  const start = template.getStart(file) + 1;
+  let text = file.text.slice(start, template.end - 1);
+  if (ts.isTemplateExpression(template)) {
+    const ranges = template.templateSpans.map((span, index): [number, number] => [
+      (index === 0 ? template.head : template.templateSpans[index - 1]!.literal).end - 2 - start,
+      span.literal.getStart(file) + 1 - start,
+    ]);
+    for (const [index, [from, to]] of [...ranges.entries()].reverse())
+      text = text.slice(0, from) + `$${index}`.padEnd(to - from, '$') + text.slice(to);
+  }
+  return ts.createSourceFile(
+    join(ROOT, `${WORKER} (the program of the worker)`),
+    text,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.JS,
+  );
 }
 
 // ------------------------------------------------------------------------------------------ logs
@@ -213,32 +410,65 @@ export function unescapedErrorsInLogs(source: Source): string[] {
   const { checker } = source;
   const symbolOf = (node: ts.Node): ts.Symbol | undefined => {
     const symbol = checker.getSymbolAtLocation(node);
-    return symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+    return symbol && symbol.flags & ts.SymbolFlags.Alias
+      ? checker.getAliasedSymbol(symbol)
+      : symbol;
   };
 
   const calls = new Map<ts.Symbol, ts.CallExpression[]>();
   const assignments = new Map<ts.Symbol, ts.Expression[]>();
-  const add = <T>(map: Map<ts.Symbol, T[]>, symbol: ts.Symbol | undefined, ...items: T[]) => symbol && map.set(symbol, [...(map.get(symbol) ?? []), ...items]);
+  const add = <T>(map: Map<ts.Symbol, T[]>, symbol: ts.Symbol | undefined, ...items: T[]) =>
+    symbol && map.set(symbol, [...(map.get(symbol) ?? []), ...items]);
   for (const file of source.files) {
     walk(file, (node) => {
       if (ts.isCallExpression(node)) add(calls, symbolOf(node.expression), node);
-      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'push') add(assignments, symbolOf(node.expression.expression), ...node.arguments);
-      if (ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment) add(assignments, symbolOf(node.left), node.right);
+      if (
+        ts.isCallExpression(node) &&
+        ts.isPropertyAccessExpression(node.expression) &&
+        node.expression.name.text === 'push'
+      )
+        add(assignments, symbolOf(node.expression.expression), ...node.arguments);
+      if (
+        ts.isBinaryExpression(node) &&
+        node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+        node.operatorToken.kind <= ts.SyntaxKind.LastAssignment
+      )
+        add(assignments, symbolOf(node.left), node.right);
     });
   }
 
   /** An `Error`, a list of them, or a value that may be one because its type says nothing about it. */
-  const mayBeError = (node: ts.Node): boolean => [node, unwrap(node as ts.Expression)].some((expression) => {
-    const type = checker.getTypeAtLocation(expression);
-    return [type, checker.getIndexTypeOfType(type, ts.IndexKind.Number) ?? type].some((one) => hasFlag(one, ts.TypeFlags.Any | ts.TypeFlags.Unknown)
-      || (one.isUnion() ? one.types : [one]).some((part) => ['name', 'message', 'stack'].every((property) => checker.getPropertyOfType(part, property))));
-  });
+  const mayBeError = (node: ts.Node): boolean =>
+    [node, unwrap(node as ts.Expression)].some((expression) => {
+      const type = checker.getTypeAtLocation(expression);
+      return [type, checker.getIndexTypeOfType(type, ts.IndexKind.Number) ?? type].some(
+        (one) =>
+          hasFlag(one, ts.TypeFlags.Any | ts.TypeFlags.Unknown) ||
+          (one.isUnion() ? one.types : [one]).some((part) =>
+            ['name', 'message', 'stack'].every((property) =>
+              checker.getPropertyOfType(part, property),
+            ),
+          ),
+      );
+    });
 
   /** The function of src/ that an expression is or names. */
   const functionOf = (node: ts.Node): ts.FunctionLikeDeclaration | undefined => {
-    for (const declaration of ts.isFunctionLike(node) ? [node] : symbolOf(node)?.declarations ?? []) {
-      const candidate = ts.isVariableDeclaration(declaration) || ts.isPropertyDeclaration(declaration) ? declaration.initializer : declaration;
-      if (candidate && ts.isFunctionLike(candidate) && 'body' in candidate && candidate.body && pathOf(candidate.getSourceFile().fileName).startsWith('src/')) return candidate as ts.FunctionLikeDeclaration;
+    for (const declaration of ts.isFunctionLike(node)
+      ? [node]
+      : (symbolOf(node)?.declarations ?? [])) {
+      const candidate =
+        ts.isVariableDeclaration(declaration) || ts.isPropertyDeclaration(declaration)
+          ? declaration.initializer
+          : declaration;
+      if (
+        candidate &&
+        ts.isFunctionLike(candidate) &&
+        'body' in candidate &&
+        candidate.body &&
+        pathOf(candidate.getSourceFile().fileName).startsWith('src/')
+      )
+        return candidate as ts.FunctionLikeDeclaration;
     }
     return undefined;
   };
@@ -258,18 +488,26 @@ export function unescapedErrorsInLogs(source: Source): string[] {
   const argumentsFor = (parameter: ts.ParameterDeclaration): ts.Expression[] => {
     const fn = parameter.parent;
     const index = fn.parameters.indexOf(parameter);
-    const name = ts.isVariableDeclaration(fn.parent) || ts.isPropertyDeclaration(fn.parent) ? fn.parent.name : fn.name;
-    const callers = name ? calls.get(symbolOf(name)!) ?? [] : [];
+    const name =
+      ts.isVariableDeclaration(fn.parent) || ts.isPropertyDeclaration(fn.parent)
+        ? fn.parent.name
+        : fn.name;
+    const callers = name ? (calls.get(symbolOf(name)!) ?? []) : [];
     // A callback given to a function of src/: the calls of the parameter that holds it there.
     if (ts.isCallExpression(fn.parent)) {
-      const holder = functionOf(fn.parent.expression)?.parameters[fn.parent.arguments.indexOf(fn as unknown as ts.Expression)];
+      const holder = functionOf(fn.parent.expression)?.parameters[
+        fn.parent.arguments.indexOf(fn as unknown as ts.Expression)
+      ];
       if (holder) callers.push(...(calls.get(symbolOf(holder.name)!) ?? []));
     }
     return callers.flatMap((call) => call.arguments[index] ?? []);
   };
 
   const visiting = new Set<ts.Node>();
-  const all = (nodes: ReadonlyArray<ts.Expression | undefined>, find: (node: ts.Expression) => string[]): string[] => nodes.flatMap((node) => (node ? find(node) : []));
+  const all = (
+    nodes: ReadonlyArray<ts.Expression | undefined>,
+    find: (node: ts.Expression) => string[],
+  ): string[] => nodes.flatMap((node) => (node ? find(node) : []));
   /** The unescaped error texts that become part of a line when `node` is written as text. */
   const written = (node: ts.Expression, scope: Scope): string[] => {
     const entered = scope.get(symbolOf(unwrap(node))!);
@@ -285,16 +523,41 @@ export function unescapedErrorsInLogs(source: Source): string[] {
     visiting.add(node);
     try {
       if (ts.isPropertyAccessExpression(node)) {
-        if (['message', 'stack'].includes(node.name.text) && mayBeError(node.expression)) return [node.getText()];
+        if (['message', 'stack'].includes(node.name.text) && mayBeError(node.expression))
+          return [node.getText()];
         return all(assignments.get(symbolOf(node)!) ?? [], (value) => errorTexts(value, scope));
       }
-      if (ts.isTemplateExpression(node)) return all(node.templateSpans.map((span) => span.expression), (span) => written(span, scope));
-      if (isConcatenation(node)) return all([node.left, node.right], (side) => written(side, scope));
-      if (ts.isBinaryExpression(node)) return all([node.left, node.right], (side) => errorTexts(side, scope));
-      if (ts.isConditionalExpression(node)) return all([node.whenTrue, node.whenFalse], (branch) => errorTexts(branch, scope));
-      if (ts.isArrayLiteralExpression(node)) return all(node.elements.map((element) => (ts.isSpreadElement(element) ? element.expression : element)), (element) => written(element, scope));
+      if (ts.isTemplateExpression(node))
+        return all(
+          node.templateSpans.map((span) => span.expression),
+          (span) => written(span, scope),
+        );
+      if (isConcatenation(node))
+        return all([node.left, node.right], (side) => written(side, scope));
+      if (ts.isBinaryExpression(node))
+        return all([node.left, node.right], (side) => errorTexts(side, scope));
+      if (ts.isConditionalExpression(node))
+        return all([node.whenTrue, node.whenFalse], (branch) => errorTexts(branch, scope));
+      if (ts.isArrayLiteralExpression(node))
+        return all(
+          node.elements.map((element) =>
+            ts.isSpreadElement(element) ? element.expression : element,
+          ),
+          (element) => written(element, scope),
+        );
       if (ts.isObjectLiteralExpression(node)) {
-        return all(node.properties.map((property) => (ts.isPropertyAssignment(property) ? property.initializer : ts.isShorthandPropertyAssignment(property) ? property.name : ts.isSpreadAssignment(property) ? property.expression : undefined)), (value) => written(value, scope));
+        return all(
+          node.properties.map((property) =>
+            ts.isPropertyAssignment(property)
+              ? property.initializer
+              : ts.isShorthandPropertyAssignment(property)
+                ? property.name
+                : ts.isSpreadAssignment(property)
+                  ? property.expression
+                  : undefined,
+          ),
+          (value) => written(value, scope),
+        );
       }
       if (ts.isCallExpression(node)) return resultOf(node, scope);
       return ts.isIdentifier(node) ? valueOf(node, scope) : [];
@@ -304,11 +567,29 @@ export function unescapedErrorsInLogs(source: Source): string[] {
   };
   const hasText = (node: ts.Expression): boolean => {
     const type = checker.getTypeAtLocation(node);
-    return !(type.isUnion() ? type.types : [type]).every((part) => part.flags & (ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike | ts.TypeFlags.BigIntLike | ts.TypeFlags.Undefined | ts.TypeFlags.Null));
+    return !(type.isUnion() ? type.types : [type]).every(
+      (part) =>
+        part.flags &
+        (ts.TypeFlags.NumberLike |
+          ts.TypeFlags.BooleanLike |
+          ts.TypeFlags.BigIntLike |
+          ts.TypeFlags.Undefined |
+          ts.TypeFlags.Null),
+    );
   };
   /** What a function of src/ returns for parameters with these values. With a second argument, escapeLogText keeps line breaks. */
-  const enter = (fn: ts.FunctionLikeDeclaration, argumentCount: number, values: ReadonlyArray<{ held: string[]; written: string[] }>, scope: Scope): string[] => {
-    if (argumentCount === 1 && ESCAPING.has(fn.name?.getText() ?? '') && pathOf(fn.getSourceFile().fileName) === LOG_TEXT) return [];
+  const enter = (
+    fn: ts.FunctionLikeDeclaration,
+    argumentCount: number,
+    values: ReadonlyArray<{ held: string[]; written: string[] }>,
+    scope: Scope,
+  ): string[] => {
+    if (
+      argumentCount === 1 &&
+      ESCAPING.has(fn.name?.getText() ?? '') &&
+      pathOf(fn.getSourceFile().fileName) === LOG_TEXT
+    )
+      return [];
     const inner = new Map(scope);
     values.forEach((value, index) => {
       const symbol = fn.parameters[index] && symbolOf(fn.parameters[index].name);
@@ -319,23 +600,38 @@ export function unescapedErrorsInLogs(source: Source): string[] {
   const resultOf = (call: ts.CallExpression, scope: Scope): string[] => {
     const fn = functionOf(call.expression);
     if (fn) {
-      return enter(fn, call.arguments.length, fn.parameters.map((parameter, index) => {
-        const given = call.arguments.slice(index, parameter.dotDotDotToken ? undefined : index + 1);
-        return { held: all(given, (argument) => errorTexts(argument, scope)), written: all(given, (argument) => written(argument, scope)) };
-      }), scope);
+      return enter(
+        fn,
+        call.arguments.length,
+        fn.parameters.map((parameter, index) => {
+          const given = call.arguments.slice(
+            index,
+            parameter.dotDotDotToken ? undefined : index + 1,
+          );
+          return {
+            held: all(given, (argument) => errorTexts(argument, scope)),
+            written: all(given, (argument) => written(argument, scope)),
+          };
+        }),
+        scope,
+      );
     }
     // A function of a library, such as String(error), text.slice(…) or errors.map(…), which gives its callback what the list holds.
     const receiver = ts.isPropertyAccessExpression(call.expression) ? call.expression : undefined;
     const held = receiver ? written(receiver.expression, scope) : [];
     const callbacks = call.arguments.flatMap((argument) => functionOf(argument) ?? []);
     return [
-      ...(callbacks.length > 0 && ['map', 'flatMap'].includes(receiver?.name.text ?? '') ? [] : held),
+      ...(callbacks.length > 0 && ['map', 'flatMap'].includes(receiver?.name.text ?? '')
+        ? []
+        : held),
       ...callbacks.flatMap((callback) => enter(callback, 1, [{ held, written: held }], scope)),
       ...all(call.arguments, (argument) => written(argument, scope)),
     ];
   };
   const valueOf = (node: ts.Identifier, scope: Scope): string[] => {
-    const symbol = ts.isShorthandPropertyAssignment(node.parent) ? checker.getShorthandAssignmentValueSymbol(node.parent) : symbolOf(node);
+    const symbol = ts.isShorthandPropertyAssignment(node.parent)
+      ? checker.getShorthandAssignmentValueSymbol(node.parent)
+      : symbolOf(node);
     const declaration = symbol?.valueDeclaration;
     if (!symbol || !declaration) return [];
     const entered = scope.get(symbol);
@@ -343,16 +639,33 @@ export function unescapedErrorsInLogs(source: Source): string[] {
     if (ts.isBindingElement(declaration)) {
       const name = (declaration.propertyName ?? declaration.name).getText();
       const holder = declaration.parent.parent.initializer ?? declaration.parent;
-      return ['message', 'stack'].includes(name) && mayBeError(holder) ? [`${holder.getText()}.${name}`] : [];
+      return ['message', 'stack'].includes(name) && mayBeError(holder)
+        ? [`${holder.getText()}.${name}`]
+        : [];
     }
-    const list = ts.isVariableDeclaration(declaration) && ts.isForOfStatement(declaration.parent.parent) ? declaration.parent.parent.expression : undefined;
-    const values = [...(assignments.get(symbol) ?? []), ts.isVariableDeclaration(declaration) ? declaration.initializer : undefined, list, ...(ts.isParameter(declaration) ? argumentsFor(declaration) : [])];
+    const list =
+      ts.isVariableDeclaration(declaration) && ts.isForOfStatement(declaration.parent.parent)
+        ? declaration.parent.parent.expression
+        : undefined;
+    const values = [
+      ...(assignments.get(symbol) ?? []),
+      ts.isVariableDeclaration(declaration) ? declaration.initializer : undefined,
+      list,
+      ...(ts.isParameter(declaration) ? argumentsFor(declaration) : []),
+    ];
     return all(values, (value) => errorTexts(value, scope));
   };
 
   return collect(source, (node, path) => {
-    if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression) || !LOG_METHODS.has(node.expression.name.text)) return undefined;
-    const receiver = checker.getNonNullableType(checker.getTypeAtLocation(node.expression.expression));
+    if (
+      !ts.isCallExpression(node) ||
+      !ts.isPropertyAccessExpression(node.expression) ||
+      !LOG_METHODS.has(node.expression.name.text)
+    )
+      return undefined;
+    const receiver = checker.getNonNullableType(
+      checker.getTypeAtLocation(node.expression.expression),
+    );
     if (!LOGGERS.has(receiver.symbol?.name ?? '')) return undefined;
     const texts = all(node.arguments, (argument) => [...new Set(written(argument, new Map()))]);
     if (texts.length === 0) return undefined;

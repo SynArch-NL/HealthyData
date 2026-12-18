@@ -91,31 +91,49 @@ describe('applying the OneDB schema again', () => {
   });
 
   it.each([
-    ['of October, without row 14', 'DELETE FROM "dataTypes" WHERE "id" >= 14', /commit ae4abce once, as onedb_owner/],
-    ['of before 16 April, with another table as row 14', `UPDATE "dataTypes" SET "value" = 'dtNChar' WHERE "id" = 14`, /no version of this file converts/],
-  ])('refuses a database from before ADR 0002, whose IRIs HD would read as strings: one %s', async (_case, asBefore, hint) => {
-    const client = await connectAsSuperuser();
-    try {
-      await assertDisposableTestConnection((sql) => client.query(sql));
-      // Everything in one transaction that is never committed, so that a stopped run leaves nothing behind.
-      await client.query('BEGIN');
-      await client.query('SET LOCAL ROLE onedb_owner');
-      await client.query(asBefore);
-      await expect(client.query(schemaStatements())).rejects.toMatchObject({
-        message: 'This OneDB database is from before ADR 0002: its IRIs are not yet split from its strings',
-        hint: expect.stringMatching(hint) as unknown,
-      });
-    } finally {
-      await client.query('ROLLBACK');
-      await client.end();
-    }
-  });
+    [
+      'of October, without row 14',
+      'DELETE FROM "dataTypes" WHERE "id" >= 14',
+      /commit ae4abce once, as onedb_owner/,
+    ],
+    [
+      'of before 16 April, with another table as row 14',
+      `UPDATE "dataTypes" SET "value" = 'dtNChar' WHERE "id" = 14`,
+      /no version of this file converts/,
+    ],
+  ])(
+    'refuses a database from before ADR 0002, whose IRIs HD would read as strings: one %s',
+    async (_case, asBefore, hint) => {
+      const client = await connectAsSuperuser();
+      try {
+        await assertDisposableTestConnection((sql) => client.query(sql));
+        // Everything in one transaction that is never committed, so that a stopped run leaves nothing behind.
+        await client.query('BEGIN');
+        await client.query('SET LOCAL ROLE onedb_owner');
+        await client.query(asBefore);
+        await expect(client.query(schemaStatements())).rejects.toMatchObject({
+          message:
+            'This OneDB database is from before ADR 0002: its IRIs are not yet split from its strings',
+          hint: expect.stringMatching(hint) as unknown,
+        });
+      } finally {
+        await client.query('ROLLBACK');
+        await client.end();
+      }
+    },
+  );
 
   it('is one transaction, so that a refusal leaves the database as it was', () => {
     // At the start of a line and without more: other uses of END close a block or an expression.
-    const transactionControl = schemaSql().match(/^(BEGIN|COMMIT|ROLLBACK|END|START TRANSACTION)\s*;/gim);
+    const transactionControl = schemaSql().match(
+      /^(BEGIN|COMMIT|ROLLBACK|END|START TRANSACTION)\s*;/gim,
+    );
     expect(transactionControl).toEqual(['BEGIN;', 'COMMIT;']);
-    expect(schemaSql().replace(/^--.*$/gm, '').trim()).toMatch(/^BEGIN;[^]*\nCOMMIT;$/);
+    expect(
+      schemaSql()
+        .replace(/^--.*$/gm, '')
+        .trim(),
+    ).toMatch(/^BEGIN;[^]*\nCOMMIT;$/);
   });
 
   it('fills the datatype catalog of an empty database', async () => {
@@ -126,7 +144,9 @@ describe('applying the OneDB schema again', () => {
       await client.query('BEGIN');
       await client.query('CREATE SCHEMA empty_database; SET LOCAL search_path TO empty_database');
       await client.query(schemaStatements());
-      const { rows } = await client.query<{ value: string }>('SELECT "value" FROM "dataTypes" ORDER BY "id"');
+      const { rows } = await client.query<{ value: string }>(
+        'SELECT "value" FROM "dataTypes" ORDER BY "id"',
+      );
       expect(rows.map((row) => row.value)).toEqual(DT_TABLES);
     } finally {
       await client.query('ROLLBACK');
@@ -141,7 +161,9 @@ function schemaSql(): string {
 
 /** The schema file without its own transaction, for a test that rolls it back. */
 function schemaStatements(): string {
-  return schemaSql().replace(/^BEGIN;$/m, '').replace(/^COMMIT;$/m, '');
+  return schemaSql()
+    .replace(/^BEGIN;$/m, '')
+    .replace(/^COMMIT;$/m, '');
 }
 
 /** The file node of every dt table, which a rewrite of the table changes. */

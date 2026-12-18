@@ -41,11 +41,15 @@ export function watchFiles(
   for (const directory of new Set(files.map((file) => dirname(file)))) {
     try {
       const watcher = watch(directory, schedule);
-      watcher.on('error', (error) => warn(`Watching ${directory} failed (${error.message}); checking every ${pollMs / 1000} s`));
+      watcher.on('error', (error) =>
+        warn(`Watching ${directory} failed (${error.message}); checking every ${pollMs / 1000} s`),
+      );
       watcher.unref();
       watchers.push(watcher);
     } catch (error: unknown) {
-      warn(`Cannot watch ${directory} (${error instanceof Error ? error.message : String(error)}); checking every ${pollMs / 1000} s`);
+      warn(
+        `Cannot watch ${directory} (${error instanceof Error ? error.message : String(error)}); checking every ${pollMs / 1000} s`,
+      );
     }
   }
 

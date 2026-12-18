@@ -3,7 +3,11 @@ import { BadRequestException } from '@nestjs/common';
 import { normalizeRdfDatatype } from '../../domain/rdf/rdf-datatype-registry';
 import { normalizeLanguageTag } from '../../domain/rdf/rdf-language-tag';
 import { defaultRdfSemanticsForDatatype } from '../../domain/rdf/rdf-term-semantics';
-import type { RdfTermType, TripleRawDatatype, TripleValueInput } from '../../infrastructure/onedb-triples/triple.types';
+import type {
+  RdfTermType,
+  TripleRawDatatype,
+  TripleValueInput,
+} from '../../infrastructure/onedb-triples/triple.types';
 import {
   looksLikeAbsoluteUri,
   looksLikeBooleanToken,
@@ -38,7 +42,10 @@ export function parseTripleBodyComponent(
       throw new BadRequestException(`${fieldName}.${field} must not be null`);
     }
   }
-  if (component.value !== undefined && !['string', 'number', 'boolean'].includes(typeof component.value)) {
+  if (
+    component.value !== undefined &&
+    !['string', 'number', 'boolean'].includes(typeof component.value)
+  ) {
     throw new BadRequestException(`${fieldName}.value must be a string, a number or a boolean`);
   }
   for (const field of ['type', 'value', 'term', 'termType', 'datatype', 'language'] as const) {
@@ -61,9 +68,15 @@ export function parseTripleBodyComponent(
     return parseTurtleLikeTerm(component.term, fieldName);
   }
 
-  if (component.termType !== undefined || component.datatype !== undefined || component.language !== undefined) {
+  if (
+    component.termType !== undefined ||
+    component.datatype !== undefined ||
+    component.language !== undefined
+  ) {
     if (component.type !== undefined) {
-      throw new BadRequestException(`${fieldName} cannot combine legacy type with RDF termType/datatype/language input`);
+      throw new BadRequestException(
+        `${fieldName} cannot combine legacy type with RDF termType/datatype/language input`,
+      );
     }
 
     return parseStructuredRdfInput(component, fieldName);
@@ -71,7 +84,9 @@ export function parseTripleBodyComponent(
 
   if (component.type !== undefined || component.value !== undefined) {
     if (component.type === undefined || component.value === undefined) {
-      throw new BadRequestException(`${fieldName} must provide both type and value in the legacy request form`);
+      throw new BadRequestException(
+        `${fieldName} must provide both type and value in the legacy request form`,
+      );
     }
 
     return {
@@ -91,7 +106,9 @@ function parseStructuredRdfInput(
   fieldName: 'subject' | 'predicate' | 'object',
 ): TripleValueInput {
   if (component.termType === undefined) {
-    throw new BadRequestException(`${fieldName} must provide termType when datatype or language is used`);
+    throw new BadRequestException(
+      `${fieldName} must provide termType when datatype or language is used`,
+    );
   }
 
   if (component.value === undefined) {
@@ -116,11 +133,16 @@ function parseStructuredRdfInput(
 
   if (component.language !== undefined) {
     if (typeof component.value !== 'string') {
-      throw new BadRequestException(`${fieldName}.value must be a string lexical form when a language is supplied`);
+      throw new BadRequestException(
+        `${fieldName}.value must be a string lexical form when a language is supplied`,
+      );
     }
 
     // RDF gives a literal with a language the datatype rdf:langString and no other.
-    if (component.datatype !== undefined && normalizeRdfDatatype(component.datatype) !== 'rdf:langString') {
+    if (
+      component.datatype !== undefined &&
+      normalizeRdfDatatype(component.datatype) !== 'rdf:langString'
+    ) {
       throw new BadRequestException(
         `${fieldName} cannot combine a language with datatype ${component.datatype.trim()}; a language-tagged literal has datatype rdf:langString`,
       );
@@ -226,7 +248,10 @@ function inferLiteralFromJsonValue(
   };
 }
 
-function parseTurtleLikeTerm(term: string, fieldName: 'subject' | 'predicate' | 'object'): TripleValueInput {
+function parseTurtleLikeTerm(
+  term: string,
+  fieldName: 'subject' | 'predicate' | 'object',
+): TripleValueInput {
   const normalizedTerm = term.trim();
 
   if (normalizedTerm.length === 0) {
@@ -269,10 +294,15 @@ function parseTurtleLikeTerm(term: string, fieldName: 'subject' | 'predicate' | 
     );
   }
 
-  throw new BadRequestException(`${fieldName}.term must be a supported Turtle-like IRI or literal token`);
+  throw new BadRequestException(
+    `${fieldName}.term must be a supported Turtle-like IRI or literal token`,
+  );
 }
 
-function parseQuotedLiteralTerm(term: string, fieldName: 'subject' | 'predicate' | 'object'): TripleValueInput {
+function parseQuotedLiteralTerm(
+  term: string,
+  fieldName: 'subject' | 'predicate' | 'object',
+): TripleValueInput {
   const closingQuoteIndex = findClosingQuoteIndex(term);
 
   if (closingQuoteIndex === -1) {
@@ -313,16 +343,26 @@ function parseLanguageTaggedLiteral(
   fieldName: 'subject' | 'predicate' | 'object',
 ): TripleValueInput {
   if (fieldName !== 'object') {
-    throw new BadRequestException(`${fieldName} cannot be a language-tagged literal; only an object can`);
+    throw new BadRequestException(
+      `${fieldName} cannot be a language-tagged literal; only an object can`,
+    );
   }
 
   const language = typeof tag === 'string' ? normalizeLanguageTag(tag) : undefined;
 
   if (language === undefined) {
-    throw new BadRequestException(`${fieldName} language ${JSON.stringify(tag)} is not a well-formed BCP 47 language tag`);
+    throw new BadRequestException(
+      `${fieldName} language ${JSON.stringify(tag)} is not a well-formed BCP 47 language tag`,
+    );
   }
 
-  return { type: 'langString', value: lexicalForm, rdfTermType: 'literal', rdfDatatype: 'rdf:langString', language };
+  return {
+    type: 'langString',
+    value: lexicalForm,
+    rdfTermType: 'literal',
+    rdfDatatype: 'rdf:langString',
+    language,
+  };
 }
 
 function parseExplicitDatatypeLiteral(
@@ -335,7 +375,12 @@ function parseExplicitDatatypeLiteral(
 
   switch (datatype) {
     case 'xsd:string':
-      return { type: 'string', value: lexicalForm, rdfTermType: 'literal', rdfDatatype: 'xsd:string' };
+      return {
+        type: 'string',
+        value: lexicalForm,
+        rdfTermType: 'literal',
+        rdfDatatype: 'xsd:string',
+      };
     case 'xsd:boolean':
       return {
         type: 'boolean',
@@ -344,30 +389,90 @@ function parseExplicitDatatypeLiteral(
         rdfDatatype: 'xsd:boolean',
       };
     case 'xsd:short':
-      return { type: 'short', value: parsePrimitiveValue('short', lexicalForm, valueFieldName, 'body'), rdfTermType: 'literal', rdfDatatype: 'xsd:short' };
+      return {
+        type: 'short',
+        value: parsePrimitiveValue('short', lexicalForm, valueFieldName, 'body'),
+        rdfTermType: 'literal',
+        rdfDatatype: 'xsd:short',
+      };
     case 'xsd:int':
-      return { type: 'int', value: parsePrimitiveValue('int', lexicalForm, valueFieldName, 'body'), rdfTermType: 'literal', rdfDatatype: 'xsd:int' };
+      return {
+        type: 'int',
+        value: parsePrimitiveValue('int', lexicalForm, valueFieldName, 'body'),
+        rdfTermType: 'literal',
+        rdfDatatype: 'xsd:int',
+      };
     case 'xsd:long':
-      return { type: 'long', value: parsePrimitiveValue('long', lexicalForm, valueFieldName, 'body'), rdfTermType: 'literal', rdfDatatype: 'xsd:long' };
+      return {
+        type: 'long',
+        value: parsePrimitiveValue('long', lexicalForm, valueFieldName, 'body'),
+        rdfTermType: 'literal',
+        rdfDatatype: 'xsd:long',
+      };
     case 'xsd:integer':
-      return { type: 'integer', value: parsePrimitiveValue('integer', lexicalForm, valueFieldName, 'body'), rdfTermType: 'literal', rdfDatatype: 'xsd:integer' };
+      return {
+        type: 'integer',
+        value: parsePrimitiveValue('integer', lexicalForm, valueFieldName, 'body'),
+        rdfTermType: 'literal',
+        rdfDatatype: 'xsd:integer',
+      };
     case 'xsd:decimal':
-      return { type: 'decimal', value: parsePrimitiveValue('decimal', lexicalForm, valueFieldName, 'body'), rdfTermType: 'literal', rdfDatatype: 'xsd:decimal' };
+      return {
+        type: 'decimal',
+        value: parsePrimitiveValue('decimal', lexicalForm, valueFieldName, 'body'),
+        rdfTermType: 'literal',
+        rdfDatatype: 'xsd:decimal',
+      };
     case 'xsd:double':
-      return { type: 'double', value: parsePrimitiveValue('double', lexicalForm, valueFieldName, 'body'), rdfTermType: 'literal', rdfDatatype: 'xsd:double' };
+      return {
+        type: 'double',
+        value: parsePrimitiveValue('double', lexicalForm, valueFieldName, 'body'),
+        rdfTermType: 'literal',
+        rdfDatatype: 'xsd:double',
+      };
     case 'xsd:float':
-      return { type: 'float', value: parsePrimitiveValue('float', lexicalForm, valueFieldName, 'body'), rdfTermType: 'literal', rdfDatatype: 'xsd:float' };
+      return {
+        type: 'float',
+        value: parsePrimitiveValue('float', lexicalForm, valueFieldName, 'body'),
+        rdfTermType: 'literal',
+        rdfDatatype: 'xsd:float',
+      };
     case 'xsd:date':
-      return { type: 'date', value: parsePrimitiveValue('date', lexicalForm, valueFieldName, 'body'), rdfTermType: 'literal', rdfDatatype: 'xsd:date' };
+      return {
+        type: 'date',
+        value: parsePrimitiveValue('date', lexicalForm, valueFieldName, 'body'),
+        rdfTermType: 'literal',
+        rdfDatatype: 'xsd:date',
+      };
     case 'xsd:time':
-      return { type: 'time', value: parsePrimitiveValue('time', lexicalForm, valueFieldName, 'body'), rdfTermType: 'literal', rdfDatatype: 'xsd:time' };
+      return {
+        type: 'time',
+        value: parsePrimitiveValue('time', lexicalForm, valueFieldName, 'body'),
+        rdfTermType: 'literal',
+        rdfDatatype: 'xsd:time',
+      };
     case 'xsd:anyURI':
       // A literal, not an IRI: it is stored as a typed literal, apart from the IRIs.
-      return { type: 'typedLiteral', value: parsePrimitiveValue('uri', lexicalForm, valueFieldName, 'body'), rdfTermType: 'literal', rdfDatatype: 'xsd:anyURI' };
+      return {
+        type: 'typedLiteral',
+        value: parsePrimitiveValue('uri', lexicalForm, valueFieldName, 'body'),
+        rdfTermType: 'literal',
+        rdfDatatype: 'xsd:anyURI',
+      };
     case 'xsd:dateTime':
-      return { type: 'dateTime', value: parsePrimitiveValue('dateTime', lexicalForm, valueFieldName, 'body'), rdfTermType: 'literal', rdfDatatype: 'xsd:dateTime' };
+      return {
+        type: 'dateTime',
+        value: parsePrimitiveValue('dateTime', lexicalForm, valueFieldName, 'body'),
+        rdfTermType: 'literal',
+        rdfDatatype: 'xsd:dateTime',
+      };
     case 'xsd:hexBinary':
-      return { type: 'hexBinary', value: parsePrimitiveValue('hexBinary', lexicalForm, valueFieldName, 'body'), rdfTermType: 'literal', rdfDatatype: 'xsd:hexBinary' };
+      return {
+        type: 'hexBinary',
+        value: parsePrimitiveValue('hexBinary', lexicalForm, valueFieldName, 'body'),
+        rdfTermType: 'literal',
+        rdfDatatype: 'xsd:hexBinary',
+      };
     case 'rdf:langString':
       throw new BadRequestException(
         `${fieldName} has datatype rdf:langString without a language; use a term such as "text"@en or the language field`,
@@ -411,8 +516,8 @@ const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[
 
 /**
  * Text that PostgreSQL stores as sent, or a 400 that names the field. Its text types cannot hold
- * U+0000 (SQLSTATE 22021), and the driver encodes a lone surrogate, which is not well-formed Unicode,
- * as U+FFFD, so HD would store another string than the one it validated (#176).
+ * U+0000 (SQLSTATE 22021), and the driver encodes a lone surrogate, which is not well-formed
+ * Unicode, as U+FFFD, so HD would store another string than the one it validated (#176).
  */
 export function assertStorableText(value: unknown, fieldName: string): void {
   if (typeof value !== 'string') {
@@ -422,6 +527,8 @@ export function assertStorableText(value: unknown, fieldName: string): void {
     throw new BadRequestException(`${fieldName} must not contain U+0000`);
   }
   if (LONE_SURROGATE.test(value)) {
-    throw new BadRequestException(`${fieldName} must be well-formed Unicode: it contains a lone surrogate`);
+    throw new BadRequestException(
+      `${fieldName} must be well-formed Unicode: it contains a lone surrogate`,
+    );
   }
 }

@@ -10,7 +10,10 @@ import { isCurrent, type PresentedCertificate, presentedCertificate } from './cl
 import { matchSecret, parseBearer } from './client-credentials';
 import { markAudited, type RequestClient } from './request-context';
 
-/** The body of every 401, whatever the reason, so a caller cannot tell an unknown id from a wrong secret. */
+/**
+ * The body of every 401, whatever the reason, so a caller cannot tell an unknown id from a wrong
+ * secret.
+ */
 export const AUTHENTICATION_REQUIRED_MESSAGE = 'Authentication required';
 export const ON_BEHALF_OF_HEADER = 'x-on-behalf-of';
 const ON_BEHALF_OF_MAX_LENGTH = 256;
@@ -66,19 +69,23 @@ export type Authentication =
 const ignoredCertificateLogged = new WeakSet<object>();
 
 /** The fields of the log line of a refused authentication. */
-export function refusalDetails(authentication: Extract<Authentication, { refusal: Refusal }>): Record<string, unknown> {
+export function refusalDetails(
+  authentication: Extract<Authentication, { refusal: Refusal }>,
+): Record<string, unknown> {
   return {
     reason: authentication.refusal,
     ...(authentication.clientId ? { client: boundedText(authentication.clientId) } : {}),
     ...(authentication.certificate ? { certificate: authentication.certificate } : {}),
-    ...(authentication.ignoredCertificate ? { ignoredCertificate: authentication.ignoredCertificate } : {}),
+    ...(authentication.ignoredCertificate
+      ? { ignoredCertificate: authentication.ignoredCertificate }
+      : {}),
   };
 }
 
 /**
  * `x-on-behalf-of`: optional and opaque, at most 256 printable characters in UTF-8; anything else
- * is a 400. Node decodes header bytes as Latin-1, so the value is decoded again as UTF-8; bytes that
- * are no valid UTF-8 are refused, not replaced. An empty header counts as absent.
+ * is a 400. Node decodes header bytes as Latin-1, so the value is decoded again as UTF-8; bytes
+ * that are no valid UTF-8 are refused, not replaced. An empty header counts as absent.
  */
 export function parseOnBehalfOf(value: string | string[] | undefined): string | undefined {
   if (value === undefined || value === '') {
@@ -104,7 +111,9 @@ export function parseOnBehalfOf(value: string | string[] | undefined): string | 
 function certificateDetails(certificate: PresentedCertificate): CertificateDetails {
   return {
     // The CN of a certificate that did not authenticate is the caller's choice.
-    ...(certificate.commonName !== undefined ? { subject: boundedText(certificate.commonName) } : {}),
+    ...(certificate.commonName !== undefined
+      ? { subject: boundedText(certificate.commonName) }
+      : {}),
     fingerprint: certificate.fingerprint,
     ...(certificate.verifyError !== undefined ? { error: certificate.verifyError } : {}),
   };
@@ -137,7 +146,11 @@ export class ClientAuthenticator {
   constructor(@Inject(APP_CONFIG) private readonly config: AppConfig) {
     this.clients = new Map(config.AUTH_CLIENTS.map((client) => [client.id, client]));
     this.clientsBySubject = new Map(
-      config.AUTH_CLIENTS.flatMap((client) => (client.certificateSubject !== undefined ? [[client.certificateSubject, client] as const] : [])),
+      config.AUTH_CLIENTS.flatMap((client) =>
+        client.certificateSubject !== undefined
+          ? [[client.certificateSubject, client] as const]
+          : [],
+      ),
     );
   }
 
@@ -150,25 +163,36 @@ export class ClientAuthenticator {
     const bearerPresented = authorization !== undefined && authorization !== '';
     const mode = this.config.TLS_CLIENT_CERT;
     // A certificate that verified at the handshake but has expired since: the connection outlived
-    // it. The answer closes the connection, so the client's next one presents its renewed certificate.
+    // it. The answer closes the connection, so the client's next one presents its renewed
+    // certificate.
     let certificateExpired: true | undefined;
     const certificate = mode !== 'off' ? presentedCertificate(socket) : undefined;
 
     if (mode !== 'off') {
       if (certificate?.verified && isCurrent(certificate)) {
-        const client = certificate.commonName !== undefined ? this.clientsBySubject.get(certificate.commonName) : undefined;
+        const client =
+          certificate.commonName !== undefined
+            ? this.clientsBySubject.get(certificate.commonName)
+            : undefined;
         if (!client) {
           return { refusal: 'unknown-certificate', certificate: certificateDetails(certificate) };
         }
         if (bearerPresented && parseBearer(authorization)?.clientId !== client.id) {
-          return { refusal: 'conflicting-credentials', clientId: client.id, certificate: certificateDetails(certificate) };
+          return {
+            refusal: 'conflicting-credentials',
+            clientId: client.id,
+            certificate: certificateDetails(certificate),
+          };
         }
         return {
           client: {
             id: client.id,
             scopes: new Set(client.scopes),
             credential: 'certificate',
-            certificate: { fingerprint: certificate.fingerprint, notAfter: certificate.notAfter.toISOString() },
+            certificate: {
+              fingerprint: certificate.fingerprint,
+              notAfter: certificate.notAfter.toISOString(),
+            },
           },
         };
       }
@@ -192,7 +216,10 @@ export class ClientAuthenticator {
     // certificate that did not authenticate is reported, so that a caller whose certificate, or its
     // renewal, fails does not fall back to its secret unnoticed.
     const ignoredCertificate: IgnoredCertificate | undefined = certificate
-      ? { reason: certificateExpired ? 'certificate-expired' : 'certificate-not-verified', ...certificateDetails(certificate) }
+      ? {
+          reason: certificateExpired ? 'certificate-expired' : 'certificate-not-verified',
+          ...certificateDetails(certificate),
+        }
       : undefined;
     const authentication = this.authenticateBearer(authorization);
     return {
@@ -230,12 +257,16 @@ export class ClientAuthenticator {
   }
 
   /**
-   * One warning line with logger context `Audit` when the bearer credential (or, under AUTH_DISABLED,
-   * the anonymous client) authenticated a request whose connection presented a client certificate
-   * that did not (`TLS_CLIENT_CERT=optional`), once per connection. The request itself is served and
-   * audited as usual.
+   * One warning line with logger context `Audit` when the bearer credential (or, under
+   * AUTH_DISABLED, the anonymous client) authenticated a request whose connection presented a
+   * client certificate that did not (`TLS_CLIENT_CERT=optional`), once per connection. The request
+   * itself is served and audited as usual.
    */
-  logIgnoredCertificate(request: FastifyRequest, client: RequestClient, certificate: IgnoredCertificate): void {
+  logIgnoredCertificate(
+    request: FastifyRequest,
+    client: RequestClient,
+    certificate: IgnoredCertificate,
+  ): void {
     const connection: object = request.raw.socket ?? request.raw;
     if (ignoredCertificateLogged.has(connection)) {
       return;
@@ -263,11 +294,15 @@ export class ClientAuthenticator {
 }
 
 /**
- * One warning line with logger context `Audit` for a refused request, on the audit channel, also for
- * a refusal that a handler makes after the guard; the request counts as audited, so no other line
- * follows.
+ * One warning line with logger context `Audit` for a refused request, on the audit channel, also
+ * for a refusal that a handler makes after the guard; the request counts as audited, so no other
+ * line follows.
  */
-export function writeRefusalLine(request: FastifyRequest, status: number, details: Record<string, unknown>): void {
+export function writeRefusalLine(
+  request: FastifyRequest,
+  status: number,
+  details: Record<string, unknown>,
+): void {
   markAudited(request);
   auditLog.warn(
     auditJson({

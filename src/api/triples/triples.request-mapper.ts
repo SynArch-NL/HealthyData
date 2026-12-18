@@ -16,7 +16,11 @@ import {
   TRIPLE_MAX_LIMIT,
   TRIPLE_MAX_OFFSET,
 } from '../../infrastructure/onedb-triples/triple.types';
-import { defaultRdfSemanticsForDatatype, parsePrimitiveValue, parseTripleBodyComponent } from './triple-rdf-term';
+import {
+  defaultRdfSemanticsForDatatype,
+  parsePrimitiveValue,
+  parseTripleBodyComponent,
+} from './triple-rdf-term';
 import { assertStorableText } from './triple-rdf-term-parser';
 import { DATABASE_ID_MAX, isDatabaseId } from '../../validation/database-id.validator';
 import {
@@ -47,7 +51,9 @@ export function toTripleFilterInput(dto: TripleQueryDto): TripleFilterInput {
   const cursor = resolveCursor(dto.cursor);
   for (const name of ['tripleId', 'subjectId', 'predicateId', 'objectId'] as const) {
     if (dto[name] !== undefined && !isDatabaseId(dto[name])) {
-      throw new BadRequestException(`${name} must be a positive database id, at most ${DATABASE_ID_MAX}`);
+      throw new BadRequestException(
+        `${name} must be a positive database id, at most ${DATABASE_ID_MAX}`,
+      );
     }
   }
 
@@ -80,20 +86,30 @@ export function toCreateTripleBatchInput(dto: CreateTripleBatchDto): TripleBatch
   };
 }
 
-/** The maxima of a subject graph search: patterns (`TRIPLE_SEARCH_MAX_PATTERNS`), and objects over all patterns (`TRIPLE_SEARCH_MAX_OBJECTS`). */
+/**
+ * The maxima of a subject graph search: patterns (`TRIPLE_SEARCH_MAX_PATTERNS`), and objects over
+ * all patterns (`TRIPLE_SEARCH_MAX_OBJECTS`).
+ */
 export interface SubjectGraphSearchLimits {
   maxPatterns: number;
   maxObjects: number;
 }
 
-export function toSubjectGraphSearchInput(dto: SubjectGraphSearchDto, limits: SubjectGraphSearchLimits): TripleSubjectGraphSearchInput {
+export function toSubjectGraphSearchInput(
+  dto: SubjectGraphSearchDto,
+  limits: SubjectGraphSearchLimits,
+): TripleSubjectGraphSearchInput {
   // Counted before any term is parsed or looked up, every pattern and object as sent. The global
   // ValidationPipe has validated the whole body before; only HTTP_BODY_LIMIT_BYTES bounds that.
   if (dto.patterns.length > limits.maxPatterns) {
     throw new BadRequestException(`patterns must contain at most ${limits.maxPatterns} patterns`);
   }
-  if (dto.patterns.reduce((total, pattern) => total + pattern.objects.length, 0) > limits.maxObjects) {
-    throw new BadRequestException(`the patterns must contain at most ${limits.maxObjects} objects together`);
+  if (
+    dto.patterns.reduce((total, pattern) => total + pattern.objects.length, 0) > limits.maxObjects
+  ) {
+    throw new BadRequestException(
+      `the patterns must contain at most ${limits.maxObjects} objects together`,
+    );
   }
   const cursor = resolveCursor(dto.cursor);
 
@@ -105,8 +121,8 @@ export function toSubjectGraphSearchInput(dto: SubjectGraphSearchDto, limits: Su
     ...(cursor ? { cursor } : {}),
     includeMetadata: dto.includeMetadata ?? false,
     // The ValidationPipe checks the DTO limit first; this check stays for null, which @IsOptional()
-    // lets through, and for a caller without the pipe. A JSON body may carry any value, so the limit
-    // is passed on unnarrowed.
+    // lets through, and for a caller without the pipe. A JSON body may carry any value, so the
+    // limit is passed on unnarrowed.
     limit: resolveLimit(dto.limit as unknown),
   };
 }
@@ -117,7 +133,9 @@ function resolveCursor(value: string | undefined): string | undefined {
   }
 
   if (!isDatabaseId(value)) {
-    throw new BadRequestException(`cursor must be a positive database id, at most ${DATABASE_ID_MAX}`);
+    throw new BadRequestException(
+      `cursor must be a positive database id, at most ${DATABASE_ID_MAX}`,
+    );
   }
 
   return value;
@@ -169,7 +187,8 @@ function toOptionalQueryValueInput(
 }
 
 function resolveLimit(value: unknown): number {
-  // A JSON body may send null for an optional field; like a missing limit, it gives the default page.
+  // A JSON body may send null for an optional field; like a missing limit, it gives the default
+  // page.
   if (value === undefined || value === null) {
     return TRIPLE_DEFAULT_LIMIT;
   }
@@ -211,7 +230,8 @@ function parseQueryInteger(value: unknown, fieldName: 'limit' | 'offset'): numbe
     throw new BadRequestException(`${fieldName} must be an integer`);
   }
 
-  // Decimal digits only, as the DTO takes them (#187): no spaces, sign, exponent, prefix or fraction.
+  // Decimal digits only, as the DTO takes them (#187): no spaces, sign, exponent, prefix or
+  // fraction.
   if (!/^\d+$/.test(value)) {
     throw new BadRequestException(`${fieldName} must be an integer`);
   }

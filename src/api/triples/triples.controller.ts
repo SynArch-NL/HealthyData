@@ -1,4 +1,14 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Inject, Param, Post, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Inject,
+  Param,
+  Post,
+  Query,
+} from '@nestjs/common';
 import {
   ApiBadRequestResponse,
   ApiCreatedResponse,
@@ -88,8 +98,13 @@ export class TriplesController {
   })
   @HttpCode(HttpStatus.OK)
   @ApiOkResponse({ type: SubjectGraphCollectionResponseDto })
-  @ApiBadRequestResponse({ description: 'Invalid pattern, empty object set, too many patterns or objects, or invalid limit.' })
-  async findSubjectGraphs(@Body() body: SubjectGraphSearchDto): Promise<SubjectGraphCollectionResponseDto> {
+  @ApiBadRequestResponse({
+    description:
+      'Invalid pattern, empty object set, too many patterns or objects, or invalid limit.',
+  })
+  async findSubjectGraphs(
+    @Body() body: SubjectGraphSearchDto,
+  ): Promise<SubjectGraphCollectionResponseDto> {
     const input = toSubjectGraphSearchInput(body, {
       maxPatterns: this.config.TRIPLE_SEARCH_MAX_PATTERNS,
       maxObjects: this.config.TRIPLE_SEARCH_MAX_OBJECTS,

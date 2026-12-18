@@ -16,4 +16,3 @@ import { DatabaseService } from './database.service';
   exports: [APP_CONFIG, DatabaseService],
 })
 export class DatabaseModule {}
-

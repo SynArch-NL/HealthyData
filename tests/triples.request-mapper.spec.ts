@@ -3,34 +3,47 @@ import { plainToInstance } from 'class-transformer';
 import { validateSync } from 'class-validator';
 import { describe, expect, it } from 'vitest';
 
-import { SubjectGraphSearchDto, TripleComponentDto, TripleQueryDto } from '../src/api/triples/triples.contracts';
+import {
+  SubjectGraphSearchDto,
+  TripleComponentDto,
+  TripleQueryDto,
+} from '../src/api/triples/triples.contracts';
 import {
   toCreateTripleBatchInput,
   toCreateTripleInput,
   toSubjectGraphSearchInput,
   toTripleFilterInput,
 } from '../src/api/triples/triples.request-mapper';
-import { TRIPLE_DEFAULT_LIMIT, TRIPLE_MAX_LIMIT } from '../src/infrastructure/onedb-triples/triple.types';
+import {
+  TRIPLE_DEFAULT_LIMIT,
+  TRIPLE_MAX_LIMIT,
+} from '../src/infrastructure/onedb-triples/triple.types';
 
 /** The mapper with the default maxima of `TRIPLE_SEARCH_MAX_PATTERNS` and `TRIPLE_SEARCH_MAX_OBJECTS`. */
-const searchInput = (dto: Parameters<typeof toSubjectGraphSearchInput>[0]) => toSubjectGraphSearchInput(dto, { maxPatterns: 20, maxObjects: 10000 });
+const searchInput = (dto: Parameters<typeof toSubjectGraphSearchInput>[0]) =>
+  toSubjectGraphSearchInput(dto, { maxPatterns: 20, maxObjects: 10000 });
 
 describe('triples request mapper', () => {
   it('maps generic subject graph patterns with an any-of object set', () => {
-    expect(searchInput({
-      patterns: [
-        {
-          predicate: { term: '<https://example.org/type>' },
-          objects: [{ term: '<https://example.org/Type/A>' }, { term: '<https://example.org/Type/B>' }],
-        },
-        {
-          predicate: { term: '<https://example.org/forPeriod>' },
-          objects: [{ term: '<https://example.org/Period/2026>' }],
-        },
-      ],
-      limit: 20,
-      cursor: '200',
-    })).toEqual({
+    expect(
+      searchInput({
+        patterns: [
+          {
+            predicate: { term: '<https://example.org/type>' },
+            objects: [
+              { term: '<https://example.org/Type/A>' },
+              { term: '<https://example.org/Type/B>' },
+            ],
+          },
+          {
+            predicate: { term: '<https://example.org/forPeriod>' },
+            objects: [{ term: '<https://example.org/Period/2026>' }],
+          },
+        ],
+        limit: 20,
+        cursor: '200',
+      }),
+    ).toEqual({
       patterns: [
         {
           predicate: { type: 'uri', value: 'https://example.org/type', rdfTermType: 'iri' },
@@ -162,37 +175,132 @@ describe('triples request mapper', () => {
     const predicate = { term: '<http://www.w3.org/2000/01/rdf-schema#label>' };
     const expected = {
       subject: { type: 'uri', value: 'https://example.org/Concept/1', rdfTermType: 'iri' },
-      predicate: { type: 'uri', value: 'http://www.w3.org/2000/01/rdf-schema#label', rdfTermType: 'iri' },
-      object: { type: 'langString', value: 'Waarschuwing "rood"', rdfTermType: 'literal', rdfDatatype: 'rdf:langString', language: 'nl-be' },
+      predicate: {
+        type: 'uri',
+        value: 'http://www.w3.org/2000/01/rdf-schema#label',
+        rdfTermType: 'iri',
+      },
+      object: {
+        type: 'langString',
+        value: 'Waarschuwing "rood"',
+        rdfTermType: 'literal',
+        rdfDatatype: 'rdf:langString',
+        language: 'nl-be',
+      },
     };
 
-    expect(toCreateTripleInput({ subject, predicate, object: { term: '"Waarschuwing \\"rood\\""@nl-BE' } })).toEqual(expected);
-    expect(toCreateTripleInput({ subject, predicate, object: { termType: 'literal', value: 'Waarschuwing "rood"', language: 'NL-be' } })).toEqual(expected);
-    for (const datatype of ['rdf:langString', '<http://www.w3.org/1999/02/22-rdf-syntax-ns#langString>']) {
-      expect(toCreateTripleInput({ subject, predicate, object: { termType: 'literal', value: 'Waarschuwing "rood"', datatype, language: 'nl-BE' } })).toEqual(expected);
+    expect(
+      toCreateTripleInput({
+        subject,
+        predicate,
+        object: { term: '"Waarschuwing \\"rood\\""@nl-BE' },
+      }),
+    ).toEqual(expected);
+    expect(
+      toCreateTripleInput({
+        subject,
+        predicate,
+        object: { termType: 'literal', value: 'Waarschuwing "rood"', language: 'NL-be' },
+      }),
+    ).toEqual(expected);
+    for (const datatype of [
+      'rdf:langString',
+      '<http://www.w3.org/1999/02/22-rdf-syntax-ns#langString>',
+    ]) {
+      expect(
+        toCreateTripleInput({
+          subject,
+          predicate,
+          object: {
+            termType: 'literal',
+            value: 'Waarschuwing "rood"',
+            datatype,
+            language: 'nl-BE',
+          },
+        }),
+      ).toEqual(expected);
     }
     // A lexical form that looks like a number or a date stays text: the language makes it explicit.
-    expect(toCreateTripleInput({ subject, predicate, object: { termType: 'literal', value: '2026-04-15', language: 'en' } }).object)
-      .toEqual({ type: 'langString', value: '2026-04-15', rdfTermType: 'literal', rdfDatatype: 'rdf:langString', language: 'en' });
+    expect(
+      toCreateTripleInput({
+        subject,
+        predicate,
+        object: { termType: 'literal', value: '2026-04-15', language: 'en' },
+      }).object,
+    ).toEqual({
+      type: 'langString',
+      value: '2026-04-15',
+      rdfTermType: 'literal',
+      rdfDatatype: 'rdf:langString',
+      language: 'en',
+    });
   });
 
   it.each([
-    [{ object: { term: '"Hallo"@nl_NL' } }, 'object language "nl_NL" is not a well-formed BCP 47 language tag'],
-    [{ object: { term: '"Hallo"@de-1901-1901' } }, 'object language "de-1901-1901" is not a well-formed BCP 47 language tag'],
-    [{ object: { termType: 'literal', value: 'Hallo', language: 'en-a-foo-A-bar' } }, 'object language "en-a-foo-A-bar" is not a well-formed BCP 47 language tag'],
-    [{ object: { termType: 'literal', value: 'Hallo', language: 'dutch language' } }, 'object language "dutch language" is not a well-formed BCP 47 language tag'],
-    [{ object: { termType: 'literal', value: 'Hallo', datatype: 'xsd:string', language: 'nl' } }, 'object cannot combine a language with datatype xsd:string; a language-tagged literal has datatype rdf:langString'],
-    [{ object: { termType: 'literal', value: 'Hallo', datatype: 'rdf:langString' } }, 'object has datatype rdf:langString without a language; use a term such as "text"@en or the language field'],
-    [{ object: { term: '"Hallo"^^rdf:langString' } }, 'object has datatype rdf:langString without a language; use a term such as "text"@en or the language field'],
-    [{ object: { termType: 'literal', value: 2, language: 'nl' } }, 'object.value must be a string lexical form when a language is supplied'],
-    [{ object: { termType: 'iri', value: 'https://example.org/x', language: 'nl' } }, 'object language is only allowed for literal RDF terms'],
-    [{ object: { term: '"Hallo"@nl', language: 'nl' } }, 'object term cannot be combined with legacy type/value or structured RDF literal fields'],
-    [{ object: { type: 'string', value: 'Hallo', language: 'nl' } }, 'object cannot combine legacy type with RDF termType/datatype/language input'],
-    [{ object: { value: 'Hallo', language: 'nl' } }, 'object must provide termType when datatype or language is used'],
-    [{ object: { termType: 'literal', value: 'Hallo', language: null } }, 'object.language must not be null'],
-    [{ object: { termType: 'literal', value: 'Hallo', datatype: null } }, 'object.datatype must not be null'],
-    [{ subject: { term: '"Hallo"@nl' } }, 'subject cannot be a language-tagged literal; only an object can'],
-    [{ predicate: { termType: 'literal', value: 'Hallo', language: 'nl' } }, 'predicate cannot be a language-tagged literal; only an object can'],
+    [
+      { object: { term: '"Hallo"@nl_NL' } },
+      'object language "nl_NL" is not a well-formed BCP 47 language tag',
+    ],
+    [
+      { object: { term: '"Hallo"@de-1901-1901' } },
+      'object language "de-1901-1901" is not a well-formed BCP 47 language tag',
+    ],
+    [
+      { object: { termType: 'literal', value: 'Hallo', language: 'en-a-foo-A-bar' } },
+      'object language "en-a-foo-A-bar" is not a well-formed BCP 47 language tag',
+    ],
+    [
+      { object: { termType: 'literal', value: 'Hallo', language: 'dutch language' } },
+      'object language "dutch language" is not a well-formed BCP 47 language tag',
+    ],
+    [
+      { object: { termType: 'literal', value: 'Hallo', datatype: 'xsd:string', language: 'nl' } },
+      'object cannot combine a language with datatype xsd:string; a language-tagged literal has datatype rdf:langString',
+    ],
+    [
+      { object: { termType: 'literal', value: 'Hallo', datatype: 'rdf:langString' } },
+      'object has datatype rdf:langString without a language; use a term such as "text"@en or the language field',
+    ],
+    [
+      { object: { term: '"Hallo"^^rdf:langString' } },
+      'object has datatype rdf:langString without a language; use a term such as "text"@en or the language field',
+    ],
+    [
+      { object: { termType: 'literal', value: 2, language: 'nl' } },
+      'object.value must be a string lexical form when a language is supplied',
+    ],
+    [
+      { object: { termType: 'iri', value: 'https://example.org/x', language: 'nl' } },
+      'object language is only allowed for literal RDF terms',
+    ],
+    [
+      { object: { term: '"Hallo"@nl', language: 'nl' } },
+      'object term cannot be combined with legacy type/value or structured RDF literal fields',
+    ],
+    [
+      { object: { type: 'string', value: 'Hallo', language: 'nl' } },
+      'object cannot combine legacy type with RDF termType/datatype/language input',
+    ],
+    [
+      { object: { value: 'Hallo', language: 'nl' } },
+      'object must provide termType when datatype or language is used',
+    ],
+    [
+      { object: { termType: 'literal', value: 'Hallo', language: null } },
+      'object.language must not be null',
+    ],
+    [
+      { object: { termType: 'literal', value: 'Hallo', datatype: null } },
+      'object.datatype must not be null',
+    ],
+    [
+      { subject: { term: '"Hallo"@nl' } },
+      'subject cannot be a language-tagged literal; only an object can',
+    ],
+    [
+      { predicate: { termType: 'literal', value: 'Hallo', language: 'nl' } },
+      'predicate cannot be a language-tagged literal; only an object can',
+    ],
   ])('refuses the language-tagged input %j', (override, message) => {
     const input = {
       subject: { term: '<https://example.org/Concept/1>' },
@@ -205,12 +313,25 @@ describe('triples request mapper', () => {
   });
 
   it('maps language-tagged objects in subject graph patterns', () => {
-    const input = searchInput(plainToInstance(SubjectGraphSearchDto, {
-      patterns: [{ predicate: { term: '<http://www.w3.org/2000/01/rdf-schema#label>' }, objects: [{ term: '"Alert"@EN' }, { term: '"Alert"' }] }],
-    }));
+    const input = searchInput(
+      plainToInstance(SubjectGraphSearchDto, {
+        patterns: [
+          {
+            predicate: { term: '<http://www.w3.org/2000/01/rdf-schema#label>' },
+            objects: [{ term: '"Alert"@EN' }, { term: '"Alert"' }],
+          },
+        ],
+      }),
+    );
 
     expect(input.patterns[0]?.objects).toEqual([
-      { type: 'langString', value: 'Alert', rdfTermType: 'literal', rdfDatatype: 'rdf:langString', language: 'en' },
+      {
+        type: 'langString',
+        value: 'Alert',
+        rdfTermType: 'literal',
+        rdfDatatype: 'rdf:langString',
+        language: 'en',
+      },
       { type: 'string', value: 'Alert', rdfTermType: 'literal', rdfDatatype: 'xsd:string' },
     ]);
   });
@@ -238,7 +359,11 @@ describe('triples request mapper', () => {
     ['string', true, 'object must be a string for datatype string'],
     ['uri', 5, 'object must be a string for datatype uri'],
   ] as const)('refuses, as a legacy %s, the value %j', (type, value, message) => {
-    const request = { subject: { type: 'uri', value: 'https://example.org/s' }, predicate: { type: 'uri', value: 'https://example.org/p' }, object: { type, value } } as const;
+    const request = {
+      subject: { type: 'uri', value: 'https://example.org/s' },
+      predicate: { type: 'uri', value: 'https://example.org/p' },
+      object: { type, value },
+    } as const;
 
     expect(() => toCreateTripleInput(request)).toThrow(BadRequestException);
     expect(() => toCreateTripleInput(request)).toThrow(message);
@@ -267,9 +392,18 @@ describe('triples request mapper', () => {
       items: [
         {
           input: {
-            subject: { type: 'uri', value: 'https://example.org/Observation/batch-1', rdfTermType: 'iri' },
+            subject: {
+              type: 'uri',
+              value: 'https://example.org/Observation/batch-1',
+              rdfTermType: 'iri',
+            },
             predicate: { type: 'uri', value: 'https://example.org/hasStatus', rdfTermType: 'iri' },
-            object: { type: 'string', value: 'ok', rdfTermType: 'literal', rdfDatatype: 'xsd:string' },
+            object: {
+              type: 'string',
+              value: 'ok',
+              rdfTermType: 'literal',
+              rdfDatatype: 'xsd:string',
+            },
           },
         },
         {
@@ -312,8 +446,17 @@ describe('triples request mapper', () => {
         },
       }),
     ).toMatchObject({
-      subject: { type: 'uri', value: 'https://example.org/Patient/legacy-trimmed', rdfTermType: 'iri' },
-      object: { type: 'typedLiteral', value: 'https://example.org/resource/1', rdfTermType: 'literal', rdfDatatype: 'xsd:anyURI' },
+      subject: {
+        type: 'uri',
+        value: 'https://example.org/Patient/legacy-trimmed',
+        rdfTermType: 'iri',
+      },
+      object: {
+        type: 'typedLiteral',
+        value: 'https://example.org/resource/1',
+        rdfTermType: 'literal',
+        rdfDatatype: 'xsd:anyURI',
+      },
     });
 
     expect(() =>
@@ -338,9 +481,7 @@ describe('triples request mapper', () => {
   });
 
   it('defaults includeMetadata to true and accepts explicit false query values', () => {
-    expect(
-      toTripleFilterInput({}),
-    ).toMatchObject({
+    expect(toTripleFilterInput({})).toMatchObject({
       includeMetadata: true,
       limit: 50,
       offset: 0,
@@ -441,13 +582,28 @@ describe('triples request mapper', () => {
   });
 
   describe('without the ValidationPipe', () => {
-    const base = { subject: { term: '<https://example.org/s>' }, predicate: { term: '<https://example.org/p>' } };
+    const base = {
+      subject: { term: '<https://example.org/s>' },
+      predicate: { term: '<https://example.org/p>' },
+    };
 
     it.each([
       ['a missing component', { ...base }, 'object must be an object'],
-      ['a component that is not an object', { ...base, object: 'text' }, 'object must be an object'],
-      ['a value that is not a scalar', { ...base, object: { termType: 'literal', value: { a: 1 } } }, 'object.value must be a string, a number or a boolean'],
-      ['U+0000 in a term', { ...base, object: { term: '"a\u0000b"' } }, 'object.term must not contain U+0000'],
+      [
+        'a component that is not an object',
+        { ...base, object: 'text' },
+        'object must be an object',
+      ],
+      [
+        'a value that is not a scalar',
+        { ...base, object: { termType: 'literal', value: { a: 1 } } },
+        'object.value must be a string, a number or a boolean',
+      ],
+      [
+        'U+0000 in a term',
+        { ...base, object: { term: '"a\u0000b"' } },
+        'object.term must not contain U+0000',
+      ],
     ])('answers %s with 400 naming the field', (_case, dto, message) => {
       expect(() => toCreateTripleInput(dto as never)).toThrow(BadRequestException);
       expect(() => toCreateTripleInput(dto as never)).toThrow(message);
@@ -458,30 +614,46 @@ describe('triples request mapper', () => {
       ['a number above the largest safe integer', 1e21],
       ['a string above it', '9223372036854775808'],
     ])('refuses an offset that is %s', (_case, offset) => {
-      expect(() => toTripleFilterInput({ offset } as never)).toThrow(`offset must be an integer between 0 and ${Number.MAX_SAFE_INTEGER}`);
+      expect(() => toTripleFilterInput({ offset } as never)).toThrow(
+        `offset must be an integer between 0 and ${Number.MAX_SAFE_INTEGER}`,
+      );
     });
 
     // Only decimal digits, as the DTO takes them (#187).
     it.each(['0x10', '1e3', ' 5 ', '+5', '1.5', ''])('refuses a limit or offset of %j', (value) => {
-      expect(() => toTripleFilterInput({ limit: value } as never)).toThrow('limit must be an integer');
-      expect(() => toTripleFilterInput({ offset: value } as never)).toThrow('offset must be an integer');
+      expect(() => toTripleFilterInput({ limit: value } as never)).toThrow(
+        'limit must be an integer',
+      );
+      expect(() => toTripleFilterInput({ offset: value } as never)).toThrow(
+        'offset must be an integer',
+      );
     });
 
     // PostgreSQL's driver would look for U+FFFD in place of the surrogate (#176).
     it.each(['a\uD800', '\uDC00a'])('refuses a filter value %j with a lone surrogate', (value) => {
-      expect(() => toTripleFilterInput({ subjectType: 'string', subjectValue: value } as never)).toThrow('subjectValue must be well-formed Unicode');
-      expect(() => toTripleFilterInput({ objectType: 'string', objectValue: value } as never)).toThrow('objectValue must be well-formed Unicode');
+      expect(() =>
+        toTripleFilterInput({ subjectType: 'string', subjectValue: value } as never),
+      ).toThrow('subjectValue must be well-formed Unicode');
+      expect(() =>
+        toTripleFilterInput({ objectType: 'string', objectValue: value } as never),
+      ).toThrow('objectValue must be well-formed Unicode');
     });
 
     it('answers a query id that is not a bigint with 400', () => {
-      expect(() => toTripleFilterInput({ subjectId: '9223372036854775808' } as never)).toThrow('subjectId must be a positive database id');
-      expect(() => toTripleFilterInput({ cursor: 'abc' } as never)).toThrow('cursor must be a positive database id');
+      expect(() => toTripleFilterInput({ subjectId: '9223372036854775808' } as never)).toThrow(
+        'subjectId must be a positive database id',
+      );
+      expect(() => toTripleFilterInput({ cursor: 'abc' } as never)).toThrow(
+        'cursor must be a positive database id',
+      );
     });
   });
 
   describe('the DTO rules, before the mapper', () => {
     const errorsOf = <T extends object>(type: new () => T, plain: object) =>
-      validateSync(plainToInstance(type, plain)).flatMap((error) => Object.keys(error.constraints ?? {}));
+      validateSync(plainToInstance(type, plain)).flatMap((error) =>
+        Object.keys(error.constraints ?? {}),
+      );
 
     it.each([
       ['a value that is an object', { value: { a: 1 } }, 'isScalar'],
@@ -490,45 +662,86 @@ describe('triples request mapper', () => {
       expect(errorsOf(TripleComponentDto, component)).toContain(constraint);
     });
 
-    it.each(['tripleId', 'subjectId', 'predicateId', 'objectId', 'cursor'])('refuses a %s outside bigint or with a leading zero in the query', (name) => {
-      for (const value of ['9223372036854775808', '01', 'abc']) expect(errorsOf(TripleQueryDto, { [name]: value })).toContain('isDatabaseId');
-      expect(errorsOf(TripleQueryDto, { [name]: '9223372036854775807' })).not.toContain('isDatabaseId');
-    });
+    it.each(['tripleId', 'subjectId', 'predicateId', 'objectId', 'cursor'])(
+      'refuses a %s outside bigint or with a leading zero in the query',
+      (name) => {
+        for (const value of ['9223372036854775808', '01', 'abc'])
+          expect(errorsOf(TripleQueryDto, { [name]: value })).toContain('isDatabaseId');
+        expect(errorsOf(TripleQueryDto, { [name]: '9223372036854775807' })).not.toContain(
+          'isDatabaseId',
+        );
+      },
+    );
 
-    it.each(['0x10', '0b11', '1e3', ' 5 ', '+5', '1.0000000000000001', '9007199254740991.4', ''])('refuses a limit or offset of %j, which Number() would take', (value) => {
-      expect(errorsOf(TripleQueryDto, { limit: value })).toContain('isInt');
-      expect(errorsOf(TripleQueryDto, { offset: value })).toContain('isInt');
-    });
+    it.each(['0x10', '0b11', '1e3', ' 5 ', '+5', '1.0000000000000001', '9007199254740991.4', ''])(
+      'refuses a limit or offset of %j, which Number() would take',
+      (value) => {
+        expect(errorsOf(TripleQueryDto, { limit: value })).toContain('isInt');
+        expect(errorsOf(TripleQueryDto, { offset: value })).toContain('isInt');
+      },
+    );
 
     it('takes decimal digits with leading zeros as a limit and an offset', () => {
       expect(errorsOf(TripleQueryDto, { limit: '010', offset: '000' })).toEqual([]);
-      expect(plainToInstance(TripleQueryDto, { limit: '010', offset: '000' })).toMatchObject({ limit: 10, offset: 0 });
+      expect(plainToInstance(TripleQueryDto, { limit: '010', offset: '000' })).toMatchObject({
+        limit: 10,
+        offset: 0,
+      });
     });
 
     it('refuses an offset above the largest safe integer', () => {
-      expect(errorsOf(TripleQueryDto, { offset: String(Number.MAX_SAFE_INTEGER) })).not.toContain('max');
+      expect(errorsOf(TripleQueryDto, { offset: String(Number.MAX_SAFE_INTEGER) })).not.toContain(
+        'max',
+      );
       expect(errorsOf(TripleQueryDto, { offset: '9007199254740992' })).toContain('max');
     });
 
     // The body limit of the subject search follows the query's rule (#193): Number() took "0x10" as 16 and true as 1.
-    it.each([['0x10'], ['0b11'], ['1e3'], [' 5 '], ['+5'], ['1.5'], [''], [true], [false], [[5]], [{}], [1.5]])('refuses a subject search limit of %j, in the DTO and in the mapper', (limit) => {
-      const search = { patterns: [{ predicate: { term: '<https://example.org/p>' }, objects: [{ term: '"o"' }] }] };
+    it.each([
+      ['0x10'],
+      ['0b11'],
+      ['1e3'],
+      [' 5 '],
+      ['+5'],
+      ['1.5'],
+      [''],
+      [true],
+      [false],
+      [[5]],
+      [{}],
+      [1.5],
+    ])('refuses a subject search limit of %j, in the DTO and in the mapper', (limit) => {
+      const search = {
+        patterns: [{ predicate: { term: '<https://example.org/p>' }, objects: [{ term: '"o"' }] }],
+      };
       expect(errorsOf(SubjectGraphSearchDto, { ...search, limit })).toContain('isInt');
       expect(() => searchInput({ ...search, limit } as never)).toThrow('limit must be an integer');
     });
 
     it('takes a JSON integer or decimal digits as a subject search limit', () => {
-      const search = { patterns: [{ predicate: { term: '<https://example.org/p>' }, objects: [{ term: '"o"' }] }] };
-      for (const [limit, expected] of [[10, 10], ['010', 10], [undefined, undefined]] as const) {
+      const search = {
+        patterns: [{ predicate: { term: '<https://example.org/p>' }, objects: [{ term: '"o"' }] }],
+      };
+      for (const [limit, expected] of [
+        [10, 10],
+        ['010', 10],
+        [undefined, undefined],
+      ] as const) {
         expect(errorsOf(SubjectGraphSearchDto, { ...search, limit })).toEqual([]);
         expect(plainToInstance(SubjectGraphSearchDto, { ...search, limit }).limit).toBe(expected);
       }
     });
 
     it('refuses a subject search cursor outside bigint, in the DTO and in the mapper', () => {
-      const search = { patterns: [{ predicate: { term: '<https://example.org/p>' }, objects: [{ term: '"o"' }] }] };
-      expect(errorsOf(SubjectGraphSearchDto, { ...search, cursor: '9223372036854775808' })).toContain('isDatabaseId');
-      expect(() => searchInput({ ...search, cursor: '9223372036854775808' } as never)).toThrow('cursor must be a positive database id');
+      const search = {
+        patterns: [{ predicate: { term: '<https://example.org/p>' }, objects: [{ term: '"o"' }] }],
+      };
+      expect(
+        errorsOf(SubjectGraphSearchDto, { ...search, cursor: '9223372036854775808' }),
+      ).toContain('isDatabaseId');
+      expect(() => searchInput({ ...search, cursor: '9223372036854775808' } as never)).toThrow(
+        'cursor must be a positive database id',
+      );
     });
   });
 });

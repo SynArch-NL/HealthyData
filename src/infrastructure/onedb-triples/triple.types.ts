@@ -63,8 +63,12 @@ export type TripleBatchMode = (typeof TRIPLE_BATCH_MODES)[number];
 /** The datatypes of the legacy `type` field of the API. */
 export type TripleRawDatatype = (typeof TRIPLE_RAW_DATATYPES)[number];
 
-/** How a parsed component is stored: a legacy datatype, or a typed literal of a datatype without a table of its own. */
-export type TripleStoredDatatype = TripleRawDatatype | Exclude<ValueStorageInput['type'], TripleRawDatatype>;
+/**
+ * How a parsed component is stored: a legacy datatype, or a typed literal of a datatype without a
+ * table of its own.
+ */
+export type TripleStoredDatatype =
+  TripleRawDatatype | Exclude<ValueStorageInput['type'], TripleRawDatatype>;
 
 export type TripleRawValue = boolean | number | bigint | string;
 
@@ -86,7 +90,9 @@ export interface TripleCreateInput {
 export interface TripleBatchItemError {
   statusCode: number;
   message: string;
-  /** A violating item's report, and the reason of a `503`, as a whole request's error carries them. */
+  /**
+   * A violating item's report, and the reason of a `503`, as a whole request's error carries them.
+   */
   errors?: unknown;
   appliedShapeIds?: unknown;
   truncated?: true;
@@ -103,8 +109,7 @@ export interface TripleBatchPreparedFailureItem {
 }
 
 export type TripleBatchPreparedItem =
-  | TripleBatchPreparedSuccessItem
-  | TripleBatchPreparedFailureItem;
+  TripleBatchPreparedSuccessItem | TripleBatchPreparedFailureItem;
 
 export interface TripleBatchCreateRequest {
   mode: TripleBatchMode;

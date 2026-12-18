@@ -58,11 +58,16 @@ interface Outcome {
 function compose(...args: string[]): Outcome {
   const result = spawnSync('docker', ['compose', ...args], { encoding: 'utf8' });
   if (result.error) throw result.error;
-  return { status: result.status, stdout: result.stdout, output: `${result.stdout}${result.stderr}` };
+  return {
+    status: result.status,
+    stdout: result.stdout,
+    output: `${result.stdout}${result.stderr}`,
+  };
 }
 
 /** Runs a shell command in a running service; a container that is restarting answers with a status other than 0. */
-const inService = (service: string, command: string): Outcome => compose('exec', '-T', service, 'sh', '-c', command);
+const inService = (service: string, command: string): Outcome =>
+  compose('exec', '-T', service, 'sh', '-c', command);
 
 interface CertificateFile {
   certificate: X509Certificate;
@@ -71,10 +76,17 @@ interface CertificateFile {
 }
 
 function readFile(service: string, name: string): CertificateFile {
-  const result = inService(service, `stat -c '%u:%g %a' /certs/${name}.crt /certs/${name}.key && cat /certs/${name}.crt`);
+  const result = inService(
+    service,
+    `stat -c '%u:%g %a' /certs/${name}.crt /certs/${name}.key && cat /certs/${name}.crt`,
+  );
   const [certificateAccess, keyAccess, ...pem] = result.stdout.split('\n');
-  if (result.status !== 0) throw new Error(`cannot read the certificate of ${service}: ${result.output}`);
-  return { certificate: new X509Certificate(pem.join('\n')), access: `${certificateAccess}, ${keyAccess}` };
+  if (result.status !== 0)
+    throw new Error(`cannot read the certificate of ${service}: ${result.output}`);
+  return {
+    certificate: new X509Certificate(pem.join('\n')),
+    access: `${certificateAccess}, ${keyAccess}`,
+  };
 }
 
 interface Served {
@@ -84,18 +96,34 @@ interface Served {
 
 /** One new connection to HD: the certificate it serves, and what /health reports. */
 async function askHd(): Promise<Served> {
-  const { fingerprint, body } = await new Promise<{ fingerprint: string; body: string }>((resolve, reject) => {
-    const req = get({ hostname: url.hostname, port: url.port || 443, path: '/health', ca, agent: false, timeout: 15_000 }, (res) => {
-      const served = (res.socket as TLSSocket).getPeerCertificate().fingerprint256;
-      let text = '';
-      res.setEncoding('utf8');
-      res.on('data', (chunk: string) => { text += chunk; });
-      res.on('end', () => resolve({ fingerprint: served, body: text }));
-    });
-    req.on('timeout', () => req.destroy(new Error('timeout on /health')));
-    req.on('error', reject);
-  });
-  const health = JSON.parse(body) as { database?: { ssl?: { clientCertificateNotAfter?: string } } };
+  const { fingerprint, body } = await new Promise<{ fingerprint: string; body: string }>(
+    (resolve, reject) => {
+      const req = get(
+        {
+          hostname: url.hostname,
+          port: url.port || 443,
+          path: '/health',
+          ca,
+          agent: false,
+          timeout: 15_000,
+        },
+        (res) => {
+          const served = (res.socket as TLSSocket).getPeerCertificate().fingerprint256;
+          let text = '';
+          res.setEncoding('utf8');
+          res.on('data', (chunk: string) => {
+            text += chunk;
+          });
+          res.on('end', () => resolve({ fingerprint: served, body: text }));
+        },
+      );
+      req.on('timeout', () => req.destroy(new Error('timeout on /health')));
+      req.on('error', reject);
+    },
+  );
+  const health = JSON.parse(body) as {
+    database?: { ssl?: { clientCertificateNotAfter?: string } };
+  };
   return { fingerprint, databaseClientNotAfter: health.database?.ssl?.clientCertificateNotAfter };
 }
 
@@ -147,7 +175,8 @@ const SIDECARS: Sidecar[] = [
     name: 'db-client',
     access: '0:0 644, 0:0 600',
     use: 'HD presents it on new database connections, says /health',
-    inUse: async (certificate) => (await askHd()).databaseClientNotAfter === new Date(certificate.validTo).toISOString(),
+    inUse: async (certificate) =>
+      (await askHd()).databaseClientNotAfter === new Date(certificate.validTo).toISOString(),
   },
 ];
 
@@ -155,7 +184,10 @@ const SIDECARS: Sidecar[] = [
  * Repeats the condition until it holds or the time is up. An error counts as "not yet": a file that is
  * being replaced, a container or HD's pool between two states. The last one is printed when the time is up.
  */
-async function within(limitMs: number, condition: () => Promise<boolean> | boolean): Promise<boolean> {
+async function within(
+  limitMs: number,
+  condition: () => Promise<boolean> | boolean,
+): Promise<boolean> {
   const deadline = Date.now() + limitMs;
   let lastError: unknown;
   while (Date.now() < deadline) {
@@ -167,7 +199,8 @@ async function within(limitMs: number, condition: () => Promise<boolean> | boole
     }
     await pause(2000);
   }
-  if (lastError) console.log(`     ${lastError instanceof Error ? lastError.message : String(lastError)}`);
+  if (lastError)
+    console.log(`     ${lastError instanceof Error ? lastError.message : String(lastError)}`);
   return false;
 }
 
@@ -182,31 +215,49 @@ function start(sidecar: Sidecar): Start {
   const since = new Date().toISOString();
   const before = readFile(sidecar.service, sidecar.name).certificate;
   const expiry = new Date(before.validTo);
-  console.log(`     ${sidecar.service}: ${before.subject.replace(/\n/g, ', ')} until ${expiry.toISOString()}`);
+  console.log(
+    `     ${sidecar.service}: ${before.subject.replace(/\n/g, ', ')} until ${expiry.toISOString()}`,
+  );
   if (expiry.getTime() - Date.now() > MAX_WAIT_MS) {
-    throw new Error(`the certificate of ${sidecar.service} lives longer than ${MAX_WAIT_MS / 60_000} minutes; start the sidecars with CERT_DURATION=4m first`);
+    throw new Error(
+      `the certificate of ${sidecar.service} lives longer than ${MAX_WAIT_MS / 60_000} minutes; start the sidecars with CERT_DURATION=4m first`,
+    );
   }
   return { sidecar, since, before };
 }
 
-async function checkRenewal({ sidecar: { service, name, access, use, inUse }, since, before }: Start): Promise<void> {
+async function checkRenewal({
+  sidecar: { service, name, access, use, inUse },
+  since,
+  before,
+}: Start): Promise<void> {
   const expiry = Date.parse(before.validTo);
   let after = before;
   const renewed = await within(expiry - Date.now(), () => {
     after = readFile(service, name).certificate;
     return after.fingerprint256 !== before.fingerprint256;
   });
-  check(renewed, `${service} has another certificate, ${Math.round((expiry - Date.now()) / 1000)} s before the first one expired`);
+  check(
+    renewed,
+    `${service} has another certificate, ${Math.round((expiry - Date.now()) / 1000)} s before the first one expired`,
+  );
   if (!renewed) return;
   // A sidecar whose daemon stopped restarts and issues a certificate too, without the hook.
   check(
-    await within(RELOAD_LIMIT_MS, () => compose('logs', '--no-color', '--since', since, service).stdout.includes('renewed certificate for')),
+    await within(RELOAD_LIMIT_MS, () =>
+      compose('logs', '--no-color', '--since', since, service).stdout.includes(
+        'renewed certificate for',
+      ),
+    ),
     `${service}: its daemon renewed it and ran the after-renew hook`,
   );
 
   check(await within(RELOAD_LIMIT_MS, () => inUse(after)), `${service}: ${use}`);
   const found = readFile(service, name).access;
-  check(found === access, `${service}: certificate and key have owner and mode ${access}${found === access ? '' : `, not ${found}`}`);
+  check(
+    found === access,
+    `${service}: certificate and key have owner and mode ${access}${found === access ? '' : `, not ${found}`}`,
+  );
 }
 
 /**
@@ -215,11 +266,25 @@ async function checkRenewal({ sidecar: { service, name, access, use, inUse }, si
  */
 function checkFingerprintMismatch(): void {
   const result = compose(
-    'run', '--rm', '--no-deps', '-T', '-e', `CA_FINGERPRINT=${'0'.repeat(64)}`, '-e', 'CERT_DIR=/tmp/certs',
-    '--entrypoint', 'timeout', 'client-cert', '30', '/bin/sh', '/pki/issue-and-renew.sh',
+    'run',
+    '--rm',
+    '--no-deps',
+    '-T',
+    '-e',
+    `CA_FINGERPRINT=${'0'.repeat(64)}`,
+    '-e',
+    'CERT_DIR=/tmp/certs',
+    '--entrypoint',
+    'timeout',
+    'client-cert',
+    '30',
+    '/bin/sh',
+    '/pki/issue-and-renew.sh',
   );
   check(
-    result.status === 1 && result.output.includes('but CA_FINGERPRINT pins') && !result.output.includes('issued:'),
+    result.status === 1 &&
+      result.output.includes('but CA_FINGERPRINT pins') &&
+      !result.output.includes('issued:'),
     `a sidecar with another CA's fingerprint pinned refuses to start (status ${result.status})`,
   );
 }
@@ -229,23 +294,33 @@ function checkFingerprintMismatch(): void {
  * hour ago and is its own root, so that only the expiry is wrong with it.
  */
 async function checkExpiry(): Promise<void> {
-  const healthy = (): boolean => inService('client-cert', 'sh /pki/issue-and-renew.sh health').status === 0;
+  const healthy = (): boolean =>
+    inService('client-cert', 'sh /pki/issue-and-renew.sh health').status === 0;
   check(healthy(), 'client-cert is healthy with its own certificate');
-  const planted = inService('client-cert', [
-    'cd /tmp',
-    `not_before=$(date -u -d "@$(($(date +%s) - 7200))" +%Y-%m-%dT%H:%M:%SZ)`,
-    `not_after=$(date -u -d "@$(($(date +%s) - 3600))" +%Y-%m-%dT%H:%M:%SZ)`,
-    'step certificate create hd-dev expired.crt expired.key --profile self-signed --subtle --no-password --insecure --force --not-before "$not_before" --not-after "$not_after"',
-    'cat expired.crt > /certs/root_ca.crt',
-    'cat expired.crt > /certs/hd-dev.crt',
-  ].join(' && '));
-  check(planted.status === 0, `client-cert has an expired certificate${planted.status === 0 ? '' : `: ${planted.output}`}`);
+  const planted = inService(
+    'client-cert',
+    [
+      'cd /tmp',
+      `not_before=$(date -u -d "@$(($(date +%s) - 7200))" +%Y-%m-%dT%H:%M:%SZ)`,
+      `not_after=$(date -u -d "@$(($(date +%s) - 3600))" +%Y-%m-%dT%H:%M:%SZ)`,
+      'step certificate create hd-dev expired.crt expired.key --profile self-signed --subtle --no-password --insecure --force --not-before "$not_before" --not-after "$not_after"',
+      'cat expired.crt > /certs/root_ca.crt',
+      'cat expired.crt > /certs/hd-dev.crt',
+    ].join(' && '),
+  );
+  check(
+    planted.status === 0,
+    `client-cert has an expired certificate${planted.status === 0 ? '' : `: ${planted.output}`}`,
+  );
   if (planted.status !== 0) return;
   check(!healthy(), 'client-cert is unhealthy with an expired certificate');
 
   const since = Date.now();
   const replaced = await within(EXPIRY_LIMIT_MS, healthy);
-  check(replaced, `client-cert exited and issued a new certificate after its restart (${Math.round((Date.now() - since) / 1000)} s)`);
+  check(
+    replaced,
+    `client-cert exited and issued a new certificate after its restart (${Math.round((Date.now() - since) / 1000)} s)`,
+  );
 }
 
 async function main(): Promise<void> {

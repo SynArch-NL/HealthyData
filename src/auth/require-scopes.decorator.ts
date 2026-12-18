@@ -1,11 +1,20 @@
 import { applyDecorators, SetMetadata } from '@nestjs/common';
 import { RouteConfig } from '@nestjs/platform-fastify';
-import { ApiBearerAuth, ApiExtension, ApiForbiddenResponse, ApiHeader, ApiUnauthorizedResponse } from '@nestjs/swagger';
+import {
+  ApiBearerAuth,
+  ApiExtension,
+  ApiForbiddenResponse,
+  ApiHeader,
+  ApiUnauthorizedResponse,
+} from '@nestjs/swagger';
 
 import type { Scope } from './auth.config';
 
 export const REQUIRED_SCOPES = 'healthydata:auth:scopes';
-/** OpenAPI extension that lists an operation's scopes; `configureHttpApp` names them in the description. */
+/**
+ * OpenAPI extension that lists an operation's scopes; `configureHttpApp` names them in the
+ * description.
+ */
 export const REQUIRED_SCOPES_EXTENSION = 'x-required-scopes';
 /** Fastify route config key with the route's scopes, for hooks that run before Nest's guard. */
 export const ROUTE_CONFIG_SCOPES = 'healthydataScopes';
@@ -25,9 +34,12 @@ export function RequireScopes(...scopes: [Scope, ...Scope[]]): MethodDecorator &
     ApiHeader({
       name: 'x-on-behalf-of',
       required: false,
-      description: 'Optional opaque identifier of the end user the client acts for, at most 256 printable characters (else 400). Logged in the audit line and set as hd.on_behalf_of in PostgreSQL; HD does not interpret it.',
+      description:
+        'Optional opaque identifier of the end user the client acts for, at most 256 printable characters (else 400). Logged in the audit line and set as hd.on_behalf_of in PostgreSQL; HD does not interpret it.',
     }),
     ApiUnauthorizedResponse({ description: 'Missing, unknown or wrong client credentials.' }),
-    ApiForbiddenResponse({ description: 'The client lacks a required scope; the message names it.' }),
+    ApiForbiddenResponse({
+      description: 'The client lacks a required scope; the message names it.',
+    }),
   );
 }

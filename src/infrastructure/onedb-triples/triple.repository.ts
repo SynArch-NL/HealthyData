@@ -29,10 +29,7 @@ export class TripleRepository {
     executor: QueryExecutor = this.databaseService,
   ): Promise<string> {
     const subjectValueListId = normalizeOneDbId(subjectValueListIdInput, 'Triples.subjectId');
-    const predicateValueListId = normalizeOneDbId(
-      predicateValueListIdInput,
-      'Triples.predicateId',
-    );
+    const predicateValueListId = normalizeOneDbId(predicateValueListIdInput, 'Triples.predicateId');
     const objectValueListId = normalizeOneDbId(objectValueListIdInput, 'Triples.objectId');
 
     const result = await executor.query<{ id: string | number | bigint }>(
@@ -48,7 +45,10 @@ export class TripleRepository {
   }
 
   async insertTriples(
-    triples: readonly Pick<TripleRecord, 'subjectValueListId' | 'predicateValueListId' | 'objectValueListId'>[],
+    triples: readonly Pick<
+      TripleRecord,
+      'subjectValueListId' | 'predicateValueListId' | 'objectValueListId'
+    >[],
     executor: QueryExecutor = this.databaseService,
   ): Promise<TripleRecord[]> {
     if (triples.length === 0) return [];
@@ -64,7 +64,9 @@ export class TripleRepository {
        RETURNING "id", "subjectId", "predicateId", "objectId"`,
       [
         triples.map((triple) => normalizeOneDbId(triple.subjectValueListId, 'Triples.subjectId')),
-        triples.map((triple) => normalizeOneDbId(triple.predicateValueListId, 'Triples.predicateId')),
+        triples.map((triple) =>
+          normalizeOneDbId(triple.predicateValueListId, 'Triples.predicateId'),
+        ),
         triples.map((triple) => normalizeOneDbId(triple.objectValueListId, 'Triples.objectId')),
       ],
     );
@@ -103,12 +105,16 @@ export class TripleRepository {
     );
   }
 
-  async findBySubjects(subjectValueListIdsInput: readonly (string | number | bigint)[]): Promise<TripleRecord[]> {
+  async findBySubjects(
+    subjectValueListIdsInput: readonly (string | number | bigint)[],
+  ): Promise<TripleRecord[]> {
     if (subjectValueListIdsInput.length === 0) {
       return [];
     }
 
-    const subjectValueListIds = subjectValueListIdsInput.map((id) => normalizeOneDbId(id, 'Triples.subjectId'));
+    const subjectValueListIds = subjectValueListIdsInput.map((id) =>
+      normalizeOneDbId(id, 'Triples.subjectId'),
+    );
 
     return this.findMany(
       'SELECT "id", "subjectId", "predicateId", "objectId" FROM "Triples" WHERE "subjectId" = ANY($1::bigint[]) ORDER BY "id" ASC',
@@ -121,10 +127,7 @@ export class TripleRepository {
     predicateValueListIdInput: string | number | bigint,
   ): Promise<TripleRecord[]> {
     const subjectValueListId = normalizeOneDbId(subjectValueListIdInput, 'Triples.subjectId');
-    const predicateValueListId = normalizeOneDbId(
-      predicateValueListIdInput,
-      'Triples.predicateId',
-    );
+    const predicateValueListId = normalizeOneDbId(predicateValueListIdInput, 'Triples.predicateId');
 
     return this.findMany(
       'SELECT "id", "subjectId", "predicateId", "objectId" FROM "Triples" WHERE "subjectId" = $1 AND "predicateId" = $2 ORDER BY "id" ASC',
@@ -175,14 +178,17 @@ export class TripleRepository {
     const params: unknown[] = [];
     const basePattern = patterns[0]!;
     const baseClause = appendSubjectGraphPatternClause('base', basePattern, params);
-    const existsClauses = patterns.slice(1).map((pattern, index) =>
-      `EXISTS (SELECT 1 FROM "Triples" AS "pattern${index}" WHERE "pattern${index}"."subjectId" = "base"."subjectId" AND ${appendSubjectGraphPatternClause(`pattern${index}`, pattern, params)})`,
-    );
+    const existsClauses = patterns
+      .slice(1)
+      .map(
+        (pattern, index) =>
+          `EXISTS (SELECT 1 FROM "Triples" AS "pattern${index}" WHERE "pattern${index}"."subjectId" = "base"."subjectId" AND ${appendSubjectGraphPatternClause(`pattern${index}`, pattern, params)})`,
+      );
     const cursorClause = cursor
       ? (() => {
-        params.push(normalizeOneDbId(cursor, 'Triples.subjectId'));
-        return ` AND "base"."subjectId" > $${params.length}`;
-      })()
+          params.push(normalizeOneDbId(cursor, 'Triples.subjectId'));
+          return ` AND "base"."subjectId" > $${params.length}`;
+        })()
       : '';
     params.push(limit);
 
@@ -211,7 +217,9 @@ function appendSubjectGraphPatternClause(
   pattern: TripleRepositorySubjectGraphPattern,
   params: unknown[],
 ): string {
-  params.push(pattern.predicateValueListIds.map((id) => normalizeOneDbId(id, 'Triples.predicateId')));
+  params.push(
+    pattern.predicateValueListIds.map((id) => normalizeOneDbId(id, 'Triples.predicateId')),
+  );
   const predicates = `$${params.length}`;
   params.push(pattern.objectValueListIds.map((id) => normalizeOneDbId(id, 'Triples.objectId')));
   const objects = `$${params.length}`;
@@ -233,7 +241,11 @@ function appendIdListFilter(
   whereClauses.push(`"${columnName}" = ANY($${params.length}::bigint[])`);
 }
 
-function appendCursorFilter(whereClauses: string[], params: unknown[], cursor: string | undefined): void {
+function appendCursorFilter(
+  whereClauses: string[],
+  params: unknown[],
+  cursor: string | undefined,
+): void {
   if (!cursor) {
     return;
   }

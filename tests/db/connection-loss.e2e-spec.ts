@@ -40,7 +40,9 @@ describe('A transaction whose PostgreSQL connection ends', () => {
     await expect(failed).rejects.toBeInstanceOf(ServiceUnavailableException);
     await expect(failed).rejects.toMatchObject({ message: 'Database connection lost' });
 
-    const next = await database.transaction((executor) => executor.query<{ one: number }>('SELECT 1 AS "one"'));
+    const next = await database.transaction((executor) =>
+      executor.query<{ one: number }>('SELECT 1 AS "one"'),
+    );
     expect(next.rows).toEqual([{ one: 1 }]);
   });
 });

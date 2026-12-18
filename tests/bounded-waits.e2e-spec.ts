@@ -8,10 +8,19 @@ import { DatabaseService } from '../src/infrastructure/db/database.service';
 import { parseEnv } from '../src/validation/env.schema';
 import { validationLock } from '../src/validation/shacl/core-dataset';
 import { authenticateAsTestClient } from './auth/test-client.helper';
-import { configureOneDbTestEnv, ensureOneDbTestDatabase, ensureOneDbTestSchema, resetOneDbTestData } from './onedb-test-db';
+import {
+  configureOneDbTestEnv,
+  ensureOneDbTestDatabase,
+  ensureOneDbTestSchema,
+  resetOneDbTestData,
+} from './onedb-test-db';
 
 const iri = (value: string) => ({ term: '<' + value + '>' });
-const triple = (index: number) => ({ subject: iri(`https://waits.e2e/s${index}`), predicate: iri('https://waits.e2e/p'), object: { term: JSON.stringify(`value ${index}`) } });
+const triple = (index: number) => ({
+  subject: iri(`https://waits.e2e/s${index}`),
+  predicate: iri('https://waits.e2e/p'),
+  object: { term: JSON.stringify(`value ${index}`) },
+});
 const POOL_MAX = 3;
 const LOCK_TIMEOUT_MS = 1500;
 
@@ -66,7 +75,9 @@ describe('Reads and /health while writers wait for the validation lock', () => {
     await lockTaken;
 
     const startedAt = Date.now();
-    const writers = Array.from({ length: POOL_MAX + 2 }, (_, index) => timed('POST', '/triples', triple(index)));
+    const writers = Array.from({ length: POOL_MAX + 2 }, (_, index) =>
+      timed('POST', '/triples', triple(index)),
+    );
     await new Promise((resolve) => setTimeout(resolve, 200));
 
     for (const url of ['/health', '/triples']) {
@@ -77,7 +88,11 @@ describe('Reads and /health while writers wait for the validation lock', () => {
 
     for (const { response } of await Promise.all(writers)) {
       expect(response.statusCode).toBe(503);
-      expect(response.json()).toMatchObject({ statusCode: 503, code: 'LockTimeout', retryable: true });
+      expect(response.json()).toMatchObject({
+        statusCode: 503,
+        code: 'LockTimeout',
+        retryable: true,
+      });
     }
     expect(Date.now() - startedAt).toBeLessThan(LOCK_TIMEOUT_MS + 1500);
 

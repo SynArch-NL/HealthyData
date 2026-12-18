@@ -2,7 +2,11 @@ import { Inject, Injectable } from '@nestjs/common';
 
 import { DatabaseService, type QueryExecutor } from '../db/database.service';
 import { normalizeOneDbDataTypeId, normalizeOneDbId } from './one-db-value.db.util';
-import type { OneDbValueMapping, OneDbWriteValue, StoredPrimitiveValue } from './one-db-value.types';
+import type {
+  OneDbValueMapping,
+  OneDbWriteValue,
+  StoredPrimitiveValue,
+} from './one-db-value.types';
 
 /** The column type of each typed value table, for array parameters. */
 const VALUE_COLUMN_TYPES: Readonly<Record<string, string>> = {
@@ -38,13 +42,19 @@ interface ValueListRow {
   valueId: string;
 }
 
-/** A value to store in a typed value table, with the value of the table's qualifier column if it has one. */
+/**
+ * A value to store in a typed value table, with the value of the table's qualifier column if it has
+ * one.
+ */
 export interface TypedValueWrite {
   rawValue: OneDbWriteValue;
   qualifier?: string;
 }
 
-/** A row of a typed value table: the value, and the qualifier it is stored under if the table has one. */
+/**
+ * A row of a typed value table: the value, and the qualifier it is stored under if the table has
+ * one.
+ */
 export interface StoredValueRow {
   value: StoredPrimitiveValue;
   qualifier?: string;
@@ -139,7 +149,11 @@ export class OneDbValueRepository {
        ON CONFLICT DO NOTHING`,
       [rawValues, qualifiers],
     );
-    const result = await executor.query<{ id: string | number | bigint; value: OneDbWriteValue; qualifier: string }>(
+    const result = await executor.query<{
+      id: string | number | bigint;
+      value: OneDbWriteValue;
+      qualifier: string;
+    }>(
       `SELECT "stored"."id", "stored"."value", "lookup"."value" AS "qualifier"
        FROM unnest($1::${columnType}[], $2::text[]) WITH ORDINALITY AS "input"("value", "qualifier", "position")
        INNER JOIN "${qualifier.lookupTable}" AS "lookup" ON "lookup"."value" = "input"."qualifier"
@@ -191,11 +205,14 @@ export class OneDbValueRepository {
   ): Promise<Array<{ id: string; valueId: string }>> {
     if (valueIds.length === 0) return [];
     // Two inputs can resolve to one stored value that only the database decides, such as strings
-    // that differ only in a lone surrogate, which PostgreSQL stores as U+FFFD. Naming that row twice
-    // would make the upsert affect it twice in one statement (SQLSTATE 21000), so each value id goes
-    // in once.
+    // that differ only in a lone surrogate, which PostgreSQL stores as U+FFFD. Naming that row
+    // twice would make the upsert affect it twice in one statement (SQLSTATE 21000), so each value
+    // id goes in once.
     const distinctValueIds = [...new Set(valueIds)];
-    const result = await executor.query<{ id: string | number | bigint; valueId: string | number | bigint }>(
+    const result = await executor.query<{
+      id: string | number | bigint;
+      valueId: string | number | bigint;
+    }>(
       `INSERT INTO "valueList" ("dataTypeId", "valueId")
        SELECT $1::bigint, "input"."valueId"
        FROM unnest($2::bigint[]) WITH ORDINALITY AS "input"("valueId", "position")
@@ -227,12 +244,13 @@ export class OneDbValueRepository {
       id: string | number | bigint;
       dataTypeId: string | number | bigint;
       valueId: string | number | bigint;
-    }>(
-      'SELECT "id", "dataTypeId", "valueId" FROM "valueList" WHERE "id" = ANY($1::bigint[])',
-      [valueListIds],
-    );
+    }>('SELECT "id", "dataTypeId", "valueId" FROM "valueList" WHERE "id" = ANY($1::bigint[])', [
+      valueListIds,
+    ]);
 
-    return result.rows.map((row) => mapValueListRow(row)).filter((row): row is ValueListRow => row !== null);
+    return result.rows
+      .map((row) => mapValueListRow(row))
+      .filter((row): row is ValueListRow => row !== null);
   }
 
   async findValueListByIdInExecutor(
@@ -272,7 +290,9 @@ export class OneDbValueRepository {
   ): Promise<StoredValueRow | null> {
     const [row] = await this.findStoredValuesByIds(mapping, [valueId], executor);
 
-    return row ? { value: row.value, ...(row.qualifier !== undefined ? { qualifier: row.qualifier } : {}) } : null;
+    return row
+      ? { value: row.value, ...(row.qualifier !== undefined ? { qualifier: row.qualifier } : {}) }
+      : null;
   }
 
   async findStoredValuesByIds(
@@ -286,7 +306,11 @@ export class OneDbValueRepository {
 
     const valueIds = valueIdsInput.map((id) => normalizeOneDbId(id, `${mapping.tableName}.id`));
     const qualifier = mapping.qualifier;
-    const result = await executor.query<{ id: string | number | bigint; value: StoredPrimitiveValue; qualifier?: string }>(
+    const result = await executor.query<{
+      id: string | number | bigint;
+      value: StoredPrimitiveValue;
+      qualifier?: string;
+    }>(
       qualifier
         ? `SELECT "stored"."id", "stored"."value", "lookup"."value" AS "qualifier"
            FROM "${mapping.tableName}" AS "stored"
@@ -324,9 +348,9 @@ export class OneDbValueRepository {
   }
 
   /**
-   * The valueList IDs of many values of one table, per input position (an empty list for a value that
-   * is not stored), in one statement with one array parameter per column: its shape does not depend on
-   * the number of values.
+   * The valueList IDs of many values of one table, per input position (an empty list for a value
+   * that is not stored), in one statement with one array parameter per column: its shape does not
+   * depend on the number of values.
    */
   async findValueListIdsByExactValues(
     mapping: OneDbValueMapping,
@@ -339,23 +363,23 @@ export class OneDbValueRepository {
     const qualifier = mapping.qualifier;
     const result = qualifier
       ? await executor.query<{ position: string; id: string | number | bigint }>(
-        `SELECT "input"."position"::text AS "position", "valueList"."id"
+          `SELECT "input"."position"::text AS "position", "valueList"."id"
          FROM unnest($2::${columnType}[], $3::text[]) WITH ORDINALITY AS "input"("value", "qualifier", "position")
          INNER JOIN "${qualifier.lookupTable}" AS "lookup" ON "lookup"."value" = "input"."qualifier"
          INNER JOIN "${mapping.tableName}" AS "stored"
            ON "stored"."${qualifier.column}" = "lookup"."id" AND ${valueMatch('stored', '"input"."value"', mapping)}
          INNER JOIN "valueList" ON "valueList"."valueId" = "stored"."id" AND "valueList"."dataTypeId" = $1
          ORDER BY "input"."position", "valueList"."id"`,
-        [mapping.dataTypeId, rawValues, values.map((value) => value.qualifier ?? null)],
-      )
+          [mapping.dataTypeId, rawValues, values.map((value) => value.qualifier ?? null)],
+        )
       : await executor.query<{ position: string; id: string | number | bigint }>(
-        `SELECT "input"."position"::text AS "position", "valueList"."id"
+          `SELECT "input"."position"::text AS "position", "valueList"."id"
          FROM unnest($2::${columnType}[]) WITH ORDINALITY AS "input"("value", "position")
          INNER JOIN "${mapping.tableName}" AS "stored" ON ${valueMatch('stored', '"input"."value"', mapping)}
          INNER JOIN "valueList" ON "valueList"."valueId" = "stored"."id" AND "valueList"."dataTypeId" = $1
          ORDER BY "input"."position", "valueList"."id"`,
-        [mapping.dataTypeId, rawValues],
-      );
+          [mapping.dataTypeId, rawValues],
+        );
     const ids = values.map((): string[] => []);
     for (const row of result.rows) {
       ids[Number(row.position) - 1]?.push(normalizeOneDbId(row.id, 'valueList.id'));

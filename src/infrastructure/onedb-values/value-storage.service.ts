@@ -19,7 +19,10 @@ export class ValueStorageService {
     executor: QueryExecutor,
     input: ValueStorageInput,
   ): Promise<string> {
-    const existingValueListId = await this.valueLookupService.findReusableValueListId(input, executor);
+    const existingValueListId = await this.valueLookupService.findReusableValueListId(
+      input,
+      executor,
+    );
 
     if (existingValueListId) {
       return existingValueListId;
@@ -47,12 +50,19 @@ export class ValueStorageService {
     inputs: readonly ValueStorageInput[],
   ): Promise<string[]> {
     const resolved = inputs.map((input) => resolveOneDbWriteMapping(input));
-    const byDataType = new Map<number, Map<string, { rawValue: OneDbWriteValue; qualifier?: string; indexes: number[] }>>();
+    const byDataType = new Map<
+      number,
+      Map<string, { rawValue: OneDbWriteValue; qualifier?: string; indexes: number[] }>
+    >();
 
     for (const [index, value] of resolved.entries()) {
       const key = `${typeof value.rawValue}\u0000${Buffer.isBuffer(value.rawValue) ? value.rawValue.toString('hex') : String(value.rawValue)}\u0000${value.qualifier ?? ''}`;
       const values = byDataType.get(value.mapping.dataTypeId) ?? new Map();
-      const entry = values.get(key) ?? { rawValue: value.rawValue, ...(value.qualifier !== undefined ? { qualifier: value.qualifier } : {}), indexes: [] };
+      const entry = values.get(key) ?? {
+        rawValue: value.rawValue,
+        ...(value.qualifier !== undefined ? { qualifier: value.qualifier } : {}),
+        indexes: [],
+      };
       entry.indexes.push(index);
       values.set(key, entry);
       byDataType.set(value.mapping.dataTypeId, values);
@@ -65,9 +75,16 @@ export class ValueStorageService {
       const typedValues = await this.valueRepository.insertTypedValues(
         executor,
         mapping,
-        entries.map((entry) => ({ rawValue: entry.rawValue, ...(entry.qualifier !== undefined ? { qualifier: entry.qualifier } : {}) })),
+        entries.map((entry) => ({
+          rawValue: entry.rawValue,
+          ...(entry.qualifier !== undefined ? { qualifier: entry.qualifier } : {}),
+        })),
       );
-      const valueListRows = await this.valueRepository.insertValueLists(executor, dataTypeId, typedValues.map((value) => value.id));
+      const valueListRows = await this.valueRepository.insertValueLists(
+        executor,
+        dataTypeId,
+        typedValues.map((value) => value.id),
+      );
       const valueListIds = new Map(valueListRows.map((value) => [value.valueId, value.id]));
       for (const [entryIndex, entry] of entries.entries()) {
         const typedValueId = typedValues[entryIndex]?.id;

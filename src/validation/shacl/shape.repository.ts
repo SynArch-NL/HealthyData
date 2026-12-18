@@ -35,7 +35,9 @@ export class ShapeRepository implements ShapeCatalog {
     private readonly valueReadService: ValueReadService,
   ) {}
 
-  /** The stored node shapes with a target class, as the legacy JSON shape summaries describe them. */
+  /**
+   * The stored node shapes with a target class, as the legacy JSON shape summaries describe them.
+   */
   async getShapeDefinitions(
     executor: QueryExecutor = this.databaseService,
   ): Promise<ShapeDefinition[]> {
@@ -46,57 +48,96 @@ export class ShapeRepository implements ShapeCatalog {
     }
 
     const shapeTriples = await this.findTriplesBySubjects(shapeSubjectValueListIds, executor);
-    const shapeValues = await this.readValuesForTriples(shapeSubjectValueListIds, shapeTriples, executor);
-    const propertyShapeIds = [...new Set(shapeTriples
-      .filter((triple) => valueIri(shapeValues.get(triple.predicateValueListId)) === SH_PROPERTY_PREDICATE_URI)
-      .map((triple) => triple.objectValueListId))];
+    const shapeValues = await this.readValuesForTriples(
+      shapeSubjectValueListIds,
+      shapeTriples,
+      executor,
+    );
+    const propertyShapeIds = [
+      ...new Set(
+        shapeTriples
+          .filter(
+            (triple) =>
+              valueIri(shapeValues.get(triple.predicateValueListId)) === SH_PROPERTY_PREDICATE_URI,
+          )
+          .map((triple) => triple.objectValueListId),
+      ),
+    ];
     const propertyTriples = await this.findTriplesBySubjects(propertyShapeIds, executor);
     const propertyValueIds = valueListIdsForTriples(propertyTriples);
-    const propertyValues = propertyValueIds.length === 0
-      ? []
-      : await this.valueReadService.readValues(propertyValueIds, executor);
+    const propertyValues =
+      propertyValueIds.length === 0
+        ? []
+        : await this.valueReadService.readValues(propertyValueIds, executor);
     const values = new Map([
       ...shapeValues,
       ...propertyValues.map((value) => [value.valueListId, value] as const),
     ]);
     // Preserve the legacy summary API, but expand standard RDF-list sh:in values.
-    const pending = propertyTriples.filter(triple => valueIri(values.get(triple.predicateValueListId)) === SH_IN_PREDICATE_URI && valueIri(values.get(triple.objectValueListId))).map(triple => triple.objectValueListId);
+    const pending = propertyTriples
+      .filter(
+        (triple) =>
+          valueIri(values.get(triple.predicateValueListId)) === SH_IN_PREDICATE_URI &&
+          valueIri(values.get(triple.objectValueListId)),
+      )
+      .map((triple) => triple.objectValueListId);
     const visited = new Set<string>();
-    while(pending.length) {
-      const id=pending.shift()!; if(visited.has(id))continue;visited.add(id);
-      const listTriples=await this.findTriplesBySubjects([id],executor);
-      for(const value of await this.valueReadService.readValues(valueListIdsForTriples(listTriples),executor))values.set(value.valueListId,value);
+    while (pending.length) {
+      const id = pending.shift()!;
+      if (visited.has(id)) continue;
+      visited.add(id);
+      const listTriples = await this.findTriplesBySubjects([id], executor);
+      for (const value of await this.valueReadService.readValues(
+        valueListIdsForTriples(listTriples),
+        executor,
+      ))
+        values.set(value.valueListId, value);
       propertyTriples.push(...listTriples);
-      for(const triple of listTriples)if(valueIri(values.get(triple.predicateValueListId)) === 'http://www.w3.org/1999/02/22-rdf-syntax-ns#rest' && valueIri(values.get(triple.objectValueListId)) !== 'http://www.w3.org/1999/02/22-rdf-syntax-ns#nil')pending.push(triple.objectValueListId);
+      for (const triple of listTriples)
+        if (
+          valueIri(values.get(triple.predicateValueListId)) ===
+            'http://www.w3.org/1999/02/22-rdf-syntax-ns#rest' &&
+          valueIri(values.get(triple.objectValueListId)) !==
+            'http://www.w3.org/1999/02/22-rdf-syntax-ns#nil'
+        )
+          pending.push(triple.objectValueListId);
     }
     const triplesBySubject = groupTriplesBySubject([...shapeTriples, ...propertyTriples]);
 
     return shapeSubjectValueListIds
-      .map((shapeId) => buildShapeDefinition(
-        shapeId,
-        triplesBySubject.get(shapeId) ?? [],
-        triplesBySubject,
-        values,
-      ))
+      .map((shapeId) =>
+        buildShapeDefinition(
+          shapeId,
+          triplesBySubject.get(shapeId) ?? [],
+          triplesBySubject,
+          values,
+        ),
+      )
       .filter((definition): definition is ShapeDefinition => definition !== null);
   }
 
   private async findNodeShapeSubjectIds(executor: QueryExecutor): Promise<string[]> {
     // One lookup after the other: the executor can be a transaction's client, which runs one
     // query at a time.
-    const rdfTypePredicateValueListIds = await this.valueLookupService.findMatchingValueListIds({
-      type: 'uri',
-      value: RDF_TYPE_PREDICATE_URI,
-    }, executor);
+    const rdfTypePredicateValueListIds = await this.valueLookupService.findMatchingValueListIds(
+      {
+        type: 'uri',
+        value: RDF_TYPE_PREDICATE_URI,
+      },
+      executor,
+    );
 
     if (rdfTypePredicateValueListIds.length === 0) {
       return [];
     }
 
-    const nodeShapeObjectValueListIds = await this.valueLookupService.findMatchingValueListIds({
-      type: 'uri',
-      value: SH_NODE_SHAPE_URI,
-    }, executor);
+    const nodeShapeObjectValueListIds = await this.valueLookupService.findMatchingValueListIds(
+      {
+        type: 'uri',
+        value: SH_NODE_SHAPE_URI,
+      },
+      executor,
+    );
 
     if (nodeShapeObjectValueListIds.length === 0) {
       return [];
@@ -177,11 +218,13 @@ function buildShapeDefinition(
     return null;
   }
   const properties = matchingTriples(triples, SH_PROPERTY_PREDICATE_URI, values)
-    .map((triple) => buildPropertyDefinition(
-      triplesBySubject.get(triple.objectValueListId) ?? [],
-      values,
-      triplesBySubject,
-    ))
+    .map((triple) =>
+      buildPropertyDefinition(
+        triplesBySubject.get(triple.objectValueListId) ?? [],
+        values,
+        triplesBySubject,
+      ),
+    )
     .filter((property): property is ShapePropertyDefinition => property !== null);
 
   return { id, targetClass, properties, source: 'triples' };
@@ -203,20 +246,40 @@ function buildPropertyDefinition(
   const nodeKind = nodeKindIri ? shaclNodeKindIriToPrefixed(nodeKindIri) : undefined;
   const allowedValues = matchingTriples(triples, SH_IN_PREDICATE_URI, values)
     .flatMap((triple) => {
-      const result: ReturnType<typeof allowedValue>[]=[];
-      let id=triple.objectValueListId;const visited=new Set<string>();
-      while(!visited.has(id)) {
-        visited.add(id);const list=triplesBySubject.get(id) ?? [];
-        const first=matchingTriples(list,'http://www.w3.org/1999/02/22-rdf-syntax-ns#first',values)[0];
-        if(!first){if(!result.length)result.push(allowedValue(values.get(id)));break;}
+      const result: ReturnType<typeof allowedValue>[] = [];
+      let id = triple.objectValueListId;
+      const visited = new Set<string>();
+      while (!visited.has(id)) {
+        visited.add(id);
+        const list = triplesBySubject.get(id) ?? [];
+        const first = matchingTriples(
+          list,
+          'http://www.w3.org/1999/02/22-rdf-syntax-ns#first',
+          values,
+        )[0];
+        if (!first) {
+          if (!result.length) result.push(allowedValue(values.get(id)));
+          break;
+        }
         result.push(allowedValue(values.get(first.objectValueListId)));
-        const rest=matchingTriples(list,'http://www.w3.org/1999/02/22-rdf-syntax-ns#rest',values)[0];
-        if(!rest || valueIri(values.get(rest.objectValueListId)) === 'http://www.w3.org/1999/02/22-rdf-syntax-ns#nil')break;
-        id=rest.objectValueListId;
+        const rest = matchingTriples(
+          list,
+          'http://www.w3.org/1999/02/22-rdf-syntax-ns#rest',
+          values,
+        )[0];
+        if (
+          !rest ||
+          valueIri(values.get(rest.objectValueListId)) ===
+            'http://www.w3.org/1999/02/22-rdf-syntax-ns#nil'
+        )
+          break;
+        id = rest.objectValueListId;
       }
       return result;
     })
-    .filter((value): value is NonNullable<ShapePropertyDefinition['in']>[number] => value !== undefined);
+    .filter(
+      (value): value is NonNullable<ShapePropertyDefinition['in']>[number] => value !== undefined,
+    );
   const minCount = firstIntegerObject(triples, SH_MIN_COUNT_PREDICATE_URI, values);
   const maxCount = firstIntegerObject(triples, SH_MAX_COUNT_PREDICATE_URI, values);
 
@@ -236,7 +299,9 @@ function matchingTriples(
   predicateIri: string,
   values: ReadonlyMap<string, ValueReadResult>,
 ): TripleRecord[] {
-  return triples.filter((triple) => valueIri(values.get(triple.predicateValueListId)) === predicateIri);
+  return triples.filter(
+    (triple) => valueIri(values.get(triple.predicateValueListId)) === predicateIri,
+  );
 }
 
 function firstIriObject(
@@ -280,7 +345,11 @@ function allowedValue(
     return undefined;
   }
   const semantics = inferRdfSemanticsFromStoredValue(value);
-  if (typeof value.rawValue !== 'boolean' && typeof value.rawValue !== 'number' && typeof value.rawValue !== 'string') {
+  if (
+    typeof value.rawValue !== 'boolean' &&
+    typeof value.rawValue !== 'number' &&
+    typeof value.rawValue !== 'string'
+  ) {
     return undefined;
   }
   return {
@@ -292,11 +361,15 @@ function allowedValue(
 }
 
 function valueListIdsForTriples(triples: readonly TripleRecord[]): string[] {
-  return [...new Set(triples.flatMap((triple) => [
-    triple.subjectValueListId,
-    triple.predicateValueListId,
-    triple.objectValueListId,
-  ]))];
+  return [
+    ...new Set(
+      triples.flatMap((triple) => [
+        triple.subjectValueListId,
+        triple.predicateValueListId,
+        triple.objectValueListId,
+      ]),
+    ),
+  ];
 }
 
 function groupTriplesBySubject(

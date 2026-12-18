@@ -10,7 +10,11 @@ const XSD_STRING = 'http://www.w3.org/2001/XMLSchema#string';
  */
 export function termKey(term: CoreTerm): string {
   if (term.type === 'iri') return JSON.stringify(['iri', term.value]);
-  return JSON.stringify(['literal', term.value, term.language ? '@' + term.language : term.datatype ?? XSD_STRING]);
+  return JSON.stringify([
+    'literal',
+    term.value,
+    term.language ? '@' + term.language : (term.datatype ?? XSD_STRING),
+  ]);
 }
 
 /** Whether a term is the IRI `iri`; a literal of that spelling is not. */
@@ -42,7 +46,10 @@ export interface GraphReader {
   /** The stored triples whose subject is one of the nodes. */
   triplesOfSubjects(nodes: readonly CoreTerm[]): Promise<CoreTriple[]>;
   /** The stored triples with one of the predicates whose object is one of the nodes. */
-  triplesWithObjects(predicates: readonly string[], nodes: readonly CoreTerm[]): Promise<CoreTriple[]>;
+  triplesWithObjects(
+    predicates: readonly string[],
+    nodes: readonly CoreTerm[],
+  ): Promise<CoreTriple[]>;
 }
 
 /** The triples that a write deletes and inserts. */
@@ -51,7 +58,10 @@ export interface DatasetChange {
   readonly inserted: readonly CoreTriple[];
 }
 
-/** The dataset after a planned change: the stored triples without the deleted ones, plus the inserted ones. */
+/**
+ * The dataset after a planned change: the stored triples without the deleted ones, plus the
+ * inserted ones.
+ */
 export function plannedReader(reader: GraphReader, change: DatasetChange): GraphReader {
   const deleted = new Set(change.deleted.map((triple) => triple.id));
   return {
@@ -66,9 +76,15 @@ export function plannedReader(reader: GraphReader, change: DatasetChange): Graph
       const wantedPredicates = new Set(predicates);
       const wantedNodes = new Set(nodes.map(termKey));
       return [
-        ...(await reader.triplesWithObjects(predicates, nodes)).filter((triple) => !deleted.has(triple.id)),
-        ...change.inserted.filter((triple) => triple.predicate.type === 'iri' && wantedPredicates.has(triple.predicate.value)
-          && wantedNodes.has(termKey(triple.object))),
+        ...(await reader.triplesWithObjects(predicates, nodes)).filter(
+          (triple) => !deleted.has(triple.id),
+        ),
+        ...change.inserted.filter(
+          (triple) =>
+            triple.predicate.type === 'iri' &&
+            wantedPredicates.has(triple.predicate.value) &&
+            wantedNodes.has(termKey(triple.object)),
+        ),
       ];
     },
   };
@@ -82,20 +98,34 @@ export function plannedReader(reader: GraphReader, change: DatasetChange): Graph
  * is a node like an IRI: an object target or an inverse read can make it a focus node, and a
  * path can lead through it.
  */
-export async function affectedFocusNodes(model: ReadModel, change: DatasetChange, reader: GraphReader): Promise<CoreTerm[]> {
+export async function affectedFocusNodes(
+  model: ReadModel,
+  change: DatasetChange,
+  reader: GraphReader,
+): Promise<CoreTerm[]> {
   const changed = [...change.deleted, ...change.inserted];
   const focus: CoreTerm[] = [];
   for (const pattern of model.patterns) {
-    let frontier = uniqueTerms(changed
-      .filter((triple) => pattern.predicate === undefined || isIri(triple.predicate, pattern.predicate))
-      .map((triple) => (pattern.inverse ? triple.object : triple.subject)));
+    let frontier = uniqueTerms(
+      changed
+        .filter(
+          (triple) => pattern.predicate === undefined || isIri(triple.predicate, pattern.predicate),
+        )
+        .map((triple) => (pattern.inverse ? triple.object : triple.subject)),
+    );
     for (let index = pattern.steps.length - 1; index >= 0 && frontier.length > 0; index--) {
       const step = pattern.steps[index]!;
       frontier = step.inverse
-        ? uniqueTerms((await reader.triplesOfSubjects(frontier))
-          .filter((triple) => isIri(triple.predicate, step.predicate))
-          .map((triple) => triple.object))
-        : uniqueTerms((await reader.triplesWithObjects([step.predicate], frontier)).map((triple) => triple.subject));
+        ? uniqueTerms(
+            (await reader.triplesOfSubjects(frontier))
+              .filter((triple) => isIri(triple.predicate, step.predicate))
+              .map((triple) => triple.object),
+          )
+        : uniqueTerms(
+            (await reader.triplesWithObjects([step.predicate], frontier)).map(
+              (triple) => triple.subject,
+            ),
+          );
     }
     focus.push(...frontier);
   }
@@ -107,7 +137,11 @@ export async function affectedFocusNodes(model: ReadModel, change: DatasetChange
  * triples of the focus nodes and of every node their read patterns reach, and the triples that
  * point at a reached node where a pattern reads backwards.
  */
-export async function focusSubgraph(model: ReadModel, focus: readonly CoreTerm[], reader: GraphReader): Promise<CoreTriple[]> {
+export async function focusSubgraph(
+  model: ReadModel,
+  focus: readonly CoreTerm[],
+  reader: GraphReader,
+): Promise<CoreTriple[]> {
   const nodes = new Map(focus.map((node) => [termKey(node), node]));
   const backwardReads: Array<{ predicate: string; nodes: CoreTerm[] }> = [];
   for (const pattern of model.patterns) {
@@ -115,10 +149,16 @@ export async function focusSubgraph(model: ReadModel, focus: readonly CoreTerm[]
     for (const step of pattern.steps) {
       if (frontier.length === 0) break;
       frontier = step.inverse
-        ? uniqueTerms((await reader.triplesWithObjects([step.predicate], frontier)).map((triple) => triple.subject))
-        : uniqueTerms((await reader.triplesOfSubjects(frontier))
-          .filter((triple) => isIri(triple.predicate, step.predicate))
-          .map((triple) => triple.object));
+        ? uniqueTerms(
+            (await reader.triplesWithObjects([step.predicate], frontier)).map(
+              (triple) => triple.subject,
+            ),
+          )
+        : uniqueTerms(
+            (await reader.triplesOfSubjects(frontier))
+              .filter((triple) => isIri(triple.predicate, step.predicate))
+              .map((triple) => triple.object),
+          );
       for (const node of frontier) nodes.set(termKey(node), node);
     }
     if (pattern.inverse && pattern.predicate !== undefined && frontier.length > 0) {
@@ -126,9 +166,11 @@ export async function focusSubgraph(model: ReadModel, focus: readonly CoreTerm[]
     }
   }
   const triples = new Map<string, CoreTriple>();
-  for (const triple of await reader.triplesOfSubjects([...nodes.values()])) triples.set(triple.id, triple);
+  for (const triple of await reader.triplesOfSubjects([...nodes.values()]))
+    triples.set(triple.id, triple);
   for (const read of backwardReads) {
-    for (const triple of await reader.triplesWithObjects([read.predicate], read.nodes)) triples.set(triple.id, triple);
+    for (const triple of await reader.triplesWithObjects([read.predicate], read.nodes))
+      triples.set(triple.id, triple);
   }
   return [...triples.values()];
 }

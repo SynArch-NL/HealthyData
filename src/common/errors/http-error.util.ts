@@ -4,7 +4,10 @@ import { boundedText, escapeLogText, stackForLog } from '../log-text';
 
 const unexpectedErrorLogger = new Logger('BatchItem');
 
-/** The fields of an error response beside its status and message: a validation report, and the reason of a `503`. */
+/**
+ * The fields of an error response beside its status and message: a validation report, and the
+ * reason of a `503`.
+ */
 export interface HttpErrorDetails {
   errors?: unknown;
   appliedShapeIds?: unknown;
@@ -23,13 +26,20 @@ export function resolveErrorDetails(exception: unknown): HttpErrorDetails {
   if (!(exception instanceof HttpException)) return {};
   const response = exception.getResponse();
   if (typeof response !== 'object' || response === null) return {};
-  const payload = response as { errors?: unknown; appliedShapeIds?: unknown; truncated?: unknown; code?: unknown; retryable?: unknown };
+  const payload = response as {
+    errors?: unknown;
+    appliedShapeIds?: unknown;
+    truncated?: unknown;
+    code?: unknown;
+    retryable?: unknown;
+  };
   return {
     ...(payload.errors !== undefined ? { errors: payload.errors } : {}),
     ...(payload.appliedShapeIds !== undefined ? { appliedShapeIds: payload.appliedShapeIds } : {}),
     // A validation report that was cut at SHACL_MAX_REPORT_RESULTS.
     ...(payload.truncated === true ? { truncated: true as const } : {}),
-    // Machine-readable reason of an exception, such as ValidationResourceLimit or ValidationTimeout.
+    // Machine-readable reason of an exception, such as ValidationResourceLimit or
+    // ValidationTimeout.
     ...(typeof payload.code === 'string' ? { code: payload.code } : {}),
     ...(typeof payload.retryable === 'boolean' ? { retryable: payload.retryable } : {}),
   };
@@ -46,9 +56,7 @@ export function resolveHttpExceptionMessage(exception: HttpException): string {
     const message = (response as { message?: unknown }).message;
 
     if (Array.isArray(message)) {
-      return message
-        .filter((value): value is string => typeof value === 'string')
-        .join('; ');
+      return message.filter((value): value is string => typeof value === 'string').join('; ');
     }
 
     if (typeof message === 'string') {
@@ -59,10 +67,7 @@ export function resolveHttpExceptionMessage(exception: HttpException): string {
   return exception.message;
 }
 
-export function toHttpErrorSummary(
-  error: unknown,
-  fallbackMessage: string,
-): HttpErrorSummary {
+export function toHttpErrorSummary(error: unknown, fallbackMessage: string): HttpErrorSummary {
   if (error instanceof HttpException) {
     return {
       statusCode: error.getStatus(),
@@ -73,7 +78,10 @@ export function toHttpErrorSummary(
 
   // An unexpected error is HD's, not the caller's: its text stays in the log, as the exception
   // filter does for a whole request, and the item gets the fixed message.
-  unexpectedErrorLogger.error(`${fallbackMessage}: ${escapeLogText(boundedText(error instanceof Error ? error.message : String(error)))}`, stackForLog(error));
+  unexpectedErrorLogger.error(
+    `${fallbackMessage}: ${escapeLogText(boundedText(error instanceof Error ? error.message : String(error)))}`,
+    stackForLog(error),
+  );
   return {
     statusCode: 500,
     message: fallbackMessage,
@@ -82,5 +90,8 @@ export function toHttpErrorSummary(
 
 export function toHttpExceptionFromSummary(summary: HttpErrorSummary): HttpException {
   const { statusCode, message, ...details } = summary;
-  return new HttpException(Object.keys(details).length ? { message, ...details } : message, statusCode);
+  return new HttpException(
+    Object.keys(details).length ? { message, ...details } : message,
+    statusCode,
+  );
 }

@@ -1,4 +1,8 @@
-import { MODULE_METADATA, PARAMTYPES_METADATA, ROUTE_ARGS_METADATA } from '@nestjs/common/constants';
+import {
+  MODULE_METADATA,
+  PARAMTYPES_METADATA,
+  ROUTE_ARGS_METADATA,
+} from '@nestjs/common/constants';
 import { RouteParamtypes } from '@nestjs/common/enums/route-paramtypes.enum';
 import { getMetadataStorage } from 'class-validator';
 
@@ -39,15 +43,20 @@ export function hasValidationRules(type: unknown): boolean {
   );
 }
 
-function collectControllers(moduleClass: Constructor, visited = new Set<Constructor>()): Constructor[] {
+function collectControllers(
+  moduleClass: Constructor,
+  visited = new Set<Constructor>(),
+): Constructor[] {
   if (visited.has(moduleClass)) {
     return [];
   }
 
   visited.add(moduleClass);
 
-  const controllers = (Reflect.getMetadata(MODULE_METADATA.CONTROLLERS, moduleClass) ?? []) as Constructor[];
-  const imports = (Reflect.getMetadata(MODULE_METADATA.IMPORTS, moduleClass) ?? []) as Constructor[];
+  const controllers = (Reflect.getMetadata(MODULE_METADATA.CONTROLLERS, moduleClass) ??
+    []) as Constructor[];
+  const imports = (Reflect.getMetadata(MODULE_METADATA.IMPORTS, moduleClass) ??
+    []) as Constructor[];
 
   return [...controllers, ...imports.flatMap((imported) => collectControllers(imported, visited))];
 }
@@ -56,16 +65,22 @@ function describeDtoParameters(controller: Constructor): DtoParameter[] {
   return Object.getOwnPropertyNames(controller.prototype)
     .filter((method) => method !== 'constructor')
     .flatMap((method) => {
-      const routeArguments = (Reflect.getMetadata(ROUTE_ARGS_METADATA, controller, method) ?? {}) as Record<
-        string,
-        RouteArgument
-      >;
-      const parameterTypes = (Reflect.getMetadata(PARAMTYPES_METADATA, controller.prototype, method) ?? []) as unknown[];
+      const routeArguments = (Reflect.getMetadata(ROUTE_ARGS_METADATA, controller, method) ??
+        {}) as Record<string, RouteArgument>;
+      const parameterTypes = (Reflect.getMetadata(
+        PARAMTYPES_METADATA,
+        controller.prototype,
+        method,
+      ) ?? []) as unknown[];
 
       return Object.entries(routeArguments).flatMap(([key, argument]): DtoParameter[] => {
         const paramtype = Number(key.split(':')[0]);
         const source =
-          paramtype === RouteParamtypes.BODY ? 'body' : paramtype === RouteParamtypes.QUERY ? 'query' : undefined;
+          paramtype === RouteParamtypes.BODY
+            ? 'body'
+            : paramtype === RouteParamtypes.QUERY
+              ? 'query'
+              : undefined;
 
         // A named field is not checked: in HD's routes each is a string, such as @Param('tripleId'),
         // which the pipe does not validate as a DTO.
@@ -73,7 +88,9 @@ function describeDtoParameters(controller: Constructor): DtoParameter[] {
           return [];
         }
 
-        return [{ route: `${controller.name}.${method}`, source, type: parameterTypes[argument.index] }];
+        return [
+          { route: `${controller.name}.${method}`, source, type: parameterTypes[argument.index] },
+        ];
       });
     });
 }

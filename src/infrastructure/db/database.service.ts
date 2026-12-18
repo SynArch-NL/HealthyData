@@ -38,13 +38,20 @@ const ATTRIBUTION_SQL =
 const APPLICATION_NAME_MAX_LENGTH = 63;
 
 export function attributionParameters(client: RequestClient): [string, string, string] {
-  return [client.id, client.onBehalfOf ?? '', `hd:${client.id}`.slice(0, APPLICATION_NAME_MAX_LENGTH)];
+  return [
+    client.id,
+    client.onBehalfOf ?? '',
+    `hd:${client.id}`.slice(0, APPLICATION_NAME_MAX_LENGTH),
+  ];
 }
 
 /** What `/health` reports about the TLS of the database connection. */
 export interface DatabaseSslStatus {
   mode: DbSslMode;
-  /** Expiry of the server certificate seen at the most recent TLS handshake (ISO 8601); null before one, or without TLS. */
+  /**
+   * Expiry of the server certificate seen at the most recent TLS handshake (ISO 8601); null before
+   * one, or without TLS.
+   */
   serverCertificateNotAfter: string | null;
   /** Expiry of the client certificate new connections present (ISO 8601); null without one. */
   clientCertificateNotAfter: string | null;
@@ -67,19 +74,24 @@ const KEEPALIVE_INITIAL_DELAY_MS = 10_000;
 
 /**
  * How much longer than `statement_timeout` HD waits for the reply to a statement before it ends the
- * connection itself. PostgreSQL cancels a statement that runs too long and answers; this limit is for
- * a reply that never comes. A server or proxy that keeps the connection open without answering
- * acknowledges HD's data and keepalive probes, so TCP never gives up on it; a host that has gone while
- * HD's data is unacknowledged, TCP gives up on only after minutes.
+ * connection itself. PostgreSQL cancels a statement that runs too long and answers; this limit is
+ * for a reply that never comes. A server or proxy that keeps the connection open without answering
+ * acknowledges HD's data and keepalive probes, so TCP never gives up on it; a host that has gone
+ * while HD's data is unacknowledged, TCP gives up on only after minutes.
  */
 const REPLY_GRACE_MS = 5_000;
 
-/** PostgreSQL's largest value for a time setting in milliseconds, such as idle_in_transaction_session_timeout. */
+/**
+ * PostgreSQL's largest value for a time setting in milliseconds, such as
+ * idle_in_transaction_session_timeout.
+ */
 const MAX_SETTING_MS = 2_147_483_647;
 
 /** Bounds the wait for the lock that follows it to the rest of the caller's time limit. */
 const LOCK_TIMEOUT_SQL = "SELECT set_config('lock_timeout', $1, true)";
-/** After the lock: the database's or role's own lock_timeout again, for the rest of the transaction. */
+/**
+ * After the lock: the database's or role's own lock_timeout again, for the rest of the transaction.
+ */
 const RESET_LOCK_TIMEOUT_SQL = 'SET LOCAL lock_timeout TO DEFAULT';
 /** pg-pool's error when no pooled connection becomes free within connectionTimeoutMillis. */
 const POOL_WAIT_TIMEOUT = 'timeout exceeded when trying to connect';
@@ -134,9 +146,13 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
   private readonly fileWatch: FileWatch | undefined;
   private serverCertificateNotAfter: string | null = null;
   private reloading: Promise<boolean> | undefined;
-  /** Content of the last replacement that failed to load; tried again only when the files change. */
+  /**
+   * Content of the last replacement that failed to load; tried again only when the files change.
+   */
   private failedDigest: string | undefined;
-  /** Content of the last replacement that loaded but could not connect, so the error is logged once. */
+  /**
+   * Content of the last replacement that loaded but could not connect, so the error is logged once.
+   */
   private unconnectedDigest: string | undefined;
   private destroyed = false;
   /** Transactions that take an exclusive lock wait here, without a pooled connection. */
@@ -146,14 +162,19 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
     const material = loadPgSslMaterial(config);
     this.active = this.createGeneration(material);
     if (config.DB_SSL_MODE !== 'disable') {
-      this.logger.log(`PostgreSQL at ${config.DB_HOST}:${config.DB_PORT} over TLS (DB_SSL_MODE=${config.DB_SSL_MODE})${describeClientCertificate(material)}`);
+      this.logger.log(
+        `PostgreSQL at ${config.DB_HOST}:${config.DB_PORT} over TLS (DB_SSL_MODE=${config.DB_SSL_MODE})${describeClientCertificate(material)}`,
+      );
     }
 
     const files = pgSslWatchedFiles(config);
     if (files.length > 0) {
       this.fileWatch = watchFiles(
         files,
-        () => void this.reload().catch((error: unknown) => this.logger.error(`Reloading the database TLS files failed: ${errorMessage(error)}`)),
+        () =>
+          void this.reload().catch((error: unknown) =>
+            this.logger.error(`Reloading the database TLS files failed: ${errorMessage(error)}`),
+          ),
         (message) => this.logger.warn(message),
       );
     }
@@ -178,7 +199,8 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
         return await this.executeQuery<T>(client, sql, params);
       } catch (error: unknown) {
         failure ??= error instanceof Error ? error : new Error(String(error));
-        // As in a transaction: an ended connection is the database's unavailability, not HD's fault.
+        // As in a transaction: an ended connection is the database's unavailability, not HD's
+        // fault.
         if (connectionLost && !(error instanceof HttpException && error.getStatus() < 500)) {
           throw new ServiceUnavailableException('Database connection lost');
         }
@@ -196,7 +218,10 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
    * query that overlaps another and deprecates that ("Calling client.query() when the client is
    * already executing a query"); pg 9 will refuse it.
    */
-  async transaction<T>(callback: (executor: QueryExecutor) => Promise<T>, options: TransactionOptions = {}): Promise<T> {
+  async transaction<T>(
+    callback: (executor: QueryExecutor) => Promise<T>,
+    options: TransactionOptions = {},
+  ): Promise<T> {
     return this.withPool((pool) => this.transactionOn(pool, callback, options));
   }
 
@@ -207,7 +232,10 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
    * together, lasts at most `DB_LOCK_TIMEOUT_MS`; then it answers 503 `LockTimeout`, retryable.
    * Other instances of HD that share the database wait for the same lock in PostgreSQL.
    */
-  async exclusiveTransaction<T>(lock: string, callback: (executor: QueryExecutor) => Promise<T>): Promise<T> {
+  async exclusiveTransaction<T>(
+    lock: string,
+    callback: (executor: QueryExecutor) => Promise<T>,
+  ): Promise<T> {
     const limit = this.config.DB_LOCK_TIMEOUT_MS;
     const deadline = Date.now() + limit;
     const release = await this.exclusive.acquire(limit, lockTimeout);
@@ -218,7 +246,11 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
           await executor.query(lock);
         } catch (error: unknown) {
           // lock_timeout ends the wait, or statement_timeout before it.
-          if (error instanceof ServiceUnavailableException && ['LockTimeout', 'StatementTimeout'].includes(String(errorCode(error)))) throw lockTimeout();
+          if (
+            error instanceof ServiceUnavailableException &&
+            ['LockTimeout', 'StatementTimeout'].includes(String(errorCode(error)))
+          )
+            throw lockTimeout();
           throw error;
         }
         // The limit was for this lock only; a later lock wait of the write keeps the usual setting.
@@ -230,7 +262,11 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
     }
   }
 
-  private async transactionOn<T>(pool: Pool, callback: (executor: QueryExecutor) => Promise<T>, options: TransactionOptions = {}): Promise<T> {
+  private async transactionOn<T>(
+    pool: Pool,
+    callback: (executor: QueryExecutor) => Promise<T>,
+    options: TransactionOptions = {},
+  ): Promise<T> {
     const client = await this.connect(pool);
     // pg emits 'error' on a checked-out client when its connection ends: between two queries, for
     // example while the SHACL worker validates, or during one, after that query has failed. pg-pool
@@ -241,7 +277,10 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
     const onConnectionError = (error: Error): void => {
       if (connectionError) return;
       connectionError = error;
-      this.logger.error(`PostgreSQL connection of a running transaction ended${describeSqlState(error)}`, stackForLog(error));
+      this.logger.error(
+        `PostgreSQL connection of a running transaction ended${describeSqlState(error)}`,
+        stackForLog(error),
+      );
     };
     client.on('error', onConnectionError);
     const executor: QueryExecutor = {
@@ -252,11 +291,17 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
     };
 
     try {
-      await this.withReplyLimit(client, () => client.query(options.readOnlySnapshot ? 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY' : 'BEGIN'));
+      await this.withReplyLimit(client, () =>
+        client.query(
+          options.readOnlySnapshot ? 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY' : 'BEGIN',
+        ),
+      );
 
       const requestClient = currentRequestClient();
       if (requestClient) {
-        await this.withReplyLimit(client, () => client.query(ATTRIBUTION_SQL, attributionParameters(requestClient)));
+        await this.withReplyLimit(client, () =>
+          client.query(ATTRIBUTION_SQL, attributionParameters(requestClient)),
+        );
       }
 
       const result = await callback(executor);
@@ -271,9 +316,11 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
         await this.rollbackQuietly(client, () => connectionError !== undefined);
       }
 
-      // A caller's error (4xx) stays what it is; anything else on a lost connection is the database's.
+      // A caller's error (4xx) stays what it is; anything else on a lost connection is the
+      // database's.
       if (connectionError && !(error instanceof HttpException && error.getStatus() < 500)) {
-        // executeQuery has logged an HttpException already; BEGIN, the attribution and COMMIT have not.
+        // executeQuery has logged an HttpException already; BEGIN, the attribution and COMMIT have
+        // not.
         if (!(error instanceof HttpException)) {
           this.logger.error(
             `PostgreSQL transaction failed on a lost connection${describeSqlState(error)}${committing ? '; whether its COMMIT took effect is unknown' : ''}`,
@@ -332,7 +379,9 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
     return {
       mode: this.config.DB_SSL_MODE,
       serverCertificateNotAfter: this.serverCertificateNotAfter,
-      clientCertificateNotAfter: clientCertificate ? clientCertificate.notAfter.toISOString() : null,
+      clientCertificateNotAfter: clientCertificate
+        ? clientCertificate.notAfter.toISOString()
+        : null,
     };
   }
 
@@ -371,7 +420,9 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
       material = loadPgSslMaterial(this.config);
     } catch (error: unknown) {
       this.failedDigest = digest;
-      this.logger.error(`Cannot load the replaced database TLS files; keeping the current pool${describeClientCertificate(current.material)}: ${errorMessage(error)}`);
+      this.logger.error(
+        `Cannot load the replaced database TLS files; keeping the current pool${describeClientCertificate(current.material)}: ${errorMessage(error)}`,
+      );
       return false;
     }
     if (material.digest === current.material.digest) {
@@ -381,14 +432,20 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
 
     const next = this.createGeneration(material);
     try {
-      await withTimeout(next.pool.query('select 1 as healthy'), POOL_PROBE_TIMEOUT_MS, 'connecting with the new TLS files timed out');
+      await withTimeout(
+        next.pool.query('select 1 as healthy'),
+        POOL_PROBE_TIMEOUT_MS,
+        'connecting with the new TLS files timed out',
+      );
     } catch (error: unknown) {
       void this.endPool(next);
       // The files themselves are fine, so the cause may pass (PostgreSQL restarting): try again on
       // every check, but report it once.
       if (this.unconnectedDigest !== material.digest) {
         this.unconnectedDigest = material.digest;
-        this.logger.error(`Cannot connect with the replaced database TLS files${describeClientCertificate(material)}; keeping the current pool and trying again: ${errorMessage(error)}`);
+        this.logger.error(
+          `Cannot connect with the replaced database TLS files${describeClientCertificate(material)}; keeping the current pool and trying again: ${errorMessage(error)}`,
+        );
       }
       return false;
     }
@@ -402,7 +459,9 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
     this.unconnectedDigest = undefined;
     this.active = next;
     this.retire(current);
-    this.logger.log(`New database connections use the renewed TLS files${describeClientCertificate(material)}; the previous pool ends once its ${current.inFlight} running operation(s) are done`);
+    this.logger.log(
+      `New database connections use the renewed TLS files${describeClientCertificate(material)}; the previous pool ends once its ${current.inFlight} running operation(s) are done`,
+    );
     return true;
   }
 
@@ -440,7 +499,14 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
       return pool;
     };
 
-    return { pool: createPool(this.config.DB_POOL_MAX), healthPool: createPool(1), material, inFlight: 0, retired: false, ended: false };
+    return {
+      pool: createPool(this.config.DB_POOL_MAX),
+      healthPool: createPool(1),
+      material,
+      inFlight: 0,
+      retired: false,
+      ended: false,
+    };
   }
 
   /** Runs work on the current pool and keeps a replaced pool open until the work is done. */
@@ -496,14 +562,23 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
     try {
       return await pool.connect();
     } catch (error: unknown) {
-      // A busy pool is a time limit, like a cancelled statement: a warning without a stack. A database
-      // that cannot be reached or refuses the connection is an error.
+      // A busy pool is a time limit, like a cancelled statement: a warning without a stack. A
+      // database that cannot be reached or refuses the connection is an error.
       if (error instanceof Error && error.message === POOL_WAIT_TIMEOUT) {
-        this.logger.warn(`No pooled PostgreSQL connection became free within ${this.config.DB_POOL_ACQUIRE_TIMEOUT_MS} ms`);
+        this.logger.warn(
+          `No pooled PostgreSQL connection became free within ${this.config.DB_POOL_ACQUIRE_TIMEOUT_MS} ms`,
+        );
       } else {
-        this.logger.error(`Cannot get a PostgreSQL connection${describeSqlState(error)}`, stackForLog(error));
+        this.logger.error(
+          `Cannot get a PostgreSQL connection${describeSqlState(error)}`,
+          stackForLog(error),
+        );
       }
-      throw new ServiceUnavailableException({ code: 'DatabaseUnavailable', message: 'Database is unavailable', retryable: true });
+      throw new ServiceUnavailableException({
+        code: 'DatabaseUnavailable',
+        message: 'Database is unavailable',
+        retryable: true,
+      });
     }
   }
 
@@ -513,17 +588,20 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
   }
 
   /**
-   * PostgreSQL's limit on a session idle in a transaction (see createGeneration), at most the largest
-   * value PostgreSQL takes: above it, every connection would fail to start.
+   * PostgreSQL's limit on a session idle in a transaction (see createGeneration), at most the
+   * largest value PostgreSQL takes: above it, every connection would fail to start.
    */
   private idleInTransactionLimitMs(): number {
-    return Math.min(this.config.SHACL_AUDIT_TIMEOUT_MS + this.config.SHACL_MUTATION_TIMEOUT_MS + REPLY_GRACE_MS, MAX_SETTING_MS);
+    return Math.min(
+      this.config.SHACL_AUDIT_TIMEOUT_MS + this.config.SHACL_MUTATION_TIMEOUT_MS + REPLY_GRACE_MS,
+      MAX_SETTING_MS,
+    );
   }
 
   /**
-   * One statement on the health pool's connection, within the reply limit: a database that keeps the
-   * connection open without answering does not hold up `GET /health`. As pg-pool's own pool.query, a
-   * client that failed is removed from the pool.
+   * One statement on the health pool's connection, within the reply limit: a database that keeps
+   * the connection open without answering does not hold up `GET /health`. As pg-pool's own
+   * pool.query, a client that failed is removed from the pool.
    */
   private async checkHealth(pool: Pool): Promise<void> {
     const client = await pool.connect();
@@ -584,12 +662,23 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
     } catch (error: unknown) {
       const sqlState = extractSqlState(error);
 
-      // A time limit, not a fault of the statement: logged as a warning, without the statement's text.
+      // A time limit, not a fault of the statement: logged as a warning, without the statement's
+      // text.
       if (sqlState === QUERY_CANCELED || sqlState === LOCK_NOT_AVAILABLE) {
-        this.logger.warn(`PostgreSQL ${sqlState === QUERY_CANCELED ? 'cancelled a statement' : 'stopped waiting for a lock'} (SQLSTATE ${sqlState})`);
+        this.logger.warn(
+          `PostgreSQL ${sqlState === QUERY_CANCELED ? 'cancelled a statement' : 'stopped waiting for a lock'} (SQLSTATE ${sqlState})`,
+        );
         throw sqlState === QUERY_CANCELED
-          ? new ServiceUnavailableException({ code: 'StatementTimeout', message: 'Database statement time limit exceeded', retryable: false })
-          : new ServiceUnavailableException({ code: 'LockTimeout', message: 'Timed out waiting for a database lock', retryable: true });
+          ? new ServiceUnavailableException({
+              code: 'StatementTimeout',
+              message: 'Database statement time limit exceeded',
+              retryable: false,
+            })
+          : new ServiceUnavailableException({
+              code: 'LockTimeout',
+              message: 'Timed out waiting for a database lock',
+              retryable: true,
+            });
       }
       const constraint =
         typeof error === 'object' && error !== null && 'constraint' in error
@@ -616,7 +705,10 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
     }
   }
 
-  private async rollbackQuietly(client: PoolClient, connectionLost: () => boolean = () => false): Promise<void> {
+  private async rollbackQuietly(
+    client: PoolClient,
+    connectionLost: () => boolean = () => false,
+  ): Promise<void> {
     try {
       await this.withReplyLimit(client, () => client.query('ROLLBACK'));
     } catch (rollbackError: unknown) {
@@ -644,7 +736,9 @@ const TIMESTAMP_OID = 1114;
  * 1900 to 1999, and loses the microseconds. Every other type keeps node-postgres's parser.
  */
 const readTimestampsAsText = ((oid: number, format?: 'text' | 'binary') =>
-  oid === DATE_OID || oid === TIMESTAMP_OID ? (value: string) => value : types.getTypeParser(oid, format as 'text')) as typeof types.getTypeParser;
+  oid === DATE_OID || oid === TIMESTAMP_OID
+    ? (value: string) => value
+    : types.getTypeParser(oid, format as 'text')) as typeof types.getTypeParser;
 
 function describeClientCertificate(material: PgSslMaterial): string {
   const certificate = material.clientCertificate;
@@ -658,7 +752,8 @@ function describeClientCertificate(material: PgSslMaterial): string {
  * that may never answer. pg fails the statements in flight and emits 'error' on the client.
  */
 function endConnection(client: PoolClient): void {
-  const stream = (client as { connection?: { stream?: { destroy?: () => void } } }).connection?.stream;
+  const stream = (client as { connection?: { stream?: { destroy?: () => void } } }).connection
+    ?.stream;
   if (typeof stream?.destroy === 'function') {
     stream.destroy();
   } else {
@@ -676,12 +771,18 @@ function describeSqlState(error: unknown): string {
 }
 
 function lockTimeout(): ServiceUnavailableException {
-  return new ServiceUnavailableException({ code: 'LockTimeout', message: 'Timed out waiting for the validation lock', retryable: true });
+  return new ServiceUnavailableException({
+    code: 'LockTimeout',
+    message: 'Timed out waiting for the validation lock',
+    retryable: true,
+  });
 }
 
 function errorCode(exception: ServiceUnavailableException): unknown {
   const response = exception.getResponse();
-  return typeof response === 'object' && response !== null ? (response as { code?: unknown }).code : undefined;
+  return typeof response === 'object' && response !== null
+    ? (response as { code?: unknown }).code
+    : undefined;
 }
 
 function errorMessage(error: unknown): string {

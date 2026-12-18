@@ -2,7 +2,7 @@
 // langtag, a private-use tag, or one of the irregular grandfathered tags. The regular grandfathered
 // tags, such as zh-min-nan, already match the langtag syntax.
 const LANGTAG =
-  '(?:[a-z]{2,3}(?:-[a-z]{3}){0,3}|[a-z]{4}|[a-z]{5,8})' + // language, with up to three extlang subtags
+  '(?:[a-z]{2,3}(?:-[a-z]{3}){0,3}|[a-z]{4}|[a-z]{5,8})' + // language, up to three extlang subtags
   '(?:-[a-z]{4})?' + // script
   '(?:-(?:[a-z]{2}|\\d{3}))?' + // region
   '(?:-(?:[a-z\\d]{5,8}|\\d[a-z\\d]{3}))*' + // variants
@@ -29,11 +29,19 @@ export function normalizeLanguageTag(tag: string): string | undefined {
 
   const normalized = tag.toLowerCase();
   const subtags = normalized.split('-');
-  // The extensions start at the first singleton; the private use part (after `x`) has no uniqueness rule.
+  // The extensions start at the first singleton; the private use part (after `x`) has no uniqueness
+  // rule.
   const firstSingleton = subtags.findIndex((subtag, index) => index > 0 && subtag.length === 1);
   const privateUse = subtags.indexOf('x');
-  const variants = subtags.slice(1, firstSingleton === -1 ? undefined : firstSingleton).filter((subtag) => VARIANT.test(subtag));
-  const singletons = subtags.slice(1, privateUse === -1 ? undefined : privateUse).filter((subtag) => subtag.length === 1);
+  const variants = subtags
+    .slice(1, firstSingleton === -1 ? undefined : firstSingleton)
+    .filter((subtag) => VARIANT.test(subtag));
+  const singletons = subtags
+    .slice(1, privateUse === -1 ? undefined : privateUse)
+    .filter((subtag) => subtag.length === 1);
 
-  return new Set(variants).size === variants.length && new Set(singletons).size === singletons.length ? normalized : undefined;
+  return new Set(variants).size === variants.length &&
+    new Set(singletons).size === singletons.length
+    ? normalized
+    : undefined;
 }

@@ -14,13 +14,27 @@ import { parseEnv } from '../../src/validation/env.schema';
 const EX = 'https://recovery.test/';
 const SH = 'http://www.w3.org/ns/shacl#';
 const iri = (value: string) => ({ type: 'iri' as const, value });
-const string = (value: string) => ({ type: 'literal' as const, value, datatype: 'http://www.w3.org/2001/XMLSchema#string' });
+const string = (value: string) => ({
+  type: 'literal' as const,
+  value,
+  datatype: 'http://www.w3.org/2001/XMLSchema#string',
+});
 /** ex:a must match `pattern`; its only value is `value`. */
-const dataset = (pattern: string, value: string): CoreTriple[] => ([
-  [`${EX}S`, `${SH}targetNode`, iri(`${EX}a`)], [`${EX}S`, `${SH}property`, iri(`${EX}P`)],
-  [`${EX}P`, `${SH}path`, iri(`${EX}p`)], [`${EX}P`, `${SH}pattern`, string(pattern)],
-  [`${EX}a`, `${EX}p`, string(value)],
-] as const).map(([subject, predicate, object], index) => ({ id: String(index + 1), subject: iri(subject), predicate: iri(predicate), object }));
+const dataset = (pattern: string, value: string): CoreTriple[] =>
+  (
+    [
+      [`${EX}S`, `${SH}targetNode`, iri(`${EX}a`)],
+      [`${EX}S`, `${SH}property`, iri(`${EX}P`)],
+      [`${EX}P`, `${SH}path`, iri(`${EX}p`)],
+      [`${EX}P`, `${SH}pattern`, string(pattern)],
+      [`${EX}a`, `${EX}p`, string(value)],
+    ] as const
+  ).map(([subject, predicate, object], index) => ({
+    id: String(index + 1),
+    subject: iri(subject),
+    predicate: iri(predicate),
+    object,
+  }));
 
 const conforming = dataset('^a$', 'a');
 const violating = dataset('^a$', 'b');
@@ -29,7 +43,19 @@ const endless = dataset('^(a|a)*$', 'a'.repeat(200) + 'b');
 
 const services: CoreValidationService[] = [];
 function engine(timeoutMs: number): CoreValidationService {
-  const service = new CoreValidationService({} as CoreDatasetRepository, {} as DatabaseService, parseEnv({ DB_HOST: 'test', DB_NAME: 'test', DB_USER: 'test', DB_SSL_MODE: 'disable', TLS_MODE: 'off', AUTH_DISABLED: 'true', SHACL_MUTATION_TIMEOUT_MS: String(timeoutMs) }));
+  const service = new CoreValidationService(
+    {} as CoreDatasetRepository,
+    {} as DatabaseService,
+    parseEnv({
+      DB_HOST: 'test',
+      DB_NAME: 'test',
+      DB_USER: 'test',
+      DB_SSL_MODE: 'disable',
+      TLS_MODE: 'off',
+      AUTH_DISABLED: 'true',
+      SHACL_MUTATION_TIMEOUT_MS: String(timeoutMs),
+    }),
+  );
   services.push(service);
   return service;
 }
@@ -38,18 +64,25 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-const workerOf = (service: CoreValidationService) => (service as unknown as { worker: Worker | undefined }).worker;
+const workerOf = (service: CoreValidationService) =>
+  (service as unknown as { worker: Worker | undefined }).worker;
 /** A worker has a thread ID of -1 once its thread has ended. */
-const ended = (worker: Worker) => new Promise<void>((resolve) => {
-  if (worker.threadId === -1) resolve();
-  // Not events.once, which rejects when the worker emits an error first.
-  else worker.once('exit', () => resolve());
-});
+const ended = (worker: Worker) =>
+  new Promise<void>((resolve) => {
+    if (worker.threadId === -1) resolve();
+    // Not events.once, which rejects when the worker emits an error first.
+    else worker.once('exit', () => resolve());
+  });
 
 /** The service judges again, in a worker other than `previous`. */
-async function expectToValidateAgain(service: CoreValidationService, previous: Worker): Promise<void> {
+async function expectToValidateAgain(
+  service: CoreValidationService,
+  previous: Worker,
+): Promise<void> {
   expect(await service.validate(conforming)).toMatchObject({ valid: true, errors: [] });
-  expect((await service.validate(violating)).errors).toEqual([expect.objectContaining({ code: 'PatternViolation', focusNode: `${EX}a` })]);
+  expect((await service.validate(violating)).errors).toEqual([
+    expect.objectContaining({ code: 'PatternViolation', focusNode: `${EX}a` }),
+  ]);
   expect(workerOf(service)).toBeDefined();
   expect(workerOf(service)).not.toBe(previous);
 }
@@ -62,7 +95,10 @@ describe('the validation worker after a failure', () => {
 
     const timedOut = service.validate(endless);
     const waiting = service.validate(violating);
-    await expect(timedOut).rejects.toMatchObject({ status: 503, response: { code: 'ValidationTimeout', retryable: false } });
+    await expect(timedOut).rejects.toMatchObject({
+      status: 503,
+      response: { code: 'ValidationTimeout', retryable: false },
+    });
     expect((await waiting).errors).toEqual([expect.objectContaining({ code: 'PatternViolation' })]);
 
     // The thread of the endless validation does not go on in the background.
@@ -79,7 +115,10 @@ describe('the validation worker after a failure', () => {
     // Once the service's own queue has handed the validation to the worker.
     await new Promise((resolve) => setImmediate(resolve));
     const [refusal] = await Promise.allSettled([interrupted, first.terminate()]);
-    expect(refusal).toMatchObject({ status: 'rejected', reason: { status: 503, response: { code: 'ValidationEngineFailure' } } });
+    expect(refusal).toMatchObject({
+      status: 'rejected',
+      reason: { status: 503, response: { code: 'ValidationEngineFailure' } },
+    });
     await expectToValidateAgain(service, first);
   });
 
@@ -91,9 +130,14 @@ describe('the validation worker after a failure', () => {
 
     // The worker's message handler cannot read null: the rejection that nothing handles ends the thread.
     first.postMessage(null);
-    await expect(service.validate(endless)).rejects.toMatchObject({ status: 503, response: { code: 'ValidationEngineFailure' } });
+    await expect(service.validate(endless)).rejects.toMatchObject({
+      status: 503,
+      response: { code: 'ValidationEngineFailure' },
+    });
     await ended(first);
-    expect(warn.mock.calls).toEqual([[expect.stringMatching(/^SHACL validation engine failure: /)]]);
+    expect(warn.mock.calls).toEqual([
+      [expect.stringMatching(/^SHACL validation engine failure: /)],
+    ]);
     await expectToValidateAgain(service, first);
   });
 });
@@ -111,7 +155,9 @@ describe('the validation worker that ends between two validations', () => {
     await first.terminate();
     expect(workerOf(service)).toBeUndefined();
     await expectToValidateAgain(service, first);
-    expect(warn.mock.calls).toEqual([['SHACL validation worker ended between validations: exit code 1']]);
+    expect(warn.mock.calls).toEqual([
+      ['SHACL validation worker ended between validations: exit code 1'],
+    ]);
   });
 
   it('is replaced after it crashes, which does not end the process', async () => {
@@ -126,7 +172,9 @@ describe('the validation worker that ends between two validations', () => {
     await ended(first);
     await expectToValidateAgain(service, first);
     // One line, for the error; the exit that follows it adds nothing.
-    expect(warn.mock.calls).toEqual([[expect.stringMatching(/^SHACL validation worker ended between validations: (?!exit code)/)]]);
+    expect(warn.mock.calls).toEqual([
+      [expect.stringMatching(/^SHACL validation worker ended between validations: (?!exit code)/)],
+    ]);
   });
 
   it('leaves the worker that replaced it alone, and an end that a validation answered for is logged once', async () => {
@@ -134,7 +182,9 @@ describe('the validation worker that ends between two validations', () => {
     const service = engine(1500);
     expect((await service.validate(conforming)).valid).toBe(true);
     const first = workerOf(service)!;
-    await expect(service.validate(endless)).rejects.toMatchObject({ response: { code: 'ValidationTimeout' } });
+    await expect(service.validate(endless)).rejects.toMatchObject({
+      response: { code: 'ValidationTimeout' },
+    });
     expect((await service.validate(conforming)).valid).toBe(true);
     const second = workerOf(service)!;
     // The exit of the worker that the timeout stopped may come while the next one exists.
@@ -145,8 +195,13 @@ describe('the validation worker that ends between two validations', () => {
     const interrupted = service.validate(endless);
     await new Promise((resolve) => setImmediate(resolve));
     const [refusal] = await Promise.allSettled([interrupted, second.terminate()]);
-    expect(refusal).toMatchObject({ status: 'rejected', reason: { response: { code: 'ValidationEngineFailure', retryable: true } } });
-    expect(warn.mock.calls).toEqual([['SHACL validation engine failure: Validation worker exited: 1']]);
+    expect(refusal).toMatchObject({
+      status: 'rejected',
+      reason: { response: { code: 'ValidationEngineFailure', retryable: true } },
+    });
+    expect(warn.mock.calls).toEqual([
+      ['SHACL validation engine failure: Validation worker exited: 1'],
+    ]);
   });
 
   it('is not reported when the service itself stops it', async () => {
@@ -169,8 +224,17 @@ describe('the validation worker that ends between two validations', () => {
 
     const stopping = service.onModuleDestroy();
     const during = service.validate(conforming);
-    const outcomes = await Promise.allSettled([running, queued, during, stopping.then(() => service.validate(conforming))]);
-    for (const outcome of outcomes) expect(outcome).toMatchObject({ status: 'rejected', reason: { status: 503, response: { code: 'ValidationEngineFailure', retryable: true } } });
+    const outcomes = await Promise.allSettled([
+      running,
+      queued,
+      during,
+      stopping.then(() => service.validate(conforming)),
+    ]);
+    for (const outcome of outcomes)
+      expect(outcome).toMatchObject({
+        status: 'rejected',
+        reason: { status: 503, response: { code: 'ValidationEngineFailure', retryable: true } },
+      });
     expect(workerOf(service)).toBeUndefined();
   });
 });

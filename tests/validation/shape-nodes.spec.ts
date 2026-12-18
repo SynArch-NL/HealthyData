@@ -11,17 +11,21 @@ function triples(turtle: string): CoreTriple[] {
     id: String(index + 1),
     subject: { type: 'iri', value: quad.subject.value },
     predicate: { type: 'iri', value: quad.predicate.value },
-    object: quad.object.termType === 'Literal' ? { type: 'literal', value: quad.object.value, datatype: quad.object.datatype.value } : { type: 'iri', value: quad.object.value },
+    object:
+      quad.object.termType === 'Literal'
+        ? { type: 'literal', value: quad.object.value, datatype: quad.object.datatype.value }
+        : { type: 'iri', value: quad.object.value },
   }));
 }
 
 /** The orders to try: as written, reversed, every rotation, and a few fixed shuffles. */
 function orders(list: readonly CoreTriple[]): CoreTriple[][] {
   const result = [[...list], [...list].reverse()];
-  for (let shift = 1; shift < list.length; shift++) result.push([...list.slice(shift), ...list.slice(0, shift)]);
+  for (let shift = 1; shift < list.length; shift++)
+    result.push([...list.slice(shift), ...list.slice(0, shift)]);
   for (let seed = 1; seed <= 20; seed++) {
     let state = seed;
-    const random = () => ((state = (state * 1103515245 + 12345) % 2 ** 31) / 2 ** 31);
+    const random = () => (state = (state * 1103515245 + 12345) % 2 ** 31) / 2 ** 31;
     const shuffled = [...list];
     for (let i = shuffled.length - 1; i > 0; i--) {
       const j = Math.floor(random() * (i + 1));
@@ -48,8 +52,28 @@ describe('shapeNodes', () => {
       ex:V sh:targetClass ex:Other; sh:in ex:in1. ex:in1 rdf:first "x"; rdf:rest rdf:nil; sh:node ex:N2.
     `);
     const expected = [
-      'O1', 'M', 'N', 'N2', 'Not', 'P', 'Patient', 'Q', 'T', 'U', 'V',
-      'al1', 'al2', 'alt', 'ig1', 'in1', 'inv', 'or1', 'seq', 'seq2', 'shared', 'zom',
+      'O1',
+      'M',
+      'N',
+      'N2',
+      'Not',
+      'P',
+      'Patient',
+      'Q',
+      'T',
+      'U',
+      'V',
+      'al1',
+      'al2',
+      'alt',
+      'ig1',
+      'in1',
+      'inv',
+      'or1',
+      'seq',
+      'seq2',
+      'shared',
+      'zom',
     ].sort();
 
     for (const order of orders(structure)) expect(names(shapeNodes(order))).toEqual(expected);
@@ -67,7 +91,12 @@ describe('shapeNodes', () => {
       ex:imports <http://www.w3.org/2002/07/owl#imports> ex:other. ex:component a sh:ConstraintComponent.
     `);
     // Turtle has no literal subjects; the API stores one.
-    structure.push({ id: 'literal', subject: { type: 'literal', value: `${EX}literal` }, predicate: { type: 'iri', value: 'http://www.w3.org/ns/shacl#targetClass' }, object: { type: 'iri', value: `${EX}A` } });
+    structure.push({
+      id: 'literal',
+      subject: { type: 'literal', value: `${EX}literal` },
+      predicate: { type: 'iri', value: 'http://www.w3.org/ns/shacl#targetClass' },
+      object: { type: 'iri', value: `${EX}A` },
+    });
     // An unsupported extension, an import and a refused class: the worker refuses them, and they are not left out here.
     expect(names(shapeNodes(structure))).toEqual(['S', 'Sparql', 'component', 'imports']);
   });
@@ -75,7 +104,10 @@ describe('shapeNodes', () => {
   it('walks a deep path without exhausting the stack', () => {
     const depth = 10_000;
     const lines = [`ex:S sh:targetClass ex:A; sh:property ex:P. ex:P sh:path ex:n0.`];
-    for (let level = 0; level < depth; level++) lines.push(`ex:n${level} rdf:first ex:n${level + 1}; rdf:rest ex:r${level}. ex:r${level} rdf:first ex:p; rdf:rest rdf:nil.`);
+    for (let level = 0; level < depth; level++)
+      lines.push(
+        `ex:n${level} rdf:first ex:n${level + 1}; rdf:rest ex:r${level}. ex:r${level} rdf:first ex:p; rdf:rest rdf:nil.`,
+      );
     lines.push(`ex:n${depth} sh:inversePath ex:p.`);
     const nodes = shapeNodes(triples(lines.join('\n')));
     expect(nodes.has(`${EX}n${depth}`)).toBe(true);

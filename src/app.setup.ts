@@ -28,22 +28,29 @@ export function configureHttpApp(
   app.enableShutdownHooks();
 
   if (options.enableSwagger ?? true) {
-    const document = documentAuthentication(SwaggerModule.createDocument(
-      app,
-      new DocumentBuilder()
-        .setTitle('HealthyData OneDB Core API')
-        .setDescription(
-          [
-            'Generic OneDB core API on top of the existing PostgreSQL schema.',
-            'Persistent storage goes exclusively through Triples, valueList, dataTypes and the existing dt* tables.',
-            'There are deliberately no separate /specification, /mapping or /data endpoint families: the core API treats triples semantically neutrally.',
-            'Every operation except /health and this document requires a client credential (a bearer secret or a TLS client certificate) with the scope the operation names; HD serves HTTPS with the certificate of its environment\'s CA.',
-          ].join(' '),
-        )
-        .setVersion('0.1.0')
-        .addBearerAuth({ type: 'http', scheme: 'bearer', bearerFormat: '<clientId>.<secret>', description: BEARER_SCHEME_DESCRIPTION })
-        .build(),
-    ));
+    const document = documentAuthentication(
+      SwaggerModule.createDocument(
+        app,
+        new DocumentBuilder()
+          .setTitle('HealthyData OneDB Core API')
+          .setDescription(
+            [
+              'Generic OneDB core API on top of the existing PostgreSQL schema.',
+              'Persistent storage goes exclusively through Triples, valueList, dataTypes and the existing dt* tables.',
+              'There are deliberately no separate /specification, /mapping or /data endpoint families: the core API treats triples semantically neutrally.',
+              "Every operation except /health and this document requires a client credential (a bearer secret or a TLS client certificate) with the scope the operation names; HD serves HTTPS with the certificate of its environment's CA.",
+            ].join(' '),
+          )
+          .setVersion('0.1.0')
+          .addBearerAuth({
+            type: 'http',
+            scheme: 'bearer',
+            bearerFormat: '<clientId>.<secret>',
+            description: BEARER_SCHEME_DESCRIPTION,
+          })
+          .build(),
+      ),
+    );
 
     // The UI and the JSON document only: the module would also serve the document as YAML at
     // /docs-yaml, outside the public /docs prefix and documented nowhere.

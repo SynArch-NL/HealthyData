@@ -49,7 +49,9 @@ describe('ValueReadService', () => {
       findStoredValueById: vi.fn().mockResolvedValue({ value: stored }),
     } as unknown as OneDbValueRepository;
 
-    await expect(new ValueReadService(valueRepository).readValue('510')).resolves.toMatchObject({ rawValue: expected });
+    await expect(new ValueReadService(valueRepository).readValue('510')).resolves.toMatchObject({
+      rawValue: expected,
+    });
   });
 
   // HD stores finite floats only; a value an earlier version stored as infinity reads back as XSD writes it (#182).
@@ -66,17 +68,24 @@ describe('ValueReadService', () => {
       findStoredValueById: vi.fn().mockResolvedValue({ value: stored }),
     } as unknown as OneDbValueRepository;
 
-    await expect(new ValueReadService(valueRepository).readValue('506')).resolves.toMatchObject({ rawValue: expected });
+    await expect(new ValueReadService(valueRepository).readValue('506')).resolves.toMatchObject({
+      rawValue: expected,
+    });
   });
 
   it('refuses a dtDateTime or dtDate value that is not text, rather than read it through local time', async () => {
-    for (const [dataTypeId, value] of [[10, new Date(Date.UTC(2026, 2, 29, 2, 30))], [8, new Date(Date.UTC(2026, 2, 29))]] as const) {
+    for (const [dataTypeId, value] of [
+      [10, new Date(Date.UTC(2026, 2, 29, 2, 30))],
+      [8, new Date(Date.UTC(2026, 2, 29))],
+    ] as const) {
       const valueRepository = {
         findValueListById: vi.fn().mockResolvedValue({ dataTypeId, valueId: '210' }),
         findStoredValueById: vi.fn().mockResolvedValue({ value }),
       } as unknown as OneDbValueRepository;
 
-      await expect(new ValueReadService(valueRepository).readValue('510')).rejects.toThrow(/round-trip as/);
+      await expect(new ValueReadService(valueRepository).readValue('510')).rejects.toThrow(
+        /round-trip as/,
+      );
     }
   });
 
@@ -131,7 +140,10 @@ describe('ValueReadService', () => {
   it('reads the datatype of a typed literal from its lookup table', async () => {
     const valueRepository = {
       findValueListById: vi.fn().mockResolvedValue({ dataTypeId: 15, valueId: '216' }),
-      findStoredValueById: vi.fn().mockResolvedValue({ value: 'https://example.org/x', qualifier: 'http://www.w3.org/2001/XMLSchema#anyURI' }),
+      findStoredValueById: vi.fn().mockResolvedValue({
+        value: 'https://example.org/x',
+        qualifier: 'http://www.w3.org/2001/XMLSchema#anyURI',
+      }),
     } as unknown as OneDbValueRepository;
 
     const service = new ValueReadService(valueRepository);
@@ -207,6 +219,8 @@ describe('ValueReadService', () => {
     // A transaction's client; then the pool, by default and as the DatabaseService itself.
     await expect(read({ query: vi.fn() })).resolves.toBe(1);
     await expect(read()).resolves.toBe(3);
-    await expect(read(Object.create(DatabaseService.prototype) as DatabaseService)).resolves.toBe(3);
+    await expect(read(Object.create(DatabaseService.prototype) as DatabaseService)).resolves.toBe(
+      3,
+    );
   });
 });

@@ -21,7 +21,9 @@ async function readStdin(): Promise<string> {
     chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
   }
 
-  return Buffer.concat(chunks).toString('utf8').replace(/\r?\n$/, '');
+  return Buffer.concat(chunks)
+    .toString('utf8')
+    .replace(/\r?\n$/, '');
 }
 
 async function main(): Promise<void> {
@@ -35,11 +37,15 @@ async function main(): Promise<void> {
   }
 
   if (!isUsableSecret(secret)) {
-    throw new Error('The secret contains characters that cannot be sent in an Authorization: Bearer header (allowed: A-Z a-z 0-9 - . _ ~ + / and trailing =).');
+    throw new Error(
+      'The secret contains characters that cannot be sent in an Authorization: Bearer header (allowed: A-Z a-z 0-9 - . _ ~ + / and trailing =).',
+    );
   }
 
   if (secret.length < MIN_SECRET_LENGTH) {
-    throw new Error(`The secret has ${secret.length} characters; use at least ${MIN_SECRET_LENGTH}, or let the script generate one (empty stdin).`);
+    throw new Error(
+      `The secret has ${secret.length} characters; use at least ${MIN_SECRET_LENGTH}, or let the script generate one (empty stdin).`,
+    );
   }
 
   process.stdout.write(`${hashSecret(secret)}\n`);

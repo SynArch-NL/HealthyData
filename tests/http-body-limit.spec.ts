@@ -22,7 +22,9 @@ describe('HTTP body limit configuration', () => {
   it('accepts a batch-sized body above Fastify defaults when configured', async () => {
     const adapter = createHttpAdapter({ HTTP_BODY_LIMIT_BYTES: 8 * 1024 * 1024 });
     const fastify = adapter.getInstance();
-    fastify.post('/payload', async (request) => ({ bytes: Buffer.byteLength(JSON.stringify(request.body)) }));
+    fastify.post('/payload', async (request) => ({
+      bytes: Buffer.byteLength(JSON.stringify(request.body)),
+    }));
     await fastify.ready();
 
     try {

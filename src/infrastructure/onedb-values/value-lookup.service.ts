@@ -49,7 +49,10 @@ export class ValueLookupService {
         mapping,
         indexes.map((index) => {
           const lookup = lookups[index]!;
-          return { rawValue: lookup.rawValue, ...(lookup.qualifier !== undefined ? { qualifier: lookup.qualifier } : {}) };
+          return {
+            rawValue: lookup.rawValue,
+            ...(lookup.qualifier !== undefined ? { qualifier: lookup.qualifier } : {}),
+          };
         }),
         executor,
       );

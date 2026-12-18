@@ -87,7 +87,12 @@ describe('A statement whose reply never comes', () => {
     return created;
   };
   const throughProxy = (overrides: Record<string, string> = {}) =>
-    make({ DB_HOST: '127.0.0.1', DB_PORT: String(proxy.port), DB_STATEMENT_TIMEOUT_MS: String(STATEMENT_TIMEOUT_MS), ...overrides });
+    make({
+      DB_HOST: '127.0.0.1',
+      DB_PORT: String(proxy.port),
+      DB_STATEMENT_TIMEOUT_MS: String(STATEMENT_TIMEOUT_MS),
+      ...overrides,
+    });
 
   beforeAll(async () => {
     configureOneDbTestEnv();
@@ -108,34 +113,44 @@ describe('A statement whose reply never comes', () => {
   });
 
   // The replies stop at BEGIN, at a statement under the validation lock, or at COMMIT.
-  it.each(['BEGIN', 'a statement', 'COMMIT'] as const)('ends the connection of a write whose reply to %s never comes, answers 503, and lets the next write through', async (at) => {
-    const database = throughProxy({ DB_LOCK_TIMEOUT_MS: '30000' });
-    await database.exclusiveTransaction(validationLock, (executor) => executor.query('SELECT 1'));
+  it.each(['BEGIN', 'a statement', 'COMMIT'] as const)(
+    'ends the connection of a write whose reply to %s never comes, answers 503, and lets the next write through',
+    async (at) => {
+      const database = throughProxy({ DB_LOCK_TIMEOUT_MS: '30000' });
+      await database.exclusiveTransaction(validationLock, (executor) => executor.query('SELECT 1'));
 
-    if (at === 'BEGIN') proxy.silence();
-    const first = settle(database.exclusiveTransaction(validationLock, async (executor) => {
-      if (at === 'a statement') proxy.silence();
-      const result = await executor.query("SELECT 'statement-reply-limit'");
-      if (at === 'COMMIT') proxy.silence();
-      return result;
-    }));
-    // The second write waits for the first in the process.
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    const second = settle(database.exclusiveTransaction(validationLock, (executor) => executor.query<{ two: number }>('SELECT 2 AS two')));
+      if (at === 'BEGIN') proxy.silence();
+      const first = settle(
+        database.exclusiveTransaction(validationLock, async (executor) => {
+          if (at === 'a statement') proxy.silence();
+          const result = await executor.query("SELECT 'statement-reply-limit'");
+          if (at === 'COMMIT') proxy.silence();
+          return result;
+        }),
+      );
+      // The second write waits for the first in the process.
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const second = settle(
+        database.exclusiveTransaction(validationLock, (executor) =>
+          executor.query<{ two: number }>('SELECT 2 AS two'),
+        ),
+      );
 
-    const failed = await first;
-    proxy.resume();
-    expect(failed.error).toBeInstanceOf(ServiceUnavailableException);
-    expect(failed.error).toMatchObject({ message: 'Database connection lost' });
-    expect(failed.ms).toBeGreaterThanOrEqual(REPLY_LIMIT_MS - 200);
-    expect(failed.ms).toBeLessThan(REPLY_LIMIT_MS + 2_000);
+      const failed = await first;
+      proxy.resume();
+      expect(failed.error).toBeInstanceOf(ServiceUnavailableException);
+      expect(failed.error).toMatchObject({ message: 'Database connection lost' });
+      expect(failed.ms).toBeGreaterThanOrEqual(REPLY_LIMIT_MS - 200);
+      expect(failed.ms).toBeLessThan(REPLY_LIMIT_MS + 2_000);
 
-    // Ending the connection ended the backend's transaction, and with it the lock.
-    const next = await second;
-    expect(next.error).toBeUndefined();
-    expect(next.value?.rows).toEqual([{ two: 2 }]);
-    expect(next.ms).toBeLessThan(REPLY_LIMIT_MS + 3_000);
-  }, 20_000);
+      // Ending the connection ended the backend's transaction, and with it the lock.
+      const next = await second;
+      expect(next.error).toBeUndefined();
+      expect(next.value?.rows).toEqual([{ two: 2 }]);
+      expect(next.ms).toBeLessThan(REPLY_LIMIT_MS + 3_000);
+    },
+    20_000,
+  );
 
   it('ends the connection of a read and answers 503; the pool does not reuse it', async () => {
     const database = throughProxy({ DB_POOL_MAX: '1' });
@@ -153,16 +168,22 @@ describe('A statement whose reply never comes', () => {
   it('ends the connection of a transaction whose reply to ROLLBACK never comes, answers 503, and lets the next write through', async () => {
     const database = throughProxy({ DB_LOCK_TIMEOUT_MS: '30000' });
     await database.exclusiveTransaction(validationLock, (executor) => executor.query('SELECT 1'));
-    const failed = await settle(database.exclusiveTransaction(validationLock, async (executor) => {
-      await executor.query('SELECT 1');
-      proxy.silence();
-      throw new Error('the validation failed');
-    }));
+    const failed = await settle(
+      database.exclusiveTransaction(validationLock, async (executor) => {
+        await executor.query('SELECT 1');
+        proxy.silence();
+        throw new Error('the validation failed');
+      }),
+    );
     proxy.resume();
     expect(failed.error).toMatchObject({ message: 'Database connection lost' });
     expect(failed.ms).toBeGreaterThanOrEqual(REPLY_LIMIT_MS - 200);
     expect(failed.ms).toBeLessThan(REPLY_LIMIT_MS + 2_000);
-    const next = await settle(database.exclusiveTransaction(validationLock, (executor) => executor.query<{ two: number }>('SELECT 2 AS two')));
+    const next = await settle(
+      database.exclusiveTransaction(validationLock, (executor) =>
+        executor.query<{ two: number }>('SELECT 2 AS two'),
+      ),
+    );
     expect(next.value?.rows).toEqual([{ two: 2 }]);
   }, 20_000);
 
@@ -171,15 +192,23 @@ describe('A statement whose reply never comes', () => {
     const database = throughProxy();
     await database.query('SELECT 1');
     proxy.silenceAt("set_config('hd.client'");
-    const client = { id: 'reply-limit-test', scopes: new Set<never>(), credential: 'bearer' as const };
-    const failed = await settle(runWithRequestClient(client, () => database.transaction((executor) => executor.query('SELECT 1'))));
+    const client = {
+      id: 'reply-limit-test',
+      scopes: new Set<never>(),
+      credential: 'bearer' as const,
+    };
+    const failed = await settle(
+      runWithRequestClient(client, () =>
+        database.transaction((executor) => executor.query('SELECT 1')),
+      ),
+    );
     proxy.resume();
     expect(failed.error).toMatchObject({ message: 'Database connection lost' });
     expect(failed.ms).toBeLessThan(REPLY_LIMIT_MS + 2_000);
   }, 20_000);
 
   // GET /health checks the database over a connection of its own, within the same limit.
-  it('ends the health check\'s connection when its reply never comes, and reports the database unavailable', async () => {
+  it("ends the health check's connection when its reply never comes, and reports the database unavailable", async () => {
     const database = throughProxy();
     expect((await database.ping()).status).toBe('ok');
     proxy.silence();
@@ -193,11 +222,19 @@ describe('A statement whose reply never comes', () => {
 
   it('leaves a statement that PostgreSQL cancels to PostgreSQL: 503 StatementTimeout, and the transaction keeps its connection', async () => {
     const database = throughProxy({ DB_POOL_MAX: '1' });
-    const pid = (await database.transaction((executor) => executor.query<{ pid: number }>('SELECT pg_backend_pid() AS pid'))).rows[0]!.pid;
-    const cancelled = await settle(database.transaction((executor) => executor.query('SELECT pg_sleep(5)')));
+    const pid = (
+      await database.transaction((executor) =>
+        executor.query<{ pid: number }>('SELECT pg_backend_pid() AS pid'),
+      )
+    ).rows[0]!.pid;
+    const cancelled = await settle(
+      database.transaction((executor) => executor.query('SELECT pg_sleep(5)')),
+    );
     expect(cancelled.error).toMatchObject({ response: { code: 'StatementTimeout' } });
     expect(cancelled.ms).toBeLessThan(2_000);
-    const after = await database.transaction((executor) => executor.query<{ pid: number }>('SELECT pg_backend_pid() AS pid'));
+    const after = await database.transaction((executor) =>
+      executor.query<{ pid: number }>('SELECT pg_backend_pid() AS pid'),
+    );
     expect(after.rows[0]!.pid).toBe(pid);
   });
 });
@@ -220,15 +257,23 @@ describe('A transaction left idle', () => {
     services.push(database, other);
     const limit = 300 + 200 + 5_000;
 
-    const held = settle(database.exclusiveTransaction(validationLock, async (executor) => {
-      const setting = await executor.query<{ value: string }>("SELECT current_setting('idle_in_transaction_session_timeout') AS value");
-      expect(setting.rows).toEqual([{ value: `${limit}ms` }]);
-      // Idle in the transaction, as while the SHACL worker validates, but longer than any validation.
-      await new Promise((resolve) => setTimeout(resolve, limit + 1_000));
-      return executor.query('SELECT 1');
-    }));
+    const held = settle(
+      database.exclusiveTransaction(validationLock, async (executor) => {
+        const setting = await executor.query<{ value: string }>(
+          "SELECT current_setting('idle_in_transaction_session_timeout') AS value",
+        );
+        expect(setting.rows).toEqual([{ value: `${limit}ms` }]);
+        // Idle in the transaction, as while the SHACL worker validates, but longer than any validation.
+        await new Promise((resolve) => setTimeout(resolve, limit + 1_000));
+        return executor.query('SELECT 1');
+      }),
+    );
     await new Promise((resolve) => setTimeout(resolve, 200));
-    const waiting = settle(other.exclusiveTransaction(validationLock, (executor) => executor.query<{ two: number }>('SELECT 2 AS two')));
+    const waiting = settle(
+      other.exclusiveTransaction(validationLock, (executor) =>
+        executor.query<{ two: number }>('SELECT 2 AS two'),
+      ),
+    );
 
     const got = await waiting;
     expect(got.error).toBeUndefined();
@@ -239,9 +284,13 @@ describe('A transaction left idle', () => {
 
   // The SHACL time limits have no maximum of their own; the session limit stays one PostgreSQL takes.
   it('stays within the largest value PostgreSQL takes for the limit, whatever the SHACL time limits', async () => {
-    const database = new DatabaseService(parseEnv({ ...process.env, SHACL_AUDIT_TIMEOUT_MS: '2147483647' }));
+    const database = new DatabaseService(
+      parseEnv({ ...process.env, SHACL_AUDIT_TIMEOUT_MS: '2147483647' }),
+    );
     services.push(database);
-    const setting = await database.query<{ value: string }>("SELECT current_setting('idle_in_transaction_session_timeout') AS value");
+    const setting = await database.query<{ value: string }>(
+      "SELECT current_setting('idle_in_transaction_session_timeout') AS value",
+    );
     expect(setting.rows).toEqual([{ value: '2147483647ms' }]);
   });
 });

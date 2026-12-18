@@ -9,12 +9,24 @@ const RAW_DISGUISING = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\p{Cf}\p{Zl}\p{Z
 
 /** What PostgreSQL answers for a route parameter that is no bigint: it quotes the caller's value. */
 function refusedValue(): Error {
-  const error = Object.assign(new Error('invalid input syntax for type bigint: "x\u001b[31m\r\n[Nest] forged\u009b2J"'), { code: '22P02' });
+  const error = Object.assign(
+    new Error('invalid input syntax for type bigint: "x\u001b[31m\r\n[Nest] forged\u009b2J"'),
+    { code: '22P02' },
+  );
   return error;
 }
 
 function setup() {
-  const service = new DatabaseService(parseEnv({ DB_HOST: 'test', DB_NAME: 'test', DB_USER: 'test', DB_SSL_MODE: 'disable', TLS_MODE: 'off', AUTH_DISABLED: 'true' }));
+  const service = new DatabaseService(
+    parseEnv({
+      DB_HOST: 'test',
+      DB_NAME: 'test',
+      DB_USER: 'test',
+      DB_SSL_MODE: 'disable',
+      TLS_MODE: 'off',
+      AUTH_DISABLED: 'true',
+    }),
+  );
   // query() and transaction() both check a client out of the pool.
   const pool = (service as unknown as { active: { pool: { connect: unknown } } }).active.pool;
   pool.connect = async () => ({
@@ -37,17 +49,23 @@ describe('DatabaseService logs a PostgreSQL error without the caller text it quo
 
   it('escapes the quoted value in the stack of a failed query', async () => {
     const { service, errors } = setup();
-    await expect(service.query('SELECT 1 WHERE $1::bigint > 0', ['x'])).rejects.toThrow('Database query failed');
+    await expect(service.query('SELECT 1 WHERE $1::bigint > 0', ['x'])).rejects.toThrow(
+      'Database query failed',
+    );
 
     const [line, stack] = errors.mock.calls[0] as [string, string];
     expect(line).toBe('PostgreSQL query failed (SQLSTATE 22P02): SELECT 1 WHERE $1::bigint > 0');
     expect(stack).not.toMatch(RAW_DISGUISING);
-    expect(stack.split('\n')[0]).toBe('Error: invalid input syntax for type bigint: "x\\u001b[31m\\u000d\\u000a[Nest] forged\\u009b2J"');
+    expect(stack.split('\n')[0]).toBe(
+      'Error: invalid input syntax for type bigint: "x\\u001b[31m\\u000d\\u000a[Nest] forged\\u009b2J"',
+    );
   });
 
   it('escapes it in the stack of a failed transaction too', async () => {
     const { service, errors } = setup();
-    await expect(service.transaction(async (executor) => executor.query('SELECT 1'))).rejects.toThrow();
+    await expect(
+      service.transaction(async (executor) => executor.query('SELECT 1')),
+    ).rejects.toThrow();
 
     const stacks = errors.mock.calls.map((call) => String(call[1]));
     expect(stacks.length).toBeGreaterThan(0);

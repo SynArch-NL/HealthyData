@@ -1,10 +1,20 @@
-import { Inject, Injectable, InternalServerErrorException, NotFoundException } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  InternalServerErrorException,
+  NotFoundException,
+} from '@nestjs/common';
 
 import { DatabaseService, type QueryExecutor } from '../db/database.service';
 import { normalizeOneDbId } from './one-db-value.db.util';
 import { getOneDbValueMappingByDataTypeId, type ResolvedValueWrite } from './one-db-value.mapping';
 import { OneDbValueRepository, type StoredValueRow } from './one-db-value.repository';
-import type { OneDbValueMapping, StoredPrimitiveValue, SupportedPrimitiveValue, ValueReadResult } from './one-db-value.types';
+import type {
+  OneDbValueMapping,
+  StoredPrimitiveValue,
+  SupportedPrimitiveValue,
+  ValueReadResult,
+} from './one-db-value.types';
 import { dateFromStoredDate, dateTimeFromStoredTimestamp } from '../../domain/lexical/date-time';
 
 @Injectable()
@@ -51,21 +61,37 @@ export class ValueReadService {
   }
 
   /**
-   * `plannedReadValue` for several values, with each float as PostgreSQL reads it back: one query on
-   * `executor` for all of them, none without a float.
+   * `plannedReadValue` for several values, with each float as PostgreSQL reads it back: one query
+   * on `executor` for all of them, none without a float.
    */
-  async plannedReadValues(resolved: readonly ResolvedValueWrite[], executor: QueryExecutor): Promise<ValueReadResult[]> {
-    const floats = resolved.flatMap((value, index) => (value.mapping.dataType === 'dtFloat' && typeof value.rawValue === 'number' ? [{ index, value: value.rawValue }] : []));
-    const readBack = await this.valueRepository.readBackReals(executor, floats.map((float) => float.value));
+  async plannedReadValues(
+    resolved: readonly ResolvedValueWrite[],
+    executor: QueryExecutor,
+  ): Promise<ValueReadResult[]> {
+    const floats = resolved.flatMap((value, index) =>
+      value.mapping.dataType === 'dtFloat' && typeof value.rawValue === 'number'
+        ? [{ index, value: value.rawValue }]
+        : [],
+    );
+    const readBack = await this.valueRepository.readBackReals(
+      executor,
+      floats.map((float) => float.value),
+    );
     const asReadBack = new Map(floats.map((float, position) => [float.index, readBack[position]!]));
-    return resolved.map((value, index) => plannedReadValue(asReadBack.has(index) ? { ...value, rawValue: asReadBack.get(index)! } : value));
+    return resolved.map((value, index) =>
+      plannedReadValue(
+        asReadBack.has(index) ? { ...value, rawValue: asReadBack.get(index)! } : value,
+      ),
+    );
   }
 
   async readValues(
     valueListIdsInput: readonly (string | number | bigint)[],
     executor?: QueryExecutor,
   ): Promise<ValueReadResult[]> {
-    const valueListIds = [...new Set(valueListIdsInput.map((id) => normalizeOneDbId(id, 'valueList.id')))];
+    const valueListIds = [
+      ...new Set(valueListIdsInput.map((id) => normalizeOneDbId(id, 'valueList.id'))),
+    ];
     const valueListRows = await this.valueRepository.findValueListsByIds(valueListIds, executor);
     const rowsById = new Map(valueListRows.map((row) => [row.id!, row]));
     const valuesByMapping = new Map<number, string[]>();
@@ -108,11 +134,15 @@ export class ValueReadService {
       const row = rowsById.get(valueListId)!;
       const mapping = getOneDbValueMappingByDataTypeId(row.dataTypeId);
       if (!mapping) {
-        throw new InternalServerErrorException(`Unsupported OneDB dataTypeId ${row.dataTypeId} for valueList ${valueListId}`);
+        throw new InternalServerErrorException(
+          `Unsupported OneDB dataTypeId ${row.dataTypeId} for valueList ${valueListId}`,
+        );
       }
       const stored = storedValues.get(`${row.dataTypeId}:${row.valueId}`);
       if (stored === undefined) {
-        throw new InternalServerErrorException(`Inconsistent OneDB valueList reference: ${valueListId} -> ${mapping.tableName}.${row.valueId}`);
+        throw new InternalServerErrorException(
+          `Inconsistent OneDB valueList reference: ${valueListId} -> ${mapping.tableName}.${row.valueId}`,
+        );
       }
       return toValueReadResult(valueListId, mapping, stored);
     });
@@ -123,13 +153,18 @@ export class ValueReadService {
  * What reading a value back gives once it is stored, computed from what the mapping writes
  * (`resolveOneDbWriteMapping`). A dry run of a transaction validates these, so that it judges what
  * the commit stores and reads back (#121). Every column returns what was written, apart from a
- * `real`, whose read-back `plannedReadValues` asks the database for, and text with a lone surrogate:
- * node-postgres encodes it as UTF-8 with U+FFFD in its place (#176), as `asStoredText` does.
+ * `real`, whose read-back `plannedReadValues` asks the database for, and text with a lone
+ * surrogate: node-postgres encodes it as UTF-8 with U+FFFD in its place (#176), as `asStoredText`
+ * does.
  */
 export function plannedReadValue(resolved: ResolvedValueWrite): ValueReadResult {
   const { mapping, qualifier } = resolved;
-  const rawValue = typeof resolved.rawValue === 'string' ? asStoredText(resolved.rawValue) : resolved.rawValue;
-  return toValueReadResult('planned', mapping, { value: rawValue as StoredPrimitiveValue, ...(qualifier !== undefined ? { qualifier: asStoredText(qualifier) } : {}) } as StoredValueRow);
+  const rawValue =
+    typeof resolved.rawValue === 'string' ? asStoredText(resolved.rawValue) : resolved.rawValue;
+  return toValueReadResult('planned', mapping, {
+    value: rawValue as StoredPrimitiveValue,
+    ...(qualifier !== undefined ? { qualifier: asStoredText(qualifier) } : {}),
+  } as StoredValueRow);
 }
 
 /** Text as PostgreSQL receives it from node-postgres: UTF-8, with U+FFFD for a lone surrogate. */
@@ -137,13 +172,19 @@ function asStoredText(text: string): string {
   return Buffer.from(text, 'utf8').toString('utf8');
 }
 
-function toValueReadResult(valueListId: string, mapping: OneDbValueMapping, stored: StoredValueRow): ValueReadResult {
+function toValueReadResult(
+  valueListId: string,
+  mapping: OneDbValueMapping,
+  stored: StoredValueRow,
+): ValueReadResult {
   return {
     valueListId,
     dataTypeId: mapping.dataTypeId,
     dataType: mapping.dataType,
     rawValue: normalizeReadValue(mapping.dataType, stored.value),
-    ...(mapping.qualifier && stored.qualifier !== undefined ? { [mapping.qualifier.field]: stored.qualifier } : {}),
+    ...(mapping.qualifier && stored.qualifier !== undefined
+      ? { [mapping.qualifier.field]: stored.qualifier }
+      : {}),
   };
 }
 
@@ -177,9 +218,9 @@ function normalizeReadValue(
 }
 
 /**
- * A stored float or double. HD stores finite values only, but a value that an earlier version stored
- * as infinity (#182) reads back in the canonical XSD form, `INF` or `-INF`, not as JavaScript's
- * `Infinity`, which is no XSD lexical form.
+ * A stored float or double. HD stores finite values only, but a value that an earlier version
+ * stored as infinity (#182) reads back in the canonical XSD form, `INF` or `-INF`, not as
+ * JavaScript's `Infinity`, which is no XSD lexical form.
  */
 function normalizeFloatingPointReadValue(rawValue: StoredPrimitiveValue): SupportedPrimitiveValue {
   if (rawValue === Number.POSITIVE_INFINITY) return 'INF';
@@ -217,14 +258,16 @@ function normalizeTimeReadValue(rawValue: StoredPrimitiveValue): string {
 
 /**
  * The stored `timestamp`, in UTC, as an `xsd:dateTime`. `DatabaseService` reads it as PostgreSQL's
- * text: a `Date` that node-postgres would build from it goes through the process's local time, which
- * moves the instants in a daylight-saving gap and loses the microseconds.
+ * text: a `Date` that node-postgres would build from it goes through the process's local time,
+ * which moves the instants in a daylight-saving gap and loses the microseconds.
  */
 function normalizeDateTimeReadValue(rawValue: StoredPrimitiveValue): string {
   const dateTime = typeof rawValue === 'string' ? dateTimeFromStoredTimestamp(rawValue) : undefined;
 
   if (dateTime === undefined) {
-    throw new InternalServerErrorException('dtDateTime values must round-trip as timestamp text in UTC');
+    throw new InternalServerErrorException(
+      'dtDateTime values must round-trip as timestamp text in UTC',
+    );
   }
 
   return dateTime;

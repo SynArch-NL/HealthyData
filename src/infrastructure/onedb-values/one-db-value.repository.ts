@@ -186,16 +186,26 @@ export class OneDbValueRepository {
     dataTypeId: number,
     valueId: string,
   ): Promise<string> {
-    const result = await executor.query<{ id: string | number | bigint }>(
+    // DO NOTHING, not an upsert that sets a column to itself: onedb_api may not update a stored
+    // row (#152). A stored row is read by a second statement, which in a write transaction (READ
+    // COMMITTED) sees what other transactions committed before it.
+    const inserted = await executor.query<{ id: string | number | bigint }>(
       `INSERT INTO "valueList" ("dataTypeId", "valueId")
        VALUES ($1, $2)
-       ON CONFLICT ("dataTypeId", "valueId") DO UPDATE
-       SET "dataTypeId" = EXCLUDED."dataTypeId"
+       ON CONFLICT ("dataTypeId", "valueId") DO NOTHING
        RETURNING "id"`,
       [dataTypeId, valueId],
     );
+    const id =
+      inserted.rows[0]?.id ??
+      (
+        await executor.query<{ id: string | number | bigint }>(
+          `SELECT "id" FROM "valueList" WHERE "dataTypeId" = $1 AND "valueId" = $2`,
+          [dataTypeId, valueId],
+        )
+      ).rows[0]?.id;
 
-    return normalizeOneDbId(result.rows[0]?.id, 'valueList.id');
+    return normalizeOneDbId(id, 'valueList.id');
   }
 
   async insertValueLists(
@@ -205,20 +215,27 @@ export class OneDbValueRepository {
   ): Promise<Array<{ id: string; valueId: string }>> {
     if (valueIds.length === 0) return [];
     // Two inputs can resolve to one stored value that only the database decides, such as strings
-    // that differ only in a lone surrogate, which PostgreSQL stores as U+FFFD. Naming that row
-    // twice would make the upsert affect it twice in one statement (SQLSTATE 21000), so each value
-    // id goes in once.
+    // that differ only in a lone surrogate, which PostgreSQL stores as U+FFFD. Each value id goes
+    // in once, so that the result has one row per stored value.
     const distinctValueIds = [...new Set(valueIds)];
-    const result = await executor.query<{
-      id: string | number | bigint;
-      valueId: string | number | bigint;
-    }>(
+    // DO NOTHING, as in insertValueList; the second statement reads the new and the stored rows.
+    await executor.query(
       `INSERT INTO "valueList" ("dataTypeId", "valueId")
        SELECT $1::bigint, "input"."valueId"
        FROM unnest($2::bigint[]) WITH ORDINALITY AS "input"("valueId", "position")
        ORDER BY "input"."position"
-       ON CONFLICT ("dataTypeId", "valueId") DO UPDATE SET "valueId" = EXCLUDED."valueId"
-       RETURNING "id", "valueId"`,
+       ON CONFLICT ("dataTypeId", "valueId") DO NOTHING`,
+      [dataTypeId, distinctValueIds],
+    );
+    const result = await executor.query<{
+      id: string | number | bigint;
+      valueId: string | number | bigint;
+    }>(
+      `SELECT "stored"."id", "stored"."valueId"
+       FROM unnest($2::bigint[]) WITH ORDINALITY AS "input"("valueId", "position")
+       INNER JOIN "valueList" AS "stored"
+         ON "stored"."dataTypeId" = $1::bigint AND "stored"."valueId" = "input"."valueId"
+       ORDER BY "input"."position"`,
       [dataTypeId, distinctValueIds],
     );
     return result.rows.map((row) => ({

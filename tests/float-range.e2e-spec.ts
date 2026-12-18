@@ -7,6 +7,7 @@ import { configureHttpApp } from '../src/app.setup';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
 import { authenticateAsTestClient } from './auth/test-client.helper';
 import {
+  asRole,
   configureOneDbTestEnv,
   ensureOneDbTestDatabase,
   ensureOneDbTestSchema,
@@ -129,7 +130,7 @@ describe('A float beyond the float range', () => {
       ).statusCode,
     ).toBe(201);
     expect((await post(triple({ term: `"1.5"^^<${XSD}float>` }))).statusCode).toBe(201);
-    await db.query(`UPDATE "dtFloat" SET "value" = '${stored}'::real`);
+    await db.query(asRole('onedb_owner', `UPDATE "dtFloat" SET "value" = '${stored}'::real`));
     expect(await floats()).toEqual([
       expect.objectContaining({ rawValue: read, rdfTerm: `"${read}"^^xsd:float` }),
     ]);
@@ -160,7 +161,12 @@ describe('A float beyond the float range', () => {
       const finite = stored === 'Infinity' ? '1.5' : '-1.5';
       expect((await post(triple({ term: `"${finite}"^^<${XSD}float>` }))).statusCode).toBe(201);
       // Only the data's value: the bound of the shape is a float too.
-      await db.query(`UPDATE "dtFloat" SET "value" = '${stored}'::real WHERE "value" = ${finite}`);
+      await db.query(
+        asRole(
+          'onedb_owner',
+          `UPDATE "dtFloat" SET "value" = '${stored}'::real WHERE "value" = ${finite}`,
+        ),
+      );
       expect(await floats()).toEqual(
         expect.arrayContaining([
           expect.objectContaining({ rawValue: stored === 'Infinity' ? 'INF' : '-INF' }),

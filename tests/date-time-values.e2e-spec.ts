@@ -13,6 +13,7 @@ import { configureHttpApp } from '../src/app.setup';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
 import { authenticateAsTestClient } from './auth/test-client.helper';
 import {
+  asRole,
   configureOneDbTestEnv,
   ensureOneDbTestDatabase,
   ensureOneDbTestSchema,
@@ -104,8 +105,10 @@ describe('xsd:dateTime and xsd:date values against PostgreSQL', () => {
   it('reads stored dates outside 0001 to 9999 and keeps writing', async () => {
     const created = await write('2026-04-15T13:45:00Z', 'xsd:dateTime');
     const date = await write('2026-04-15', 'xsd:date');
-    await db.query(`UPDATE "dtDateTime" SET "value" = '10000-01-01 04:59:59'`);
-    await db.query(`UPDATE "dtDate" SET "value" = '0044-03-15 BC'`);
+    await db.query(
+      asRole('onedb_owner', `UPDATE "dtDateTime" SET "value" = '10000-01-01 04:59:59'`),
+    );
+    await db.query(asRole('onedb_owner', `UPDATE "dtDate" SET "value" = '0044-03-15 BC'`));
     expect(await readBack(created.json().tripleId)).toBe('10000-01-01T04:59:59.000Z');
     expect(await readBack(date.json().tripleId)).toBe('-0043-03-15');
     const other = await app.inject({

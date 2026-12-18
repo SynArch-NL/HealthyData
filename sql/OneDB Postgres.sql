@@ -293,4 +293,24 @@ CREATE INDEX IF NOT EXISTS idx_valuelist_datatypeid ON "valueList" ("dataTypeId"
 
 REVOKE INSERT, UPDATE, DELETE ON TABLE "dataTypes" FROM PUBLIC;
 
+-- onedb_api, the role HD connects as, reads rows, adds rows and deletes triples (ADR 0008); "OneDB
+-- API Role.sql" grants that. Until 18 December 2026 that file also granted UPDATE and DELETE on every
+-- table, and it is applied once, to a new volume, while this file is applied on every start: so this
+-- file takes them back from a database that has them. The database owner granted them, and takes
+-- them back. A conversion, removed again once every database has had it.
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'onedb_api')
+    AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'onedb_owner')
+  THEN
+    REVOKE UPDATE, TRUNCATE, REFERENCES, TRIGGER ON ALL TABLES IN SCHEMA public FROM onedb_api;
+    IF has_table_privilege('onedb_api', '"valueList"', 'DELETE') THEN
+      REVOKE DELETE ON ALL TABLES IN SCHEMA public FROM onedb_api;
+      GRANT DELETE ON TABLE "Triples" TO onedb_api;
+    END IF;
+    ALTER DEFAULT PRIVILEGES FOR ROLE onedb_owner IN SCHEMA public
+      REVOKE UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER ON TABLES FROM onedb_api;
+  END IF;
+END $$;
+
 COMMIT;

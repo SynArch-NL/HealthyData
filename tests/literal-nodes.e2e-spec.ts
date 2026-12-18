@@ -8,6 +8,7 @@ import { DatabaseService } from '../src/infrastructure/db/database.service';
 import { CoreDatasetRepository, type CoreTerm } from '../src/validation/shacl/core-dataset';
 import { authenticateAsTestClient } from './auth/test-client.helper';
 import {
+  asRole,
   configureOneDbTestEnv,
   ensureOneDbTestDatabase,
   ensureOneDbTestSchema,
@@ -222,7 +223,7 @@ describe.each([false, true])('Literals as nodes, with incremental validation %s'
     expect(stored.statusCode, stored.body).toBe(201);
     const other = await post(triple(`${EX}x`, `${EX}q`, term('"b"')));
     expect(other.statusCode, other.body).toBe(201);
-    await db.query(`UPDATE "dtFloat" SET "value" = 'Infinity'::real`);
+    await db.query(asRole('onedb_owner', `UPDATE "dtFloat" SET "value" = 'Infinity'::real`));
     const deletion = { deleteTripleIds: [stored.json().tripleId], insert: [] };
     const dryRun = await transaction({ ...deletion, dryRun: true });
     expect(dryRun.statusCode, dryRun.body).toBe(200);

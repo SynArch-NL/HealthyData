@@ -239,7 +239,7 @@ By default, batch writes return the expanded triple for each successful input. A
 1. Send the change with `dryRun: true`. The response contains `expectedStateHash` (a SHA-256 of the exact graphs of all affected subjects), the counts and the validation report of the intended end state. The report judges the inserted values as storage will hold and read them back (a decimal `"1.50"` as `1.5`, a time `"13:45:00.10"` as `13:45:00.1`, a float as PostgreSQL writes its 32-bit value, `"133.203125"` as `133.20312`), so it gives the commit's verdict, and a value that HD's storage mapping refuses answers `400` here as it would at the commit. Nothing is written.
 2. Send the same change with `dryRun: false` and that hash. If an ID to delete is missing or duplicated, or the affected graphs have changed since the dry run, the route answers `409`. A violation answers `400` and rolls back the whole transaction.
 
-Only the designated triples are deleted; shared values and other graphs stay.
+Only the designated triples are deleted; shared values and other graphs stay. A value also stays after its last triple is deleted, and a later write of it uses it again; the database owner erases it ([`docs/operations/erasing-values.md`](../operations/erasing-values.md), ADR 0008).
 
 ## Validation API
 

@@ -5,6 +5,7 @@ import {
   forbiddenImports,
   literals,
   loadSource,
+  longLines,
   optionalInjections,
   probedCollaborators,
   type Source,
@@ -163,6 +164,10 @@ describe('The rules for the code of src/', () => {
     });
   });
 
+  it('a line is longer than 100 characters only for a string, a template or a regular expression', () => {
+    expect(longLines(source, 100)).toEqual([]);
+  });
+
   it('a log line has the text of an error only through escapeLogText or stackForLog', () => {
     expectOnly(unescapedErrorsInLogs(source), {
       known: {
@@ -234,7 +239,28 @@ describe('The rules for the code of src/', () => {
       'rollback',
       'The write is kept after COMMIT',
     ];
+    // Lines of a sample, and whether the check of the line width sees them.
+    const WIDTH: ReadonlyArray<readonly [line: string, seen: boolean]> = [
+      [`// ${'x'.repeat(97)}`, false],
+      [`// ${'x'.repeat(98)}`, true],
+      [`/** ${'doc '.repeat(30)}*/`, true],
+      [`export function f(): string {`, false],
+      [`  // ${'comment '.repeat(13)}`, true],
+      [`  return '${'text '.repeat(30)}';`, false],
+      [`}`, false],
+      [
+        `export const b = (a: string) => \`${'text '.repeat(20)}\${a}${'text '.repeat(10)}\`;`,
+        false,
+      ],
+      [`export const c = /${'x'.repeat(100)}/;`, false],
+      [
+        `export const e = (a: string) => \`\${a.split('').map((x) => \`\${x}\`).join('${'-'.repeat(60)}')}\`;`,
+        false,
+      ],
+      [`export const d = [${'1, '.repeat(40)}1];`, true],
+    ];
     const SAMPLES: Record<string, string> = {
+      'src/api/width.sample.ts': WIDTH.map(([line]) => line).join('\n'),
       'src/domain/sample.ts': `
         import type { A } from '../infrastructure/onedb-triples/triple.types';
         export { B } from '../common/log-text';
@@ -448,6 +474,14 @@ describe('The rules for the code of src/', () => {
       ],
     ])('%s', (_rule, find, expected) => {
       expect(inSamples(find).sort()).toEqual([...expected].sort());
+    });
+
+    it('line width', () => {
+      expect(longLines(withSamples, 100).filter((found) => found.includes('width.sample'))).toEqual(
+        WIDTH.filter(([, seen]) => seen)
+          .map(([line]) => `src/api/width.sample.ts: ${line.trim().slice(0, 60)}`)
+          .sort(),
+      );
     });
 
     it('SQL', () => {

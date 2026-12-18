@@ -280,6 +280,48 @@ export function literals(source: Source, pattern: RegExp): string[] {
   });
 }
 
+// ------------------------------------------------------------------------------------ line width
+
+/**
+ * Lines of src/ longer than `width` characters, also when the characters of their strings,
+ * templates (with their substitutions) and regular expressions are left out: the formatter breaks
+ * code and leaves those as they are, so what is left is a comment or code it did not format. One
+ * line per violation: the file and the start of the line.
+ */
+export function longLines(source: Source, width: number): string[] {
+  const found: string[] = [];
+  for (const file of source.files) {
+    const spans: Array<[number, number]> = [];
+    walk(file, (node) => {
+      if (
+        ts.isStringLiteralLike(node) ||
+        ts.isTemplateExpression(node) ||
+        ts.isRegularExpressionLiteral(node)
+      ) {
+        const [from, to] = [node.getStart(file), node.getEnd()];
+        // A literal inside a substitution of a template is already counted with the template.
+        const outer = spans.at(-1);
+        if (outer && from < outer[1]) outer[1] = Math.max(outer[1], to);
+        else spans.push([from, to]);
+      }
+    });
+    let start = 0;
+    for (const line of file.text.split('\n')) {
+      const end = start + line.length;
+      if (line.length > width) {
+        const literal = spans.reduce(
+          (sum, [from, to]) => sum + Math.max(0, Math.min(to, end) - Math.max(from, start)),
+          0,
+        );
+        if (line.length - literal > width)
+          found.push(`${pathOf(file.fileName)}: ${line.trim().slice(0, 60)}`);
+      }
+      start = end + 1;
+    }
+  }
+  return found.sort();
+}
+
 // ------------------------------------------------------------------------------------------ logs
 
 const LOG_METHODS = new Set(['log', 'info', 'warn', 'error', 'debug', 'verbose', 'trace', 'fatal']);

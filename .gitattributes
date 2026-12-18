@@ -3,3 +3,8 @@
 *.mts text eol=lf
 *.js text eol=lf
 *.mjs text eol=lf
+*.cts text eol=lf
+*.cjs text eol=lf
+*.tsx text eol=lf
+*.jsx text eol=lf
+biome.json text eol=lf

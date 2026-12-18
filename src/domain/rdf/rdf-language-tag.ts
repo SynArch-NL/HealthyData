@@ -32,8 +32,15 @@ export function normalizeLanguageTag(tag: string): string | undefined {
   // The extensions start at the first singleton; the private use part (after `x`) has no uniqueness rule.
   const firstSingleton = subtags.findIndex((subtag, index) => index > 0 && subtag.length === 1);
   const privateUse = subtags.indexOf('x');
-  const variants = subtags.slice(1, firstSingleton === -1 ? undefined : firstSingleton).filter((subtag) => VARIANT.test(subtag));
-  const singletons = subtags.slice(1, privateUse === -1 ? undefined : privateUse).filter((subtag) => subtag.length === 1);
+  const variants = subtags
+    .slice(1, firstSingleton === -1 ? undefined : firstSingleton)
+    .filter((subtag) => VARIANT.test(subtag));
+  const singletons = subtags
+    .slice(1, privateUse === -1 ? undefined : privateUse)
+    .filter((subtag) => subtag.length === 1);
 
-  return new Set(variants).size === variants.length && new Set(singletons).size === singletons.length ? normalized : undefined;
+  return new Set(variants).size === variants.length &&
+    new Set(singletons).size === singletons.length
+    ? normalized
+    : undefined;
 }

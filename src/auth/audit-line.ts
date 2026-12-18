@@ -8,7 +8,9 @@ import { boundedText, escapeLogText, LOG_TEXT_MAX_LENGTH, routeForLog } from '..
  * a logger of its own, in the format of the application's, so that LOG_LEVEL, which sets the
  * application's levels, cannot drop the audit trail.
  */
-export const auditLog = new ConsoleLogger('Audit', { logLevels: ['log', 'warn', 'error', 'fatal'] });
+export const auditLog = new ConsoleLogger('Audit', {
+  logLevels: ['log', 'warn', 'error', 'fatal'],
+});
 
 const peers = new WeakMap<object, string>();
 

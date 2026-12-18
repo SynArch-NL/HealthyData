@@ -21,7 +21,10 @@ function databaseOn(databaseName: string): { service: DatabaseService; statement
     if (sql.includes('current_database()')) {
       return { rows: [{ databaseName }], rowCount: 1 };
     }
-    return { rows: [{ tableName: 'dataTypes' }, { tableName: 'valueList' }, { tableName: 'Triples' }], rowCount: 3 };
+    return {
+      rows: [{ tableName: 'dataTypes' }, { tableName: 'valueList' }, { tableName: 'Triples' }],
+      rowCount: 3,
+    };
   });
   return { service: { query } as unknown as DatabaseService, statements };
 }
@@ -34,7 +37,9 @@ describe('the test database guard', () => {
 
   it('allows the default test database, with or without TEST_DB_DISPOSABLE', () => {
     expect(() => assertDisposableTestDatabase(ONEDB_TEST_DATABASE, {})).not.toThrow();
-    expect(() => assertDisposableTestDatabase(ONEDB_TEST_DATABASE, { TEST_DB_DISPOSABLE: 'other' })).not.toThrow();
+    expect(() =>
+      assertDisposableTestDatabase(ONEDB_TEST_DATABASE, { TEST_DB_DISPOSABLE: 'other' }),
+    ).not.toThrow();
   });
 
   it('refuses any other database and names the guard and its opt-in', () => {
@@ -45,13 +50,27 @@ describe('the test database guard', () => {
   });
 
   it('allows another database only when TEST_DB_DISPOSABLE names exactly that one', () => {
-    expect(() => assertDisposableTestDatabase('onedb_ci', { TEST_DB_DISPOSABLE: 'onedb_ci' })).not.toThrow();
-    expect(() => assertDisposableTestDatabase('onedb', { TEST_DB_DISPOSABLE: 'onedb_ci' })).toThrow('Test database guard');
-    expect(() => assertDisposableTestDatabase('onedb', { TEST_DB_DISPOSABLE: 'true' })).toThrow('Test database guard');
-    expect(() => assertDisposableTestDatabase('OneDB', { TEST_DB_DISPOSABLE: 'onedb' })).toThrow('Test database guard');
-    expect(() => assertDisposableTestDatabase(`${ONEDB_TEST_DATABASE}_keep`, {})).toThrow('Test database guard');
-    expect(() => assertDisposableTestDatabase('', { TEST_DB_DISPOSABLE: '' })).toThrow('a connection without a database name');
-    expect(() => assertDisposableTestDatabase(undefined, {})).toThrow('a connection without a database name');
+    expect(() =>
+      assertDisposableTestDatabase('onedb_ci', { TEST_DB_DISPOSABLE: 'onedb_ci' }),
+    ).not.toThrow();
+    expect(() => assertDisposableTestDatabase('onedb', { TEST_DB_DISPOSABLE: 'onedb_ci' })).toThrow(
+      'Test database guard',
+    );
+    expect(() => assertDisposableTestDatabase('onedb', { TEST_DB_DISPOSABLE: 'true' })).toThrow(
+      'Test database guard',
+    );
+    expect(() => assertDisposableTestDatabase('OneDB', { TEST_DB_DISPOSABLE: 'onedb' })).toThrow(
+      'Test database guard',
+    );
+    expect(() => assertDisposableTestDatabase(`${ONEDB_TEST_DATABASE}_keep`, {})).toThrow(
+      'Test database guard',
+    );
+    expect(() => assertDisposableTestDatabase('', { TEST_DB_DISPOSABLE: '' })).toThrow(
+      'a connection without a database name',
+    );
+    expect(() => assertDisposableTestDatabase(undefined, {})).toThrow(
+      'a connection without a database name',
+    );
   });
 
   it('stops ensureOneDbTestDatabase before it connects', async () => {
@@ -114,9 +133,13 @@ describe('the test database guard', () => {
   it('empties the default test database, apart from the datatype catalog', async () => {
     const reset = databaseOn(ONEDB_TEST_DATABASE);
     await resetOneDbTestData(reset.service);
-    const [, tables] = /^SET ROLE onedb_owner; TRUNCATE TABLE (.*) RESTART IDENTITY;/.exec(reset.statements.at(-1)!)!;
+    const [, tables] = /^SET ROLE onedb_owner; TRUNCATE TABLE (.*) RESTART IDENTITY;/.exec(
+      reset.statements.at(-1)!,
+    )!;
     expect(tables!.split(', ').length).toBeGreaterThan(15);
-    expect(tables!.split(', ')).toEqual(expect.arrayContaining(['"Triples"', '"valueList"', '"dtShort"', '"languageTags"']));
+    expect(tables!.split(', ')).toEqual(
+      expect.arrayContaining(['"Triples"', '"valueList"', '"dtShort"', '"languageTags"']),
+    );
     expect(tables).not.toContain('dataTypes');
   });
 });

@@ -16,24 +16,46 @@ import { parseEnv } from '../../src/validation/env.schema';
 import { authClientsJson, bearer, type TestClient } from './test-client.helper';
 
 const reader: TestClient = { id: 'reader', secret: generateSecret(), scopes: ['triples:read'] };
-const writer: TestClient = { id: 'writer', secret: generateSecret(), scopes: ['triples:read', 'triples:write'] };
+const writer: TestClient = {
+  id: 'writer',
+  secret: generateSecret(),
+  scopes: ['triples:read', 'triples:write'],
+};
 const rotated: TestClient = { id: 'rotated', secret: generateSecret(), scopes: ['triples:read'] };
 const nextSecret = generateSecret();
 
 /** Echoes the request client as the code below the controller sees it. */
 function echo() {
   const client = currentRequestClient();
-  return client ? { id: client.id, credential: client.credential, scopes: [...client.scopes].sort(), onBehalfOf: client.onBehalfOf ?? null } : null;
+  return client
+    ? {
+        id: client.id,
+        credential: client.credential,
+        scopes: [...client.scopes].sort(),
+        onBehalfOf: client.onBehalfOf ?? null,
+      }
+    : null;
 }
 
 @Controller()
 class ProbeController {
-  @Public() @Get('open') open() { return { client: echo() }; }
+  @Public() @Get('open') open() {
+    return { client: echo() };
+  }
   // A real await before the client is read: concurrent requests interleave here.
-  @RequireScopes('triples:read') @Get('read') async read() { await new Promise((resolve) => setTimeout(resolve, Math.random() * 20)); return { client: echo() }; }
-  @RequireScopes('triples:write') @Post('write') @HttpCode(200) write() { return { client: echo() }; }
-  @RequireScopes('triples:transaction') @Post('transaction') @HttpCode(200) transaction() { return { client: echo() }; }
-  @Get('unscoped') unscoped() { return { client: echo() }; }
+  @RequireScopes('triples:read') @Get('read') async read() {
+    await new Promise((resolve) => setTimeout(resolve, Math.random() * 20));
+    return { client: echo() };
+  }
+  @RequireScopes('triples:write') @Post('write') @HttpCode(200) write() {
+    return { client: echo() };
+  }
+  @RequireScopes('triples:transaction') @Post('transaction') @HttpCode(200) transaction() {
+    return { client: echo() };
+  }
+  @Get('unscoped') unscoped() {
+    return { client: echo() };
+  }
 }
 
 describe('ClientAuthGuard', () => {
@@ -46,10 +68,18 @@ describe('ClientAuthGuard', () => {
 
   async function start(env: Record<string, string> = {}): Promise<NestFastifyApplication> {
     const config = parseEnv({
-      DB_HOST: 'test', DB_NAME: 'test', DB_USER: 'test', DB_SSL_MODE: 'disable', TLS_MODE: 'off',
+      DB_HOST: 'test',
+      DB_NAME: 'test',
+      DB_USER: 'test',
+      DB_SSL_MODE: 'disable',
+      TLS_MODE: 'off',
       AUTH_CLIENTS: JSON.stringify([
         ...JSON.parse(authClientsJson([reader, writer])),
-        { id: rotated.id, scopes: rotated.scopes, secretHashes: [hashSecret(rotated.secret), hashSecret(nextSecret)] },
+        {
+          id: rotated.id,
+          scopes: rotated.scopes,
+          secretHashes: [hashSecret(rotated.secret), hashSecret(nextSecret)],
+        },
         { id: 'cert-only', scopes: ['triples:read'], certificateSubject: 'cert-only' },
       ]),
       ...env,
@@ -98,7 +128,12 @@ describe('ClientAuthGuard', () => {
       expect(response.headers['www-authenticate']).toBe('Bearer');
       const { timestamp, ...body } = response.json();
       expect(typeof timestamp).toBe('string');
-      expect(body).toEqual({ statusCode: 401, message: 'Authentication required', method: 'GET', path: '/read' });
+      expect(body).toEqual({
+        statusCode: 401,
+        message: 'Authentication required',
+        method: 'GET',
+        path: '/read',
+      });
     }
   });
 
@@ -107,7 +142,10 @@ describe('ClientAuthGuard', () => {
     const response = await request('POST', '/write', { authorization: bearer(reader) });
     expect(response.statusCode).toBe(403);
     expect(response.headers['www-authenticate']).toBeUndefined();
-    expect(response.json()).toMatchObject({ statusCode: 403, message: 'triples:write scope required' });
+    expect(response.json()).toMatchObject({
+      statusCode: 403,
+      message: 'triples:write scope required',
+    });
   });
 
   it('passes a client with the scope and makes it the current request client', async () => {
@@ -115,21 +153,37 @@ describe('ClientAuthGuard', () => {
     expect((await request('GET', '/read', { authorization: bearer(reader) })).json()).toEqual({
       client: { id: 'reader', credential: 'bearer', scopes: ['triples:read'], onBehalfOf: null },
     });
-    expect((await request('POST', '/write', { authorization: bearer(writer) })).statusCode).toBe(200);
+    expect((await request('POST', '/write', { authorization: bearer(writer) })).statusCode).toBe(
+      200,
+    );
   });
 
   it('accepts every secret of a rotation', async () => {
     await start();
-    expect((await request('GET', '/read', { authorization: bearer(rotated) })).statusCode).toBe(200);
-    expect((await request('GET', '/read', { authorization: bearer({ ...rotated, secret: nextSecret }) })).statusCode).toBe(200);
+    expect((await request('GET', '/read', { authorization: bearer(rotated) })).statusCode).toBe(
+      200,
+    );
+    expect(
+      (await request('GET', '/read', { authorization: bearer({ ...rotated, secret: nextSecret }) }))
+        .statusCode,
+    ).toBe(200);
   });
 
   it('keeps clients of concurrent requests apart', async () => {
     await start();
-    const responses = await Promise.all(Array.from({ length: 20 }, (_, index) =>
-      request('GET', '/read', { authorization: bearer(index % 2 ? reader : writer), 'x-on-behalf-of': `user-${index}` })));
+    const responses = await Promise.all(
+      Array.from({ length: 20 }, (_, index) =>
+        request('GET', '/read', {
+          authorization: bearer(index % 2 ? reader : writer),
+          'x-on-behalf-of': `user-${index}`,
+        }),
+      ),
+    );
     responses.forEach((response, index) => {
-      expect(response.json().client).toMatchObject({ id: index % 2 ? 'reader' : 'writer', onBehalfOf: `user-${index}` });
+      expect(response.json().client).toMatchObject({
+        id: index % 2 ? 'reader' : 'writer',
+        onBehalfOf: `user-${index}`,
+      });
     });
   });
 
@@ -138,19 +192,57 @@ describe('ClientAuthGuard', () => {
     // As Node hands a header over: one Latin-1 character per byte of the UTF-8 the client sent.
     const wire = (value: string) => Buffer.from(value, 'utf8').toString('latin1');
     const actor = 'https://example.test/actor/42?name=Jäne Döe&x=€';
-    expect((await request('GET', '/read', { authorization: bearer(reader), 'x-on-behalf-of': wire(actor) })).json().client.onBehalfOf).toBe(actor);
-    expect((await request('GET', '/read', { authorization: bearer(reader), 'x-on-behalf-of': 'x'.repeat(256) })).statusCode).toBe(200);
+    expect(
+      (
+        await request('GET', '/read', {
+          authorization: bearer(reader),
+          'x-on-behalf-of': wire(actor),
+        })
+      ).json().client.onBehalfOf,
+    ).toBe(actor);
+    expect(
+      (
+        await request('GET', '/read', {
+          authorization: bearer(reader),
+          'x-on-behalf-of': 'x'.repeat(256),
+        })
+      ).statusCode,
+    ).toBe(200);
     // 256 characters, 512 bytes.
-    expect((await request('GET', '/read', { authorization: bearer(reader), 'x-on-behalf-of': wire('ä'.repeat(256)) })).statusCode).toBe(200);
+    expect(
+      (
+        await request('GET', '/read', {
+          authorization: bearer(reader),
+          'x-on-behalf-of': wire('ä'.repeat(256)),
+        })
+      ).statusCode,
+    ).toBe(200);
 
-    for (const value of ['x'.repeat(257), wire('ä'.repeat(257)), 'tab\there', 'bell\u0007', 'del\u007f', 'latin1 \u00e9 alone', wire('next line \u0085'),
-      wire('soft\u00adhyphen'), wire('line\u2028break'), wire('bidi\u202eoverride')]) {
-      const response = await request('GET', '/read', { authorization: bearer(reader), 'x-on-behalf-of': value });
+    for (const value of [
+      'x'.repeat(257),
+      wire('ä'.repeat(257)),
+      'tab\there',
+      'bell\u0007',
+      'del\u007f',
+      'latin1 \u00e9 alone',
+      wire('next line \u0085'),
+      wire('soft\u00adhyphen'),
+      wire('line\u2028break'),
+      wire('bidi\u202eoverride'),
+    ]) {
+      const response = await request('GET', '/read', {
+        authorization: bearer(reader),
+        'x-on-behalf-of': value,
+      });
       expect(response.statusCode, JSON.stringify(value)).toBe(400);
-      expect(response.json().message).toBe('x-on-behalf-of must be at most 256 printable characters');
+      expect(response.json().message).toBe(
+        'x-on-behalf-of must be at most 256 printable characters',
+      );
     }
     // Authentication comes first: without credentials the header is not looked at.
-    expect((await request('GET', '/read', { 'x-on-behalf-of': 'x'.repeat(300) })).statusCode).toBe(401);
+    expect((await request('GET', '/read', { 'x-on-behalf-of': 'x'.repeat(300) })).statusCode).toBe(
+      401,
+    );
   });
 
   it('refuses a route that names no scope, even to a client with every scope', async () => {
@@ -167,8 +259,13 @@ describe('ClientAuthGuard', () => {
     expect(response.json().client).toMatchObject({ id: 'anonymous', credential: 'none' });
     expect(response.json().client.scopes).toHaveLength(6);
     // Presented credentials are still checked.
-    expect((await request('POST', '/write', { authorization: bearer(reader) })).statusCode).toBe(403);
-    expect((await request('POST', '/write', { authorization: bearer({ ...reader, secret: 'wrong' }) })).statusCode).toBe(401);
+    expect((await request('POST', '/write', { authorization: bearer(reader) })).statusCode).toBe(
+      403,
+    );
+    expect(
+      (await request('POST', '/write', { authorization: bearer({ ...reader, secret: 'wrong' }) }))
+        .statusCode,
+    ).toBe(401);
   });
 
   describe('the removed x-triple-mutation-token', () => {
@@ -178,19 +275,35 @@ describe('ClientAuthGuard', () => {
         const response = await request('POST', url, { 'x-triple-mutation-token': 'x'.repeat(40) });
         expect(response.statusCode, url).toBe(401);
         expect(response.headers['www-authenticate']).toBe('Bearer');
-        expect(response.json()).toMatchObject({ statusCode: 401, message: 'Authentication required', path: url });
+        expect(response.json()).toMatchObject({
+          statusCode: 401,
+          message: 'Authentication required',
+          path: url,
+        });
       }
     });
 
     it('adds no scope to a bearer client presented with it', async () => {
       await start();
-      const response = await request('POST', '/transaction', { authorization: bearer(reader), 'x-triple-mutation-token': 'x'.repeat(40) });
+      const response = await request('POST', '/transaction', {
+        authorization: bearer(reader),
+        'x-triple-mutation-token': 'x'.repeat(40),
+      });
       expect(response.statusCode).toBe(403);
       expect(response.json().message).toBe('triples:transaction scope required');
-      expect((await request('GET', '/read', { authorization: bearer(reader), 'x-triple-mutation-token': 'x'.repeat(40) })).json().client).toEqual({
-        id: 'reader', credential: 'bearer', scopes: ['triples:read'], onBehalfOf: null,
+      expect(
+        (
+          await request('GET', '/read', {
+            authorization: bearer(reader),
+            'x-triple-mutation-token': 'x'.repeat(40),
+          })
+        ).json().client,
+      ).toEqual({
+        id: 'reader',
+        credential: 'bearer',
+        scopes: ['triples:read'],
+        onBehalfOf: null,
       });
     });
   });
 });
-

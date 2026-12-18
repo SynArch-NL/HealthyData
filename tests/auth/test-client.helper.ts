@@ -13,11 +13,21 @@ export interface TestClient {
   scopes: readonly Scope[];
 }
 
-export const TEST_CLIENT: TestClient = { id: TEST_CLIENT_ID, secret: TEST_CLIENT_SECRET, scopes: ALL_SCOPES };
+export const TEST_CLIENT: TestClient = {
+  id: TEST_CLIENT_ID,
+  secret: TEST_CLIENT_SECRET,
+  scopes: ALL_SCOPES,
+};
 
 /** `AUTH_CLIENTS` for the given clients: the hash of each secret, never the secret. */
 export function authClientsJson(clients: readonly TestClient[] = [TEST_CLIENT]): string {
-  return JSON.stringify(clients.map((client) => ({ id: client.id, scopes: client.scopes, secretHashes: [hashSecret(client.secret)] })));
+  return JSON.stringify(
+    clients.map((client) => ({
+      id: client.id,
+      scopes: client.scopes,
+      secretHashes: [hashSecret(client.secret)],
+    })),
+  );
 }
 
 export function bearer(client: Pick<TestClient, 'id' | 'secret'> = TEST_CLIENT): string {
@@ -47,10 +57,16 @@ export function configureTestAuthEnv(clients: readonly TestClient[] = [TEST_CLIE
  * Sends every request of the app as the test client unless the test sets `authorization` itself
  * (an empty value sends none). Call it before `app.init()`.
  */
-export function authenticateAsTestClient(app: NestFastifyApplication, client: Pick<TestClient, 'id' | 'secret'> = TEST_CLIENT): void {
-  app.getHttpAdapter().getInstance().addHook('onRequest', async (request) => {
-    if (request.headers.authorization === undefined) {
-      request.headers.authorization = bearer(client);
-    }
-  });
+export function authenticateAsTestClient(
+  app: NestFastifyApplication,
+  client: Pick<TestClient, 'id' | 'secret'> = TEST_CLIENT,
+): void {
+  app
+    .getHttpAdapter()
+    .getInstance()
+    .addHook('onRequest', async (request) => {
+      if (request.headers.authorization === undefined) {
+        request.headers.authorization = bearer(client);
+      }
+    });
 }

@@ -1,7 +1,12 @@
 import type { FastifyRequest } from 'fastify';
 import { describe, expect, it } from 'vitest';
 
-import { AUDIT_TEXT_MAX_LENGTH, auditJson, auditRoute, boundedText } from '../../src/auth/audit-line';
+import {
+  AUDIT_TEXT_MAX_LENGTH,
+  auditJson,
+  auditRoute,
+  boundedText,
+} from '../../src/auth/audit-line';
 
 describe('audit lines', () => {
   it('escapes characters that could break or disguise a line, and parses back to the same value', () => {
@@ -11,12 +16,19 @@ describe('audit lines', () => {
     const json = auditJson({ subject: value, count: 2 });
 
     expect(json).not.toMatch(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u);
-    expect(json).toBe('{"subject":"a\\u007fb\\u0085c\\u202ed\\u200be\\u2028f\\u2029g\\udb40\\udc01h","count":2}');
+    expect(json).toBe(
+      '{"subject":"a\\u007fb\\u0085c\\u202ed\\u200be\\u2028f\\u2029g\\udb40\\udc01h","count":2}',
+    );
     expect(JSON.parse(json)).toEqual({ subject: value, count: 2 });
   });
 
   it('leaves ordinary text, including non-ASCII letters, as JSON.stringify writes it', () => {
-    const line = { event: 'request', client: 'ehr-api', onBehalfOf: 'urn:user:Zoë "Ω"\n', route: '/triples' };
+    const line = {
+      event: 'request',
+      client: 'ehr-api',
+      onBehalfOf: 'urn:user:Zoë "Ω"\n',
+      route: '/triples',
+    };
     expect(auditJson(line)).toBe(JSON.stringify(line));
   });
 
@@ -31,8 +43,14 @@ describe('audit lines', () => {
   });
 
   it('names the matched route pattern, or the bounded path of a request that matches none', () => {
-    const matched = { routeOptions: { url: '/triples/:id' }, url: '/triples/42' } as unknown as FastifyRequest;
-    const unmatched = { routeOptions: {}, url: `/${'a'.repeat(1000)}` } as unknown as FastifyRequest;
+    const matched = {
+      routeOptions: { url: '/triples/:id' },
+      url: '/triples/42',
+    } as unknown as FastifyRequest;
+    const unmatched = {
+      routeOptions: {},
+      url: `/${'a'.repeat(1000)}`,
+    } as unknown as FastifyRequest;
     expect(auditRoute(matched)).toBe('/triples/:id');
     expect(auditRoute(unmatched)).toBe(`/${'a'.repeat(AUDIT_TEXT_MAX_LENGTH - 1)}…[truncated]`);
   });

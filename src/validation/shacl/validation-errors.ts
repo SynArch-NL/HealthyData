@@ -22,7 +22,8 @@ export const REPORT_CODES = {
 export const REPORT_MAX_CHARACTERS = 4_000_000;
 
 /** The codes of a `503` of the validation layer. */
-export type ValidationUnavailableCode = 'ValidationEngineFailure' | 'ValidationTimeout' | 'ValidationResourceLimit';
+export type ValidationUnavailableCode =
+  'ValidationEngineFailure' | 'ValidationTimeout' | 'ValidationResourceLimit';
 
 /**
  * Whether the same request can succeed when it is sent again unchanged. None of the three can: the
@@ -38,7 +39,11 @@ const RETRYABLE: Record<ValidationUnavailableCode, boolean> = {
 };
 
 /** The `503` of the validation layer, always with `code` and `retryable`. */
-export function validationUnavailable(code: ValidationUnavailableCode, message: string, retryable = RETRYABLE[code]): ServiceUnavailableException {
+export function validationUnavailable(
+  code: ValidationUnavailableCode,
+  message: string,
+  retryable = RETRYABLE[code],
+): ServiceUnavailableException {
   return new ServiceUnavailableException({ code, message, retryable });
 }
 

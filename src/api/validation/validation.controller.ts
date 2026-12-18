@@ -1,4 +1,15 @@
-import { Body, Controller, ForbiddenException, Get, HttpCode, Inject, Param, Post, Query, Req } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  ForbiddenException,
+  Get,
+  HttpCode,
+  Inject,
+  Param,
+  Post,
+  Query,
+  Req,
+} from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
 import {
   ApiBadRequestResponse,
@@ -45,8 +56,12 @@ export class ValidationController {
     description:
       'Returns the engine and its version, the supported profile, the unsupported features, whether incremental validation is on (incrementalValidation) and the runtime limits (mutationTimeoutMs, auditTimeoutMs, maxDataTriples, maxReportResults, workerMaxOldGenerationMb).',
   })
-  @ApiOkResponse({ description: 'The validation engine, profile, unsupported features and limits.' })
-  capabilities() { return this.core.capabilities(); }
+  @ApiOkResponse({
+    description: 'The validation engine, profile, unsupported features and limits.',
+  })
+  capabilities() {
+    return this.core.capabilities();
+  }
 
   @Post('dataset')
   @RequireScopes('validation:audit')
@@ -56,8 +71,13 @@ export class ValidationController {
     description:
       'Validates the complete stored dataset against the stored shapes without changing anything, for example after SQL writes outside the API or after a shape change.',
   })
-  @ApiOkResponse({ type: ShapeValidationResponseDto, description: 'The validation report of the complete stored dataset.' })
-  async audit(): Promise<ShapeValidationResponseDto> { return toShapeValidationResponseDto(await this.core.audit()); }
+  @ApiOkResponse({
+    type: ShapeValidationResponseDto,
+    description: 'The validation report of the complete stored dataset.',
+  })
+  async audit(): Promise<ShapeValidationResponseDto> {
+    return toShapeValidationResponseDto(await this.core.audit());
+  }
 
   @Post('subjects/:subjectValueListId')
   @RequireScopes('validation:audit')
@@ -98,9 +118,10 @@ export class ValidationController {
   async validateSubjectAgainstResolvedShapes(
     @Param('subjectValueListId') subjectValueListId: string,
   ): Promise<ShapeValidationResponseDto> {
-    const result = await this.subjectShapeValidationService.validateSubjectAgainstResolvedShapes(
-      subjectValueListId,
-    );
+    const result =
+      await this.subjectShapeValidationService.validateSubjectAgainstResolvedShapes(
+        subjectValueListId,
+      );
 
     return toShapeValidationResponseDto(result);
   }
@@ -130,11 +151,14 @@ export class ValidationController {
       });
       throw new ForbiddenException(scopeRequiredMessage('triples:read'));
     }
-    const graph = await this.subjectShapeValidationService.getSubjectValidationGraph(subjectValueListId);
+    const graph =
+      await this.subjectShapeValidationService.getSubjectValidationGraph(subjectValueListId);
     const shapes = await this.shapeResolutionService.findDefinitionsForSubjectGraph(graph);
     // Read, not validated: a full validation only to learn the shape triples would queue in the
     // worker ahead of every write.
-    const shapeTriples = query.includeGraph ? await this.datasets.readShapeTriples(this.core.config.SHACL_MAX_DATA_TRIPLES) : undefined;
+    const shapeTriples = query.includeGraph
+      ? await this.datasets.readShapeTriples(this.core.config.SHACL_MAX_DATA_TRIPLES)
+      : undefined;
 
     return {
       shapes: shapes.map((shape) => ({

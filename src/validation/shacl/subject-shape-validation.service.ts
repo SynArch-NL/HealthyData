@@ -3,10 +3,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import type { QueryExecutor } from '../../infrastructure/db/database.service';
 import { CoreValidationService } from './core-validation.service';
 import type { ShapeDefinition } from './shape-definition';
-import {
-  SUBJECT_GRAPH_REPOSITORY,
-  type SubjectGraphRepository,
-} from './subject-graph.repository';
+import { SUBJECT_GRAPH_REPOSITORY, type SubjectGraphRepository } from './subject-graph.repository';
 import type { ShapeValidationResult, SubjectValidationGraph } from './validation.types';
 
 /** The legacy subject routes: they read the subject's graph and take their verdict from `CoreValidationService`. */
@@ -19,12 +16,21 @@ export class SubjectShapeValidationService {
     private readonly core: CoreValidationService,
   ) {}
 
-  async validateSubjectAgainstShape(subjectValueListId: string, shape: ShapeDefinition): Promise<ShapeValidationResult> {
-    return this.auditUnderLock(subjectValueListId, (subject, executor) => this.core.explicit(subject, shape, executor));
+  async validateSubjectAgainstShape(
+    subjectValueListId: string,
+    shape: ShapeDefinition,
+  ): Promise<ShapeValidationResult> {
+    return this.auditUnderLock(subjectValueListId, (subject, executor) =>
+      this.core.explicit(subject, shape, executor),
+    );
   }
 
-  async validateSubjectAgainstResolvedShapes(subjectValueListId: string): Promise<ShapeValidationResult> {
-    return this.auditUnderLock(subjectValueListId, (subject, executor) => this.core.resolved(subject, executor));
+  async validateSubjectAgainstResolvedShapes(
+    subjectValueListId: string,
+  ): Promise<ShapeValidationResult> {
+    return this.auditUnderLock(subjectValueListId, (subject, executor) =>
+      this.core.resolved(subject, executor),
+    );
   }
 
   async getSubjectValidationGraph(subjectValueListId: string): Promise<SubjectValidationGraph> {
@@ -44,7 +50,10 @@ export class SubjectShapeValidationService {
   ): Promise<ShapeValidationResult> {
     await this.subjectGraphRepository.readSubjectGraph(subjectValueListId);
     return this.core.underValidationLock(async (executor) => {
-      const graph = await this.subjectGraphRepository.readSubjectGraph(subjectValueListId, executor);
+      const graph = await this.subjectGraphRepository.readSubjectGraph(
+        subjectValueListId,
+        executor,
+      );
       return audit(String(graph.subject.rawValue), executor);
     });
   }

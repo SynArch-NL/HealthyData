@@ -6,7 +6,12 @@ import { AppModule } from '../src/app.module';
 import { configureHttpApp } from '../src/app.setup';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
 import { authenticateAsTestClient } from './auth/test-client.helper';
-import { configureOneDbTestEnv, ensureOneDbTestDatabase, ensureOneDbTestSchema, resetOneDbTestData } from './onedb-test-db';
+import {
+  configureOneDbTestEnv,
+  ensureOneDbTestDatabase,
+  ensureOneDbTestSchema,
+  resetOneDbTestData,
+} from './onedb-test-db';
 
 const iri = (value: string) => ({ term: `<https://input.e2e/${value}>` });
 const valid = { subject: iri('s'), predicate: iri('p'), object: { term: '"o"' } };
@@ -46,7 +51,11 @@ describe('Triple input that the API refuses with 400', () => {
   }
 
   const missingObject = { subject: iri('s'), predicate: iri('p') };
-  const objectValue = { subject: iri('s'), predicate: iri('p'), object: { termType: 'literal', value: { a: 1 } } };
+  const objectValue = {
+    subject: iri('s'),
+    predicate: iri('p'),
+    object: { termType: 'literal', value: { a: 1 } },
+  };
 
   // `pipe`: the ValidationPipe refuses the whole request, a best-effort batch too; `item`: the parser
   // refuses it, which fails only that item of a best-effort batch.
@@ -55,20 +64,49 @@ describe('Triple input that the API refuses with 400', () => {
     ['an object as a value', objectValue, 'value', 'pipe'],
     ['an array as a component', { ...valid, object: [{ term: '"o"' }] }, 'object', 'pipe'],
     ['U+0000 in a term', { ...valid, object: { term: '"a\u0000b"' } }, 'U+0000', 'item'],
-    ['U+0000 escaped in a quoted term', { ...valid, object: { term: '"a\\u0000b"' } }, 'U+0000', 'item'],
-    ['U+0000 in a legacy value', { ...valid, object: { type: 'string', value: 'a\u0000b' } }, 'U+0000', 'item'],
-  ])('%s, on POST /triples, in a batch item and in a transaction', async (_case, triple, mentions, refusedBy) => {
-    await expect400(await send('POST', '/triples', triple), mentions);
-    await expect400(await send('POST', '/triples/batch', { mode: 'all-or-nothing', items: [valid, triple] }), mentions);
-    const bestEffort = await send('POST', '/triples/batch', { mode: 'best-effort', items: [valid, triple] });
-    if (refusedBy === 'pipe') await expect400(bestEffort, mentions);
-    else {
-      expect(bestEffort.statusCode).toBe(201);
-      expect(bestEffort.json().items[1]).toMatchObject({ success: false, error: { statusCode: 400 } });
-      expect(JSON.stringify(bestEffort.json().items[1])).toContain(mentions);
-    }
-    await expect400(await send('POST', '/triples/transaction', { deleteTripleIds: [], insert: [triple], dryRun: true }), mentions);
-  });
+    [
+      'U+0000 escaped in a quoted term',
+      { ...valid, object: { term: '"a\\u0000b"' } },
+      'U+0000',
+      'item',
+    ],
+    [
+      'U+0000 in a legacy value',
+      { ...valid, object: { type: 'string', value: 'a\u0000b' } },
+      'U+0000',
+      'item',
+    ],
+  ])(
+    '%s, on POST /triples, in a batch item and in a transaction',
+    async (_case, triple, mentions, refusedBy) => {
+      await expect400(await send('POST', '/triples', triple), mentions);
+      await expect400(
+        await send('POST', '/triples/batch', { mode: 'all-or-nothing', items: [valid, triple] }),
+        mentions,
+      );
+      const bestEffort = await send('POST', '/triples/batch', {
+        mode: 'best-effort',
+        items: [valid, triple],
+      });
+      if (refusedBy === 'pipe') await expect400(bestEffort, mentions);
+      else {
+        expect(bestEffort.statusCode).toBe(201);
+        expect(bestEffort.json().items[1]).toMatchObject({
+          success: false,
+          error: { statusCode: 400 },
+        });
+        expect(JSON.stringify(bestEffort.json().items[1])).toContain(mentions);
+      }
+      await expect400(
+        await send('POST', '/triples/transaction', {
+          deleteTripleIds: [],
+          insert: [triple],
+          dryRun: true,
+        }),
+        mentions,
+      );
+    },
+  );
 
   it('refuses ids that PostgreSQL could not take as a bigint, in the query, a cursor and a deletion', async () => {
     for (const name of ['tripleId', 'subjectId', 'predicateId', 'objectId', 'cursor']) {
@@ -76,15 +114,47 @@ describe('Triple input that the API refuses with 400', () => {
       await expect400(await send('GET', `/triples?${name}=${ABOVE_BIGINT}`), name);
     }
     expect((await send('GET', '/triples?subjectId=9223372036854775807')).statusCode).toBe(200);
-    await expect400(await send('POST', '/triples/transaction', { deleteTripleIds: [ABOVE_BIGINT], insert: [], dryRun: true }), 'deleteTripleIds');
+    await expect400(
+      await send('POST', '/triples/transaction', {
+        deleteTripleIds: [ABOVE_BIGINT],
+        insert: [],
+        dryRun: true,
+      }),
+      'deleteTripleIds',
+    );
   });
 
   it('refuses an empty or null body, and an array where an object belongs, in the search and the legacy shape route', async () => {
-    await expect400(await app.inject({ method: 'POST', url: '/triples', headers: { 'content-type': 'application/json' }, payload: '{}' }), 'subject');
-    await expect400(await app.inject({ method: 'POST', url: '/triples', headers: { 'content-type': 'application/json' }, payload: 'null' }), 'subject');
+    await expect400(
+      await app.inject({
+        method: 'POST',
+        url: '/triples',
+        headers: { 'content-type': 'application/json' },
+        payload: '{}',
+      }),
+      'subject',
+    );
+    await expect400(
+      await app.inject({
+        method: 'POST',
+        url: '/triples',
+        headers: { 'content-type': 'application/json' },
+        payload: 'null',
+      }),
+      'subject',
+    );
     await expect400(await send('POST', '/triples/subjects/search', { patterns: [[]] }), 'patterns');
     await expect400(await send('POST', '/validation/subjects/1', { shape: [] }), 'shape');
-    await expect400(await send('POST', '/validation/subjects/1', { shape: { id: 'https://input.e2e/S', targetClass: 'https://input.e2e/C', properties: [[{ path: 'https://input.e2e/q', minCount: 1 }]] } }), 'properties');
+    await expect400(
+      await send('POST', '/validation/subjects/1', {
+        shape: {
+          id: 'https://input.e2e/S',
+          targetClass: 'https://input.e2e/C',
+          properties: [[{ path: 'https://input.e2e/q', minCount: 1 }]],
+        },
+      }),
+      'properties',
+    );
   });
 
   // PostgreSQL's driver stores a lone surrogate as U+FFFD, another string than the one validated (#176).
@@ -95,24 +165,54 @@ describe('Triple input that the API refuses with 400', () => {
     ['IRI term', 'object.term', { term: '<https://input.e2e/o\uDBFF>' }],
     ['legacy value', 'object.value', { type: 'string', value: 'a\uDFFF' }],
     ['structured value', 'object.value', { termType: 'literal', value: '\uD800' }],
-    ['datatype', 'object.datatype', { termType: 'literal', value: 'a', datatype: 'https://input.e2e/type\uD800' }],
+    [
+      'datatype',
+      'object.datatype',
+      { termType: 'literal', value: 'a', datatype: 'https://input.e2e/type\uD800' },
+    ],
     ['language', 'object.language', { termType: 'literal', value: 'a', language: 'en\uD800' }],
-  ])('refuses a lone surrogate in the %s of a component, on every write route', async (_case, field, object) => {
-    const triple = { ...valid, object };
-    const mentions = `${field} must be well-formed Unicode`;
-    await expect400(await send('POST', '/triples', triple), mentions);
-    await expect400(await send('POST', '/triples/batch', { mode: 'all-or-nothing', items: [valid, triple] }), mentions);
-    // A best-effort batch fails only that item, as with U+0000.
-    const bestEffort = await send('POST', '/triples/batch', { mode: 'best-effort', items: [valid, triple] });
-    expect(bestEffort.statusCode, bestEffort.body).toBe(201);
-    expect(bestEffort.json().items[1]).toMatchObject({ success: false, error: { statusCode: 400 } });
-    expect(JSON.stringify(bestEffort.json().items[1])).toContain(mentions);
-    await expect400(await send('POST', '/triples/transaction', { deleteTripleIds: [], insert: [triple], dryRun: true }), mentions);
-  });
+  ])(
+    'refuses a lone surrogate in the %s of a component, on every write route',
+    async (_case, field, object) => {
+      const triple = { ...valid, object };
+      const mentions = `${field} must be well-formed Unicode`;
+      await expect400(await send('POST', '/triples', triple), mentions);
+      await expect400(
+        await send('POST', '/triples/batch', { mode: 'all-or-nothing', items: [valid, triple] }),
+        mentions,
+      );
+      // A best-effort batch fails only that item, as with U+0000.
+      const bestEffort = await send('POST', '/triples/batch', {
+        mode: 'best-effort',
+        items: [valid, triple],
+      });
+      expect(bestEffort.statusCode, bestEffort.body).toBe(201);
+      expect(bestEffort.json().items[1]).toMatchObject({
+        success: false,
+        error: { statusCode: 400 },
+      });
+      expect(JSON.stringify(bestEffort.json().items[1])).toContain(mentions);
+      await expect400(
+        await send('POST', '/triples/transaction', {
+          deleteTripleIds: [],
+          insert: [triple],
+          dryRun: true,
+        }),
+        mentions,
+      );
+    },
+  );
 
   // A URL cannot carry a lone surrogate in UTF-8; the query's filter values are covered in tests/triples.request-mapper.spec.ts.
   it('refuses a lone surrogate in the subject search', async () => {
-    await expect400(await send('POST', '/triples/subjects/search', { patterns: [{ predicate: { term: '<https://input.e2e/p>' }, objects: [{ term: '"a\uD800"' }] }] }), 'object.term must be well-formed Unicode');
+    await expect400(
+      await send('POST', '/triples/subjects/search', {
+        patterns: [
+          { predicate: { term: '<https://input.e2e/p>' }, objects: [{ term: '"a\uD800"' }] },
+        ],
+      }),
+      'object.term must be well-formed Unicode',
+    );
   });
 
   it('takes well-formed text with characters above U+FFFF and U+FFFD itself', async () => {
@@ -127,13 +227,33 @@ describe('Triple input that the API refuses with 400', () => {
     ['type', { type: 'foo', value: 'final' }],
     ['termType', { termType: 'blank', value: 'final' }],
   ])('refuses an unknown %s of an sh:in value in the legacy shape route', async (name, value) => {
-    const shape = (member: object) => ({ shape: { id: 'https://input.e2e/S', targetClass: 'https://input.e2e/C', properties: [{ path: 'https://input.e2e/status', in: [member] }] } });
+    const shape = (member: object) => ({
+      shape: {
+        id: 'https://input.e2e/S',
+        targetClass: 'https://input.e2e/C',
+        properties: [{ path: 'https://input.e2e/status', in: [member] }],
+      },
+    });
     await expect400(await send('POST', '/validation/subjects/1', shape(value)), name);
-    const known = await send('POST', '/validation/subjects/1', shape(name === 'type' ? { type: 'string', value: 'final' } : { termType: 'literal', value: 'final' }));
+    const known = await send(
+      'POST',
+      '/validation/subjects/1',
+      shape(
+        name === 'type'
+          ? { type: 'string', value: 'final' }
+          : { termType: 'literal', value: 'final' },
+      ),
+    );
     expect(known.statusCode, known.body).not.toBe(400);
   });
 
   it('refuses U+0000 in a filter value of the query', async () => {
-    await expect400(await send('GET', `/triples?subjectType=string&subjectValue=${encodeURIComponent('a\u0000b')}`), 'U+0000');
+    await expect400(
+      await send(
+        'GET',
+        `/triples?subjectType=string&subjectValue=${encodeURIComponent('a\u0000b')}`,
+      ),
+      'U+0000',
+    );
   });
 });

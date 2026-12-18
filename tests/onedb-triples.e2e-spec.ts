@@ -56,9 +56,15 @@ describe('OneDB triples integration', () => {
 
   /** Stores one value as a write does, in a transaction. */
   const storeValue = (input: ValueStorageInput) =>
-    databaseService!.transaction((executor) => valueStorageService!.storeValueInTransaction(executor, input));
+    databaseService!.transaction((executor) =>
+      valueStorageService!.storeValueInTransaction(executor, input),
+    );
   /** A triple with a boolean object, as the API's mapper gives it to the service. */
-  const booleanTriple = (subject: string, predicate: string, value: boolean): TripleCreateInput => ({
+  const booleanTriple = (
+    subject: string,
+    predicate: string,
+    value: boolean,
+  ): TripleCreateInput => ({
     subject: { type: 'uri', value: subject, rdfTermType: 'iri' },
     predicate: { type: 'uri', value: predicate, rdfTermType: 'iri' },
     object: { type: 'boolean', value, rdfTermType: 'literal', rdfDatatype: 'xsd:boolean' },
@@ -93,7 +99,13 @@ describe('OneDB triples integration', () => {
   });
 
   it('creates expanded triples without exposing dt-table details to callers', async () => {
-    const createdTriple = await tripleService!.createTriple(booleanTriple('https://example.org/fhir/Patient/42', 'https://example.org/openEHR/value', true));
+    const createdTriple = await tripleService!.createTriple(
+      booleanTriple(
+        'https://example.org/fhir/Patient/42',
+        'https://example.org/openEHR/value',
+        true,
+      ),
+    );
 
     const tripleRow = await databaseService!.query<{
       subjectId: string | number | bigint;
@@ -198,13 +210,27 @@ describe('OneDB triples integration', () => {
   });
 
   it('reuses existing RDF-term records and avoids duplicate triples on repeated create without writing metadata triples', async () => {
-    const firstTriple = await tripleService!.createTriple(booleanTriple('https://example.org/fhir/Patient/dedup', 'https://example.org/openEHR/value', true));
-    const secondTriple = await tripleService!.createTriple(booleanTriple('https://example.org/fhir/Patient/dedup', 'https://example.org/openEHR/value', true));
+    const firstTriple = await tripleService!.createTriple(
+      booleanTriple(
+        'https://example.org/fhir/Patient/dedup',
+        'https://example.org/openEHR/value',
+        true,
+      ),
+    );
+    const secondTriple = await tripleService!.createTriple(
+      booleanTriple(
+        'https://example.org/fhir/Patient/dedup',
+        'https://example.org/openEHR/value',
+        true,
+      ),
+    );
 
     expect(secondTriple).toEqual(firstTriple);
 
     // The only triple of the store, whatever kind an annotation triple would have.
-    const tripleCount = await databaseService!.query<{ count: string }>('SELECT COUNT(*)::text AS "count" FROM "Triples"');
+    const tripleCount = await databaseService!.query<{ count: string }>(
+      'SELECT COUNT(*)::text AS "count" FROM "Triples"',
+    );
     expect(tripleCount.rows[0]?.count).toBe('1');
   });
 

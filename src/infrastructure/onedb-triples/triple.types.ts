@@ -64,7 +64,8 @@ export type TripleBatchMode = (typeof TRIPLE_BATCH_MODES)[number];
 export type TripleRawDatatype = (typeof TRIPLE_RAW_DATATYPES)[number];
 
 /** How a parsed component is stored: a legacy datatype, or a typed literal of a datatype without a table of its own. */
-export type TripleStoredDatatype = TripleRawDatatype | Exclude<ValueStorageInput['type'], TripleRawDatatype>;
+export type TripleStoredDatatype =
+  TripleRawDatatype | Exclude<ValueStorageInput['type'], TripleRawDatatype>;
 
 export type TripleRawValue = boolean | number | bigint | string;
 
@@ -103,8 +104,7 @@ export interface TripleBatchPreparedFailureItem {
 }
 
 export type TripleBatchPreparedItem =
-  | TripleBatchPreparedSuccessItem
-  | TripleBatchPreparedFailureItem;
+  TripleBatchPreparedSuccessItem | TripleBatchPreparedFailureItem;
 
 export interface TripleBatchCreateRequest {
   mode: TripleBatchMode;

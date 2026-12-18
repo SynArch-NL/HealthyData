@@ -6,14 +6,19 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { pgSslOptions } from '../src/infrastructure/db/pg-ssl-options';
 import { parseEnv } from '../src/validation/env.schema';
-import { assertDisposableTestConnection, configureOneDbTestEnv, ensureOneDbTestDatabase } from './onedb-test-db';
+import {
+  assertDisposableTestConnection,
+  configureOneDbTestEnv,
+  ensureOneDbTestDatabase,
+} from './onedb-test-db';
 
 // Phase 2 of docs/architecture/authentication-implementation-plan.md: HD connects as onedb_api,
 // which reads and writes rows and nothing else; onedb_owner owns the database and applies the
 // schema. The suite connects as the bootstrap user of the test database (a superuser in CI) and
 // takes the roles with SET ROLE, so the roles need no login here.
 
-const sql = (fileName: string): string => readFileSync(join(process.cwd(), 'sql', fileName), 'utf8');
+const sql = (fileName: string): string =>
+  readFileSync(join(process.cwd(), 'sql', fileName), 'utf8');
 const ROLE_FILES = ['OneDB Owner Role.sql', 'OneDB API Role.sql'];
 
 /** The SQLSTATE of a statement run as `role` inside a transaction that is rolled back, or 'ok'. */
@@ -65,16 +70,39 @@ describe('database roles onedb_owner and onedb_api', () => {
       }
     }
 
-    const roles = await client!.query<{ rolname: string; rolsuper: boolean; rolcreatedb: boolean; rolcreaterole: boolean; rolcanlogin: boolean; hasPassword: boolean }>(
+    const roles = await client!.query<{
+      rolname: string;
+      rolsuper: boolean;
+      rolcreatedb: boolean;
+      rolcreaterole: boolean;
+      rolcanlogin: boolean;
+      hasPassword: boolean;
+    }>(
       `SELECT rolname, rolsuper, rolcreatedb, rolcreaterole, rolcanlogin, rolpassword IS NOT NULL AS "hasPassword"
        FROM pg_authid WHERE rolname IN ('onedb_owner', 'onedb_api') ORDER BY rolname`,
     );
     expect(roles.rows).toEqual([
-      { rolname: 'onedb_api', rolsuper: false, rolcreatedb: false, rolcreaterole: false, rolcanlogin: true, hasPassword: false },
-      { rolname: 'onedb_owner', rolsuper: false, rolcreatedb: false, rolcreaterole: false, rolcanlogin: true, hasPassword: false },
+      {
+        rolname: 'onedb_api',
+        rolsuper: false,
+        rolcreatedb: false,
+        rolcreaterole: false,
+        rolcanlogin: true,
+        hasPassword: false,
+      },
+      {
+        rolname: 'onedb_owner',
+        rolsuper: false,
+        rolcreatedb: false,
+        rolcreaterole: false,
+        rolcanlogin: true,
+        hasPassword: false,
+      },
     ]);
 
-    const database = await client!.query<{ owner: string }>('SELECT pg_get_userbyid(datdba) AS owner FROM pg_database WHERE datname = current_database()');
+    const database = await client!.query<{ owner: string }>(
+      'SELECT pg_get_userbyid(datdba) AS owner FROM pg_database WHERE datname = current_database()',
+    );
     expect(database.rows[0]?.owner).toBe('onedb_owner');
 
     const owners = await client!.query<{ owner: string; count: string }>(
@@ -90,39 +118,72 @@ describe('database roles onedb_owner and onedb_api', () => {
     const insertString = `INSERT INTO "dtString" ("value") VALUES ('roles-e2e') RETURNING "id"`;
     expect(await attempt(client!, 'onedb_api', insertString)).toBe('ok');
     expect(await attempt(client!, 'onedb_api', 'SELECT count(*) FROM "Triples"')).toBe('ok');
-    expect(await attempt(client!, 'onedb_api', 'UPDATE "dtString" SET "value" = "value" WHERE false')).toBe('ok');
+    expect(
+      await attempt(client!, 'onedb_api', 'UPDATE "dtString" SET "value" = "value" WHERE false'),
+    ).toBe('ok');
     expect(await attempt(client!, 'onedb_api', 'DELETE FROM "Triples" WHERE false')).toBe('ok');
     expect(await attempt(client!, 'onedb_api', 'SELECT count(*) FROM "dataTypes"')).toBe('ok');
-    expect(await attempt(client!, 'onedb_api', 'SELECT pg_advisory_xact_lock(184702, 1)')).toBe('ok');
+    expect(await attempt(client!, 'onedb_api', 'SELECT pg_advisory_xact_lock(184702, 1)')).toBe(
+      'ok',
+    );
 
     // 42501: insufficient privilege.
-    expect(await attempt(client!, 'onedb_api', `INSERT INTO "dataTypes" ("id", "value") VALUES (99, 'roles-e2e')`)).toBe('42501');
+    expect(
+      await attempt(
+        client!,
+        'onedb_api',
+        `INSERT INTO "dataTypes" ("id", "value") VALUES (99, 'roles-e2e')`,
+      ),
+    ).toBe('42501');
     expect(await attempt(client!, 'onedb_api', 'CREATE TABLE roles_e2e (x int)')).toBe('42501');
     expect(await attempt(client!, 'onedb_api', 'CREATE SCHEMA roles_e2e')).toBe('42501');
-    expect(await attempt(client!, 'onedb_api', 'ALTER TABLE "Triples" ADD COLUMN roles_e2e int')).toBe('42501');
+    expect(
+      await attempt(client!, 'onedb_api', 'ALTER TABLE "Triples" ADD COLUMN roles_e2e int'),
+    ).toBe('42501');
     expect(await attempt(client!, 'onedb_api', 'TRUNCATE "Triples"')).toBe('42501');
     expect(await attempt(client!, 'onedb_api', 'DROP TABLE "Triples"')).toBe('42501');
     expect(await attempt(client!, 'onedb_api', 'CREATE ROLE roles_e2e')).toBe('42501');
   });
 
   it('runs the seed fixtures as onedb_api', async () => {
-    const fixtures = readdirSync(join(process.cwd(), 'sql', 'fixtures')).filter((file) => file.endsWith('.sql')).sort();
+    const fixtures = readdirSync(join(process.cwd(), 'sql', 'fixtures'))
+      .filter((file) => file.endsWith('.sql'))
+      .sort();
     expect(fixtures.length).toBeGreaterThan(0);
     for (const fixture of fixtures) {
-      expect({ fixture, outcome: await attempt(client!, 'onedb_api', readFileSync(join(process.cwd(), 'sql', 'fixtures', fixture), 'utf8')) }).toEqual({ fixture, outcome: 'ok' });
+      expect({
+        fixture,
+        outcome: await attempt(
+          client!,
+          'onedb_api',
+          readFileSync(join(process.cwd(), 'sql', 'fixtures', fixture), 'utf8'),
+        ),
+      }).toEqual({ fixture, outcome: 'ok' });
     }
   });
 
   it('lets onedb_owner apply the schema again, and gives onedb_api the rows of a table it adds', async () => {
-    expect(await attempt(client!, 'onedb_owner', sql('OneDB Postgres.sql').replace(/^\s*BEGIN;\s*$/m, '').replace(/^\s*COMMIT;\s*$/m, ''))).toBe('ok');
+    expect(
+      await attempt(
+        client!,
+        'onedb_owner',
+        sql('OneDB Postgres.sql')
+          .replace(/^\s*BEGIN;\s*$/m, '')
+          .replace(/^\s*COMMIT;\s*$/m, ''),
+      ),
+    ).toBe('ok');
 
     await client!.query('BEGIN');
     try {
       await client!.query('SET LOCAL ROLE onedb_owner');
       await client!.query('CREATE TABLE roles_e2e_later (id bigserial PRIMARY KEY, x int)');
       await client!.query('SET LOCAL ROLE onedb_api');
-      await expect(client!.query('INSERT INTO roles_e2e_later (x) VALUES (1)')).resolves.toBeDefined();
-      await expect(client!.query('DROP TABLE roles_e2e_later')).rejects.toMatchObject({ code: '42501' });
+      await expect(
+        client!.query('INSERT INTO roles_e2e_later (x) VALUES (1)'),
+      ).resolves.toBeDefined();
+      await expect(client!.query('DROP TABLE roles_e2e_later')).rejects.toMatchObject({
+        code: '42501',
+      });
     } finally {
       await client!.query('ROLLBACK');
     }

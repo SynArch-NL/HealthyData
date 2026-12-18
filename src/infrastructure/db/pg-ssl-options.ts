@@ -13,15 +13,22 @@ import type { AppConfig } from '../../validation/env.schema';
 export const DB_SSL_MODES = ['disable', 'require', 'verify-full'] as const;
 export type DbSslMode = (typeof DB_SSL_MODES)[number];
 
-export type PgSslSettings = Pick<AppConfig, 'DB_HOST' | 'DB_SSL_MODE' | 'DB_SSL_CA' | 'DB_SSL_CERT' | 'DB_SSL_KEY' | 'DB_SSL_SERVERNAME'>;
+export type PgSslSettings = Pick<
+  AppConfig,
+  'DB_HOST' | 'DB_SSL_MODE' | 'DB_SSL_CA' | 'DB_SSL_CERT' | 'DB_SSL_KEY' | 'DB_SSL_SERVERNAME'
+>;
 
 /**
  * The name `verify-full` checks PostgreSQL's certificate against: `DB_HOST`, or `DB_SSL_SERVERNAME`
  * when `DB_HOST` is an IP address. node-postgres verifies a DNS name in `DB_HOST` itself, so the
  * override has no effect there.
  */
-export function pgVerifiedName(settings: Pick<PgSslSettings, 'DB_HOST' | 'DB_SSL_SERVERNAME'>): string {
-  return isIP(settings.DB_HOST) !== 0 && settings.DB_SSL_SERVERNAME ? settings.DB_SSL_SERVERNAME : settings.DB_HOST;
+export function pgVerifiedName(
+  settings: Pick<PgSslSettings, 'DB_HOST' | 'DB_SSL_SERVERNAME'>,
+): string {
+  return isIP(settings.DB_HOST) !== 0 && settings.DB_SSL_SERVERNAME
+    ? settings.DB_SSL_SERVERNAME
+    : settings.DB_HOST;
 }
 
 /** `DB_SSL_CA` holds PEM content when it contains a PEM block, and names a file otherwise. */
@@ -63,7 +70,11 @@ export function pgSslWatchedFiles(settings: PgSslSettings): string[] {
   }
 
   return [
-    ...(settings.DB_SSL_MODE === 'verify-full' && settings.DB_SSL_CA && !isPemContent(settings.DB_SSL_CA) ? [settings.DB_SSL_CA] : []),
+    ...(settings.DB_SSL_MODE === 'verify-full' &&
+    settings.DB_SSL_CA &&
+    !isPemContent(settings.DB_SSL_CA)
+      ? [settings.DB_SSL_CA]
+      : []),
     ...(settings.DB_SSL_CERT ? [settings.DB_SSL_CERT] : []),
     ...(settings.DB_SSL_KEY ? [settings.DB_SSL_KEY] : []),
   ];
@@ -90,7 +101,9 @@ export function loadPgSslMaterial(settings: PgSslSettings): PgSslMaterial {
     try {
       new X509Certificate(content.ca);
     } catch (error: unknown) {
-      throw new Error(`DB_SSL_CA (${describeCa(settings.DB_SSL_CA)}) holds no readable PEM certificate: ${errorMessage(error)}`);
+      throw new Error(
+        `DB_SSL_CA (${describeCa(settings.DB_SSL_CA)}) holds no readable PEM certificate: ${errorMessage(error)}`,
+      );
     }
   }
 
@@ -100,10 +113,14 @@ export function loadPgSslMaterial(settings: PgSslSettings): PgSslMaterial {
     try {
       certificate = new X509Certificate(content.cert);
     } catch (error: unknown) {
-      throw new Error(`DB_SSL_CERT (${settings.DB_SSL_CERT}) holds no readable PEM certificate: ${errorMessage(error)}`);
+      throw new Error(
+        `DB_SSL_CERT (${settings.DB_SSL_CERT}) holds no readable PEM certificate: ${errorMessage(error)}`,
+      );
     }
     if (!certificate.checkPrivateKey(createPrivateKey(content.key))) {
-      throw new Error(`the key in ${settings.DB_SSL_KEY} does not belong to the certificate in ${settings.DB_SSL_CERT}`);
+      throw new Error(
+        `the key in ${settings.DB_SSL_KEY} does not belong to the certificate in ${settings.DB_SSL_CERT}`,
+      );
     }
     clientCertificate = {
       subject: certificate.subject.replace(/\n/g, ', '),
@@ -116,7 +133,12 @@ export function loadPgSslMaterial(settings: PgSslSettings): PgSslMaterial {
     createSecureContext({ ...content });
   }
 
-  return { mode: settings.DB_SSL_MODE, ...content, clientCertificate, digest: contentDigest(content) };
+  return {
+    mode: settings.DB_SSL_MODE,
+    ...content,
+    clientCertificate,
+    digest: contentDigest(content),
+  };
 }
 
 /**
@@ -136,7 +158,10 @@ export function loadPgSslMaterial(settings: PgSslSettings): PgSslMaterial {
  * check so that the verified name does not depend on the node-postgres version, which `package.json`
  * allows from 8.13.1, and is decided in one place.
  */
-export function pgSslOptions(settings: PgSslSettings, material: PgSslMaterial = loadPgSslMaterial(settings)): false | ConnectionOptions {
+export function pgSslOptions(
+  settings: PgSslSettings,
+  material: PgSslMaterial = loadPgSslMaterial(settings),
+): false | ConnectionOptions {
   const client = material.cert && material.key ? { cert: material.cert, key: material.key } : {};
 
   switch (settings.DB_SSL_MODE) {
@@ -163,7 +188,9 @@ function readContent(settings: PgSslSettings): PgSslContent {
   }
 
   return {
-    ...(settings.DB_SSL_MODE === 'verify-full' && settings.DB_SSL_CA ? { ca: readCa(settings.DB_SSL_CA) } : {}),
+    ...(settings.DB_SSL_MODE === 'verify-full' && settings.DB_SSL_CA
+      ? { ca: readCa(settings.DB_SSL_CA) }
+      : {}),
     ...(settings.DB_SSL_CERT && settings.DB_SSL_KEY
       ? { cert: readFileSync(settings.DB_SSL_CERT), key: readFileSync(settings.DB_SSL_KEY) }
       : {}),

@@ -6,14 +6,23 @@ import { AppModule } from '../src/app.module';
 import { configureHttpApp } from '../src/app.setup';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
 import { authenticateAsTestClient } from './auth/test-client.helper';
-import { configureOneDbTestEnv, ensureOneDbTestDatabase, ensureOneDbTestSchema, resetOneDbTestData } from './onedb-test-db';
+import {
+  configureOneDbTestEnv,
+  ensureOneDbTestDatabase,
+  ensureOneDbTestSchema,
+  resetOneDbTestData,
+} from './onedb-test-db';
 
 const EX = 'https://verdicts.e2e/';
 const SH = 'http://www.w3.org/ns/shacl#';
 const RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
 const XSD = 'http://www.w3.org/2001/XMLSchema#';
 const iri = (value: string) => ({ term: `<${value}>` });
-const t = (subject: string, predicate: string, object: { term: string }) => ({ subject: iri(subject), predicate: iri(predicate), object });
+const t = (subject: string, predicate: string, object: { term: string }) => ({
+  subject: iri(subject),
+  predicate: iri(predicate),
+  object,
+});
 
 // Every test of the three validation routes expected valid: true, so a route that always answers it passed
 // them all (#135).
@@ -46,8 +55,12 @@ describe('The validation routes report what does not conform', () => {
     return response.json();
   };
   /** Stores the triples; the results are in their order. */
-  const store = async (items: object[]): Promise<Array<{ tripleId: string; subjectValueListId: string }>> =>
-    (await post('/triples/batch', { mode: 'all-or-nothing', items })).items.map((item: { triple: object }) => item.triple);
+  const store = async (
+    items: object[],
+  ): Promise<Array<{ tripleId: string; subjectValueListId: string }>> =>
+    (await post('/triples/batch', { mode: 'all-or-nothing', items })).items.map(
+      (item: { triple: object }) => item.triple,
+    );
 
   describe('for a store that does not conform', () => {
     let broken: string;
@@ -56,10 +69,15 @@ describe('The validation routes report what does not conform', () => {
     // HD refuses a write that leaves the store invalid, so the name of ex:broken is deleted outside HD.
     beforeEach(async () => {
       const stored = await store([
-        t(`${EX}broken`, `${RDF}type`, iri(`${EX}Person`)), t(`${EX}broken`, `${EX}name`, { term: '"B"' }),
-        t(`${EX}whole`, `${RDF}type`, iri(`${EX}Person`)), t(`${EX}whole`, `${EX}name`, { term: '"W"' }),
-        t(`${EX}S`, `${RDF}type`, iri(`${SH}NodeShape`)), t(`${EX}S`, `${SH}targetClass`, iri(`${EX}Person`)), t(`${EX}S`, `${SH}property`, iri(`${EX}P`)),
-        t(`${EX}P`, `${SH}path`, iri(`${EX}name`)), t(`${EX}P`, `${SH}minCount`, { term: '1' }),
+        t(`${EX}broken`, `${RDF}type`, iri(`${EX}Person`)),
+        t(`${EX}broken`, `${EX}name`, { term: '"B"' }),
+        t(`${EX}whole`, `${RDF}type`, iri(`${EX}Person`)),
+        t(`${EX}whole`, `${EX}name`, { term: '"W"' }),
+        t(`${EX}S`, `${RDF}type`, iri(`${SH}NodeShape`)),
+        t(`${EX}S`, `${SH}targetClass`, iri(`${EX}Person`)),
+        t(`${EX}S`, `${SH}property`, iri(`${EX}P`)),
+        t(`${EX}P`, `${SH}path`, iri(`${EX}name`)),
+        t(`${EX}P`, `${SH}minCount`, { term: '1' }),
       ]);
       broken = stored[0]!.subjectValueListId;
       whole = stored[2]!.subjectValueListId;
@@ -67,8 +85,14 @@ describe('The validation routes report what does not conform', () => {
     });
 
     const violation = {
-      code: 'MinCountViolation', subject: `${EX}broken`, focusNode: `${EX}broken`, path: `${EX}name`, sourceShape: `${EX}P`,
-      constraintComponent: `${SH}MinCountConstraintComponent`, severity: `${SH}Violation`, actualCount: 0,
+      code: 'MinCountViolation',
+      subject: `${EX}broken`,
+      focusNode: `${EX}broken`,
+      path: `${EX}name`,
+      sourceShape: `${EX}P`,
+      constraintComponent: `${SH}MinCountConstraintComponent`,
+      severity: `${SH}Violation`,
+      actualCount: 0,
     };
 
     it('POST /validation/dataset', async () => {
@@ -81,7 +105,10 @@ describe('The validation routes report what does not conform', () => {
       const report = await post(`/validation/subjects/${broken}/resolved`);
       expect(report).toMatchObject({ valid: false, conforms: false, appliedShapeIds: [`${EX}S`] });
       expect(report.errors).toEqual([expect.objectContaining(violation)]);
-      expect(await post(`/validation/subjects/${whole}/resolved`)).toMatchObject({ valid: true, errors: [] });
+      expect(await post(`/validation/subjects/${whole}/resolved`)).toMatchObject({
+        valid: true,
+        errors: [],
+      });
     });
   });
 
@@ -101,29 +128,108 @@ describe('The validation routes report what does not conform', () => {
         t(`${EX}order`, `${EX}amount`, { term: '5' }),
         t(`${EX}order`, `${EX}customer`, iri(`${EX}customer/1`)),
         t(`${EX}customer/1`, `${RDF}type`, iri(`${EX}Customer`)),
-        t(`${EX}order/2`, `${RDF}type`, iri(`${EX}Order`)), t(`${EX}order/2`, `${RDF}type`, iri(`${EX}Invoice`)),
+        t(`${EX}order/2`, `${RDF}type`, iri(`${EX}Order`)),
+        t(`${EX}order/2`, `${RDF}type`, iri(`${EX}Invoice`)),
       ]);
       subject = stored[0]!.subjectValueListId;
     });
-    const validate = (properties: object[], targetClass = `${EX}Order`) => post(`/validation/subjects/${subject}`, { shape: { id, targetClass, properties } });
+    const validate = (properties: object[], targetClass = `${EX}Order`) =>
+      post(`/validation/subjects/${subject}`, { shape: { id, targetClass, properties } });
 
     it.each<[string, string, object, object, object]>([
-      ['class', 'customer', { class: `${EX}Customer` }, { class: `${EX}Supplier` }, { code: 'ClassMismatch', expectedClass: `${EX}Supplier` }],
-      ['datatype', 'amount', { datatype: 'xsd:integer' }, { datatype: 'xsd:string' }, { code: 'DatatypeMismatch', expectedDatatype: 'xsd:string', actualDatatype: 'xsd:integer' }],
-      ['datatype rdf:langString', 'label', { datatype: 'rdf:langString' }, { datatype: 'xsd:string' }, { code: 'DatatypeMismatch', expectedDatatype: 'xsd:string', actualDatatype: 'rdf:langString' }],
-      ['nodeKind', 'status', { nodeKind: 'sh:Literal' }, { nodeKind: 'sh:IRI' }, { code: 'NodeKindMismatch', expectedNodeKind: 'sh:IRI', actualNodeKind: 'literal' }],
-      ['minCount', 'status', { minCount: 1 }, { minCount: 2 }, { code: 'MinCountViolation', actualCount: 1 }],
-      ['maxCount', 'status', { maxCount: 1 }, { maxCount: 0 }, { code: 'MaxCountViolation', actualCount: 1 }],
-      ['in, with strings', 'status', { in: [{ term: '"draft"' }, { term: '"open"' }] }, { in: [{ term: '"draft"' }, { term: '"closed"' }] }, { code: 'InViolation' }],
-      ['in, by the datatype of a value', 'amount', { in: [{ term: '5' }] }, { in: [{ term: '"5"' }] }, { code: 'InViolation' }],
-      ['in, by the language of a value', 'label', { in: [{ term: '"besteld"@nl' }] }, { in: [{ term: '"besteld"@en' }] }, { code: 'InViolation' }],
-      ['in, with IRIs', 'customer', { in: [{ term: `<${EX}customer/1>` }] }, { in: [{ term: `"${EX}customer/1"` }] }, { code: 'InViolation' }],
+      [
+        'class',
+        'customer',
+        { class: `${EX}Customer` },
+        { class: `${EX}Supplier` },
+        { code: 'ClassMismatch', expectedClass: `${EX}Supplier` },
+      ],
+      [
+        'datatype',
+        'amount',
+        { datatype: 'xsd:integer' },
+        { datatype: 'xsd:string' },
+        { code: 'DatatypeMismatch', expectedDatatype: 'xsd:string', actualDatatype: 'xsd:integer' },
+      ],
+      [
+        'datatype rdf:langString',
+        'label',
+        { datatype: 'rdf:langString' },
+        { datatype: 'xsd:string' },
+        {
+          code: 'DatatypeMismatch',
+          expectedDatatype: 'xsd:string',
+          actualDatatype: 'rdf:langString',
+        },
+      ],
+      [
+        'nodeKind',
+        'status',
+        { nodeKind: 'sh:Literal' },
+        { nodeKind: 'sh:IRI' },
+        { code: 'NodeKindMismatch', expectedNodeKind: 'sh:IRI', actualNodeKind: 'literal' },
+      ],
+      [
+        'minCount',
+        'status',
+        { minCount: 1 },
+        { minCount: 2 },
+        { code: 'MinCountViolation', actualCount: 1 },
+      ],
+      [
+        'maxCount',
+        'status',
+        { maxCount: 1 },
+        { maxCount: 0 },
+        { code: 'MaxCountViolation', actualCount: 1 },
+      ],
+      [
+        'in, with strings',
+        'status',
+        { in: [{ term: '"draft"' }, { term: '"open"' }] },
+        { in: [{ term: '"draft"' }, { term: '"closed"' }] },
+        { code: 'InViolation' },
+      ],
+      [
+        'in, by the datatype of a value',
+        'amount',
+        { in: [{ term: '5' }] },
+        { in: [{ term: '"5"' }] },
+        { code: 'InViolation' },
+      ],
+      [
+        'in, by the language of a value',
+        'label',
+        { in: [{ term: '"besteld"@nl' }] },
+        { in: [{ term: '"besteld"@en' }] },
+        { code: 'InViolation' },
+      ],
+      [
+        'in, with IRIs',
+        'customer',
+        { in: [{ term: `<${EX}customer/1>` }] },
+        { in: [{ term: `"${EX}customer/1"` }] },
+        { code: 'InViolation' },
+      ],
     ])('%s', async (_constraint, path, met, unmet, error) => {
       const property = { path: `${EX}${path}` };
-      expect(await validate([{ ...property, ...met }])).toMatchObject({ valid: true, conforms: true, errors: [], appliedShapeIds: [id] });
+      expect(await validate([{ ...property, ...met }])).toMatchObject({
+        valid: true,
+        conforms: true,
+        errors: [],
+        appliedShapeIds: [id],
+      });
       const report = await validate([{ ...property, ...unmet }]);
       expect(report).toMatchObject({ valid: false, conforms: false, appliedShapeIds: [id] });
-      expect(report.errors).toEqual([expect.objectContaining({ ...error, subject: `${EX}order`, focusNode: `${EX}order`, path: property.path, sourceShape: `${id}/property/0` })]);
+      expect(report.errors).toEqual([
+        expect.objectContaining({
+          ...error,
+          subject: `${EX}order`,
+          focusNode: `${EX}order`,
+          path: property.path,
+          sourceShape: `${id}/property/0`,
+        }),
+      ]);
     });
 
     it('reports each property of the shape that is not met', async () => {
@@ -132,7 +238,11 @@ describe('The validation routes report what does not conform', () => {
         { path: `${EX}amount`, datatype: 'xsd:integer', minCount: 1 },
         { path: `${EX}delivery`, minCount: 1 },
       ]);
-      expect(report.errors.map((error: { code: string; sourceShape: string }) => [error.sourceShape, error.code]).sort()).toEqual([
+      expect(
+        report.errors
+          .map((error: { code: string; sourceShape: string }) => [error.sourceShape, error.code])
+          .sort(),
+      ).toEqual([
         [`${id}/property/0`, 'DatatypeMismatch'],
         [`${id}/property/0`, 'MaxCountViolation'],
         [`${id}/property/2`, 'MinCountViolation'],
@@ -143,7 +253,13 @@ describe('The validation routes report what does not conform', () => {
     it('a subject of another class than targetClass', async () => {
       const report = await validate([], `${EX}Invoice`);
       expect(report).toMatchObject({ valid: false, appliedShapeIds: [id] });
-      expect(report.errors).toEqual([expect.objectContaining({ code: 'TargetClassMismatch', shapeId: id, subject: `${EX}order` })]);
+      expect(report.errors).toEqual([
+        expect.objectContaining({
+          code: 'TargetClassMismatch',
+          shapeId: id,
+          subject: `${EX}order`,
+        }),
+      ]);
     });
   });
 });

@@ -93,8 +93,13 @@ function resolveErrorMessage(exception: unknown, statusCode: number): string {
 export function logRefusedRequests(fastify: FastifyInstance): void {
   fastify.addHook('onError', async (request, _reply, error) => {
     const statusCode = (error as { statusCode?: unknown }).statusCode;
-    if (error instanceof Error && error.name === 'FastifyError' && typeof statusCode === 'number'
-      && statusCode >= HttpStatus.BAD_REQUEST && statusCode < HttpStatus.INTERNAL_SERVER_ERROR) {
+    if (
+      error instanceof Error &&
+      error.name === 'FastifyError' &&
+      typeof statusCode === 'number' &&
+      statusCode >= HttpStatus.BAD_REQUEST &&
+      statusCode < HttpStatus.INTERNAL_SERVER_ERROR
+    ) {
       logRefusedRequest(request, statusCode, error);
     }
   });
@@ -103,13 +108,22 @@ export function logRefusedRequests(fastify: FastifyInstance): void {
 const refusedRequestLogger = new Logger(AllExceptionsFilter.name);
 
 /** The warning line of a request that Fastify refused before HD's handler; it names the error code only. */
-export function logRefusedRequest(request: FastifyRequest, statusCode: number, error: unknown): void {
-  refusedRequestLogger.warn(`Refused request ${statusCode} on ${request.method} ${routeForLog(request)}: ${errorCode(error)}`);
+export function logRefusedRequest(
+  request: FastifyRequest,
+  statusCode: number,
+  error: unknown,
+): void {
+  refusedRequestLogger.warn(
+    `Refused request ${statusCode} on ${request.method} ${routeForLog(request)}: ${errorCode(error)}`,
+  );
 }
 
 /** The error code of a refused request, such as `FST_ERR_CTP_INVALID_MEDIA_TYPE`, when it has a plain one. */
 function errorCode(exception: unknown): string {
-  const code = typeof exception === 'object' && exception !== null ? (exception as { code?: unknown }).code : undefined;
+  const code =
+    typeof exception === 'object' && exception !== null
+      ? (exception as { code?: unknown }).code
+      : undefined;
   return typeof code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(code) ? code : 'no error code';
 }
 
@@ -119,12 +133,15 @@ export function resolveStatusCode(exception: unknown): number {
     return exception.getStatus();
   }
 
-  const statusCode = typeof exception === 'object' && exception !== null
-    ? (exception as { statusCode?: unknown }).statusCode
-    : undefined;
+  const statusCode =
+    typeof exception === 'object' && exception !== null
+      ? (exception as { statusCode?: unknown }).statusCode
+      : undefined;
 
-  return typeof statusCode === 'number' && Number.isInteger(statusCode) && statusCode >= 400 && statusCode < 600
+  return typeof statusCode === 'number' &&
+    Number.isInteger(statusCode) &&
+    statusCode >= 400 &&
+    statusCode < 600
     ? statusCode
     : HttpStatus.INTERNAL_SERVER_ERROR;
 }
-

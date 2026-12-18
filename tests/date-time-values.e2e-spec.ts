@@ -12,7 +12,12 @@ import { AppModule } from '../src/app.module';
 import { configureHttpApp } from '../src/app.setup';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
 import { authenticateAsTestClient } from './auth/test-client.helper';
-import { configureOneDbTestEnv, ensureOneDbTestDatabase, ensureOneDbTestSchema, resetOneDbTestData } from './onedb-test-db';
+import {
+  configureOneDbTestEnv,
+  ensureOneDbTestDatabase,
+  ensureOneDbTestSchema,
+  resetOneDbTestData,
+} from './onedb-test-db';
 
 const ex = 'https://date-time.e2e/';
 const iri = (value: string) => ({ term: `<${value}>` });
@@ -33,12 +38,26 @@ describe('xsd:dateTime and xsd:date values against PostgreSQL', () => {
     db = module.get(DatabaseService);
     await ensureOneDbTestSchema(db);
   });
-  beforeEach(async () => { await resetOneDbTestData(db); });
-  afterAll(async () => { await app?.close(); });
+  beforeEach(async () => {
+    await resetOneDbTestData(db);
+  });
+  afterAll(async () => {
+    await app?.close();
+  });
 
   const write = (value: string, datatype: 'xsd:dateTime' | 'xsd:date') =>
-    app.inject({ method: 'POST', url: '/triples', payload: { subject: iri(ex + 's'), predicate: iri(ex + 'at'), object: { termType: 'literal', value, datatype } } });
-  const readBack = async (tripleId: string) => (await app.inject({ method: 'GET', url: `/triples/${tripleId}` })).json().object.rawValue as string;
+    app.inject({
+      method: 'POST',
+      url: '/triples',
+      payload: {
+        subject: iri(ex + 's'),
+        predicate: iri(ex + 'at'),
+        object: { termType: 'literal', value, datatype },
+      },
+    });
+  const readBack = async (tripleId: string) =>
+    (await app.inject({ method: 'GET', url: `/triples/${tripleId}` })).json().object
+      .rawValue as string;
 
   it('runs in a time zone with daylight saving', () => {
     expect(new Date('2026-03-29T12:00:00Z').getTimezoneOffset()).toBe(-120);
@@ -54,7 +73,9 @@ describe('xsd:dateTime and xsd:date values against PostgreSQL', () => {
     expect(created.statusCode).toBe(201);
     expect(created.json().object.rawValue).toBe(canonical);
     expect(await readBack(created.json().tripleId)).toBe(canonical);
-    const { rows } = await db.query<{ value: string }>('SELECT "value"::text AS "value" FROM "dtDateTime"');
+    const { rows } = await db.query<{ value: string }>(
+      'SELECT "value"::text AS "value" FROM "dtDateTime"',
+    );
     expect(rows).toEqual([{ value: stored }]);
   });
 
@@ -69,11 +90,14 @@ describe('xsd:dateTime and xsd:date values against PostgreSQL', () => {
     expect((await db.query('SELECT 1 FROM "dtDateTime"')).rowCount).toBe(0);
   });
 
-  it.each(['0001-01-01', '0099-12-31', '2024-02-29'])('stores the xsd:date %s and reads it back unchanged', async (value) => {
-    const created = await write(value, 'xsd:date');
-    expect(created.statusCode).toBe(201);
-    expect(await readBack(created.json().tripleId)).toBe(value);
-  });
+  it.each(['0001-01-01', '0099-12-31', '2024-02-29'])(
+    'stores the xsd:date %s and reads it back unchanged',
+    async (value) => {
+      const created = await write(value, 'xsd:date');
+      expect(created.statusCode).toBe(201);
+      expect(await readBack(created.json().tripleId)).toBe(value);
+    },
+  );
 
   // Stored by an older HD (a UTC year after 9999) or by SQL outside the API (a year BC): HD reads them,
   // and they block no other write, which reads every stored value to validate.
@@ -84,7 +108,11 @@ describe('xsd:dateTime and xsd:date values against PostgreSQL', () => {
     await db.query(`UPDATE "dtDate" SET "value" = '0044-03-15 BC'`);
     expect(await readBack(created.json().tripleId)).toBe('10000-01-01T04:59:59.000Z');
     expect(await readBack(date.json().tripleId)).toBe('-0043-03-15');
-    const other = await app.inject({ method: 'POST', url: '/triples', payload: { subject: iri(ex + 'other'), predicate: iri(ex + 'name'), object: { term: '"x"' } } });
+    const other = await app.inject({
+      method: 'POST',
+      url: '/triples',
+      payload: { subject: iri(ex + 'other'), predicate: iri(ex + 'name'), object: { term: '"x"' } },
+    });
     expect(other.statusCode).toBe(201);
   });
 
@@ -92,15 +120,37 @@ describe('xsd:dateTime and xsd:date values against PostgreSQL', () => {
   // validation is what is stored.
   it('stores the instant that SHACL validated', async () => {
     const shape = [
-      [ex + 'S', 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type', { term: '<http://www.w3.org/ns/shacl#NodeShape>' }],
+      [
+        ex + 'S',
+        'http://www.w3.org/1999/02/22-rdf-syntax-ns#type',
+        { term: '<http://www.w3.org/ns/shacl#NodeShape>' },
+      ],
       [ex + 'S', 'http://www.w3.org/ns/shacl#targetSubjectsOf', { term: `<${ex}at>` }],
       [ex + 'S', 'http://www.w3.org/ns/shacl#property', { term: `<${ex}S-at>` }],
       [ex + 'S-at', 'http://www.w3.org/ns/shacl#path', { term: `<${ex}at>` }],
-      [ex + 'S-at', 'http://www.w3.org/ns/shacl#maxInclusive', { term: '"2026-04-15T13:45:00.123Z"^^xsd:dateTime' }],
-    ].map(([subject, predicate, object]) => ({ subject: iri(subject as string), predicate: iri(predicate as string), object }));
-    expect((await app.inject({ method: 'POST', url: '/triples/batch', payload: { mode: 'all-or-nothing', items: shape } })).statusCode).toBe(201);
+      [
+        ex + 'S-at',
+        'http://www.w3.org/ns/shacl#maxInclusive',
+        { term: '"2026-04-15T13:45:00.123Z"^^xsd:dateTime' },
+      ],
+    ].map(([subject, predicate, object]) => ({
+      subject: iri(subject as string),
+      predicate: iri(predicate as string),
+      object,
+    }));
+    expect(
+      (
+        await app.inject({
+          method: 'POST',
+          url: '/triples/batch',
+          payload: { mode: 'all-or-nothing', items: shape },
+        })
+      ).statusCode,
+    ).toBe(201);
     expect((await write('2026-04-15T13:45:00.1239Z', 'xsd:dateTime')).statusCode).toBe(201);
-    expect((await app.inject({ method: 'POST', url: '/validation/dataset' })).json()).toMatchObject({ valid: true });
+    expect((await app.inject({ method: 'POST', url: '/validation/dataset' })).json()).toMatchObject(
+      { valid: true },
+    );
   });
 
   it('refuses the xsd:date 2026-02-29 with 400', async () => {

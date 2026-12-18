@@ -10,5 +10,8 @@ export const RESERVED_NAMESPACE_MESSAGE = `The ${METADATA_NAMESPACE} namespace i
 
 /** Whether a triple's subject or predicate is in the reserved namespace. */
 export function isReservedMetadataTriple(subject: unknown, predicate: unknown): boolean {
-  return String(subject).startsWith(METADATA_NAMESPACE) || String(predicate).startsWith(METADATA_NAMESPACE);
+  return (
+    String(subject).startsWith(METADATA_NAMESPACE) ||
+    String(predicate).startsWith(METADATA_NAMESPACE)
+  );
 }

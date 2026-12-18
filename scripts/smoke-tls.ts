@@ -71,7 +71,10 @@ const renewTimeoutMs = Number(process.env.HD_RENEW_TIMEOUT_MS ?? 60_000);
 const expectedDbSslMode = process.env.HD_DB_SSL_MODE ?? 'verify-full';
 const dbCheckCommand = process.env.HD_DB_CHECK_COMMAND ?? '';
 const dbRenewCommand = process.env.HD_DB_RENEW_COMMAND ?? '';
-const policyRefusalCommands = (process.env.HD_CA_POLICY_REFUSAL_COMMAND ?? '').split('\n').map((line) => line.trim()).filter(Boolean);
+const policyRefusalCommands = (process.env.HD_CA_POLICY_REFUSAL_COMMAND ?? '')
+  .split('\n')
+  .map((line) => line.trim())
+  .filter(Boolean);
 const writeCheck = process.env.HD_WRITE_CHECK === 'true';
 const execAsync = promisify(exec);
 
@@ -81,9 +84,13 @@ interface ClientCertificate {
 }
 
 const clientCertificate: ClientCertificate | undefined = process.env.HD_CLIENT_CERT_FILE
-  ? { cert: readFileSync(process.env.HD_CLIENT_CERT_FILE), key: readFileSync(process.env.HD_CLIENT_KEY_FILE ?? '') }
+  ? {
+      cert: readFileSync(process.env.HD_CLIENT_CERT_FILE),
+      key: readFileSync(process.env.HD_CLIENT_KEY_FILE ?? ''),
+    }
   : undefined;
-const expectedClientCertMode = process.env.HD_CLIENT_CERT_MODE || (clientCertificate ? 'optional' : 'off');
+const expectedClientCertMode =
+  process.env.HD_CLIENT_CERT_MODE || (clientCertificate ? 'optional' : 'off');
 
 interface DatabaseSsl {
   mode?: string;
@@ -104,28 +111,52 @@ interface Response {
 }
 
 /** A GET, or a POST of `body` as JSON. */
-function call(path: string, headers: Record<string, string> = {}, agent: Agent | false = false, certificate?: ClientCertificate, body?: object): Promise<Response> {
+function call(
+  path: string,
+  headers: Record<string, string> = {},
+  agent: Agent | false = false,
+  certificate?: ClientCertificate,
+  body?: object,
+): Promise<Response> {
   return new Promise((resolve, reject) => {
     const tls = certificate ? { cert: certificate.cert, key: certificate.key } : {};
-    const post = body ? { method: 'POST', headers: { ...headers, 'content-type': 'application/json' } } : { headers };
-    const req = request({ hostname: url.hostname, port: url.port || 443, path, ca, ...tls, ...post, agent, timeout: 15_000 }, (res) => {
-      const socket = res.socket as TLSSocket;
-      const certificate = socket.getPeerCertificate();
-      let body = '';
-      res.setEncoding('utf8');
-      res.on('data', (chunk: string) => { body += chunk; });
-      res.on('end', () => resolve({
-        status: res.statusCode ?? 0,
-        headers: res.headers,
-        body,
-        fingerprint: certificate.fingerprint256,
-        validTo: certificate.valid_to,
-        authorized: socket.authorized,
-        protocol: socket.getProtocol(),
-        reused: req.reusedSocket,
-        localPort: socket.localPort,
-      }));
-    });
+    const post = body
+      ? { method: 'POST', headers: { ...headers, 'content-type': 'application/json' } }
+      : { headers };
+    const req = request(
+      {
+        hostname: url.hostname,
+        port: url.port || 443,
+        path,
+        ca,
+        ...tls,
+        ...post,
+        agent,
+        timeout: 15_000,
+      },
+      (res) => {
+        const socket = res.socket as TLSSocket;
+        const certificate = socket.getPeerCertificate();
+        let body = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk: string) => {
+          body += chunk;
+        });
+        res.on('end', () =>
+          resolve({
+            status: res.statusCode ?? 0,
+            headers: res.headers,
+            body,
+            fingerprint: certificate.fingerprint256,
+            validTo: certificate.valid_to,
+            authorized: socket.authorized,
+            protocol: socket.getProtocol(),
+            reused: req.reusedSocket,
+            localPort: socket.localPort,
+          }),
+        );
+      },
+    );
     req.on('timeout', () => req.destroy(new Error(`timeout on ${path}`)));
     req.on('error', reject);
     req.end(body ? JSON.stringify(body) : undefined);
@@ -152,10 +183,13 @@ function withoutTimestamp(body: string): string {
 
 async function plainHttpIsRefused(): Promise<boolean> {
   return new Promise((resolve) => {
-    const req = httpGet({ hostname: url.hostname, port: url.port || 443, path: '/health', timeout: 5000 }, (res) => {
-      res.resume();
-      resolve(false);
-    });
+    const req = httpGet(
+      { hostname: url.hostname, port: url.port || 443, path: '/health', timeout: 5000 },
+      (res) => {
+        res.resume();
+        resolve(false);
+      },
+    );
     req.on('timeout', () => req.destroy(new Error('timeout')));
     req.on('error', () => resolve(true));
   });
@@ -170,7 +204,9 @@ async function checkRenewal(): Promise<void> {
   const keepAlive = new Agent({ keepAlive: true, maxSockets: 1 });
   const first = await call('/health', {}, keepAlive);
   const before = first.fingerprint;
-  console.log(`     serving ${before} until ${first.validTo}; keep-alive connection from local port ${first.localPort}`);
+  console.log(
+    `     serving ${before} until ${first.validTo}; keep-alive connection from local port ${first.localPort}`,
+  );
 
   if (renewCommand) {
     console.log(`     renewing: ${renewCommand}`);
@@ -191,15 +227,28 @@ async function checkRenewal(): Promise<void> {
   const fresh = await call('/health');
   const health = JSON.parse(fresh.body) as { tls?: { notAfter?: string } };
   check(fresh.authorized && fresh.status === 200, 'the renewed certificate chains to the root');
-  check(health.tls?.notAfter === new Date(fresh.validTo).toISOString(), `/health reports the renewed certificate's expiry (${health.tls?.notAfter})`);
+  check(
+    health.tls?.notAfter === new Date(fresh.validTo).toISOString(),
+    `/health reports the renewed certificate's expiry (${health.tls?.notAfter})`,
+  );
   const onOpen = await call('/health', {}, keepAlive);
-  check(kept && onOpen.status === 200 && onOpen.reused && onOpen.localPort === first.localPort && onOpen.fingerprint === before,
-    'the connection opened before the renewal keeps working with its session');
+  check(
+    kept &&
+      onOpen.status === 200 &&
+      onOpen.reused &&
+      onOpen.localPort === first.localPort &&
+      onOpen.fingerprint === before,
+    'the connection opened before the renewal keeps working with its session',
+  );
   keepAlive.destroy();
 }
 
 function isFuture(value: string | null | undefined): boolean {
-  return typeof value === 'string' && new Date(value).toISOString() === value && Date.parse(value) > Date.now();
+  return (
+    typeof value === 'string' &&
+    new Date(value).toISOString() === value &&
+    Date.parse(value) > Date.now()
+  );
 }
 
 async function databaseSsl(): Promise<DatabaseSsl | undefined> {
@@ -224,9 +273,10 @@ async function checkDatabaseRenewal(): Promise<void> {
     while (running) {
       try {
         // The client certificate when HD asks for one, so the load runs under required too.
-        const response = expectedClientCertMode !== 'off' && clientCertificate
-          ? await call('/triples?limit=1', {}, agent, clientCertificate)
-          : await call('/triples?limit=1', { authorization: `Bearer ${credential}` }, agent);
+        const response =
+          expectedClientCertMode !== 'off' && clientCertificate
+            ? await call('/triples?limit=1', {}, agent, clientCertificate)
+            : await call('/triples?limit=1', { authorization: `Bearer ${credential}` }, agent);
         if (response.status === 200) {
           outcomes.ok += 1;
           if (rotated) outcomes.afterRotation += 1;
@@ -242,8 +292,14 @@ async function checkDatabaseRenewal(): Promise<void> {
 
   await new Promise((resolve) => setTimeout(resolve, 1000));
   console.log(`     renewing: ${dbRenewCommand}`);
-  const renewal = await execAsync(dbRenewCommand).then(() => '', (error: Error) => error.message);
-  check(renewal === '', `the database client certificate was renewed${renewal ? ` (${renewal})` : ''}`);
+  const renewal = await execAsync(dbRenewCommand).then(
+    () => '',
+    (error: Error) => error.message,
+  );
+  check(
+    renewal === '',
+    `the database client certificate was renewed${renewal ? ` (${renewal})` : ''}`,
+  );
 
   const deadline = Date.now() + renewTimeoutMs;
   let after = before;
@@ -258,21 +314,47 @@ async function checkDatabaseRenewal(): Promise<void> {
   await Promise.all(workers);
   agent.destroy();
 
-  check(rotated && isFuture(after), `/health reports the renewed database client certificate, valid until ${after}`);
-  check(outcomes.failed.length === 0 && outcomes.ok > 0 && outcomes.afterRotation > 0,
-    `${outcomes.ok} requests reading the database during the renewal, ${outcomes.afterRotation} after the new pool took over, ${outcomes.failed.length} failed${outcomes.failed.length ? `: ${outcomes.failed.slice(0, 3).join('; ')}` : ''}`);
+  check(
+    rotated && isFuture(after),
+    `/health reports the renewed database client certificate, valid until ${after}`,
+  );
+  check(
+    outcomes.failed.length === 0 && outcomes.ok > 0 && outcomes.afterRotation > 0,
+    `${outcomes.ok} requests reading the database during the renewal, ${outcomes.afterRotation} after the new pool took over, ${outcomes.failed.length} failed${outcomes.failed.length ? `: ${outcomes.failed.slice(0, 3).join('; ')}` : ''}`,
+  );
 }
 
 /** A self-signed certificate with the same CN as the client certificate: a certificate of another CA. */
 function foreignCertificate(commonName: string): ClientCertificate {
   const dir = mkdtempSync(join(tmpdir(), 'hd-smoke-foreign-'));
   try {
-    execFileSync('openssl', [
-      'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes', '-days', '1',
-      '-keyout', join(dir, 'foreign.key'), '-out', join(dir, 'foreign.crt'), '-subj', `/CN=${commonName}`,
-      '-addext', 'extendedKeyUsage=clientAuth',
-    ], { stdio: 'ignore' });
-    return { cert: readFileSync(join(dir, 'foreign.crt')), key: readFileSync(join(dir, 'foreign.key')) };
+    execFileSync(
+      'openssl',
+      [
+        'req',
+        '-x509',
+        '-newkey',
+        'ec',
+        '-pkeyopt',
+        'ec_paramgen_curve:P-256',
+        '-nodes',
+        '-days',
+        '1',
+        '-keyout',
+        join(dir, 'foreign.key'),
+        '-out',
+        join(dir, 'foreign.crt'),
+        '-subj',
+        `/CN=${commonName}`,
+        '-addext',
+        'extendedKeyUsage=clientAuth',
+      ],
+      { stdio: 'ignore' },
+    );
+    return {
+      cert: readFileSync(join(dir, 'foreign.crt')),
+      key: readFileSync(join(dir, 'foreign.key')),
+    };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -305,33 +387,61 @@ async function checkDtoValidation(): Promise<void> {
 async function checkWrites(): Promise<void> {
   const run = `urn:healthydata:smoke:${randomUUID()}`;
   const iri = (value: string) => ({ term: `<${value}>` });
-  const triple = (subject: string, predicate: string, object: { term: string }) => ({ subject: iri(subject), predicate: iri(predicate), object });
-  const name = (value: string) => triple(`${run}:subject`, `${run}:name`, { term: JSON.stringify(value) });
+  const triple = (subject: string, predicate: string, object: { term: string }) => ({
+    subject: iri(subject),
+    predicate: iri(predicate),
+    object,
+  });
+  const name = (value: string) =>
+    triple(`${run}:subject`, `${run}:name`, { term: JSON.stringify(value) });
   const value = (term: string) => triple(`${run}:subject`, `${run}:value`, { term });
   const SH = 'http://www.w3.org/ns/shacl#';
   const XSD = 'http://www.w3.org/2001/XMLSchema#';
   const shape = [
-    triple(`${run}:shape`, 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type', iri(`${SH}NodeShape`)),
+    triple(
+      `${run}:shape`,
+      'http://www.w3.org/1999/02/22-rdf-syntax-ns#type',
+      iri(`${SH}NodeShape`),
+    ),
     triple(`${run}:shape`, `${SH}targetNode`, iri(`${run}:subject`)),
     triple(`${run}:shape`, `${SH}property`, iri(`${run}:property`)),
     triple(`${run}:property`, `${SH}path`, iri(`${run}:name`)),
     triple(`${run}:property`, `${SH}maxCount`, { term: `"1"^^<${XSD}integer>` }),
   ];
-  const values = [`<${run}:other>`, '"tekst"@nl', `"https://example.org/"^^<${XSD}anyURI>`, `"1.5"^^<${XSD}decimal>`, `"2026-01-31T12:00:00Z"^^<${XSD}dateTime>`].map(value);
+  const values = [
+    `<${run}:other>`,
+    '"tekst"@nl',
+    `"https://example.org/"^^<${XSD}anyURI>`,
+    `"1.5"^^<${XSD}decimal>`,
+    `"2026-01-31T12:00:00Z"^^<${XSD}dateTime>`,
+  ].map(value);
 
   const post = async (path: string, body: object) => {
     const response = await callAsClient(path, body);
-    return { status: response.status, body: JSON.parse(response.body) as Record<string, unknown>, text: response.body.slice(0, 300) };
+    return {
+      status: response.status,
+      body: JSON.parse(response.body) as Record<string, unknown>,
+      text: response.body.slice(0, 300),
+    };
   };
   /** Refused by the stored shape, and not for another reason: the answer holds the report. */
   const violates = (response: { status: number; body: Record<string, unknown> }): boolean =>
-    response.status === 400 && Array.isArray(response.body.errors) && response.body.errors.length > 0;
+    response.status === 400 &&
+    Array.isArray(response.body.errors) &&
+    response.body.errors.length > 0;
   const storedIds = async (): Promise<string[]> => {
     const ids: string[] = [];
     for (const subject of ['subject', 'shape', 'property']) {
-      const response = await callAsClient(`/triples?limit=100&subjectType=uri&subjectValue=${encodeURIComponent(`${run}:${subject}`)}`);
-      if (response.status !== 200) throw new Error(`GET /triples answers ${response.status}: ${response.body.slice(0, 300)}`);
-      ids.push(...(JSON.parse(response.body) as { items: { tripleId: string }[] }).items.map((item) => item.tripleId));
+      const response = await callAsClient(
+        `/triples?limit=100&subjectType=uri&subjectValue=${encodeURIComponent(`${run}:${subject}`)}`,
+      );
+      if (response.status !== 200)
+        throw new Error(`GET /triples answers ${response.status}: ${response.body.slice(0, 300)}`);
+      ids.push(
+        ...(JSON.parse(response.body) as { items: { tripleId: string }[] }).items.map(
+          (item) => item.tripleId,
+        ),
+      );
     }
     return ids;
   };
@@ -339,45 +449,89 @@ async function checkWrites(): Promise<void> {
   const transaction = async (change: { deleteTripleIds: string[]; insert: object[] }) => {
     const preview = await post('/triples/transaction', { ...change, dryRun: true });
     if (preview.status !== 200) return preview;
-    return post('/triples/transaction', { ...change, dryRun: false, expectedStateHash: preview.body.expectedStateHash });
+    return post('/triples/transaction', {
+      ...change,
+      dryRun: false,
+      expectedStateHash: preview.body.expectedStateHash,
+    });
   };
 
   try {
-    const batch = await post('/triples/batch', { mode: 'all-or-nothing', items: [...shape, name('first'), ...values] });
-    check(batch.status === 201 && batch.body.succeeded === shape.length + 1 + values.length, `POST /triples/batch stores a shape and data that conforms (${batch.status}${batch.status === 201 ? '' : `: ${batch.text}`})`);
-    const refusedBatch = await post('/triples/batch', { mode: 'all-or-nothing', items: [name('second'), value('"not stored"')] });
-    check(violates(refusedBatch), `POST /triples/batch refuses data that violates the stored shape (${refusedBatch.status})`);
+    const batch = await post('/triples/batch', {
+      mode: 'all-or-nothing',
+      items: [...shape, name('first'), ...values],
+    });
+    check(
+      batch.status === 201 && batch.body.succeeded === shape.length + 1 + values.length,
+      `POST /triples/batch stores a shape and data that conforms (${batch.status}${batch.status === 201 ? '' : `: ${batch.text}`})`,
+    );
+    const refusedBatch = await post('/triples/batch', {
+      mode: 'all-or-nothing',
+      items: [name('second'), value('"not stored"')],
+    });
+    check(
+      violates(refusedBatch),
+      `POST /triples/batch refuses data that violates the stored shape (${refusedBatch.status})`,
+    );
 
-    const bestEffort = await post('/triples/batch', { mode: 'best-effort', items: [name('second'), value('"best effort"')] });
-    check(bestEffort.body.succeeded === 1 && bestEffort.body.failed === 1, `a best-effort batch stores the item that conforms and not the other (${bestEffort.status}${bestEffort.body.succeeded === 1 ? '' : `: ${bestEffort.text}`})`);
+    const bestEffort = await post('/triples/batch', {
+      mode: 'best-effort',
+      items: [name('second'), value('"best effort"')],
+    });
+    check(
+      bestEffort.body.succeeded === 1 && bestEffort.body.failed === 1,
+      `a best-effort batch stores the item that conforms and not the other (${bestEffort.status}${bestEffort.body.succeeded === 1 ? '' : `: ${bestEffort.text}`})`,
+    );
 
     const single = await post('/triples', value('"single"'));
-    check(single.status === 201, `POST /triples stores a triple (${single.status}${single.status === 201 ? '' : `: ${single.text}`})`);
+    check(
+      single.status === 201,
+      `POST /triples stores a triple (${single.status}${single.status === 201 ? '' : `: ${single.text}`})`,
+    );
     const refused = await post('/triples', name('second'));
-    check(violates(refused), `POST /triples refuses a triple that violates the stored shape (${refused.status})`);
+    check(
+      violates(refused),
+      `POST /triples refuses a triple that violates the stored shape (${refused.status})`,
+    );
 
-    const first = await callAsClient(`/triples?subjectType=uri&subjectValue=${encodeURIComponent(`${run}:subject`)}&predicateType=uri&predicateValue=${encodeURIComponent(`${run}:name`)}`);
+    const first = await callAsClient(
+      `/triples?subjectType=uri&subjectValue=${encodeURIComponent(`${run}:subject`)}&predicateType=uri&predicateValue=${encodeURIComponent(`${run}:name`)}`,
+    );
     const names = (JSON.parse(first.body) as { items?: { tripleId: string }[] }).items ?? [];
     const addOnly = await transaction({ deleteTripleIds: [], insert: [name('second')] });
     check(violates(addOnly), `POST /triples/transaction refuses a second name (${addOnly.status})`);
-    const replaced = await transaction({ deleteTripleIds: names.map((item) => item.tripleId), insert: [name('second')] });
-    check(names.length === 1 && replaced.status === 200 && replaced.body.deletedCount === 1 && replaced.body.insertedCount === 1,
-      `POST /triples/transaction replaces the name, after a dry run (${replaced.status}${replaced.status === 200 ? '' : `: ${replaced.text}`})`);
+    const replaced = await transaction({
+      deleteTripleIds: names.map((item) => item.tripleId),
+      insert: [name('second')],
+    });
+    check(
+      names.length === 1 &&
+        replaced.status === 200 &&
+        replaced.body.deletedCount === 1 &&
+        replaced.body.insertedCount === 1,
+      `POST /triples/transaction replaces the name, after a dry run (${replaced.status}${replaced.status === 200 ? '' : `: ${replaced.text}`})`,
+    );
   } finally {
     const ids = await storedIds();
-    const removed = ids.length > 0 ? await transaction({ deleteTripleIds: ids, insert: [] }) : undefined;
+    const removed =
+      ids.length > 0 ? await transaction({ deleteTripleIds: ids, insert: [] }) : undefined;
     const left = (await storedIds()).length;
     // The shape, the second name, the values of the batch, and those of the best-effort and the single write.
     const expected = shape.length + 1 + values.length + 2;
-    check(ids.length === expected && removed?.status === 200 && left === 0,
-      `POST /triples/transaction deletes the ${ids.length} triples of this check (expected ${expected}, ${left} left${removed && removed.status !== 200 ? `, ${removed.status}: ${removed.text}` : ''})`);
+    check(
+      ids.length === expected && removed?.status === 200 && left === 0,
+      `POST /triples/transaction deletes the ${ids.length} triples of this check (expected ${expected}, ${left} left${removed && removed.status !== 200 ? `, ${removed.status}: ${removed.text}` : ''})`,
+    );
   }
 }
 
 /** Client certificates (phase 1b.2), against the mode /health reports. */
 async function checkClientCertificates(anonymousBody: string): Promise<void> {
   if (!clientCertificate) {
-    check(false, `HD asks for client certificates (${expectedClientCertMode}); set HD_CLIENT_CERT_FILE and HD_CLIENT_KEY_FILE`);
+    check(
+      false,
+      `HD asks for client certificates (${expectedClientCertMode}); set HD_CLIENT_CERT_FILE and HD_CLIENT_KEY_FILE`,
+    );
     return;
   }
   const subject = new X509Certificate(clientCertificate.cert).subject.replace(/\n/g, ', ');
@@ -385,15 +539,33 @@ async function checkClientCertificates(anonymousBody: string): Promise<void> {
   const bearer = { authorization: `Bearer ${credential}` };
   const foreign = foreignCertificate(commonName);
 
-  check((await call('/triples?limit=1', {}, false, clientCertificate)).status === 200, `GET /triples with the client certificate of ${commonName} alone answers 200`);
+  check(
+    (await call('/triples?limit=1', {}, false, clientCertificate)).status === 200,
+    `GET /triples with the client certificate of ${commonName} alone answers 200`,
+  );
   if (expectedClientCertMode === 'optional') {
-    check((await call('/triples?limit=1', bearer, false, clientCertificate)).status === 200, 'the client certificate with the bearer credential of the same client answers 200');
-    check((await call('/triples?limit=1', {}, false, foreign)).status === 401, 'a certificate of another CA alone answers 401');
-    check((await call('/triples?limit=1', bearer, false, foreign)).status === 200, 'a certificate of another CA is ignored next to a bearer credential (200)');
+    check(
+      (await call('/triples?limit=1', bearer, false, clientCertificate)).status === 200,
+      'the client certificate with the bearer credential of the same client answers 200',
+    );
+    check(
+      (await call('/triples?limit=1', {}, false, foreign)).status === 401,
+      'a certificate of another CA alone answers 401',
+    );
+    check(
+      (await call('/triples?limit=1', bearer, false, foreign)).status === 200,
+      'a certificate of another CA is ignored next to a bearer credential (200)',
+    );
   } else {
     const bearerOnly = await call('/triples?limit=1', bearer);
-    check(bearerOnly.status === 401 && withoutTimestamp(bearerOnly.body) === anonymousBody, 'TLS_CLIENT_CERT=required: a bearer credential alone gets the same 401');
-    check((await call('/triples?limit=1', bearer, false, foreign)).status === 401, 'TLS_CLIENT_CERT=required: a certificate of another CA with a bearer credential answers 401');
+    check(
+      bearerOnly.status === 401 && withoutTimestamp(bearerOnly.body) === anonymousBody,
+      'TLS_CLIENT_CERT=required: a bearer credential alone gets the same 401',
+    );
+    check(
+      (await call('/triples?limit=1', bearer, false, foreign)).status === 401,
+      'TLS_CLIENT_CERT=required: a certificate of another CA with a bearer credential answers 401',
+    );
   }
   check((await call('/health')).status === 200, '/health answers 200 without a client certificate');
 }
@@ -403,18 +575,39 @@ async function checkPolicyRefusal(policyRefusalCommand: string): Promise<void> {
   console.log(`     outside the CA's policy: ${policyRefusalCommand}`);
   const outcome = await execAsync(policyRefusalCommand).then(
     () => ({ refused: false, output: '' }),
-    (error: Error & { stdout?: string; stderr?: string }) => ({ refused: true, output: `${error.stdout ?? ''}${error.stderr ?? ''}` }),
+    (error: Error & { stdout?: string; stderr?: string }) => ({
+      refused: true,
+      output: `${error.stdout ?? ''}${error.stderr ?? ''}`,
+    }),
   );
-  check(outcome.refused && /not allowed/.test(outcome.output), `the CA refuses a name outside its policy${outcome.output ? ` (${outcome.output.split('\n').find((line) => /not allowed/.test(line))?.trim() ?? outcome.output.trim().split('\n').pop()})` : ''}`);
+  check(
+    outcome.refused && /not allowed/.test(outcome.output),
+    `the CA refuses a name outside its policy${
+      outcome.output
+        ? ` (${
+            outcome.output
+              .split('\n')
+              .find((line) => /not allowed/.test(line))
+              ?.trim() ?? outcome.output.trim().split('\n').pop()
+          })`
+        : ''
+    }`,
+  );
 }
 
 async function main(): Promise<void> {
   console.log(`HD at ${url.origin}`);
 
   const health = await call('/health');
-  check(health.authorized, `the certificate chains to the root and matches ${url.hostname} (${health.protocol})`);
+  check(
+    health.authorized,
+    `the certificate chains to the root and matches ${url.hostname} (${health.protocol})`,
+  );
   const notAfter = new Date(health.validTo);
-  check(notAfter.getTime() > Date.now(), `the certificate is valid until ${notAfter.toISOString()}`);
+  check(
+    notAfter.getTime() > Date.now(),
+    `the certificate is valid until ${notAfter.toISOString()}`,
+  );
   check(await plainHttpIsRefused(), 'plain HTTP is not served');
 
   const status = JSON.parse(health.body) as {
@@ -423,24 +616,50 @@ async function main(): Promise<void> {
     database?: { ssl?: DatabaseSsl };
   };
   check(health.status === 200, '/health answers 200 without credentials');
-  check(status.authentication?.mode === 'enforced', `/health reports authentication.mode = ${status.authentication?.mode}`);
+  check(
+    status.authentication?.mode === 'enforced',
+    `/health reports authentication.mode = ${status.authentication?.mode}`,
+  );
   check(status.tls?.mode === 'required', `/health reports tls.mode = ${status.tls?.mode}`);
-  check(status.tls?.clientCertificates === expectedClientCertMode, `/health reports tls.clientCertificates = ${status.tls?.clientCertificates}`);
-  check(status.tls?.notAfter === notAfter.toISOString(), `/health reports the served certificate's expiry (${status.tls?.notAfter})`);
+  check(
+    status.tls?.clientCertificates === expectedClientCertMode,
+    `/health reports tls.clientCertificates = ${status.tls?.clientCertificates}`,
+  );
+  check(
+    status.tls?.notAfter === notAfter.toISOString(),
+    `/health reports the served certificate's expiry (${status.tls?.notAfter})`,
+  );
   if (expectedDbSslMode) {
     const ssl = status.database?.ssl;
     check(ssl?.mode === expectedDbSslMode, `/health reports database.ssl.mode = ${ssl?.mode}`);
-    check(isFuture(ssl?.serverCertificateNotAfter), `/health reports PostgreSQL's certificate valid until ${ssl?.serverCertificateNotAfter}`);
-    check(isFuture(ssl?.clientCertificateNotAfter), `/health reports HD's database client certificate valid until ${ssl?.clientCertificateNotAfter}`);
+    check(
+      isFuture(ssl?.serverCertificateNotAfter),
+      `/health reports PostgreSQL's certificate valid until ${ssl?.serverCertificateNotAfter}`,
+    );
+    check(
+      isFuture(ssl?.clientCertificateNotAfter),
+      `/health reports HD's database client certificate valid until ${ssl?.clientCertificateNotAfter}`,
+    );
   }
 
   const anonymous = await call('/triples?limit=1');
   const [clientId] = credential.split('.');
-  const wrong = await call('/triples?limit=1', { authorization: `Bearer ${clientId}.not-the-secret` });
-  check(anonymous.status === 401 && anonymous.headers['www-authenticate'] === 'Bearer', 'GET /triples without credentials answers 401 with WWW-Authenticate: Bearer');
-  check(wrong.status === 401 && withoutTimestamp(wrong.body) === withoutTimestamp(anonymous.body), 'a wrong secret gets the same 401');
+  const wrong = await call('/triples?limit=1', {
+    authorization: `Bearer ${clientId}.not-the-secret`,
+  });
+  check(
+    anonymous.status === 401 && anonymous.headers['www-authenticate'] === 'Bearer',
+    'GET /triples without credentials answers 401 with WWW-Authenticate: Bearer',
+  );
+  check(
+    wrong.status === 401 && withoutTimestamp(wrong.body) === withoutTimestamp(anonymous.body),
+    'a wrong secret gets the same 401',
+  );
   if (expectedClientCertMode !== 'required') {
-    check((await call('/triples?limit=1', { authorization: `Bearer ${credential}` })).status === 200, `GET /triples with the credential of ${clientId} answers 200`);
+    check(
+      (await call('/triples?limit=1', { authorization: `Bearer ${credential}` })).status === 200,
+      `GET /triples with the credential of ${clientId} answers 200`,
+    );
   }
   if (expectedClientCertMode !== 'off') {
     await checkClientCertificates(withoutTimestamp(anonymous.body));
@@ -465,7 +684,10 @@ async function main(): Promise<void> {
     } catch {
       passed = false;
     }
-    check(passed, 'the database connection uses verify-full and the client certificate (scripts/smoke-db-tls.ts)');
+    check(
+      passed,
+      'the database connection uses verify-full and the client certificate (scripts/smoke-db-tls.ts)',
+    );
   }
 
   if (dbRenewCommand) {

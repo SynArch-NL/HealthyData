@@ -5,16 +5,32 @@ import { ValueReadService } from '../../infrastructure/onedb-values/value-read.s
 import { ValueLookupService } from '../../infrastructure/onedb-values/value-lookup.service';
 import { resolveOneDbWriteMapping } from '../../infrastructure/onedb-values/one-db-value.mapping';
 import type { ValueStorageInput } from '../../infrastructure/onedb-values/one-db-value.types';
-import { defaultRdfSemanticsForDatatype, inferRdfSemanticsFromStoredValue } from '../../domain/rdf/rdf-term-semantics';
+import {
+  defaultRdfSemanticsForDatatype,
+  inferRdfSemanticsFromStoredValue,
+} from '../../domain/rdf/rdf-term-semantics';
 import { rdfDatatypeToIri } from '../../domain/rdf/rdf-datatype-registry';
-import { TRIPLE_RAW_DATATYPES, type TripleCreateInput, type TripleRawDatatype } from '../../infrastructure/onedb-triples/triple.types';
+import {
+  TRIPLE_RAW_DATATYPES,
+  type TripleCreateInput,
+  type TripleRawDatatype,
+} from '../../infrastructure/onedb-triples/triple.types';
 import { termKey, UnreadableNode, type GraphReader } from './core-incremental';
 import { RDF_FIRST, RDF_REST, SHACL_NAMESPACE } from './core-read-patterns';
-import { SHACL_CORE_PARAMETERS, SHACL_EXTENSION_ROOTS, SHACL_REFUSED_CLASSES } from './shacl-core-parameters';
+import {
+  SHACL_CORE_PARAMETERS,
+  SHACL_EXTENSION_ROOTS,
+  SHACL_REFUSED_CLASSES,
+} from './shacl-core-parameters';
 import { validationUnavailable } from './validation-errors';
 
 /** An RDF term; `language` is the lower-case tag of an `rdf:langString` literal. */
-export type CoreTerm = { type: 'iri' | 'literal'; value: string; datatype?: string; language?: string };
+export type CoreTerm = {
+  type: 'iri' | 'literal';
+  value: string;
+  datatype?: string;
+  language?: string;
+};
 export type CoreTriple = { id: string; subject: CoreTerm; predicate: CoreTerm; object: CoreTerm };
 export const validationLock = 'SELECT pg_advisory_xact_lock(184702, 1)';
 
@@ -30,18 +46,31 @@ const SHAPE_PREDICATES = [
   'http://www.w3.org/2000/01/rdf-schema#subClassOf',
   'http://www.w3.org/2002/07/owl#imports',
 ];
-const SELECT_ROWS = 'SELECT "id"::text, "subjectId"::text, "predicateId"::text, "objectId"::text FROM "Triples"';
+const SELECT_ROWS =
+  'SELECT "id"::text, "subjectId"::text, "predicateId"::text, "objectId"::text FROM "Triples"';
 const RDF_TYPE = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type';
 const RDF_NIL = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#nil';
 const RDFS_SUBCLASS_OF = 'http://www.w3.org/2000/01/rdf-schema#subClassOf';
 /** SHACL parameters whose object is a shape. */
-const SHAPE_REFERENCES = ['property', 'node', 'not', 'qualifiedValueShape'].map((name) => SH + name);
+const SHAPE_REFERENCES = ['property', 'node', 'not', 'qualifiedValueShape'].map(
+  (name) => SH + name,
+);
 /** SHACL parameters whose object is an RDF list; for the logical ones its members are shapes. */
-const LIST_PARAMETERS = ['and', 'or', 'xone', 'in', 'languageIn', 'ignoredProperties'].map((name) => SH + name);
+const LIST_PARAMETERS = ['and', 'or', 'xone', 'in', 'languageIn', 'ignoredProperties'].map(
+  (name) => SH + name,
+);
 const LOGICAL_PARAMETERS = new Set(['and', 'or', 'xone'].map((name) => SH + name));
-const PATH_OPERATORS = ['inversePath', 'alternativePath', 'zeroOrMorePath', 'oneOrMorePath', 'zeroOrOnePath'].map((name) => SH + name);
+const PATH_OPERATORS = [
+  'inversePath',
+  'alternativePath',
+  'zeroOrMorePath',
+  'oneOrMorePath',
+  'zeroOrOnePath',
+].map((name) => SH + name);
 /** The predicates that make their subject a shape for the validation worker, and its two shape classes. */
-const SHAPE_PARAMETERS = new Set([...SHACL_CORE_PARAMETERS, ...SHACL_EXTENSION_ROOTS].map((name) => SH + name));
+const SHAPE_PARAMETERS = new Set(
+  [...SHACL_CORE_PARAMETERS, ...SHACL_EXTENSION_ROOTS].map((name) => SH + name),
+);
 const SHAPE_CLASSES = [SH + 'NodeShape', SH + 'PropertyShape'];
 /** Declarations the worker refuses wherever they are stored; their triples are returned as they are. */
 const REFUSED_CLASSES = SHACL_REFUSED_CLASSES.map((name) => SH + name);
@@ -66,10 +95,13 @@ export function shapeNodes(structure: readonly CoreTriple[]): Set<string> {
   for (const triple of structure) {
     if (triple.subject.type !== 'iri') continue;
     const list = bySubject.get(triple.subject.value);
-    if (list) list.push(triple); else bySubject.set(triple.subject.value, [triple]);
+    if (list) list.push(triple);
+    else bySubject.set(triple.subject.value, [triple]);
   }
   const objects = (node: string, predicate: string) =>
-    (bySubject.get(node) ?? []).filter((t) => t.predicate.value === predicate && t.object.type === 'iri').map((t) => t.object.value);
+    (bySubject.get(node) ?? [])
+      .filter((t) => t.predicate.value === predicate && t.object.type === 'iri')
+      .map((t) => t.object.value);
 
   const result = new Set<string>();
   const walked = new Map<Role, Set<string>>();
@@ -83,7 +115,11 @@ export function shapeNodes(structure: readonly CoreTriple[]): Set<string> {
   };
   const walkList = (head: string, member: Role | undefined) => {
     const seen = new Set<string>();
-    for (let node: string | undefined = head; node !== undefined && node !== RDF_NIL && !seen.has(node); node = objects(node, RDF_REST)[0]) {
+    for (
+      let node: string | undefined = head;
+      node !== undefined && node !== RDF_NIL && !seen.has(node);
+      node = objects(node, RDF_REST)[0]
+    ) {
       seen.add(node);
       result.add(node);
       if (member) for (const first of objects(node, RDF_FIRST)) add(member, first);
@@ -93,10 +129,22 @@ export function shapeNodes(structure: readonly CoreTriple[]): Set<string> {
   for (const triple of structure) {
     if (triple.subject.type !== 'iri') continue;
     const predicate = triple.predicate.value;
-    if (predicate === RDFS_SUBCLASS_OF || predicate === OWL_IMPORTS) result.add(triple.subject.value);
-    else if (predicate === RDF_TYPE && triple.object.type === 'iri' && REFUSED_CLASSES.includes(triple.object.value)) result.add(triple.subject.value);
-    else if (predicate.startsWith(SH) && SHAPE_PARAMETERS.has(predicate)) add('shape', triple.subject.value);
-    else if (predicate === RDF_TYPE && triple.object.type === 'iri' && SHAPE_CLASSES.includes(triple.object.value)) add('shape', triple.subject.value);
+    if (predicate === RDFS_SUBCLASS_OF || predicate === OWL_IMPORTS)
+      result.add(triple.subject.value);
+    else if (
+      predicate === RDF_TYPE &&
+      triple.object.type === 'iri' &&
+      REFUSED_CLASSES.includes(triple.object.value)
+    )
+      result.add(triple.subject.value);
+    else if (predicate.startsWith(SH) && SHAPE_PARAMETERS.has(predicate))
+      add('shape', triple.subject.value);
+    else if (
+      predicate === RDF_TYPE &&
+      triple.object.type === 'iri' &&
+      SHAPE_CLASSES.includes(triple.object.value)
+    )
+      add('shape', triple.subject.value);
   }
 
   for (let next = work.pop(); next; next = work.pop()) {
@@ -110,17 +158,23 @@ export function shapeNodes(structure: readonly CoreTriple[]): Set<string> {
         add('path list', node);
         continue;
       }
-      const operator = (bySubject.get(node) ?? []).find((t) => PATH_OPERATORS.includes(t.predicate.value) && t.object.type === 'iri');
+      const operator = (bySubject.get(node) ?? []).find(
+        (t) => PATH_OPERATORS.includes(t.predicate.value) && t.object.type === 'iri',
+      );
       if (!operator) continue;
       result.add(node);
-      add(operator.predicate.value === SH + 'alternativePath' ? 'path list' : 'path', operator.object.value);
+      add(
+        operator.predicate.value === SH + 'alternativePath' ? 'path list' : 'path',
+        operator.object.value,
+      );
     } else {
       result.add(node);
       for (const triple of bySubject.get(node) ?? []) {
         if (triple.object.type !== 'iri') continue;
         const predicate = triple.predicate.value;
         if (SHAPE_REFERENCES.includes(predicate)) add('shape', triple.object.value);
-        else if (LIST_PARAMETERS.includes(predicate)) add(LOGICAL_PARAMETERS.has(predicate) ? 'shape list' : 'list', triple.object.value);
+        else if (LIST_PARAMETERS.includes(predicate))
+          add(LOGICAL_PARAMETERS.has(predicate) ? 'shape list' : 'list', triple.object.value);
         else if (predicate === SH + 'path') add('path', triple.object.value);
       }
     }
@@ -131,7 +185,10 @@ export function shapeNodes(structure: readonly CoreTriple[]): Set<string> {
 @Injectable()
 export class CoreDatasetRepository {
   /** The valueList data type of the IRI table. */
-  private readonly iriDataTypeId = resolveOneDbWriteMapping({ type: 'uri', value: 'urn:healthydata:iri' }).mapping.dataTypeId;
+  private readonly iriDataTypeId = resolveOneDbWriteMapping({
+    type: 'uri',
+    value: 'urn:healthydata:iri',
+  }).mapping.dataTypeId;
 
   constructor(
     @Inject(DatabaseService) private readonly database: DatabaseService,
@@ -141,14 +198,19 @@ export class CoreDatasetRepository {
 
   /** The whole dataset. */
   async read(executor: QueryExecutor = this.database, limit = 250000): Promise<CoreTriple[]> {
-    const { rows } = await executor.query<TripleRow>(`${SELECT_ROWS} ORDER BY "id" LIMIT $1`, [limit + 1]);
-    if (rows.length > limit) throw validationUnavailable('ValidationResourceLimit', 'SHACL dataset triple limit exceeded');
+    const { rows } = await executor.query<TripleRow>(`${SELECT_ROWS} ORDER BY "id" LIMIT $1`, [
+      limit + 1,
+    ]);
+    if (rows.length > limit)
+      throw validationUnavailable('ValidationResourceLimit', 'SHACL dataset triple limit exceeded');
     return this.toCoreTriples(rows, executor);
   }
 
   /** The number of stored triples, as a full read counts them. */
   async count(executor: QueryExecutor = this.database): Promise<number> {
-    const { rows } = await executor.query<{ count: string }>('SELECT count(*)::text AS "count" FROM "Triples"');
+    const { rows } = await executor.query<{ count: string }>(
+      'SELECT count(*)::text AS "count" FROM "Triples"',
+    );
     return Number(rows[0]?.count ?? 0);
   }
 
@@ -158,14 +220,19 @@ export class CoreDatasetRepository {
    * ones that it sent again (the insert returns the stored ID of a triple that exists).
    */
   async lastTripleId(executor: QueryExecutor): Promise<string> {
-    const { rows } = await executor.query<{ id: string }>(`SELECT coalesce(pg_sequence_last_value(pg_get_serial_sequence('"Triples"', 'id')::regclass), 0)::text AS "id"`);
+    const { rows } = await executor.query<{ id: string }>(
+      `SELECT coalesce(pg_sequence_last_value(pg_get_serial_sequence('"Triples"', 'id')::regclass), 0)::text AS "id"`,
+    );
     return rows[0]?.id ?? '0';
   }
 
   /** The stored triples with the given IDs. */
   async readByIds(executor: QueryExecutor, ids: readonly string[]): Promise<CoreTriple[]> {
     if (ids.length === 0) return [];
-    const { rows } = await executor.query<TripleRow>(`${SELECT_ROWS} WHERE "id" = ANY($1::bigint[]) ORDER BY "id"`, [[...ids]]);
+    const { rows } = await executor.query<TripleRow>(
+      `${SELECT_ROWS} WHERE "id" = ANY($1::bigint[]) ORDER BY "id"`,
+      [[...ids]],
+    );
     return this.toCoreTriples(rows, executor);
   }
 
@@ -179,11 +246,19 @@ export class CoreDatasetRepository {
     return {
       triplesOfSubjects: async (nodes) => {
         const iris = nodes.filter((node) => node.type === 'iri').map((node) => node.value);
-        const ids = [...(await this.storedIris(executor, iris)).map((iri) => iri.id), ...await this.literalIds(executor, nodes)];
+        const ids = [
+          ...(await this.storedIris(executor, iris)).map((iri) => iri.id),
+          ...(await this.literalIds(executor, nodes)),
+        ];
         if (ids.length === 0) return [];
-        const { rows } = await executor.query<TripleRow>(`${SELECT_ROWS} WHERE "subjectId" = ANY($1::bigint[]) ORDER BY "id"`, [ids]);
+        const { rows } = await executor.query<TripleRow>(
+          `${SELECT_ROWS} WHERE "subjectId" = ANY($1::bigint[]) ORDER BY "id"`,
+          [ids],
+        );
         const wanted = new Set(nodes.map(termKey));
-        return (await this.toCoreTriples(rows, executor)).filter((triple) => wanted.has(termKey(triple.subject)));
+        return (await this.toCoreTriples(rows, executor)).filter((triple) =>
+          wanted.has(termKey(triple.subject)),
+        );
       },
       triplesWithObjects: async (predicates, nodes) => {
         if (predicates.length === 0 || nodes.length === 0) return [];
@@ -191,13 +266,24 @@ export class CoreDatasetRepository {
         // literal nodes: the executor can be a transaction's client, which runs one query at a time.
         const iriNodes = nodes.filter((node) => node.type === 'iri').map((node) => node.value);
         const stored = await this.storedIris(executor, [...predicates, ...iriNodes]);
-        const wantedPredicates = new Set(predicates), wantedIris = new Set(iriNodes);
-        const predicateIds = stored.filter((iri) => wantedPredicates.has(iri.value)).map((iri) => iri.id);
-        const objectIds = [...stored.filter((iri) => wantedIris.has(iri.value)).map((iri) => iri.id), ...await this.literalIds(executor, nodes)];
+        const wantedPredicates = new Set(predicates),
+          wantedIris = new Set(iriNodes);
+        const predicateIds = stored
+          .filter((iri) => wantedPredicates.has(iri.value))
+          .map((iri) => iri.id);
+        const objectIds = [
+          ...stored.filter((iri) => wantedIris.has(iri.value)).map((iri) => iri.id),
+          ...(await this.literalIds(executor, nodes)),
+        ];
         if (predicateIds.length === 0 || objectIds.length === 0) return [];
-        const { rows } = await executor.query<TripleRow>(`${SELECT_ROWS} WHERE "predicateId" = ANY($1::bigint[]) AND "objectId" = ANY($2::bigint[]) ORDER BY "id"`, [predicateIds, objectIds]);
+        const { rows } = await executor.query<TripleRow>(
+          `${SELECT_ROWS} WHERE "predicateId" = ANY($1::bigint[]) AND "objectId" = ANY($2::bigint[]) ORDER BY "id"`,
+          [predicateIds, objectIds],
+        );
         const wanted = new Set(nodes.map(termKey));
-        return (await this.toCoreTriples(rows, executor)).filter((triple) => wanted.has(termKey(triple.object)));
+        return (await this.toCoreTriples(rows, executor)).filter((triple) =>
+          wanted.has(termKey(triple.object)),
+        );
       },
     };
   }
@@ -233,7 +319,11 @@ export class CoreDatasetRepository {
    * the subjects and the list chains behind their list nodes, through the indexes on the `Triples`
    * columns.
    */
-  async touchesStoredShapes(executor: QueryExecutor, subjects: readonly string[], listSubjects: readonly string[] = []): Promise<boolean> {
+  async touchesStoredShapes(
+    executor: QueryExecutor,
+    subjects: readonly string[],
+    listSubjects: readonly string[] = [],
+  ): Promise<boolean> {
     if (subjects.length === 0) return false;
     const { rows } = await executor.query<{ touches: boolean }>(
       `WITH RECURSIVE
@@ -293,7 +383,10 @@ export class CoreDatasetRepository {
    */
   async readShapeTriples(limit: number, executor?: QueryExecutor): Promise<CoreTriple[]> {
     // Two phases, so one snapshot: a shape write that commits in between must not mix two states.
-    if (!executor) return this.database.transaction((snapshot) => this.readShapeTriples(limit, snapshot), { readOnlySnapshot: true });
+    if (!executor)
+      return this.database.transaction((snapshot) => this.readShapeTriples(limit, snapshot), {
+        readOnlySnapshot: true,
+      });
     const { rows } = await executor.query<TripleRow>(
       `WITH "structure" AS (
          SELECT "v"."id", "s"."value" FROM "valueList" AS "v" INNER JOIN "dtIri" AS "s" ON "s"."id" = "v"."valueId"
@@ -303,14 +396,28 @@ export class CoreDatasetRepository {
           OR ("t"."predicateId" IN (SELECT "id" FROM "structure" WHERE "value" = $4)
               AND "t"."objectId" IN (SELECT "id" FROM "structure" WHERE "value" = ANY($5::text[])))
        ORDER BY "t"."id" LIMIT $6`,
-      [this.iriDataTypeId, SH + '%', [...SHAPE_PREDICATES, RDF_TYPE], RDF_TYPE, [...SHAPE_CLASSES, ...REFUSED_CLASSES], limit + 1],
+      [
+        this.iriDataTypeId,
+        SH + '%',
+        [...SHAPE_PREDICATES, RDF_TYPE],
+        RDF_TYPE,
+        [...SHAPE_CLASSES, ...REFUSED_CLASSES],
+        limit + 1,
+      ],
     );
     // Lists and class hierarchies of data are read too, so the read is bounded as a full read is.
-    if (rows.length > limit) throw validationUnavailable('ValidationResourceLimit', 'SHACL dataset triple limit exceeded');
-    const structure = await this.toCoreTriples(rows.map((row) => ({ ...row })), executor);
+    if (rows.length > limit)
+      throw validationUnavailable('ValidationResourceLimit', 'SHACL dataset triple limit exceeded');
+    const structure = await this.toCoreTriples(
+      rows.map((row) => ({ ...row })),
+      executor,
+    );
     const nodes = shapeNodes(structure);
     const triples = new Map<string, CoreTriple>();
-    for (const triple of await this.reader(executor).triplesOfSubjects([...nodes].map((value) => ({ type: 'iri' as const, value })))) triples.set(triple.id, triple);
+    for (const triple of await this.reader(executor).triplesOfSubjects(
+      [...nodes].map((value) => ({ type: 'iri' as const, value })),
+    ))
+      triples.set(triple.id, triple);
     return [...triples.values()].sort((a, b) => (BigInt(a.id) < BigInt(b.id) ? -1 : 1));
   }
 
@@ -318,11 +425,16 @@ export class CoreDatasetRepository {
   private async literalIds(executor: QueryExecutor, nodes: readonly CoreTerm[]): Promise<string[]> {
     const literals = nodes.filter((node) => node.type === 'literal');
     if (literals.length === 0) return [];
-    return (await this.lookup.findMatchingValueListIdsOfEach(literals.map(literalStorageInput), executor)).flat();
+    return (
+      await this.lookup.findMatchingValueListIdsOfEach(literals.map(literalStorageInput), executor)
+    ).flat();
   }
 
   /** The valueList IDs of the stored IRIs among `iris`, each with its IRI. */
-  private async storedIris(executor: QueryExecutor, iris: readonly string[]): Promise<Array<{ id: string; value: string }>> {
+  private async storedIris(
+    executor: QueryExecutor,
+    iris: readonly string[],
+  ): Promise<Array<{ id: string; value: string }>> {
     if (iris.length === 0) return [];
     const { rows } = await executor.query<{ id: string; value: string }>(
       'SELECT "v"."id"::text AS "id", "s"."value" FROM "valueList" AS "v" INNER JOIN "dtIri" AS "s" ON "s"."id" = "v"."valueId" WHERE "v"."dataTypeId" = $1 AND "s"."value" = ANY($2::text[])',
@@ -334,13 +446,19 @@ export class CoreDatasetRepository {
   /** The terms of rows: the table that holds a value decides its term kind and datatype. */
   private async toCoreTriples(rows: TripleRow[], executor: QueryExecutor): Promise<CoreTriple[]> {
     if (rows.length === 0) return [];
-    const ids = [...new Set(rows.flatMap(row => [row.subjectId, row.predicateId, row.objectId]))];
+    const ids = [...new Set(rows.flatMap((row) => [row.subjectId, row.predicateId, row.objectId]))];
     const values = new Map<string, StoredValue>();
     for (let offset = 0; offset < ids.length; offset += 10000) {
-      for (const value of await this.values.readValues(ids.slice(offset, offset + 10000), executor)) values.set(value.valueListId, value);
+      for (const value of await this.values.readValues(ids.slice(offset, offset + 10000), executor))
+        values.set(value.valueListId, value);
     }
     const term = (id: string): CoreTerm => storedTerm(values.get(id)!);
-    return rows.map(row => ({ id: row.id, subject: term(row.subjectId), predicate: term(row.predicateId), object: term(row.objectId) }));
+    return rows.map((row) => ({
+      id: row.id,
+      subject: term(row.subjectId),
+      predicate: term(row.predicateId),
+      object: term(row.objectId),
+    }));
   }
 }
 
@@ -350,15 +468,22 @@ export class CoreDatasetRepository {
  */
 export function storedTerm(value: StoredValue): CoreTerm {
   const semantics = inferRdfSemanticsFromStoredValue(value);
-  const datatype = value.datatype ?? (semantics.rdfDatatype ? rdfDatatypeToIri(semantics.rdfDatatype) : undefined);
-  return { type: semantics.rdfTermType, value: String(value.rawValue), ...(semantics.rdfTermType === 'literal' && datatype ? { datatype } : {}), ...(semantics.language !== undefined ? { language: semantics.language } : {}) };
+  const datatype =
+    value.datatype ?? (semantics.rdfDatatype ? rdfDatatypeToIri(semantics.rdfDatatype) : undefined);
+  return {
+    type: semantics.rdfTermType,
+    value: String(value.rawValue),
+    ...(semantics.rdfTermType === 'literal' && datatype ? { datatype } : {}),
+    ...(semantics.language !== undefined ? { language: semantics.language } : {}),
+  };
 }
 
 /** The legacy datatype of each literal datatype that has a value table of its own. */
 const STORAGE_TYPES = new Map<string, TripleRawDatatype>();
 for (const type of TRIPLE_RAW_DATATYPES) {
   const { rdfDatatype } = defaultRdfSemanticsForDatatype(type);
-  if (rdfDatatype && !STORAGE_TYPES.has(rdfDatatypeToIri(rdfDatatype))) STORAGE_TYPES.set(rdfDatatypeToIri(rdfDatatype), type);
+  if (rdfDatatype && !STORAGE_TYPES.has(rdfDatatypeToIri(rdfDatatype)))
+    STORAGE_TYPES.set(rdfDatatypeToIri(rdfDatatype), type);
 }
 
 /**
@@ -377,14 +502,19 @@ export function literalStorageInput(term: CoreTerm): ValueStorageInput {
   if (term.language) input = { type: 'langString', value: term.value, language: term.language };
   else if (type === undefined) input = { type: 'typedLiteral', value: term.value, datatype };
   // A stored boolean reads back as true or false.
-  else if (type === 'boolean') input = term.value === 'true' || term.value === 'false' ? { type, value: term.value === 'true' } : undefined;
+  else if (type === 'boolean')
+    input =
+      term.value === 'true' || term.value === 'false'
+        ? { type, value: term.value === 'true' }
+        : undefined;
   else input = { type, value: term.value } as ValueStorageInput;
   try {
     if (input !== undefined) resolveOneDbWriteMapping(input);
   } catch {
     input = undefined;
   }
-  if (input === undefined) throw new UnreadableNode('A literal has no form that the storage mapping accepts');
+  if (input === undefined)
+    throw new UnreadableNode('A literal has no form that the storage mapping accepts');
   return input;
 }
 
@@ -393,8 +523,18 @@ export function literalStorageInput(term: CoreTerm): ValueStorageInput {
  * touches. A dry run validates `TripleService.planInserts` instead, the terms as stored.
  */
 export function inputTriple(input: TripleCreateInput, id: string): CoreTriple {
-  const term = (value: TripleCreateInput['object']): CoreTerm => ({ type: value.rdfTermType, value: String(value.value), ...(value.rdfDatatype ? { datatype: rdfDatatypeToIri(value.rdfDatatype) } : {}), ...(value.language !== undefined ? { language: value.language } : {}) });
-  return { id, subject: term(input.subject), predicate: term(input.predicate), object: term(input.object) };
+  const term = (value: TripleCreateInput['object']): CoreTerm => ({
+    type: value.rdfTermType,
+    value: String(value.value),
+    ...(value.rdfDatatype ? { datatype: rdfDatatypeToIri(value.rdfDatatype) } : {}),
+    ...(value.language !== undefined ? { language: value.language } : {}),
+  });
+  return {
+    id,
+    subject: term(input.subject),
+    predicate: term(input.predicate),
+    object: term(input.object),
+  };
 }
 
 /**
@@ -405,6 +545,10 @@ export function inputTriple(input: TripleCreateInput, id: string): CoreTriple {
 export function stateHash(triples: CoreTriple[], subjects: readonly CoreTerm[]): string {
   const touched = [...new Set(subjects.map((subject) => subject.value))].sort();
   const keys = new Set(subjects.map(termKey));
-  const selected = triples.filter(triple => keys.has(termKey(triple.subject))).sort((a, b) => BigInt(a.id) < BigInt(b.id) ? -1 : 1);
-  return createHash('sha256').update(JSON.stringify({ subjects: touched, triples: selected })).digest('hex');
+  const selected = triples
+    .filter((triple) => keys.has(termKey(triple.subject)))
+    .sort((a, b) => (BigInt(a.id) < BigInt(b.id) ? -1 : 1));
+  return createHash('sha256')
+    .update(JSON.stringify({ subjects: touched, triples: selected }))
+    .digest('hex');
 }

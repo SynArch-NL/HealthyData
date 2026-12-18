@@ -26,7 +26,11 @@ export interface PresentedCertificate {
 const certificates = new WeakMap<object, PresentedCertificate | null>();
 
 function isTlsSocket(socket: unknown): socket is TLSSocket {
-  return typeof socket === 'object' && socket !== null && typeof (socket as Partial<TLSSocket>).getPeerCertificate === 'function';
+  return (
+    typeof socket === 'object' &&
+    socket !== null &&
+    typeof (socket as Partial<TLSSocket>).getPeerCertificate === 'function'
+  );
 }
 
 /** Node's `fingerprint256` (`AB:CD:…`) in the form `step certificate fingerprint` prints (`abcd…`). */
@@ -65,7 +69,9 @@ export function presentedCertificate(socket: unknown): PresentedCertificate | un
   const commonName = commonNameOf(peer);
   const certificate: PresentedCertificate = {
     verified: socket.authorized === true,
-    ...(verifyError ? { verifyError: verifyError instanceof Error ? verifyError.message : String(verifyError) } : {}),
+    ...(verifyError
+      ? { verifyError: verifyError instanceof Error ? verifyError.message : String(verifyError) }
+      : {}),
     ...(commonName !== undefined ? { commonName } : {}),
     notBefore: new Date(peer.valid_from),
     notAfter: new Date(peer.valid_to),

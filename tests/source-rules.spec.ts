@@ -2,7 +2,14 @@ import { beforeAll, describe, expect, it } from 'vitest';
 
 import { expectOnly } from './known-violations.helper';
 import {
-  forbiddenImports, literals, loadSource, optionalInjections, probedCollaborators, type Source, sqlOutsideAdapters, unescapedErrorsInLogs,
+  forbiddenImports,
+  literals,
+  loadSource,
+  optionalInjections,
+  probedCollaborators,
+  type Source,
+  sqlOutsideAdapters,
+  unescapedErrorsInLogs,
 } from './source-rules.helper';
 
 // Rules of AGENTS.md that the code of src/ can be checked for without running it (#154). The violations
@@ -13,13 +20,21 @@ const DB = 'src/infrastructure/db/database.service.ts';
 const TLS = 'src/infrastructure/tls/tls-context.service.ts';
 
 const NAMESPACES: Record<string, string> = {
-  'http://www.w3.org/ns/shacl#': 'sh:', 'http://www.w3.org/1999/02/22-rdf-syntax-ns#': 'rdf:', 'http://www.w3.org/2001/XMLSchema#': 'xsd:',
+  'http://www.w3.org/ns/shacl#': 'sh:',
+  'http://www.w3.org/1999/02/22-rdf-syntax-ns#': 'rdf:',
+  'http://www.w3.org/2001/XMLSchema#': 'xsd:',
 };
 /** The namespace IRIs in the literals of src/, also as the start of a longer IRI, written with their prefix. */
 const namespaces = (source: Source) =>
-  literals(source, /http:\/\/www\.w3\.org\/(?:ns\/shacl|1999\/02\/22-rdf-syntax-ns|2001\/XMLSchema)#\w*/g)
-    .map((line) => line.replace(/http:.*#/, (namespace) => NAMESPACES[namespace]!));
-const integerLimits = (source: Source) => literals(source, /(?<!\d)(?:32767|32768|2147483647|2147483648|9223372036854775807|9223372036854775808)(?!\d)/g);
+  literals(
+    source,
+    /http:\/\/www\.w3\.org\/(?:ns\/shacl|1999\/02\/22-rdf-syntax-ns|2001\/XMLSchema)#\w*/g,
+  ).map((line) => line.replace(/http:.*#/, (namespace) => NAMESPACES[namespace]!));
+const integerLimits = (source: Source) =>
+  literals(
+    source,
+    /(?<!\d)(?:32767|32768|2147483647|2147483648|9223372036854775807|9223372036854775808)(?!\d)/g,
+  );
 const advisoryLocks = (source: Source) => literals(source, /pg_\w*advisory\w*|184702/g);
 
 describe('The rules for the code of src/', () => {
@@ -52,7 +67,11 @@ describe('The rules for the code of src/', () => {
 
   it('SQL is in repositories and adapters', () => {
     expectOnly(sqlOutsideAdapters(source), {
-      known: { '#143': ['src/infrastructure/onedb-triples/triple.service.ts: DELETE FROM "Triples" WHERE "id" = ANY($1::bigint[])'] },
+      known: {
+        '#143': [
+          'src/infrastructure/onedb-triples/triple.service.ts: DELETE FROM "Triples" WHERE "id" = ANY($1::bigint[])',
+        ],
+      },
     });
   });
 
@@ -65,7 +84,8 @@ describe('The rules for the code of src/', () => {
   });
 
   it('the SHACL, RDF and XSD namespaces are each declared once', () => {
-    const copies = (file: string, ...names: string[]) => names.map((name) => `${SHACL}/${file}: ${name}`);
+    const copies = (file: string, ...names: string[]) =>
+      names.map((name) => `${SHACL}/${file}: ${name}`);
     expectOnly(namespaces(source), {
       accepted: {
         'src/domain/rdf/rdf-datatype-registry.ts: rdf:': 'the declaration',
@@ -74,30 +94,71 @@ describe('The rules for the code of src/', () => {
       },
       known: {
         '#141': [
-          ...copies('core-dataset.ts', 'sh:', 'rdf:first', 'rdf:nil', 'rdf:rest', 'rdf:type', 'xsd:string'),
+          ...copies(
+            'core-dataset.ts',
+            'sh:',
+            'rdf:first',
+            'rdf:nil',
+            'rdf:rest',
+            'rdf:type',
+            'xsd:string',
+          ),
           ...copies('core-incremental.ts', 'xsd:string'),
           ...copies('core-read-patterns.ts', 'sh:', 'rdf:'),
           ...copies('core-validation.service.ts', 'sh:', 'rdf:', 'xsd:'),
-          ...copies('core-worker-source.ts', 'sh:', 'rdf:', 'xsd:', 'xsd:boolean', 'xsd:integer', 'xsd:string', 'xsd:string', 'xsd:string'),
+          ...copies(
+            'core-worker-source.ts',
+            'sh:',
+            'rdf:',
+            'xsd:',
+            'xsd:boolean',
+            'xsd:integer',
+            'xsd:string',
+            'xsd:string',
+            'xsd:string',
+          ),
           ...copies('shacl-node-kind.ts', 'sh:'),
           ...copies('shacl.constants.ts', 'rdf:type'),
-          ...copies('shape.repository.ts', 'rdf:first', 'rdf:nil', 'rdf:nil', 'rdf:rest', 'rdf:rest'),
+          ...copies(
+            'shape.repository.ts',
+            'rdf:first',
+            'rdf:nil',
+            'rdf:nil',
+            'rdf:rest',
+            'rdf:rest',
+          ),
         ],
       },
     });
   });
 
   it('the key of the validation lock is declared once', () => {
-    expect(advisoryLocks(source)).toEqual([`${SHACL}/core-dataset.ts: 184702`, `${SHACL}/core-dataset.ts: pg_advisory_xact_lock`]);
+    expect(advisoryLocks(source)).toEqual([
+      `${SHACL}/core-dataset.ts: 184702`,
+      `${SHACL}/core-dataset.ts: pg_advisory_xact_lock`,
+    ]);
   });
 
   it('the limits of the bounded integer types are each declared once', () => {
-    const ranges = ['32768', '32767', '2147483648', '2147483647', '9223372036854775808', '9223372036854775807'];
+    const ranges = [
+      '32768',
+      '32767',
+      '2147483648',
+      '2147483647',
+      '9223372036854775808',
+      '9223372036854775807',
+    ];
     expectOnly(integerLimits(source), {
       accepted: {
-        ...Object.fromEntries(ranges.map((limit) => [`src/domain/lexical/integer-ranges.ts: ${limit}`, 'the declaration'])),
+        ...Object.fromEntries(
+          ranges.map((limit) => [
+            `src/domain/lexical/integer-ranges.ts: ${limit}`,
+            'the declaration',
+          ]),
+        ),
         [`${DB}: 2147483647`]: 'the largest value of a PostgreSQL setting, not of xsd:int',
-        'src/validation/database-id.validator.ts: 9223372036854775807': 'the largest OneDB id, not a value of xsd:long',
+        'src/validation/database-id.validator.ts: 9223372036854775807':
+          'the largest OneDB id, not a value of xsd:long',
       },
     });
   });
@@ -133,12 +194,46 @@ describe('The rules for the code of src/', () => {
   // form of a violation when its list is empty, and leaves alone what only looks like one.
   describe('see a violation in new code', () => {
     const STATEMENTS = [
-      'SELECT 1', 'INSERT INTO t VALUES ($1)', 'UPDATE "t" SET "a" = 1', 'UPDATE t AS u SET "a" = 1', 'DELETE FROM t', 'MERGE INTO t', 'TRUNCATE t', 'LOCK TABLE t', 'CREATE TABLE t', 'ALTER TABLE t', 'DROP INDEX t',
-      'SET LOCAL a TO 1', 'SET ROLE a', 'SET statement_timeout = 1', 'WITH "a" AS', 'WITH RECURSIVE "a" AS', 'BEGIN', 'COMMIT', 'ROLLBACK', 'SAVEPOINT a', 'START TRANSACTION', "nextval(pg_get_serial_sequence('t', 'id'))",
-      ...['FROM', 'JOIN', 'INTO', 'WHERE', 'AND', 'ON', 'ORDER BY', 'GROUP BY'].map((clause) => `x ${clause} "t"`),
-      'select 1', 'insert into t', 'update t set a = 1', 'delete from t', 'truncate t',
+      'SELECT 1',
+      'INSERT INTO t VALUES ($1)',
+      'UPDATE "t" SET "a" = 1',
+      'UPDATE t AS u SET "a" = 1',
+      'DELETE FROM t',
+      'MERGE INTO t',
+      'TRUNCATE t',
+      'LOCK TABLE t',
+      'CREATE TABLE t',
+      'ALTER TABLE t',
+      'DROP INDEX t',
+      'SET LOCAL a TO 1',
+      'SET ROLE a',
+      'SET statement_timeout = 1',
+      'WITH "a" AS',
+      'WITH RECURSIVE "a" AS',
+      'BEGIN',
+      'COMMIT',
+      'ROLLBACK',
+      'SAVEPOINT a',
+      'START TRANSACTION',
+      "nextval(pg_get_serial_sequence('t', 'id'))",
+      ...['FROM', 'JOIN', 'INTO', 'WHERE', 'AND', 'ON', 'ORDER BY', 'GROUP BY'].map(
+        (clause) => `x ${clause} "t"`,
+      ),
+      'select 1',
+      'insert into t',
+      'update t set a = 1',
+      'delete from t',
+      'truncate t',
     ];
-    const NO_STATEMENTS = ['Select a value from the list', 'Cannot update the set', 'delete', 'where and from', 'commit', 'rollback', 'The write is kept after COMMIT'];
+    const NO_STATEMENTS = [
+      'Select a value from the list',
+      'Cannot update the set',
+      'delete',
+      'where and from',
+      'commit',
+      'rollback',
+      'The write is kept after COMMIT',
+    ];
     const SAMPLES: Record<string, string> = {
       'src/domain/sample.ts': `
         import type { A } from '../infrastructure/onedb-triples/triple.types';
@@ -265,45 +360,110 @@ describe('The rules for the code of src/', () => {
     beforeAll(() => {
       withSamples = loadSource(SAMPLES, source);
     }, 60_000);
-    const inSamples = (find: (source: Source) => string[]) => find(withSamples).filter((found) => found.includes('sample'));
+    const inSamples = (find: (source: Source) => string[]) =>
+      find(withSamples).filter((found) => found.includes('sample'));
 
     it.each<[string, (source: Source) => string[], string[]]>([
-      ['layers', forbiddenImports, [
-        'src/auth/sample.ts imports src/infrastructure/db/sql-state.util',
-        'src/domain/sample.ts imports @nestjs/common',
-        'src/domain/sample.ts imports pg',
-        'src/domain/sample.ts imports src',
-        'src/domain/sample.ts imports src/app.setup',
-        'src/domain/sample.ts imports src/auth/public.decorator',
-        'src/domain/sample.ts imports src/common/log-text',
-        'src/domain/sample.ts imports src/infrastructure/onedb-triples/triple.types',
-        'src/domain/sample.ts imports src/main',
-        'src/domain/sample.ts imports src/validation/env.schema',
-        'src/infrastructure/db/sample.ts imports src/api/health/health.module',
-        'src/infrastructure/db/sample.ts imports src/auth/request-context',
-        'src/infrastructure/sample.ts imports src/api',
-      ]],
-      ['optional injections', optionalInjections, ['a', 'b', 'c'].map((name) => `src/api/injection.sample.ts: Sample.${name}`)],
-      ['probed collaborators', probedCollaborators, ['e as Partial<TripleService>', 'service as unknown as Partial<TripleService>', 'this.e as Partial<TripleService>', 'this.e as Partial<TripleService> | undefined'].map((cast) => `src/api/injection.sample.ts: ${cast}`)],
-      ['namespaces', namespaces, ['rdf:type', 'sh:', 'xsd:'].map((name) => `src/api/constants.sample.ts: ${name}`)],
-      ['integer limits', integerLimits, ['2147483647', '2147483647', '32767', '32767', '32768', '32768', '9223372036854775808'].map((limit) => `src/api/constants.sample.ts: ${limit}`)],
-      ['advisory locks', advisoryLocks, ['184702', 'pg_try_advisory_lock'].map((name) => `src/api/constants.sample.ts: ${name}`)],
-      ['error texts in logs', unescapedErrorsInLogs, [
-        '"a …" with error.message', '"message" with error.message', '"c …" with error.message', '"d" with error.stack', '"e …" with unknownError', '"f …" with error',
-        '"text(unknownError)" with error.message', '"later" with error.message', '"i …" with error.message', '"j …" with (unknownError as { message?: string }).message',
-        '"k …" with error.message', '"l" with error', `"['m', error.message].join(' ')" with error.message`, '"{ text: error.message }" with error.message', '"q" with error.message, error.stack, error.message',
-        '"r …" with error.message', '"s …" with error.stack', '"t" with error.message', '"u …" with error.message', '"v …" with error.message', '"w …" with errors', '"x …" with { message }.message',
-        '"y" with error.message', '"z …" with error.message', '"A" with value.stack',
-      ].map((found) => `src/api/logs.sample.ts: ${found}`)],
+      [
+        'layers',
+        forbiddenImports,
+        [
+          'src/auth/sample.ts imports src/infrastructure/db/sql-state.util',
+          'src/domain/sample.ts imports @nestjs/common',
+          'src/domain/sample.ts imports pg',
+          'src/domain/sample.ts imports src',
+          'src/domain/sample.ts imports src/app.setup',
+          'src/domain/sample.ts imports src/auth/public.decorator',
+          'src/domain/sample.ts imports src/common/log-text',
+          'src/domain/sample.ts imports src/infrastructure/onedb-triples/triple.types',
+          'src/domain/sample.ts imports src/main',
+          'src/domain/sample.ts imports src/validation/env.schema',
+          'src/infrastructure/db/sample.ts imports src/api/health/health.module',
+          'src/infrastructure/db/sample.ts imports src/auth/request-context',
+          'src/infrastructure/sample.ts imports src/api',
+        ],
+      ],
+      [
+        'optional injections',
+        optionalInjections,
+        ['a', 'b', 'c'].map((name) => `src/api/injection.sample.ts: Sample.${name}`),
+      ],
+      [
+        'probed collaborators',
+        probedCollaborators,
+        [
+          'e as Partial<TripleService>',
+          'service as unknown as Partial<TripleService>',
+          'this.e as Partial<TripleService>',
+          'this.e as Partial<TripleService> | undefined',
+        ].map((cast) => `src/api/injection.sample.ts: ${cast}`),
+      ],
+      [
+        'namespaces',
+        namespaces,
+        ['rdf:type', 'sh:', 'xsd:'].map((name) => `src/api/constants.sample.ts: ${name}`),
+      ],
+      [
+        'integer limits',
+        integerLimits,
+        ['2147483647', '2147483647', '32767', '32767', '32768', '32768', '9223372036854775808'].map(
+          (limit) => `src/api/constants.sample.ts: ${limit}`,
+        ),
+      ],
+      [
+        'advisory locks',
+        advisoryLocks,
+        ['184702', 'pg_try_advisory_lock'].map((name) => `src/api/constants.sample.ts: ${name}`),
+      ],
+      [
+        'error texts in logs',
+        unescapedErrorsInLogs,
+        [
+          '"a …" with error.message',
+          '"message" with error.message',
+          '"c …" with error.message',
+          '"d" with error.stack',
+          '"e …" with unknownError',
+          '"f …" with error',
+          '"text(unknownError)" with error.message',
+          '"later" with error.message',
+          '"i …" with error.message',
+          '"j …" with (unknownError as { message?: string }).message',
+          '"k …" with error.message',
+          '"l" with error',
+          `"['m', error.message].join(' ')" with error.message`,
+          '"{ text: error.message }" with error.message',
+          '"q" with error.message, error.stack, error.message',
+          '"r …" with error.message',
+          '"s …" with error.stack',
+          '"t" with error.message',
+          '"u …" with error.message',
+          '"v …" with error.message',
+          '"w …" with errors',
+          '"x …" with { message }.message',
+          '"y" with error.message',
+          '"z …" with error.message',
+          '"A" with value.stack',
+        ].map((found) => `src/api/logs.sample.ts: ${found}`),
+      ],
     ])('%s', (_rule, find, expected) => {
       expect(inSamples(find).sort()).toEqual([...expected].sort());
     });
 
     it('SQL', () => {
-      expect(inSamples(sqlOutsideAdapters).filter((found) => !found.includes('constants.sample'))).toEqual([
-        'src/infrastructure/sample.ts: SELECT 2',
-        ...[...STATEMENTS, 'update "…" set "id" = 1', 'INSERT INTO "Triples" VALUES ($1)', '… ORDER BY "id" …'].map((found) => `src/api/sql.sample.ts: ${found}`),
-      ].sort());
+      expect(
+        inSamples(sqlOutsideAdapters).filter((found) => !found.includes('constants.sample')),
+      ).toEqual(
+        [
+          'src/infrastructure/sample.ts: SELECT 2',
+          ...[
+            ...STATEMENTS,
+            'update "…" set "id" = 1',
+            'INSERT INTO "Triples" VALUES ($1)',
+            '… ORDER BY "id" …',
+          ].map((found) => `src/api/sql.sample.ts: ${found}`),
+        ].sort(),
+      );
     });
   });
 });

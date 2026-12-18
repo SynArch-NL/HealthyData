@@ -32,11 +32,16 @@ describe('ClientAuthenticator', () => {
   } as unknown as AppConfig;
 
   it('bounds the CN of a presented certificate in the refusal it reports', () => {
-    const authentication = new ClientAuthenticator(config).authenticate({}, socketPresenting('x'.repeat(5000)));
+    const authentication = new ClientAuthenticator(config).authenticate(
+      {},
+      socketPresenting('x'.repeat(5000)),
+    );
     expect('refusal' in authentication && authentication.refusal).toBe('unknown-certificate');
     if (!('refusal' in authentication)) return;
 
-    const details = refusalDetails(authentication) as { certificate: { subject: string; fingerprint: string } };
+    const details = refusalDetails(authentication) as {
+      certificate: { subject: string; fingerprint: string };
+    };
     expect(details.certificate.subject).toBe(`${'x'.repeat(AUDIT_TEXT_MAX_LENGTH)}…[truncated]`);
     expect(details.certificate.fingerprint).toBe('abcd');
   });

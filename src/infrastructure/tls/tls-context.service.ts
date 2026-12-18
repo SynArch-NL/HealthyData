@@ -8,7 +8,15 @@ import { createSecureContext, type SecureContextOptions } from 'node:tls';
 import type { AppConfig } from '../../validation/env.schema';
 import { APP_CONFIG } from '../db/database.constants';
 
-export type TlsSettings = Pick<AppConfig, 'TLS_MODE' | 'TLS_CERT_FILE' | 'TLS_KEY_FILE' | 'TLS_MIN_VERSION' | 'TLS_CLIENT_CERT' | 'TLS_CLIENT_CA_FILE'>;
+export type TlsSettings = Pick<
+  AppConfig,
+  | 'TLS_MODE'
+  | 'TLS_CERT_FILE'
+  | 'TLS_KEY_FILE'
+  | 'TLS_MIN_VERSION'
+  | 'TLS_CLIENT_CERT'
+  | 'TLS_CLIENT_CA_FILE'
+>;
 
 /** What `/health` reports about the listener. */
 export interface TlsStatus {
@@ -54,7 +62,11 @@ function contentDigest(...files: Buffer[]): string {
 
 /** The files of the listener: its certificate and key, and the root of its clients when they present certificates. */
 function listenerFiles(settings: TlsSettings): string[] {
-  return [settings.TLS_CERT_FILE, settings.TLS_KEY_FILE, ...(settings.TLS_CLIENT_CERT !== 'off' ? [settings.TLS_CLIENT_CA_FILE] : [])];
+  return [
+    settings.TLS_CERT_FILE,
+    settings.TLS_KEY_FILE,
+    ...(settings.TLS_CLIENT_CERT !== 'off' ? [settings.TLS_CLIENT_CA_FILE] : []),
+  ];
 }
 
 /**
@@ -69,7 +81,9 @@ export function loadTlsMaterial(settings: TlsSettings): TlsMaterial {
   const certificate = new X509Certificate(cert);
 
   if (!certificate.checkPrivateKey(createPrivateKey(key))) {
-    throw new Error(`the key in ${settings.TLS_KEY_FILE} does not belong to the certificate in ${settings.TLS_CERT_FILE}`);
+    throw new Error(
+      `the key in ${settings.TLS_KEY_FILE} does not belong to the certificate in ${settings.TLS_CERT_FILE}`,
+    );
   }
 
   let clientCa: Buffer | undefined;
@@ -78,7 +92,9 @@ export function loadTlsMaterial(settings: TlsSettings): TlsMaterial {
     try {
       new X509Certificate(clientCa);
     } catch (error: unknown) {
-      throw new Error(`${settings.TLS_CLIENT_CA_FILE} (TLS_CLIENT_CA_FILE) holds no certificate: ${error instanceof Error ? error.message : String(error)}`);
+      throw new Error(
+        `${settings.TLS_CLIENT_CA_FILE} (TLS_CLIENT_CA_FILE) holds no certificate: ${error instanceof Error ? error.message : String(error)}`,
+      );
     }
   }
   createSecureContext({ cert, key, ...(clientCa ? { ca: clientCa } : {}) });
@@ -163,7 +179,9 @@ export class TlsContextService implements OnModuleDestroy {
       return;
     }
     if (!isSecureContextTarget(server)) {
-      throw new Error('TLS_MODE=required, but the HTTP server is not an HTTPS server (createHttpAdapter was not given the TLS settings)');
+      throw new Error(
+        'TLS_MODE=required, but the HTTP server is not an HTTPS server (createHttpAdapter was not given the TLS settings)',
+      );
     }
 
     const target = server;
@@ -175,11 +193,17 @@ export class TlsContextService implements OnModuleDestroy {
       try {
         // Renewals replace the files by rename or rewrite them; both show as events on the folder.
         const watcher = watch(directory, () => this.scheduleReload());
-        watcher.on('error', (error) => this.logger.warn(`Watching ${directory} failed (${error.message}); checking every ${RELOAD_POLL_MS / 1000} s`));
+        watcher.on('error', (error) =>
+          this.logger.warn(
+            `Watching ${directory} failed (${error.message}); checking every ${RELOAD_POLL_MS / 1000} s`,
+          ),
+        );
         watcher.unref();
         this.watchers.push(watcher);
       } catch (error: unknown) {
-        this.logger.warn(`Cannot watch ${directory} (${error instanceof Error ? error.message : String(error)}); checking every ${RELOAD_POLL_MS / 1000} s`);
+        this.logger.warn(
+          `Cannot watch ${directory} (${error instanceof Error ? error.message : String(error)}); checking every ${RELOAD_POLL_MS / 1000} s`,
+        );
       }
     }
     // Bind mounts on some platforms deliver no file events; a periodic check covers them.
@@ -221,7 +245,9 @@ export class TlsContextService implements OnModuleDestroy {
     try {
       this.target.setSecureContext(this.secureContextOptions(next));
     } catch (error: unknown) {
-      this.logger.error(`Cannot apply the replaced TLS certificate; keeping the current one: ${error instanceof Error ? error.message : String(error)}`);
+      this.logger.error(
+        `Cannot apply the replaced TLS certificate; keeping the current one: ${error instanceof Error ? error.message : String(error)}`,
+      );
       return false;
     }
 
@@ -253,7 +279,12 @@ export class TlsContextService implements OnModuleDestroy {
   }
 
   private secureContextOptions(material: TlsMaterial): SecureContextOptions {
-    return { cert: material.cert, key: material.key, minVersion: this.config.TLS_MIN_VERSION, ...(material.clientCa ? { ca: material.clientCa } : {}) };
+    return {
+      cert: material.cert,
+      key: material.key,
+      minVersion: this.config.TLS_MIN_VERSION,
+      ...(material.clientCa ? { ca: material.clientCa } : {}),
+    };
   }
 
   private fileDigest(): string {

@@ -15,7 +15,12 @@ const fake = vi.hoisted(() => {
 
   class FakePool {
     static failNextQuery: Error | undefined;
-    readonly options: { max: number; keepAlive?: boolean; keepAliveInitialDelayMillis?: number; ssl: { cert?: Buffer; key?: Buffer; ca?: Buffer } | false };
+    readonly options: {
+      max: number;
+      keepAlive?: boolean;
+      keepAliveInitialDelayMillis?: number;
+      ssl: { cert?: Buffer; key?: Buffer; ca?: Buffer } | false;
+    };
     readonly queries: string[] = [];
     readonly listeners = new Map<string, Listener[]>();
     checkedOut = 0;
@@ -89,10 +94,27 @@ const keyFile = join(dir, 'db-client.key');
 function generate(file: string, subject: string, days: number): { cert: string; key: string } {
   const cert = join(dir, `${file}.pem`);
   const key = join(dir, `${file}-key.pem`);
-  execFileSync('openssl', [
-    'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes',
-    '-keyout', key, '-out', cert, '-days', String(days), '-subj', `/CN=${subject}`,
-  ], { stdio: 'ignore' });
+  execFileSync(
+    'openssl',
+    [
+      'req',
+      '-x509',
+      '-newkey',
+      'ec',
+      '-pkeyopt',
+      'ec_paramgen_curve:P-256',
+      '-nodes',
+      '-keyout',
+      key,
+      '-out',
+      cert,
+      '-days',
+      String(days),
+      '-subj',
+      `/CN=${subject}`,
+    ],
+    { stdio: 'ignore' },
+  );
   return { cert, key };
 }
 
@@ -109,7 +131,11 @@ function install(material: { cert: string; key: string }): void {
 }
 
 function notAfter(certificate: { cert: string }): string {
-  const end = execFileSync('openssl', ['x509', '-in', certificate.cert, '-noout', '-enddate'], { encoding: 'utf8' }).trim().split('=')[1]!;
+  const end = execFileSync('openssl', ['x509', '-in', certificate.cert, '-noout', '-enddate'], {
+    encoding: 'utf8',
+  })
+    .trim()
+    .split('=')[1]!;
   return new Date(end).toISOString();
 }
 
@@ -122,8 +148,15 @@ async function waitFor(condition: () => boolean, timeoutMs = 5000): Promise<void
 }
 
 const config = parseEnv({
-  DB_HOST: 'postgres.hd-dev.test', DB_NAME: 'onedb', DB_USER: 'onedb', TLS_MODE: 'off', AUTH_DISABLED: 'true',
-  DB_SSL_MODE: 'verify-full', DB_SSL_CA: caFile, DB_SSL_CERT: certFile, DB_SSL_KEY: keyFile,
+  DB_HOST: 'postgres.hd-dev.test',
+  DB_NAME: 'onedb',
+  DB_USER: 'onedb',
+  TLS_MODE: 'off',
+  AUTH_DISABLED: 'true',
+  DB_SSL_MODE: 'verify-full',
+  DB_SSL_CA: caFile,
+  DB_SSL_CERT: certFile,
+  DB_SSL_KEY: keyFile,
 });
 
 describe('database pool rotation on a renewed client certificate', () => {
@@ -150,19 +183,38 @@ describe('database pool rotation on a renewed client certificate', () => {
 
   it('connects with the CA, the client certificate and its key, and reports them', async () => {
     expect(fake.pools).toHaveLength(1);
-    expect(fake.pools[0]!.options.ssl).toMatchObject({ rejectUnauthorized: true, ca: readFileSync(root.cert), cert: readFileSync(first.cert), key: readFileSync(first.key) });
+    expect(fake.pools[0]!.options.ssl).toMatchObject({
+      rejectUnauthorized: true,
+      ca: readFileSync(root.cert),
+      cert: readFileSync(first.cert),
+      key: readFileSync(first.key),
+    });
     expect(fake.healthPools).toHaveLength(1);
     // A connection that goes silent while idle is noticed by TCP keepalive.
-    for (const pool of [...fake.pools, ...fake.healthPools]) expect(pool.options).toMatchObject({ keepAlive: true, keepAliveInitialDelayMillis: 10_000 });
-    expect(fake.healthPools[0]!.options.ssl).toMatchObject({ rejectUnauthorized: true, ca: readFileSync(root.cert), cert: readFileSync(first.cert), key: readFileSync(first.key) });
+    for (const pool of [...fake.pools, ...fake.healthPools])
+      expect(pool.options).toMatchObject({ keepAlive: true, keepAliveInitialDelayMillis: 10_000 });
+    expect(fake.healthPools[0]!.options.ssl).toMatchObject({
+      rejectUnauthorized: true,
+      ca: readFileSync(root.cert),
+      cert: readFileSync(first.cert),
+      key: readFileSync(first.key),
+    });
     expect(await service.ping()).toMatchObject({
       status: 'ok',
-      ssl: { mode: 'verify-full', serverCertificateNotAfter: null, clientCertificateNotAfter: notAfter(first) },
+      ssl: {
+        mode: 'verify-full',
+        serverCertificateNotAfter: null,
+        clientCertificateNotAfter: notAfter(first),
+      },
     });
   });
 
   it('records the expiry of the server certificate from the handshake of a new connection', () => {
-    const tlsClient = { connection: { stream: { getPeerCertificate: () => ({ valid_to: 'Oct 24 06:00:00 2026 GMT' }) } } };
+    const tlsClient = {
+      connection: {
+        stream: { getPeerCertificate: () => ({ valid_to: 'Oct 24 06:00:00 2026 GMT' }) },
+      },
+    };
     fake.pools[0]!.emit('connect', tlsClient);
     expect(service.sslStatus().serverCertificateNotAfter).toBe('2026-10-24T06:00:00.000Z');
 
@@ -174,7 +226,9 @@ describe('database pool rotation on a renewed client certificate', () => {
   it('moves new work to a new pool, keeps a running transaction on its pool and ends the old pool after it', async () => {
     const [old] = fake.pools;
     let resume!: () => void;
-    const paused = new Promise<void>((resolve) => { resume = resolve; });
+    const paused = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
     const transaction = service.transaction(async (executor) => {
       await executor.query('SELECT 1');
       await paused;
@@ -188,7 +242,10 @@ describe('database pool rotation on a renewed client certificate', () => {
 
     const [, next] = fake.pools;
     expect(fake.pools).toHaveLength(2);
-    expect(next!.options.ssl).toMatchObject({ cert: readFileSync(renewed.cert), key: readFileSync(renewed.key) });
+    expect(next!.options.ssl).toMatchObject({
+      cert: readFileSync(renewed.cert),
+      key: readFileSync(renewed.key),
+    });
     // The new pool connected before it took over.
     expect(next!.queries).toEqual(['select 1 as healthy']);
     expect(service.sslStatus().clientCertificateNotAfter).toBe(notAfter(renewed));
@@ -270,7 +327,9 @@ describe('database pool rotation on a renewed client certificate', () => {
 
   it('ends every pool on shutdown, a retired one included', async () => {
     let resume!: () => void;
-    const paused = new Promise<void>((resolve) => { resume = resolve; });
+    const paused = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
     const transaction = service.transaction(async () => paused);
     await waitFor(() => fake.pools[0]!.queries.includes('BEGIN'));
     install(renewed);
@@ -288,10 +347,23 @@ describe('database pool without TLS', () => {
   it('connects without TLS, watches nothing and reports no certificates', async () => {
     fake.pools.length = 0;
     fake.healthPools.length = 0;
-    const service = new DatabaseService(parseEnv({ DB_HOST: 'test', DB_NAME: 'test', DB_USER: 'test', DB_SSL_MODE: 'disable', TLS_MODE: 'off', AUTH_DISABLED: 'true' }));
+    const service = new DatabaseService(
+      parseEnv({
+        DB_HOST: 'test',
+        DB_NAME: 'test',
+        DB_USER: 'test',
+        DB_SSL_MODE: 'disable',
+        TLS_MODE: 'off',
+        AUTH_DISABLED: 'true',
+      }),
+    );
     expect(fake.pools[0]!.options.ssl).toBe(false);
     expect(await service.reload()).toBe(false);
-    expect((await service.ping()).ssl).toEqual({ mode: 'disable', serverCertificateNotAfter: null, clientCertificateNotAfter: null });
+    expect((await service.ping()).ssl).toEqual({
+      mode: 'disable',
+      serverCertificateNotAfter: null,
+      clientCertificateNotAfter: null,
+    });
     await service.onModuleDestroy();
   });
 });

@@ -71,13 +71,35 @@ describe('validation request mapper', () => {
   describe.each(['minCount', 'maxCount'] as const)('%s', (name) => {
     const path = 'https://example.org/hasStatus';
     const mapped = (count: unknown) =>
-      toShapeDefinition({ id: 'https://example.org/S', targetClass: 'https://example.org/C', properties: [{ path, [name]: count }] } as never).properties[0]?.[name];
+      toShapeDefinition({
+        id: 'https://example.org/S',
+        targetClass: 'https://example.org/C',
+        properties: [{ path, [name]: count }],
+      } as never).properties[0]?.[name];
     const errorsOf = (count: unknown) =>
-      validateSync(plainToInstance(ShapePropertyDefinitionDto, { path, [name]: count })).map((error) => `${error.property}: ${Object.keys(error.constraints ?? {}).join(' ')}`);
+      validateSync(plainToInstance(ShapePropertyDefinitionDto, { path, [name]: count })).map(
+        (error) => `${error.property}: ${Object.keys(error.constraints ?? {}).join(' ')}`,
+      );
 
-    it.each([['0x10'], ['0b11'], ['1e3'], [' 1 '], ['+1'], ['1.0'], ['1.5'], [''], [true], [false], [[1]], [{}], [1.5]])('refuses %j, in the DTO and in the mapper', (count) => {
+    it.each([
+      ['0x10'],
+      ['0b11'],
+      ['1e3'],
+      [' 1 '],
+      ['+1'],
+      ['1.0'],
+      ['1.5'],
+      [''],
+      [true],
+      [false],
+      [[1]],
+      [{}],
+      [1.5],
+    ])('refuses %j, in the DTO and in the mapper', (count) => {
       expect(errorsOf(count)).toEqual([expect.stringMatching(new RegExp(`^${name}: .*isInt`))]);
-      expect(() => mapped(count)).toThrow(`shape property ${path} has a ${name} that is not a non-negative integer`);
+      expect(() => mapped(count)).toThrow(
+        `shape property ${path} has a ${name} that is not a non-negative integer`,
+      );
     });
 
     it('refuses a negative count in both, and in the mapper the null that @IsOptional() lets through', () => {
@@ -88,9 +110,16 @@ describe('validation request mapper', () => {
     });
 
     it('takes a JSON integer, decimal digits or no count', () => {
-      for (const [count, expected] of [[0, 0], [1, 1], ['010', 10], [undefined, undefined]] as const) {
+      for (const [count, expected] of [
+        [0, 0],
+        [1, 1],
+        ['010', 10],
+        [undefined, undefined],
+      ] as const) {
         expect(errorsOf(count)).toEqual([]);
-        expect(plainToInstance(ShapePropertyDefinitionDto, { path, [name]: count })[name]).toBe(expected);
+        expect(plainToInstance(ShapePropertyDefinitionDto, { path, [name]: count })[name]).toBe(
+          expected,
+        );
         expect(mapped(count)).toBe(expected);
       }
     });
@@ -98,7 +127,11 @@ describe('validation request mapper', () => {
 
   it('compares the counts as numbers when the pipe did not convert them', () => {
     const shape = (minCount: unknown, maxCount: unknown) =>
-      toShapeDefinition({ id: 'https://example.org/S', targetClass: 'https://example.org/C', properties: [{ path: 'https://example.org/p', minCount, maxCount }] } as never);
+      toShapeDefinition({
+        id: 'https://example.org/S',
+        targetClass: 'https://example.org/C',
+        properties: [{ path: 'https://example.org/p', minCount, maxCount }],
+      } as never);
     expect(shape('9', '10').properties[0]).toMatchObject({ minCount: 9, maxCount: 10 });
     expect(() => shape('10', '9')).toThrow('greater than maxCount 9');
   });

@@ -110,10 +110,7 @@ describe('ShapeRepository', () => {
             ['302', iriValue('302', 'https://example.org/Observation')],
             ['401', iriValue('401', 'https://example.org/shapes/ObservationShape/property/status')],
             ['402', iriValue('402', 'https://example.org/hasStatus')],
-            [
-              '403',
-              iriValue('403', 'http://www.w3.org/2001/XMLSchema#string'),
-            ],
+            ['403', iriValue('403', 'http://www.w3.org/2001/XMLSchema#string')],
             ['404', integerValue('404', '1')],
             ['405', iriValue('405', 'http://www.w3.org/ns/shacl#Literal')],
             ['406', stringValue('406', 'final')],

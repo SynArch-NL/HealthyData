@@ -5,9 +5,7 @@ import type { REPORT_CODES } from './validation-errors';
 
 /** The codes of `REPORT_CODES`, `<Name>Violation` for any other component, and the explicit route's `TargetClassMismatch`. */
 export type ShapeValidationErrorCode =
-  | 'TargetClassMismatch'
-  | (typeof REPORT_CODES)[keyof typeof REPORT_CODES]
-  | `${string}Violation`;
+  'TargetClassMismatch' | (typeof REPORT_CODES)[keyof typeof REPORT_CODES] | `${string}Violation`;
 
 export interface ValidationGraphValue extends ValueReadResult, RdfTermSemantics {}
 

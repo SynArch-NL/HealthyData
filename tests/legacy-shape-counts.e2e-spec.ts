@@ -6,7 +6,12 @@ import { AppModule } from '../src/app.module';
 import { configureHttpApp } from '../src/app.setup';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
 import { authenticateAsTestClient } from './auth/test-client.helper';
-import { configureOneDbTestEnv, ensureOneDbTestDatabase, ensureOneDbTestSchema, resetOneDbTestData } from './onedb-test-db';
+import {
+  configureOneDbTestEnv,
+  ensureOneDbTestDatabase,
+  ensureOneDbTestSchema,
+  resetOneDbTestData,
+} from './onedb-test-db';
 
 const EX = 'https://shape-counts.e2e/';
 const RDF_TYPE = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type';
@@ -29,21 +34,41 @@ describe('minCount and maxCount of the legacy shape route', () => {
     const db = module.get(DatabaseService);
     await ensureOneDbTestSchema(db);
     await resetOneDbTestData(db);
-    const triple = (predicate: string, object: string) => ({ subject: { term: `<${EX}s>` }, predicate: { term: `<${predicate}>` }, object: { term: object } });
-    const items = [triple(RDF_TYPE, `<${EX}T>`), triple(`${EX}status`, '"a"'), triple(`${EX}status`, '"b"')];
-    const written = await app.inject({ method: 'POST', url: '/triples/batch', payload: { mode: 'all-or-nothing', items } });
+    const triple = (predicate: string, object: string) => ({
+      subject: { term: `<${EX}s>` },
+      predicate: { term: `<${predicate}>` },
+      object: { term: object },
+    });
+    const items = [
+      triple(RDF_TYPE, `<${EX}T>`),
+      triple(`${EX}status`, '"a"'),
+      triple(`${EX}status`, '"b"'),
+    ];
+    const written = await app.inject({
+      method: 'POST',
+      url: '/triples/batch',
+      payload: { mode: 'all-or-nothing', items },
+    });
     expect(written.statusCode, written.body).toBe(201);
-    subjectId = (await app.inject({ method: 'GET', url: '/triples?limit=1' })).json().items[0].subject.valueListId;
+    subjectId = (await app.inject({ method: 'GET', url: '/triples?limit=1' })).json().items[0]
+      .subject.valueListId;
   });
   afterAll(async () => {
     await app?.close();
   });
 
-  const validate = (counts: object) => app.inject({
-    method: 'POST',
-    url: `/validation/subjects/${subjectId}`,
-    payload: { shape: { id: `${EX}S`, targetClass: `${EX}T`, properties: [{ path: `${EX}status`, ...counts }] } },
-  });
+  const validate = (counts: object) =>
+    app.inject({
+      method: 'POST',
+      url: `/validation/subjects/${subjectId}`,
+      payload: {
+        shape: {
+          id: `${EX}S`,
+          targetClass: `${EX}T`,
+          properties: [{ path: `${EX}status`, ...counts }],
+        },
+      },
+    });
 
   it.each([
     ['hexadecimal (the steps of the issue)', '0x10'],
@@ -78,7 +103,10 @@ describe('minCount and maxCount of the legacy shape route', () => {
     ] as const) {
       const response = await validate(counts);
       expect(response.statusCode, response.body).toBe(200);
-      expect(response.json().errors.map((error: { code: string }) => error.code), JSON.stringify(counts)).toEqual(code ? [code] : []);
+      expect(
+        response.json().errors.map((error: { code: string }) => error.code),
+        JSON.stringify(counts),
+      ).toEqual(code ? [code] : []);
     }
   });
 });

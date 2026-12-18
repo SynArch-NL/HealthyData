@@ -11,7 +11,11 @@ const booleanFlag = z
   .transform((value) => value === 'true');
 
 /** A time limit in milliseconds: at least 1 and at most a day, within what a Node timer can hold. */
-const timeLimit = z.coerce.number().int().min(1).max(24 * 60 * 60 * 1000);
+const timeLimit = z.coerce
+  .number()
+  .int()
+  .min(1)
+  .max(24 * 60 * 60 * 1000);
 
 /** An empty value, as in a copied `.env.example`, counts as unset. */
 const unsetWhenEmpty = (value: unknown) => (value === '' ? undefined : value);
@@ -53,7 +57,12 @@ const envSchema = z
     // PostgreSQL's statement_timeout on HD's connections: a statement that runs longer is cancelled
     // and answers 503 StatementTimeout.
     DB_STATEMENT_TIMEOUT_MS: timeLimit.default(60000),
-    HTTP_BODY_LIMIT_BYTES: z.coerce.number().int().min(1024).max(64 * 1024 * 1024).default(8 * 1024 * 1024),
+    HTTP_BODY_LIMIT_BYTES: z.coerce
+      .number()
+      .int()
+      .min(1024)
+      .max(64 * 1024 * 1024)
+      .default(8 * 1024 * 1024),
     // How long a client may take to send a whole request, headers and body; Fastify's requestTimeout.
     HTTP_REQUEST_TIMEOUT_MS: timeLimit.default(60000),
     // HTTPS listener (ADR 0001, decision 6). `off` is for `npm run dev` outside Docker and for the
@@ -103,8 +112,14 @@ const envSchema = z
       refuse('AUTH_CLIENTS', 'at least one client is required unless AUTH_DISABLED=true');
     }
     // The development client's secret is in the README.
-    if (production && env.AUTH_CLIENTS.some((client) => client.secretHashes?.includes(DEVELOPMENT_SECRET_HASH))) {
-      refuse('AUTH_CLIENTS', 'the secret of the development client is public and not allowed when NODE_ENV=production');
+    if (
+      production &&
+      env.AUTH_CLIENTS.some((client) => client.secretHashes?.includes(DEVELOPMENT_SECRET_HASH))
+    ) {
+      refuse(
+        'AUTH_CLIENTS',
+        'the secret of the development client is public and not allowed when NODE_ENV=production',
+      );
     }
     if (env.AUTH_DISABLED && production) {
       refuse('AUTH_DISABLED', 'AUTH_DISABLED=true is not allowed when NODE_ENV=production');
@@ -117,27 +132,44 @@ const envSchema = z
       if (!env.TLS_KEY_FILE) refuse('TLS_KEY_FILE', 'required when TLS_MODE=required');
     }
     if (env.TLS_CLIENT_CERT !== 'off') {
-      if (env.TLS_MODE !== 'required') refuse('TLS_CLIENT_CERT', 'client certificates need TLS_MODE=required');
-      if (!env.TLS_CLIENT_CA_FILE) refuse('TLS_CLIENT_CA_FILE', 'required when TLS_CLIENT_CERT is optional or required');
+      if (env.TLS_MODE !== 'required')
+        refuse('TLS_CLIENT_CERT', 'client certificates need TLS_MODE=required');
+      if (!env.TLS_CLIENT_CA_FILE)
+        refuse('TLS_CLIENT_CA_FILE', 'required when TLS_CLIENT_CERT is optional or required');
       if (isPemContent(env.TLS_CLIENT_CA_FILE)) {
-        refuse('TLS_CLIENT_CA_FILE', 'must be a file path, not PEM content: HD watches the file for a replaced root');
+        refuse(
+          'TLS_CLIENT_CA_FILE',
+          'must be a file path, not PEM content: HD watches the file for a replaced root',
+        );
       }
     }
     // Under required a request without a certificate has no anonymous fallback to stand in for.
     if (env.AUTH_DISABLED && env.TLS_CLIENT_CERT === 'required') {
-      refuse('AUTH_DISABLED', 'AUTH_DISABLED=true cannot be combined with TLS_CLIENT_CERT=required');
+      refuse(
+        'AUTH_DISABLED',
+        'AUTH_DISABLED=true cannot be combined with TLS_CLIENT_CERT=required',
+      );
     }
 
     if (production && env.DB_SSL_MODE !== 'verify-full') {
-      refuse('DB_SSL_MODE', `DB_SSL_MODE=${env.DB_SSL_MODE} is not allowed when NODE_ENV=production; use verify-full`);
+      refuse(
+        'DB_SSL_MODE',
+        `DB_SSL_MODE=${env.DB_SSL_MODE} is not allowed when NODE_ENV=production; use verify-full`,
+      );
     }
     if (env.DB_SSL_MODE === 'verify-full' && !env.DB_SSL_CA) {
-      refuse('DB_SSL_CA', 'required when DB_SSL_MODE is verify-full (the default): PEM content or the path of the root certificate');
+      refuse(
+        'DB_SSL_CA',
+        'required when DB_SSL_MODE is verify-full (the default): PEM content or the path of the root certificate',
+      );
     }
-    if (env.DB_SSL_CERT && !env.DB_SSL_KEY) refuse('DB_SSL_KEY', 'required when DB_SSL_CERT is set');
-    if (env.DB_SSL_KEY && !env.DB_SSL_CERT) refuse('DB_SSL_CERT', 'required when DB_SSL_KEY is set');
+    if (env.DB_SSL_CERT && !env.DB_SSL_KEY)
+      refuse('DB_SSL_KEY', 'required when DB_SSL_CERT is set');
+    if (env.DB_SSL_KEY && !env.DB_SSL_CERT)
+      refuse('DB_SSL_CERT', 'required when DB_SSL_KEY is set');
     for (const name of ['DB_SSL_CERT', 'DB_SSL_KEY'] as const) {
-      if (isPemContent(env[name])) refuse(name, 'must be a file path, not PEM content: HD watches the file for renewals');
+      if (isPemContent(env[name]))
+        refuse(name, 'must be a file path, not PEM content: HD watches the file for renewals');
     }
     if (env.DB_SSL_SERVERNAME && isIP(env.DB_SSL_SERVERNAME) !== 0) {
       refuse('DB_SSL_SERVERNAME', 'must be a DNS name, the name in the server certificate');
@@ -169,7 +201,9 @@ export function parseEnv(env: NodeJS.ProcessEnv): AppConfig {
   }
 
   const details = [
-    ...(parsed.success ? [] : parsed.error.issues.map((issue) => `${issue.path.join('.') || 'root'}: ${issue.message}`)),
+    ...(parsed.success
+      ? []
+      : parsed.error.issues.map((issue) => `${issue.path.join('.') || 'root'}: ${issue.message}`)),
     ...removed,
   ].join('; ');
 
@@ -189,28 +223,43 @@ export function configurationWarnings(config: AppConfig): string[] {
     );
   }
   const ids = (clients: readonly { id: string }[]) => clients.map((client) => client.id).join(', ');
-  const withSubject = config.AUTH_CLIENTS.filter((client) => client.certificateSubject !== undefined);
+  const withSubject = config.AUTH_CLIENTS.filter(
+    (client) => client.certificateSubject !== undefined,
+  );
   if (config.TLS_CLIENT_CERT === 'off' && withSubject.length > 0) {
-    warnings.push(`TLS_CLIENT_CERT=off: the certificateSubject of ${ids(withSubject)} is not used; these clients authenticate with their bearer secret only.`);
+    warnings.push(
+      `TLS_CLIENT_CERT=off: the certificateSubject of ${ids(withSubject)} is not used; these clients authenticate with their bearer secret only.`,
+    );
   }
   if (config.TLS_CLIENT_CERT === 'required') {
-    const withoutSubject = config.AUTH_CLIENTS.filter((client) => client.certificateSubject === undefined);
+    const withoutSubject = config.AUTH_CLIENTS.filter(
+      (client) => client.certificateSubject === undefined,
+    );
     if (withoutSubject.length > 0) {
-      warnings.push(`TLS_CLIENT_CERT=required: ${ids(withoutSubject)} cannot authenticate, having no certificateSubject; every request outside /health and /docs needs a client certificate.`);
+      warnings.push(
+        `TLS_CLIENT_CERT=required: ${ids(withoutSubject)} cannot authenticate, having no certificateSubject; every request outside /health and /docs needs a client certificate.`,
+      );
     }
     const withSecrets = withSubject.filter((client) => client.secretHashes !== undefined);
     if (withSecrets.length > 0) {
-      warnings.push(`TLS_CLIENT_CERT=required: the secretHashes of ${ids(withSecrets)} are not used; remove them.`);
+      warnings.push(
+        `TLS_CLIENT_CERT=required: the secretHashes of ${ids(withSecrets)} are not used; remove them.`,
+      );
     }
   }
   // Under required no secret authenticates; the warning about unused secretHashes below covers it.
-  if (config.TLS_CLIENT_CERT !== 'required' && config.AUTH_CLIENTS.some((client) => client.secretHashes?.includes(DEVELOPMENT_SECRET_HASH))) {
+  if (
+    config.TLS_CLIENT_CERT !== 'required' &&
+    config.AUTH_CLIENTS.some((client) => client.secretHashes?.includes(DEVELOPMENT_SECRET_HASH))
+  ) {
     warnings.push(
       "AUTH_CLIENTS holds the hash of the development client's secret, which is public (README): anyone who reaches this HD can use it. Production refuses it.",
     );
   }
   if (config.DB_SSL_MODE === 'disable') {
-    warnings.push('DB_SSL_MODE=disable: HD connects to PostgreSQL without TLS. For local development and tests only; refused in production.');
+    warnings.push(
+      'DB_SSL_MODE=disable: HD connects to PostgreSQL without TLS. For local development and tests only; refused in production.',
+    );
     if (config.DB_SSL_CERT) {
       warnings.push('DB_SSL_CERT and DB_SSL_KEY are not used with DB_SSL_MODE=disable.');
     }
@@ -220,7 +269,10 @@ export function configurationWarnings(config: AppConfig): string[] {
       "DB_SSL_MODE=require: the connection to PostgreSQL is encrypted, but HD does not verify the server's certificate. Refused in production; use verify-full with DB_SSL_CA.",
     );
   }
-  if (config.DB_SSL_SERVERNAME && (config.DB_SSL_MODE !== 'verify-full' || isIP(config.DB_HOST) === 0)) {
+  if (
+    config.DB_SSL_SERVERNAME &&
+    (config.DB_SSL_MODE !== 'verify-full' || isIP(config.DB_HOST) === 0)
+  ) {
     warnings.push(
       `DB_SSL_SERVERNAME has no effect: it replaces the verified name only with DB_SSL_MODE=verify-full and an IP address as DB_HOST; node-postgres verifies a DNS name in DB_HOST (${config.DB_HOST}) itself.`,
     );

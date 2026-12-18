@@ -40,7 +40,10 @@ export function asRole(role: 'onedb_owner' | 'none', sql: string): string {
  * unless `TEST_DB_DISPOSABLE` names that database: an opt-in per database, not a switch, so a value
  * left in a shell does not open every other database.
  */
-export function assertDisposableTestDatabase(databaseName: string | undefined, env: NodeJS.ProcessEnv = process.env): void {
+export function assertDisposableTestDatabase(
+  databaseName: string | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+): void {
   if (databaseName === ONEDB_TEST_DATABASE) {
     return;
   }
@@ -49,11 +52,15 @@ export function assertDisposableTestDatabase(databaseName: string | undefined, e
     return;
   }
 
-  const target = databaseName ? `database ${JSON.stringify(databaseName)}` : 'a connection without a database name';
+  const target = databaseName
+    ? `database ${JSON.stringify(databaseName)}`
+    : 'a connection without a database name';
   throw new Error(
     `Test database guard: the test suites empty and re-own the tables of the database they connect to, and they refuse ${target}. ` +
       `They run against ${JSON.stringify(ONEDB_TEST_DATABASE)} (DB_NAME unset) or against the database that TEST_DB_DISPOSABLE names` +
-      (databaseName ? ` (TEST_DB_DISPOSABLE=${databaseName}, only if its contents may be lost).` : '.'),
+      (databaseName
+        ? ` (TEST_DB_DISPOSABLE=${databaseName}, only if its contents may be lost).`
+        : '.'),
   );
 }
 
@@ -100,11 +107,13 @@ export async function ensureOneDbTestDatabase(): Promise<void> {
     );
 
     if (!existingDatabaseResult.rowCount) {
-      await maintenanceClient.query(`CREATE DATABASE ${quoteIdentifier(targetDatabaseName)}`).catch((error: unknown) => {
-        if (!hasPostgresErrorCode(error, '42P04')) {
-          throw error;
-        }
-      });
+      await maintenanceClient
+        .query(`CREATE DATABASE ${quoteIdentifier(targetDatabaseName)}`)
+        .catch((error: unknown) => {
+          if (!hasPostgresErrorCode(error, '42P04')) {
+            throw error;
+          }
+        });
     }
   } finally {
     await maintenanceClient.end();
@@ -134,7 +143,9 @@ export async function ensureOneDbTestSchema(databaseService: DatabaseService): P
     await assertOneDbCoreSchema(databaseService);
     const current = await databaseService.query<{ role: string }>('SELECT current_user AS "role"');
     if (current.rows[0]?.role !== ONEDB_API_ROLE) {
-      throw new Error(`HD runs its statements as ${current.rows[0]?.role} and not as ${ONEDB_API_ROLE}: call ensureOneDbTestDatabase() before the application connects`);
+      throw new Error(
+        `HD runs its statements as ${current.rows[0]?.role} and not as ${ONEDB_API_ROLE}: call ensureOneDbTestDatabase() before the application connects`,
+      );
     }
   })().catch((error: unknown) => {
     schemaCheckPromise = null;
@@ -148,7 +159,10 @@ export async function resetOneDbTestData(databaseService: DatabaseService): Prom
   await assertDisposableTestConnection((sql) => databaseService.query(sql));
   await assertOneDbCoreSchema(databaseService);
   await databaseService.query(
-    asRole('onedb_owner', `TRUNCATE TABLE ${DATA_TABLES.map((table) => `"${table}"`).join(', ')} RESTART IDENTITY`),
+    asRole(
+      'onedb_owner',
+      `TRUNCATE TABLE ${DATA_TABLES.map((table) => `"${table}"`).join(', ')} RESTART IDENTITY`,
+    ),
   );
 }
 
@@ -207,7 +221,9 @@ async function connectFirst(databases: readonly string[]): Promise<Client> {
     }
   }
 
-  throw new Error(`Unable to connect to ${databases.join(' or ')} for the test bootstrap${formatErrorMessage(lastError)}`);
+  throw new Error(
+    `Unable to connect to ${databases.join(' or ')} for the test bootstrap${formatErrorMessage(lastError)}`,
+  );
 }
 
 function quoteIdentifier(identifier: string): string {

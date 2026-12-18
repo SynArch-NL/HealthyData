@@ -85,7 +85,9 @@ export function normalizeRdfDatatype(datatypeToken: string): SupportedRdfLiteral
 }
 
 export function rdfDatatypeToIri(datatype: SupportedRdfLiteralDatatype): string {
-  return datatype === 'rdf:langString' ? RDF_LANG_STRING_IRI : `${XSD_NAMESPACE}${datatype.slice('xsd:'.length)}`;
+  return datatype === 'rdf:langString'
+    ? RDF_LANG_STRING_IRI
+    : `${XSD_NAMESPACE}${datatype.slice('xsd:'.length)}`;
 }
 
 export function rdfDatatypeIriToPrefixed(iri: string): SupportedRdfLiteralDatatype | undefined {

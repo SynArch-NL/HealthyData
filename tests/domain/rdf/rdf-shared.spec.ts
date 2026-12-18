@@ -15,9 +15,13 @@ import {
 describe('shared RDF helpers', () => {
   it('keeps the supported RDF datatype registry stable', () => {
     expect(SUPPORTED_RDF_LITERAL_DATATYPES).toContain('xsd:anyURI');
-    expect(normalizeRdfDatatype('<http://www.w3.org/2001/XMLSchema#dateTime>')).toBe('xsd:dateTime');
+    expect(normalizeRdfDatatype('<http://www.w3.org/2001/XMLSchema#dateTime>')).toBe(
+      'xsd:dateTime',
+    );
     expect(rdfDatatypeToIri('xsd:anyURI')).toBe('http://www.w3.org/2001/XMLSchema#anyURI');
-    expect(rdfDatatypeIriToPrefixed('http://www.w3.org/2001/XMLSchema#dateTime')).toBe('xsd:dateTime');
+    expect(rdfDatatypeIriToPrefixed('http://www.w3.org/2001/XMLSchema#dateTime')).toBe(
+      'xsd:dateTime',
+    );
   });
 
   it('knows rdf:langString as the datatype of language-tagged literals', () => {
@@ -28,9 +32,17 @@ describe('shared RDF helpers', () => {
     expect(normalizeRdfDatatype(`<${langString}>`)).toBe('rdf:langString');
     expect(rdfDatatypeToIri('rdf:langString')).toBe(langString);
     expect(rdfDatatypeIriToPrefixed(langString)).toBe('rdf:langString');
-    expect(rdfDatatypeIriToPrefixed('http://www.w3.org/1999/02/22-rdf-syntax-ns#HTML')).toBeUndefined();
     expect(
-      inferRdfSemanticsFromStoredValue({ valueListId: '16', dataTypeId: 16, dataType: 'dtLangString', rawValue: 'Hallo', language: 'nl' }),
+      rdfDatatypeIriToPrefixed('http://www.w3.org/1999/02/22-rdf-syntax-ns#HTML'),
+    ).toBeUndefined();
+    expect(
+      inferRdfSemanticsFromStoredValue({
+        valueListId: '16',
+        dataTypeId: 16,
+        dataType: 'dtLangString',
+        rawValue: 'Hallo',
+        language: 'nl',
+      }),
     ).toEqual({ rdfTermType: 'literal', rdfDatatype: 'rdf:langString', language: 'nl' });
   });
 
@@ -78,11 +90,15 @@ describe('shared RDF helpers', () => {
   });
 
   it('renders RDF terms consistently from shared semantics', () => {
-    expect(buildRdfTerm('https://example.org/resource/1', 'iri')).toBe('<https://example.org/resource/1>');
+    expect(buildRdfTerm('https://example.org/resource/1', 'iri')).toBe(
+      '<https://example.org/resource/1>',
+    );
     expect(buildRdfTerm(false, 'literal', 'xsd:boolean')).toBe('false');
     expect(buildRdfTerm('2026-04-15T13:45:00.000Z', 'literal', 'xsd:dateTime')).toBe(
       '"2026-04-15T13:45:00.000Z"^^xsd:dateTime',
     );
-    expect(buildRdfTerm('say "hallo"', 'literal', 'rdf:langString', 'nl-be')).toBe('"say \\"hallo\\""@nl-be');
+    expect(buildRdfTerm('say "hallo"', 'literal', 'rdf:langString', 'nl-be')).toBe(
+      '"say \\"hallo\\""@nl-be',
+    );
   });
 });

@@ -66,12 +66,16 @@ export type Authentication =
 const ignoredCertificateLogged = new WeakSet<object>();
 
 /** The fields of the log line of a refused authentication. */
-export function refusalDetails(authentication: Extract<Authentication, { refusal: Refusal }>): Record<string, unknown> {
+export function refusalDetails(
+  authentication: Extract<Authentication, { refusal: Refusal }>,
+): Record<string, unknown> {
   return {
     reason: authentication.refusal,
     ...(authentication.clientId ? { client: boundedText(authentication.clientId) } : {}),
     ...(authentication.certificate ? { certificate: authentication.certificate } : {}),
-    ...(authentication.ignoredCertificate ? { ignoredCertificate: authentication.ignoredCertificate } : {}),
+    ...(authentication.ignoredCertificate
+      ? { ignoredCertificate: authentication.ignoredCertificate }
+      : {}),
   };
 }
 
@@ -104,7 +108,9 @@ export function parseOnBehalfOf(value: string | string[] | undefined): string | 
 function certificateDetails(certificate: PresentedCertificate): CertificateDetails {
   return {
     // The CN of a certificate that did not authenticate is the caller's choice.
-    ...(certificate.commonName !== undefined ? { subject: boundedText(certificate.commonName) } : {}),
+    ...(certificate.commonName !== undefined
+      ? { subject: boundedText(certificate.commonName) }
+      : {}),
     fingerprint: certificate.fingerprint,
     ...(certificate.verifyError !== undefined ? { error: certificate.verifyError } : {}),
   };
@@ -137,7 +143,11 @@ export class ClientAuthenticator {
   constructor(@Inject(APP_CONFIG) private readonly config: AppConfig) {
     this.clients = new Map(config.AUTH_CLIENTS.map((client) => [client.id, client]));
     this.clientsBySubject = new Map(
-      config.AUTH_CLIENTS.flatMap((client) => (client.certificateSubject !== undefined ? [[client.certificateSubject, client] as const] : [])),
+      config.AUTH_CLIENTS.flatMap((client) =>
+        client.certificateSubject !== undefined
+          ? [[client.certificateSubject, client] as const]
+          : [],
+      ),
     );
   }
 
@@ -156,19 +166,29 @@ export class ClientAuthenticator {
 
     if (mode !== 'off') {
       if (certificate?.verified && isCurrent(certificate)) {
-        const client = certificate.commonName !== undefined ? this.clientsBySubject.get(certificate.commonName) : undefined;
+        const client =
+          certificate.commonName !== undefined
+            ? this.clientsBySubject.get(certificate.commonName)
+            : undefined;
         if (!client) {
           return { refusal: 'unknown-certificate', certificate: certificateDetails(certificate) };
         }
         if (bearerPresented && parseBearer(authorization)?.clientId !== client.id) {
-          return { refusal: 'conflicting-credentials', clientId: client.id, certificate: certificateDetails(certificate) };
+          return {
+            refusal: 'conflicting-credentials',
+            clientId: client.id,
+            certificate: certificateDetails(certificate),
+          };
         }
         return {
           client: {
             id: client.id,
             scopes: new Set(client.scopes),
             credential: 'certificate',
-            certificate: { fingerprint: certificate.fingerprint, notAfter: certificate.notAfter.toISOString() },
+            certificate: {
+              fingerprint: certificate.fingerprint,
+              notAfter: certificate.notAfter.toISOString(),
+            },
           },
         };
       }
@@ -192,7 +212,10 @@ export class ClientAuthenticator {
     // certificate that did not authenticate is reported, so that a caller whose certificate, or its
     // renewal, fails does not fall back to its secret unnoticed.
     const ignoredCertificate: IgnoredCertificate | undefined = certificate
-      ? { reason: certificateExpired ? 'certificate-expired' : 'certificate-not-verified', ...certificateDetails(certificate) }
+      ? {
+          reason: certificateExpired ? 'certificate-expired' : 'certificate-not-verified',
+          ...certificateDetails(certificate),
+        }
       : undefined;
     const authentication = this.authenticateBearer(authorization);
     return {
@@ -235,7 +258,11 @@ export class ClientAuthenticator {
    * that did not (`TLS_CLIENT_CERT=optional`), once per connection. The request itself is served and
    * audited as usual.
    */
-  logIgnoredCertificate(request: FastifyRequest, client: RequestClient, certificate: IgnoredCertificate): void {
+  logIgnoredCertificate(
+    request: FastifyRequest,
+    client: RequestClient,
+    certificate: IgnoredCertificate,
+  ): void {
     const connection: object = request.raw.socket ?? request.raw;
     if (ignoredCertificateLogged.has(connection)) {
       return;
@@ -267,7 +294,11 @@ export class ClientAuthenticator {
  * a refusal that a handler makes after the guard; the request counts as audited, so no other line
  * follows.
  */
-export function writeRefusalLine(request: FastifyRequest, status: number, details: Record<string, unknown>): void {
+export function writeRefusalLine(
+  request: FastifyRequest,
+  status: number,
+  details: Record<string, unknown>,
+): void {
   markAudited(request);
   auditLog.warn(
     auditJson({

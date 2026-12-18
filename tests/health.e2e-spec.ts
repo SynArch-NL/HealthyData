@@ -44,7 +44,11 @@ describe('GET /health', () => {
     databaseService.ping.mockResolvedValue({
       status: 'ok',
       latencyMs: 4,
-      ssl: { mode: 'verify-full', serverCertificateNotAfter: '2026-10-24T06:00:00.000Z', clientCertificateNotAfter: '2026-10-24T05:00:00.000Z' },
+      ssl: {
+        mode: 'verify-full',
+        serverCertificateNotAfter: '2026-10-24T06:00:00.000Z',
+        clientCertificateNotAfter: '2026-10-24T05:00:00.000Z',
+      },
     });
 
     const response = await app.inject({
@@ -59,7 +63,11 @@ describe('GET /health', () => {
       database: {
         status: 'ok',
         latencyMs: 4,
-        ssl: { mode: 'verify-full', serverCertificateNotAfter: '2026-10-24T06:00:00.000Z', clientCertificateNotAfter: '2026-10-24T05:00:00.000Z' },
+        ssl: {
+          mode: 'verify-full',
+          serverCertificateNotAfter: '2026-10-24T06:00:00.000Z',
+          clientCertificateNotAfter: '2026-10-24T05:00:00.000Z',
+        },
       },
       authentication: { mode: 'enforced' },
       tls: { mode: 'off', clientCertificates: 'off', notAfter: null },
@@ -85,4 +93,3 @@ describe('GET /health', () => {
     });
   });
 });
-

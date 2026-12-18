@@ -1,14 +1,17 @@
 import { BadRequestException } from '@nestjs/common';
 
-const DATE_TIME_LOOKALIKE_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+\-]\d{2}:\d{2})?$/;
+const DATE_TIME_LOOKALIKE_PATTERN =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+\-]\d{2}:\d{2})?$/;
 /** The lexical form of `xsd:dateTime` that HD accepts: a four-digit year and an explicit time zone. */
-const DATE_TIME_PATTERN = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(Z|[+\-]\d{2}:\d{2})$/;
+const DATE_TIME_PATTERN =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(Z|[+\-]\d{2}:\d{2})$/;
 /**
  * PostgreSQL's text form of a `timestamp without time zone`, with any year it holds: HD writes the
  * years 0001 to 9999, but older versions of HD wrote later years, and SQL outside the API can write
  * years BC.
  */
-const STORED_TIMESTAMP_PATTERN = /^(\d{4,})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?( BC)?$/;
+const STORED_TIMESTAMP_PATTERN =
+  /^(\d{4,})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?( BC)?$/;
 /** PostgreSQL's text form of a `date`. */
 const STORED_DATE_PATTERN = /^(\d{4,})-(\d{2})-(\d{2})( BC)?$/;
 /**
@@ -20,7 +23,14 @@ const STORED_FRACTION_DIGITS = 3;
 
 /** Whether year, month and day name a day of the proleptic Gregorian calendar (years 1 to 9999). */
 export function isCalendarDate(year: number, month: number, day: number): boolean {
-  if (!Number.isInteger(year) || year < 1 || year > 9999 || !Number.isInteger(month) || month < 1 || month > 12) {
+  if (
+    !Number.isInteger(year) ||
+    year < 1 ||
+    year > 9999 ||
+    !Number.isInteger(month) ||
+    month < 1 ||
+    month > 12
+  ) {
     return false;
   }
   const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
@@ -49,15 +59,36 @@ export function normalizeAndValidateDateTimeLiteral(value: string, fieldName: st
         `${fieldName} must include an explicit timezone offset or Z so it can be normalized safely`,
       );
     }
-    throw new BadRequestException(`${fieldName} must be a valid ISO 8601 date-time literal (YYYY-MM-DDThh:mm:ss with Z or an offset)`);
+    throw new BadRequestException(
+      `${fieldName} must be a valid ISO 8601 date-time literal (YYYY-MM-DDThh:mm:ss with Z or an offset)`,
+    );
   }
 
-  const [, yearToken, monthToken, dayToken, hourToken, minuteToken, secondToken, fraction = '', zone] = match;
-  const [year, month, day, hour, minute, second] = [yearToken, monthToken, dayToken, hourToken, minuteToken, secondToken].map(Number) as [number, number, number, number, number, number];
+  const [
+    ,
+    yearToken,
+    monthToken,
+    dayToken,
+    hourToken,
+    minuteToken,
+    secondToken,
+    fraction = '',
+    zone,
+  ] = match;
+  const [year, month, day, hour, minute, second] = [
+    yearToken,
+    monthToken,
+    dayToken,
+    hourToken,
+    minuteToken,
+    secondToken,
+  ].map(Number) as [number, number, number, number, number, number];
 
   const endOfDay = hour === 24 && minute === 0 && second === 0 && /^0*$/.test(fraction);
   if (!isCalendarDate(year, month, day) || (hour > 23 && !endOfDay) || minute > 59 || second > 59) {
-    throw new BadRequestException(`${fieldName} must be a valid xsd:dateTime: a calendar date and a time of day`);
+    throw new BadRequestException(
+      `${fieldName} must be a valid xsd:dateTime: a calendar date and a time of day`,
+    );
   }
 
   let offsetMinutes = 0;
@@ -66,7 +97,9 @@ export function normalizeAndValidateDateTimeLiteral(value: string, fieldName: st
     const offsetHours = Number(zone!.slice(1, 3));
     const offsetRest = Number(zone!.slice(4, 6));
     if (offsetRest > 59 || offsetHours * 60 + offsetRest > 14 * 60) {
-      throw new BadRequestException(`${fieldName} must have a time zone offset between -14:00 and +14:00`);
+      throw new BadRequestException(
+        `${fieldName} must have a time zone offset between -14:00 and +14:00`,
+      );
     }
     offsetMinutes = sign * (offsetHours * 60 + offsetRest);
   }

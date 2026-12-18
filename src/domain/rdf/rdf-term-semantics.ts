@@ -1,6 +1,12 @@
-import type { RdfTermType, TripleRawDatatype } from '../../infrastructure/onedb-triples/triple.types';
+import type {
+  RdfTermType,
+  TripleRawDatatype,
+} from '../../infrastructure/onedb-triples/triple.types';
 import type { ValueReadResult } from '../../infrastructure/onedb-values/one-db-value.types';
-import { rdfDatatypeIriToPrefixed, type SupportedRdfLiteralDatatype } from './rdf-datatype-registry';
+import {
+  rdfDatatypeIriToPrefixed,
+  type SupportedRdfLiteralDatatype,
+} from './rdf-datatype-registry';
 
 export interface RdfTermSemantics {
   rdfTermType: RdfTermType;
@@ -81,7 +87,10 @@ export function inferRdfSemanticsFromStoredValue(storedValue: ValueReadResult): 
       // The API stores only the supported datatypes there, so the datatype is always known.
       return {
         rdfTermType: 'literal',
-        rdfDatatype: (storedValue.datatype !== undefined ? rdfDatatypeIriToPrefixed(storedValue.datatype) : undefined) ?? 'xsd:string',
+        rdfDatatype:
+          (storedValue.datatype !== undefined
+            ? rdfDatatypeIriToPrefixed(storedValue.datatype)
+            : undefined) ?? 'xsd:string',
       };
     case 'dtLangString':
       return {

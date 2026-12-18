@@ -10,7 +10,6 @@ vi.mock('../src/api/triples/triple-rdf-term-parser', () => ({
   },
 }));
 
-
 describe('validation request mapper, unexpected errors', () => {
   // The exception filter answers an error that is not an HttpException with 500 and without its text
   // (tests/common/all-exceptions.filter.spec.ts); this test shows that the mapper leaves it to the filter.

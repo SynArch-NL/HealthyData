@@ -1,10 +1,24 @@
 import { BadRequestException } from '@nestjs/common';
 
-import { isCalendarDate, normalizeAndValidateDateTimeLiteral, looksLikeDateTimeLexicalForm } from '../../domain/lexical/date-time';
-import { INT_MAX, INT_MIN, LONG_MAX, LONG_MIN, SHORT_MAX, SHORT_MIN } from '../../domain/lexical/integer-ranges';
+import {
+  isCalendarDate,
+  normalizeAndValidateDateTimeLiteral,
+  looksLikeDateTimeLexicalForm,
+} from '../../domain/lexical/date-time';
+import {
+  INT_MAX,
+  INT_MIN,
+  LONG_MAX,
+  LONG_MIN,
+  SHORT_MAX,
+  SHORT_MIN,
+} from '../../domain/lexical/integer-ranges';
 import { normalizeAndValidateAbsoluteUri, looksLikeAbsoluteUri } from '../../domain/lexical/uri';
 import type { TripleRawDatatype } from '../../infrastructure/onedb-triples/triple.types';
-import { integerDigitCount, NUMERIC_MAX_INTEGER_DIGITS } from '../../infrastructure/onedb-values/one-db-value.mapping';
+import {
+  integerDigitCount,
+  NUMERIC_MAX_INTEGER_DIGITS,
+} from '../../infrastructure/onedb-values/one-db-value.mapping';
 
 export function parsePrimitiveValue(
   type: TripleRawDatatype,
@@ -76,7 +90,10 @@ export function looksLikeIntegerToken(value: string): boolean {
 }
 
 export function looksLikeDecimalToken(value: string): boolean {
-  return /^[+-]?(?:\d+\.\d+|\d+\.\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(value) || /^[+-]?\d+[eE][+-]?\d+$/.test(value);
+  return (
+    /^[+-]?(?:\d+\.\d+|\d+\.\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(value) ||
+    /^[+-]?\d+[eE][+-]?\d+$/.test(value)
+  );
 }
 
 export function looksLikeDateLexicalForm(value: string): boolean {
@@ -170,7 +187,9 @@ function parseCanonicalIntegerString(
 ): string {
   if (typeof rawValue === 'number') {
     if (!Number.isInteger(rawValue)) {
-      throw new BadRequestException(`${fieldName} must be an integer number for datatype ${datatype}`);
+      throw new BadRequestException(
+        `${fieldName} must be an integer number for datatype ${datatype}`,
+      );
     }
 
     if (!Number.isSafeInteger(rawValue)) {
@@ -195,9 +214,11 @@ function parseCanonicalIntegerString(
   // No integer type holds more digits than PostgreSQL's numeric, and `BigInt` takes seconds to parse a
   // token of the body's size, so a longer one is refused first (#178).
   if (integerDigitCount(normalized) > NUMERIC_MAX_INTEGER_DIGITS) {
-    throw new BadRequestException(datatype === 'xsd:integer'
-      ? `${datatype} values must have at most ${NUMERIC_MAX_INTEGER_DIGITS} digits, as PostgreSQL's numeric holds`
-      : `${fieldName} must fit the ${datatype} lexical range`);
+    throw new BadRequestException(
+      datatype === 'xsd:integer'
+        ? `${datatype} values must have at most ${NUMERIC_MAX_INTEGER_DIGITS} digits, as PostgreSQL's numeric holds`
+        : `${fieldName} must fit the ${datatype} lexical range`,
+    );
   }
 
   return BigInt(normalized).toString();
@@ -219,7 +240,10 @@ function parseBoundedIntegerAsNumber(
   return Number(normalized);
 }
 
-function parseDecimalValue(rawValue: boolean | number | string, fieldName: string): string | number {
+function parseDecimalValue(
+  rawValue: boolean | number | string,
+  fieldName: string,
+): string | number {
   if (typeof rawValue === 'number') {
     if (!Number.isFinite(rawValue)) {
       throw new BadRequestException(`${fieldName} must be a finite number`);
@@ -255,7 +279,8 @@ function parseFiniteNumberValue(
   datatype: 'float' | 'double',
 ): number {
   // A float is stored as a 32-bit value: a double beyond its range rounds to infinity (#182).
-  const finite = (value: number) => Number.isFinite(datatype === 'float' ? Math.fround(value) : value);
+  const finite = (value: number) =>
+    Number.isFinite(datatype === 'float' ? Math.fround(value) : value);
 
   if (typeof rawValue === 'number') {
     if (!finite(rawValue)) {
@@ -314,7 +339,9 @@ function parseTimeValue(rawValue: boolean | number | string, fieldName: string):
   const normalizedValue = rawValue.trim();
 
   if (!looksLikeTimeLexicalForm(normalizedValue)) {
-    throw new BadRequestException(`${fieldName} must use the lexical form HH:MM:SS or HH:MM:SS.ssssss`);
+    throw new BadRequestException(
+      `${fieldName} must use the lexical form HH:MM:SS or HH:MM:SS.ssssss`,
+    );
   }
 
   const [hoursToken, minutesToken, secondsToken] = normalizedValue.split(':');
@@ -332,7 +359,9 @@ function parseTimeValue(rawValue: boolean | number | string, fieldName: string):
 
 function parseDateTimeValue(rawValue: boolean | number | string, fieldName: string): string {
   if (typeof rawValue !== 'string') {
-    throw new BadRequestException(`${fieldName} must be a string lexical form for datatype dateTime`);
+    throw new BadRequestException(
+      `${fieldName} must be a string lexical form for datatype dateTime`,
+    );
   }
 
   return normalizeAndValidateDateTimeLiteral(rawValue, fieldName);
@@ -340,7 +369,9 @@ function parseDateTimeValue(rawValue: boolean | number | string, fieldName: stri
 
 function parseHexBinaryValue(rawValue: boolean | number | string, fieldName: string): string {
   if (typeof rawValue !== 'string') {
-    throw new BadRequestException(`${fieldName} must be a string lexical form for datatype hexBinary`);
+    throw new BadRequestException(
+      `${fieldName} must be a string lexical form for datatype hexBinary`,
+    );
   }
 
   const normalizedValue = rawValue.trim();

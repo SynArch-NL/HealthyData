@@ -20,7 +20,11 @@ export type HttpAdapterConfig = Pick<AppConfig, 'HTTP_BODY_LIMIT_BYTES'> &
 export const MAX_ROUTE_PARAM_LENGTH = 16 * 1024;
 
 /** Answers a request that Fastify's router refuses before any hook runs. */
-export type RouterErrorHandler = (error: FastifyError, request: FastifyRequest, reply: FastifyReply) => void;
+export type RouterErrorHandler = (
+  error: FastifyError,
+  request: FastifyRequest,
+  reply: FastifyReply,
+) => void;
 
 const routerErrorHandlers = new WeakMap<object, RouterErrorHandler>();
 const routerErrorLogger = new Logger('HttpAdapter');
@@ -38,18 +42,36 @@ export function setRouterErrorHandler(fastify: FastifyInstance, handler: RouterE
 /** HD's error payload for a request the router refused, with the status text, never the caller's text. */
 export function routerErrorPayload(error: FastifyError, request: FastifyRequest) {
   const statusCode = error.statusCode ?? 400;
-  return { statusCode, message: STATUS_CODES[statusCode] ?? 'Bad Request', method: request.method, path: request.url, timestamp: new Date().toISOString() };
+  return {
+    statusCode,
+    message: STATUS_CODES[statusCode] ?? 'Bad Request',
+    method: request.method,
+    path: request.url,
+    timestamp: new Date().toISOString(),
+  };
 }
 
-function answerRouterError(error: FastifyError, request: FastifyRequest, reply: FastifyReply): void {
+function answerRouterError(
+  error: FastifyError,
+  request: FastifyRequest,
+  reply: FastifyReply,
+): void {
   const handler = routerErrorHandlers.get(request.server);
   if (handler) {
     // Fastify calls this outside any try/catch: a throw here would end the process.
     try {
       handler(error, request, reply);
     } catch (failure: unknown) {
-      routerErrorLogger.error(`Answering a request the router refused failed`, stackForLog(failure));
-      if (!reply.sent) void reply.code(500).send({ ...routerErrorPayload(error, request), statusCode: 500, message: 'Internal server error' });
+      routerErrorLogger.error(
+        `Answering a request the router refused failed`,
+        stackForLog(failure),
+      );
+      if (!reply.sent)
+        void reply.code(500).send({
+          ...routerErrorPayload(error, request),
+          statusCode: 500,
+          message: 'Internal server error',
+        });
     }
     return;
   }

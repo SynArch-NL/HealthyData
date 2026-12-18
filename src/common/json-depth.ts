@@ -22,8 +22,11 @@ export const BODY_TOO_DEEP_CODE = 'HD_BODY_TOO_DEEP';
  */
 export function nestsDeeperThan(value: unknown, limit: number): boolean {
   if (typeof value !== 'object' || value === null) return false;
-  const childrenOf = (node: object): unknown[] => (Array.isArray(node) ? node : Object.values(node));
-  const path: Array<{ children: unknown[]; index: number }> = [{ children: childrenOf(value), index: 0 }];
+  const childrenOf = (node: object): unknown[] =>
+    Array.isArray(node) ? node : Object.values(node);
+  const path: Array<{ children: unknown[]; index: number }> = [
+    { children: childrenOf(value), index: 0 },
+  ];
   while (path.length > 0) {
     if (path.length > limit) return true;
     const frame = path[path.length - 1]!;
@@ -32,7 +35,8 @@ export function nestsDeeperThan(value: unknown, limit: number): boolean {
       continue;
     }
     const child = frame.children[frame.index++];
-    if (typeof child === 'object' && child !== null) path.push({ children: childrenOf(child), index: 0 });
+    if (typeof child === 'object' && child !== null)
+      path.push({ children: childrenOf(child), index: 0 });
   }
   return false;
 }
@@ -46,6 +50,8 @@ export function limitBodyDepth(fastify: FastifyInstance): void {
   fastify.addHook('preValidation', async (request) => {
     if (!nestsDeeperThan(request.body, MAX_BODY_DEPTH)) return;
     logRefusedRequest(request, 400, { code: BODY_TOO_DEEP_CODE });
-    throw new BadRequestException(`Request body is nested too deeply: at most ${MAX_BODY_DEPTH} levels of objects and arrays are allowed`);
+    throw new BadRequestException(
+      `Request body is nested too deeply: at most ${MAX_BODY_DEPTH} levels of objects and arrays are allowed`,
+    );
   });
 }

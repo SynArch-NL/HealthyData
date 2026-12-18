@@ -16,7 +16,11 @@ import {
   TRIPLE_MAX_LIMIT,
   TRIPLE_MAX_OFFSET,
 } from '../../infrastructure/onedb-triples/triple.types';
-import { defaultRdfSemanticsForDatatype, parsePrimitiveValue, parseTripleBodyComponent } from './triple-rdf-term';
+import {
+  defaultRdfSemanticsForDatatype,
+  parsePrimitiveValue,
+  parseTripleBodyComponent,
+} from './triple-rdf-term';
 import { assertStorableText } from './triple-rdf-term-parser';
 import { DATABASE_ID_MAX, isDatabaseId } from '../../validation/database-id.validator';
 import {
@@ -47,7 +51,9 @@ export function toTripleFilterInput(dto: TripleQueryDto): TripleFilterInput {
   const cursor = resolveCursor(dto.cursor);
   for (const name of ['tripleId', 'subjectId', 'predicateId', 'objectId'] as const) {
     if (dto[name] !== undefined && !isDatabaseId(dto[name])) {
-      throw new BadRequestException(`${name} must be a positive database id, at most ${DATABASE_ID_MAX}`);
+      throw new BadRequestException(
+        `${name} must be a positive database id, at most ${DATABASE_ID_MAX}`,
+      );
     }
   }
 
@@ -86,14 +92,21 @@ export interface SubjectGraphSearchLimits {
   maxObjects: number;
 }
 
-export function toSubjectGraphSearchInput(dto: SubjectGraphSearchDto, limits: SubjectGraphSearchLimits): TripleSubjectGraphSearchInput {
+export function toSubjectGraphSearchInput(
+  dto: SubjectGraphSearchDto,
+  limits: SubjectGraphSearchLimits,
+): TripleSubjectGraphSearchInput {
   // Counted before any term is parsed or looked up, every pattern and object as sent. The global
   // ValidationPipe has validated the whole body before; only HTTP_BODY_LIMIT_BYTES bounds that.
   if (dto.patterns.length > limits.maxPatterns) {
     throw new BadRequestException(`patterns must contain at most ${limits.maxPatterns} patterns`);
   }
-  if (dto.patterns.reduce((total, pattern) => total + pattern.objects.length, 0) > limits.maxObjects) {
-    throw new BadRequestException(`the patterns must contain at most ${limits.maxObjects} objects together`);
+  if (
+    dto.patterns.reduce((total, pattern) => total + pattern.objects.length, 0) > limits.maxObjects
+  ) {
+    throw new BadRequestException(
+      `the patterns must contain at most ${limits.maxObjects} objects together`,
+    );
   }
   const cursor = resolveCursor(dto.cursor);
 
@@ -117,7 +130,9 @@ function resolveCursor(value: string | undefined): string | undefined {
   }
 
   if (!isDatabaseId(value)) {
-    throw new BadRequestException(`cursor must be a positive database id, at most ${DATABASE_ID_MAX}`);
+    throw new BadRequestException(
+      `cursor must be a positive database id, at most ${DATABASE_ID_MAX}`,
+    );
   }
 
   return value;

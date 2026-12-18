@@ -1,6 +1,11 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
-import { type CallHandler, type ExecutionContext, Injectable, type NestInterceptor } from '@nestjs/common';
+import {
+  type CallHandler,
+  type ExecutionContext,
+  Injectable,
+  type NestInterceptor,
+} from '@nestjs/common';
 import type { Observable } from 'rxjs';
 
 import { ALL_SCOPES, ANONYMOUS_CLIENT_ID, type Scope, SYSTEM_CLIENT_ID } from './auth.config';
@@ -37,7 +42,11 @@ export interface RequestClient {
  * directly declare it with `runAsSystem`. Code that finds no client at all treats it as a client
  * without scopes (fail closed).
  */
-export const SYSTEM_CLIENT: RequestClient = { id: SYSTEM_CLIENT_ID, scopes: new Set(ALL_SCOPES), credential: 'system' };
+export const SYSTEM_CLIENT: RequestClient = {
+  id: SYSTEM_CLIENT_ID,
+  scopes: new Set(ALL_SCOPES),
+  credential: 'system',
+};
 
 const storage = new AsyncLocalStorage<RequestClient>();
 const clientsByRequest = new WeakMap<object, RequestClient>();
@@ -113,7 +122,10 @@ export function runAsSystem<T>(callback: () => T): T {
 @Injectable()
 export class RequestContextInterceptor implements NestInterceptor {
   intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
-    const client = context.getType() === 'http' ? getRequestClient(context.switchToHttp().getRequest<object>()) : undefined;
+    const client =
+      context.getType() === 'http'
+        ? getRequestClient(context.switchToHttp().getRequest<object>())
+        : undefined;
 
     return client ? storage.run(client, () => next.handle()) : next.handle();
   }

@@ -14,9 +14,15 @@ import {
 describe('parseBearer', () => {
   it('splits a bearer credential on the first dot', () => {
     expect(parseBearer('Bearer ehr-api.s3cret')).toEqual({ clientId: 'ehr-api', secret: 's3cret' });
-    expect(parseBearer('Bearer ehr-api.part.with.dots')).toEqual({ clientId: 'ehr-api', secret: 'part.with.dots' });
+    expect(parseBearer('Bearer ehr-api.part.with.dots')).toEqual({
+      clientId: 'ehr-api',
+      secret: 'part.with.dots',
+    });
     expect(parseBearer('bearer ehr-api.s3cret')).toEqual({ clientId: 'ehr-api', secret: 's3cret' });
-    expect(parseBearer('  Bearer   ehr-api.abc-_~+/==  ')).toEqual({ clientId: 'ehr-api', secret: 'abc-_~+/==' });
+    expect(parseBearer('  Bearer   ehr-api.abc-_~+/==  ')).toEqual({
+      clientId: 'ehr-api',
+      secret: 'abc-_~+/==',
+    });
   });
 
   it('rejects everything else', () => {
@@ -43,7 +49,9 @@ describe('parseBearer', () => {
 
 describe('secrets and hashes', () => {
   it('hashes the UTF-8 bytes of the secret with SHA-256, lowercase hex', () => {
-    expect(hashSecret('abc')).toBe('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+    expect(hashSecret('abc')).toBe(
+      'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+    );
   });
 
   it('matches against each of several hashes, for rotation', () => {
@@ -62,7 +70,9 @@ describe('secrets and hashes', () => {
   });
 
   it('never matches a secret of another length', () => {
-    expect(matchSecret([hashSecret('short')], 'a much longer secret than the configured one')).toBe(false);
+    expect(matchSecret([hashSecret('short')], 'a much longer secret than the configured one')).toBe(
+      false,
+    );
   });
 
   it('generates 32 random bytes as base64url without padding', () => {
@@ -79,10 +89,17 @@ describe('secrets and hashes', () => {
 
 describe('scripts/hash-client-secret.ts', () => {
   const run = (input: string) =>
-    spawnSync(process.execPath, [join(process.cwd(), 'node_modules', 'tsx', 'dist', 'cli.mjs'), 'scripts/hash-client-secret.ts'], {
-      input,
-      encoding: 'utf8',
-    });
+    spawnSync(
+      process.execPath,
+      [
+        join(process.cwd(), 'node_modules', 'tsx', 'dist', 'cli.mjs'),
+        'scripts/hash-client-secret.ts',
+      ],
+      {
+        input,
+        encoding: 'utf8',
+      },
+    );
 
   it('prints the hash of the secret on stdin, ignoring a trailing line break', () => {
     const secret = generateSecret();

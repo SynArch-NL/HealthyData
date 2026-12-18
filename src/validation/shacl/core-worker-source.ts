@@ -1,4 +1,8 @@
-import { SHACL_CORE_PARAMETERS, SHACL_EXTENSION_ROOTS, SHACL_REFUSED_CLASSES } from './shacl-core-parameters';
+import {
+  SHACL_CORE_PARAMETERS,
+  SHACL_EXTENSION_ROOTS,
+  SHACL_REFUSED_CLASSES,
+} from './shacl-core-parameters';
 import { REPORT_CODES, REPORT_MAX_CHARACTERS } from './validation-errors';
 
 /** Plain JS keeps native ESM imports intact in the CommonJS build. No user code is executed. */

@@ -58,7 +58,13 @@ describe('generic seed fixtures', () => {
 
   it('stores every value and triple of the fixtures, and nothing more when they are applied again', async () => {
     // The exact numbers: a fixture leaves out a triple when it cannot find one of its values.
-    const expected: TableCounts = { triples: 8, valueList: 14, dtString: 3, dtBoolean: 1, dtIri: 10 };
+    const expected: TableCounts = {
+      triples: 8,
+      valueList: 14,
+      dtString: 3,
+      dtBoolean: 1,
+      dtIri: 10,
+    };
     expect(await readTableCounts(databaseService!)).toEqual(expected);
 
     await applyFixtures(databaseService!, listFixtureFiles());
@@ -105,7 +111,10 @@ function listFixtureFiles(): string[] {
     .map((fileName) => join(fixturesDirectory, fileName));
 }
 
-async function applyFixtures(databaseService: DatabaseService, fixtureFiles: string[]): Promise<void> {
+async function applyFixtures(
+  databaseService: DatabaseService,
+  fixtureFiles: string[],
+): Promise<void> {
   for (const fixtureFile of fixtureFiles) {
     await databaseService.query(readFileSync(fixtureFile, 'utf8'));
   }

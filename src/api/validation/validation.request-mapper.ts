@@ -32,7 +32,9 @@ function toShapePropertyDefinition(
     ...(property.class ? { class: property.class } : {}),
     ...(property.datatype ? { datatype: property.datatype } : {}),
     ...(property.nodeKind ? { nodeKind: property.nodeKind } : {}),
-    ...(property.in && property.in.length > 0 ? { in: property.in.map(toAllowedValueDefinition) } : {}),
+    ...(property.in && property.in.length > 0
+      ? { in: property.in.map(toAllowedValueDefinition) }
+      : {}),
     ...(minCount !== undefined ? { minCount } : {}),
     ...(maxCount !== undefined ? { maxCount } : {}),
   };
@@ -50,7 +52,9 @@ function resolveCount(
   const count = integerFromDecimalDigits(property[name]);
 
   if (typeof count !== 'number' || !Number.isInteger(count) || count < 0) {
-    throw new BadRequestException(`shape property ${property.path} has a ${name} that is not a non-negative integer`);
+    throw new BadRequestException(
+      `shape property ${property.path} has a ${name} that is not a non-negative integer`,
+    );
   }
 
   return count;
@@ -90,7 +94,24 @@ function toAllowedValueDefinition(
 }
 
 function normalizeAllowedValueRawValue(
-  type: 'boolean' | 'short' | 'int' | 'long' | 'integer' | 'decimal' | 'numeric' | 'double' | 'float' | 'date' | 'time' | 'dateTime' | 'hexBinary' | 'string' | 'uri' | 'typedLiteral' | 'langString',
+  type:
+    | 'boolean'
+    | 'short'
+    | 'int'
+    | 'long'
+    | 'integer'
+    | 'decimal'
+    | 'numeric'
+    | 'double'
+    | 'float'
+    | 'date'
+    | 'time'
+    | 'dateTime'
+    | 'hexBinary'
+    | 'string'
+    | 'uri'
+    | 'typedLiteral'
+    | 'langString',
   value: boolean | number | bigint | string,
 ): boolean | number | string {
   if (typeof value === 'bigint') {

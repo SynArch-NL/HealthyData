@@ -55,7 +55,9 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
   }
   const shapeSubjects = new Set(bySubject.keys());
   const objects = (subject: string, predicate: string) =>
-    (bySubject.get(subject) ?? []).filter((t) => t.predicate.value === predicate).map((t) => t.object.value);
+    (bySubject.get(subject) ?? [])
+      .filter((t) => t.predicate.value === predicate)
+      .map((t) => t.object.value);
   const list = (head: string): string[] => {
     const members: string[] = [];
     const seen = new Set<string>();
@@ -75,7 +77,8 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
   /** The step sequences that a path can take; every alternative is one sequence. */
   const branches = (path: string, inverse: boolean): PathStep[][] => {
     const definitions = bySubject.get(path) ?? [];
-    const one = (predicate: string) => definitions.find((t) => t.predicate.value === predicate)?.object.value;
+    const one = (predicate: string) =>
+      definitions.find((t) => t.predicate.value === predicate)?.object.value;
     if (definitions.some((t) => t.predicate.value === RDF + 'first')) {
       let result: PathStep[][] = [[]];
       const members = list(path);
@@ -86,7 +89,8 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
       return result;
     }
     const alternative = one(SH + 'alternativePath');
-    if (alternative !== undefined) return list(alternative).flatMap((member) => branches(member, inverse));
+    if (alternative !== undefined)
+      return list(alternative).flatMap((member) => branches(member, inverse));
     const inversePath = one(SH + 'inversePath');
     if (inversePath !== undefined) return branches(inversePath, !inverse);
     const zeroOrOne = one(SH + 'zeroOrOnePath');
@@ -102,7 +106,8 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
     const pattern = { steps: [...steps], predicate, inverse };
     patterns.set(JSON.stringify(pattern), pattern);
   };
-  const listMembers = (shape: string, predicate: string) => objects(shape, predicate).flatMap((head) => list(head));
+  const listMembers = (shape: string, predicate: string) =>
+    objects(shape, predicate).flatMap((head) => list(head));
 
   /** The reads of a shape applied to the node that `prefix` reaches. Shapes are not recursive. */
   const collect = (shape: string, prefix: readonly PathStep[], stack: ReadonlySet<string>) => {
@@ -110,13 +115,22 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
     const inner = new Set([...stack, shape]);
     const constraints = bySubject.get(shape) ?? [];
     for (const triple of constraints) {
-      const name = triple.predicate.value.startsWith(SH) ? triple.predicate.value.slice(SH.length) : undefined;
+      const name = triple.predicate.value.startsWith(SH)
+        ? triple.predicate.value.slice(SH.length)
+        : undefined;
       // false counts every qualified value, as without the parameter; true compares each value with the
       // sibling shapes, which the analysis does not model (the worker refuses it while ADR 0004 stands).
-      if (name === 'qualifiedValueShapesDisjoint' && ['true', '1'].includes(triple.object.value)) throw new Unbounded('sh:qualifiedValueShapesDisjoint');
+      if (name === 'qualifiedValueShapesDisjoint' && ['true', '1'].includes(triple.object.value))
+        throw new Unbounded('sh:qualifiedValueShapesDisjoint');
       // Apart from the paths below and the rdf:type of sh:class, these are the only constraints that
       // read triples of the node the shape applies to; the others look only at the value node's term.
-      if (name === 'closed' || name === 'equals' || name === 'disjoint' || name === 'lessThan' || name === 'lessThanOrEquals') {
+      if (
+        name === 'closed' ||
+        name === 'equals' ||
+        name === 'disjoint' ||
+        name === 'lessThan' ||
+        name === 'lessThanOrEquals'
+      ) {
         add(prefix, undefined, false);
       }
     }
@@ -137,21 +151,37 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
       for (const member of nested) collect(member, prefix, inner);
     }
     for (const branch of paths.flatMap((path) => branches(path, false))) {
-      branch.forEach((step, index) => add([...prefix, ...branch.slice(0, index)], step.predicate, step.inverse));
+      branch.forEach((step, index) =>
+        add([...prefix, ...branch.slice(0, index)], step.predicate, step.inverse),
+      );
       const values = [...prefix, ...branch];
       if (hasClass) add(values, RDF_TYPE, false);
       // Since shacl-engine 1.1.3 a qualified value shape, like the nested shapes, applies to the values
       // themselves (below a value node, 1.1.2 applied it to the value node of the enclosing context).
-      for (const member of [...nested, ...objects(shape, SH + 'qualifiedValueShape')]) collect(member, values, inner);
+      for (const member of [...nested, ...objects(shape, SH + 'qualifiedValueShape')])
+        collect(member, values, inner);
     }
     // An object target reads the triples that point at the focus node.
     for (const predicate of objects(shape, SH + 'targetObjectsOf')) add(prefix, predicate, true);
   };
 
   try {
-    const roots = [...bySubject.keys()].filter((subject) => (bySubject.get(subject) ?? []).some((t) =>
-      (t.predicate.value === RDF_TYPE && t.object.type === 'iri' && (t.object.value === SH + 'NodeShape' || t.object.value === SH + 'PropertyShape'))
-      || ['targetClass', 'targetNode', 'targetSubjectsOf', 'targetObjectsOf', 'property', 'path'].some((name) => t.predicate.value === SH + name)));
+    const roots = [...bySubject.keys()].filter((subject) =>
+      (bySubject.get(subject) ?? []).some(
+        (t) =>
+          (t.predicate.value === RDF_TYPE &&
+            t.object.type === 'iri' &&
+            (t.object.value === SH + 'NodeShape' || t.object.value === SH + 'PropertyShape')) ||
+          [
+            'targetClass',
+            'targetNode',
+            'targetSubjectsOf',
+            'targetObjectsOf',
+            'property',
+            'path',
+          ].some((name) => t.predicate.value === SH + name),
+      ),
+    );
     add([], undefined, false);
     for (const root of roots) collect(root, [], new Set());
   } catch (error) {
@@ -176,15 +206,25 @@ export const SHACL_NAMESPACE = SH;
  * data too.
  */
 export function containsShapeTriples(triples: readonly CoreTriple[]): boolean {
-  return triples.some((triple) =>
-    triple.subject.value.startsWith(SH)
-    || triple.predicate.value.startsWith(SH)
-    || (triple.object.type === 'iri' && triple.object.value.startsWith(SH)));
+  return triples.some(
+    (triple) =>
+      triple.subject.value.startsWith(SH) ||
+      triple.predicate.value.startsWith(SH) ||
+      (triple.object.type === 'iri' && triple.object.value.startsWith(SH)),
+  );
 }
 
 /** Subjects that a change shows to be RDF list nodes: those of its `rdf:first` and `rdf:rest` triples. */
 export function listNodeSubjects(triples: readonly CoreTriple[]): string[] {
-  return [...new Set(triples.filter((triple) => triple.predicate.value === RDF_FIRST || triple.predicate.value === RDF_REST).map((triple) => triple.subject.value))];
+  return [
+    ...new Set(
+      triples
+        .filter(
+          (triple) => triple.predicate.value === RDF_FIRST || triple.predicate.value === RDF_REST,
+        )
+        .map((triple) => triple.subject.value),
+    ),
+  ];
 }
 
 /**
@@ -195,12 +235,14 @@ export function listNodeSubjects(triples: readonly CoreTriple[]): string[] {
  */
 export function isShapeChange(triple: CoreTriple, model: ReadModel): boolean {
   const predicate = triple.predicate.value;
-  return predicate.startsWith(SH)
-    || (triple.object.type === 'iri' && triple.object.value.startsWith(SH))
-    || predicate === RDF + 'first'
-    || predicate === RDF + 'rest'
-    || predicate === RDFS_SUBCLASS_OF
-    || predicate === OWL_IMPORTS
-    || model.shapeSubjects.has(triple.subject.value)
-    || model.shapeSubjects.has(predicate);
+  return (
+    predicate.startsWith(SH) ||
+    (triple.object.type === 'iri' && triple.object.value.startsWith(SH)) ||
+    predicate === RDF + 'first' ||
+    predicate === RDF + 'rest' ||
+    predicate === RDFS_SUBCLASS_OF ||
+    predicate === OWL_IMPORTS ||
+    model.shapeSubjects.has(triple.subject.value) ||
+    model.shapeSubjects.has(predicate)
+  );
 }

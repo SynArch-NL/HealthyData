@@ -14,7 +14,13 @@ import { APP_CONFIG } from '../infrastructure/db/database.constants';
 import type { AppConfig } from '../validation/env.schema';
 import { auditJson, auditLog, auditPeer, auditRoute } from './audit-line';
 import type { Scope } from './auth.config';
-import { getRequestClient, markAudited, type RequestClient, wasAudited, wasCommitted } from './request-context';
+import {
+  getRequestClient,
+  markAudited,
+  type RequestClient,
+  wasAudited,
+  wasCommitted,
+} from './request-context';
 import { REQUIRED_SCOPES } from './require-scopes.decorator';
 
 /** Routes with one of these scopes change data; the others are reads. */
@@ -41,10 +47,18 @@ export function auditCounts(body: unknown): AuditCounts {
 
   const record = body as Record<string, unknown>;
   if (typeof record.insertedCount === 'number' && typeof record.deletedCount === 'number') {
-    return { inserted: record.insertedCount, deleted: record.deletedCount, ...(record.dryRun === true ? { dryRun: true as const } : {}) };
+    return {
+      inserted: record.insertedCount,
+      deleted: record.deletedCount,
+      ...(record.dryRun === true ? { dryRun: true as const } : {}),
+    };
   }
   if (typeof record.total === 'number' && typeof record.succeeded === 'number') {
-    return { batchSize: record.total, inserted: record.succeeded, ...(typeof record.failed === 'number' ? { failed: record.failed } : {}) };
+    return {
+      batchSize: record.total,
+      inserted: record.succeeded,
+      ...(typeof record.failed === 'number' ? { failed: record.failed } : {}),
+    };
   }
   if (typeof record.tripleId === 'string') {
     return { inserted: 1 };
@@ -76,7 +90,11 @@ export class AuditInterceptor implements NestInterceptor {
     const request = http.getRequest<FastifyRequest>();
     const reply = http.getResponse<FastifyReply>();
     const client = getRequestClient(request);
-    const scopes = this.reflector.getAllAndOverride<Scope[] | undefined>(REQUIRED_SCOPES, [context.getHandler(), context.getClass()]) ?? [];
+    const scopes =
+      this.reflector.getAllAndOverride<Scope[] | undefined>(REQUIRED_SCOPES, [
+        context.getHandler(),
+        context.getClass(),
+      ]) ?? [];
     const mutating = isMutating(scopes);
 
     if (!client || (!mutating && !this.config.AUDIT_LOG_READS)) {
@@ -86,10 +104,26 @@ export class AuditInterceptor implements NestInterceptor {
     const started = performance.now();
     return next.handle().pipe(
       tap({
-        next: (body) => writeAuditLine(client, request, reply.statusCode, elapsed(started), mutating ? auditCounts(body) : {}, mutating),
+        next: (body) =>
+          writeAuditLine(
+            client,
+            request,
+            reply.statusCode,
+            elapsed(started),
+            mutating ? auditCounts(body) : {},
+            mutating,
+          ),
         // A handler that refused the request itself has written its refusal line already.
         error: (error: unknown) => {
-          if (!wasAudited(request)) writeAuditLine(client, request, resolveStatusCode(error), elapsed(started), {}, mutating);
+          if (!wasAudited(request))
+            writeAuditLine(
+              client,
+              request,
+              resolveStatusCode(error),
+              elapsed(started),
+              {},
+              mutating,
+            );
         },
       }),
     );
@@ -114,7 +148,12 @@ export function clientFields(client: RequestClient): Record<string, unknown> {
     client: client.id,
     credential: client.credential,
     ...(client.certificate
-      ? { certificate: { fingerprint: client.certificate.fingerprint, notAfter: client.certificate.notAfter } }
+      ? {
+          certificate: {
+            fingerprint: client.certificate.fingerprint,
+            notAfter: client.certificate.notAfter,
+          },
+        }
       : {}),
   };
 }
@@ -125,7 +164,14 @@ export function clientFields(client: RequestClient): Record<string, unknown> {
  * committed and then failed to answer (a failed read-back, a lost connection) has a `5xx` status
  * and `committed: true`.
  */
-export function writeAuditLine(client: RequestClient, request: FastifyRequest, status: number, durationMs: number, counts: AuditCounts = {}, mutating = false): void {
+export function writeAuditLine(
+  client: RequestClient,
+  request: FastifyRequest,
+  status: number,
+  durationMs: number,
+  counts: AuditCounts = {},
+  mutating = false,
+): void {
   markAudited(request);
   const peer = auditPeer(request);
   auditLog.log(

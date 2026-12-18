@@ -8,8 +8,19 @@ import { APP_CONFIG } from '../infrastructure/db/database.constants';
 import type { AppConfig } from '../validation/env.schema';
 import { rememberPeer } from './audit-line';
 import { isMutating, writeAuditLine } from './audit.interceptor';
-import { AUTHENTICATION_REQUIRED_MESSAGE, type Authentication, ClientAuthenticator, ON_BEHALF_OF_HEADER, parseOnBehalfOf, refusalDetails } from './client-authenticator';
-import { getAuthenticatedBeforeParsing, setAuthenticatedBeforeParsing, wasAudited } from './request-context';
+import {
+  AUTHENTICATION_REQUIRED_MESSAGE,
+  type Authentication,
+  ClientAuthenticator,
+  ON_BEHALF_OF_HEADER,
+  parseOnBehalfOf,
+  refusalDetails,
+} from './client-authenticator';
+import {
+  getAuthenticatedBeforeParsing,
+  setAuthenticatedBeforeParsing,
+  wasAudited,
+} from './request-context';
 import { ROUTE_CONFIG_SCOPES } from './require-scopes.decorator';
 
 /** Route patterns that need no credentials: `/health` (`@Public()`) and the OpenAPI document and UI. */
@@ -18,7 +29,12 @@ const PUBLIC_PREFIX = '/docs';
 
 /** Whether a matched route is public. A request that matches no route (404) is not. */
 export function isPublicRoute(routeUrl: string | undefined): boolean {
-  return routeUrl !== undefined && (PUBLIC_ROUTES.includes(routeUrl) || routeUrl === PUBLIC_PREFIX || routeUrl.startsWith(`${PUBLIC_PREFIX}/`));
+  return (
+    routeUrl !== undefined &&
+    (PUBLIC_ROUTES.includes(routeUrl) ||
+      routeUrl === PUBLIC_PREFIX ||
+      routeUrl.startsWith(`${PUBLIC_PREFIX}/`))
+  );
 }
 
 /**
@@ -62,7 +78,10 @@ export class PreParsingAuthentication implements OnModuleInit {
         } catch {
           onBehalfOf = undefined;
         }
-        setAuthenticatedBeforeParsing(request, { ...authentication.client, ...(onBehalfOf !== undefined ? { onBehalfOf } : {}) });
+        setAuthenticatedBeforeParsing(request, {
+          ...authentication.client,
+          ...(onBehalfOf !== undefined ? { onBehalfOf } : {}),
+        });
         return;
       }
 
@@ -88,11 +107,20 @@ export class PreParsingAuthentication implements OnModuleInit {
       if (!client || wasAudited(request)) {
         return;
       }
-      const scopes = (request.routeOptions?.config as unknown as Record<string, unknown> | undefined)?.[ROUTE_CONFIG_SCOPES] as string[] | undefined;
+      const scopes = (
+        request.routeOptions?.config as unknown as Record<string, unknown> | undefined
+      )?.[ROUTE_CONFIG_SCOPES] as string[] | undefined;
       if (!isMutating(scopes) && !(scopes && this.config.AUDIT_LOG_READS)) {
         return;
       }
-      writeAuditLine(client, request, reply.statusCode, Math.round(reply.elapsedTime), {}, isMutating(scopes));
+      writeAuditLine(
+        client,
+        request,
+        reply.statusCode,
+        Math.round(reply.elapsedTime),
+        {},
+        isMutating(scopes),
+      );
     });
   }
 
@@ -109,17 +137,28 @@ export class PreParsingAuthentication implements OnModuleInit {
       void reply.header('Connection', 'close');
     }
     if ('client' in authentication && authentication.ignoredCertificate) {
-      this.authenticator.logIgnoredCertificate(request, authentication.client, authentication.ignoredCertificate);
+      this.authenticator.logIgnoredCertificate(
+        request,
+        authentication.client,
+        authentication.ignoredCertificate,
+      );
     }
     return authentication;
   }
 
   /** The 401 of a request without valid credentials, with its refusal line: the guard's answer. */
-  private refuse(request: FastifyRequest, reply: FastifyReply, authentication: Extract<Authentication, { refusal: unknown }>): void {
+  private refuse(
+    request: FastifyRequest,
+    reply: FastifyReply,
+    authentication: Extract<Authentication, { refusal: unknown }>,
+  ): void {
     this.authenticator.logRefusal(request, 401, refusalDetails(authentication));
-    void reply
-      .code(401)
-      .header('WWW-Authenticate', 'Bearer')
-      .send({ statusCode: 401, message: AUTHENTICATION_REQUIRED_MESSAGE, method: request.method, path: request.url, timestamp: new Date().toISOString() });
+    void reply.code(401).header('WWW-Authenticate', 'Bearer').send({
+      statusCode: 401,
+      message: AUTHENTICATION_REQUIRED_MESSAGE,
+      method: request.method,
+      path: request.url,
+      timestamp: new Date().toISOString(),
+    });
   }
 }

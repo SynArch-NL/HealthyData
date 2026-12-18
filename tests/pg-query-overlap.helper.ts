@@ -35,7 +35,10 @@ export class ClientQueryMonitor {
     const original = Client.prototype.query as unknown as QueryMethod;
     const monitor = this;
     this.original = original;
-    (Client.prototype as unknown as { query: QueryMethod }).query = function monitoredQuery(this: Client, ...args: unknown[]): unknown {
+    (Client.prototype as unknown as { query: QueryMethod }).query = function monitoredQuery(
+      this: Client,
+      ...args: unknown[]
+    ): unknown {
       return monitor.track(this, original, args);
     };
     process.on('warning', this.onWarning);
@@ -72,7 +75,10 @@ export class ClientQueryMonitor {
     // A Pool runs its queries with a callback; the services await the promise of a client.
     const callback = args[args.length - 1];
     if (typeof callback === 'function') {
-      args[args.length - 1] = function finishThenCallBack(this: unknown, ...result: unknown[]): unknown {
+      args[args.length - 1] = function finishThenCallBack(
+        this: unknown,
+        ...result: unknown[]
+      ): unknown {
         finish();
         return (callback as (...values: unknown[]) => unknown).apply(this, result);
       };

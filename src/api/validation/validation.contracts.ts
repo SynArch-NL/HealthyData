@@ -15,7 +15,12 @@ import {
 } from 'class-validator';
 
 import { SUPPORTED_RDF_LITERAL_DATATYPES } from '../../domain/rdf/rdf-datatype-registry';
-import { RDF_TERM_TYPES, TRIPLE_RAW_DATATYPES, type RdfTermType, type TripleRawDatatype } from '../../infrastructure/onedb-triples/triple.types';
+import {
+  RDF_TERM_TYPES,
+  TRIPLE_RAW_DATATYPES,
+  type RdfTermType,
+  type TripleRawDatatype,
+} from '../../infrastructure/onedb-triples/triple.types';
 import { decimalDigits } from '../../validation/decimal-digits.transform';
 import type { ShapeDefinition } from '../../validation/shacl/shape-definition';
 import { SUPPORTED_SHACL_NODE_KINDS } from '../../validation/shacl/shacl-node-kind';
@@ -210,7 +215,9 @@ export class ValidationErrorDto {
   @ApiPropertyOptional()
   actualDatatype?: string;
 
-  @ApiPropertyOptional({ description: 'The number of distinct value terms, telling apart language tags and datatypes.' })
+  @ApiPropertyOptional({
+    description: 'The number of distinct value terms, telling apart language tags and datatypes.',
+  })
   actualCount?: number;
 
   @ApiPropertyOptional()
@@ -242,7 +249,10 @@ export class ShapeValidationResponseDto {
   @ApiPropertyOptional({ type: ValidationErrorDto, isArray: true })
   warnings?: ValidationErrorDto[];
 
-  @ApiPropertyOptional({ description: 'Whether there are no results of any severity; on the resolved route, those of the subject.' })
+  @ApiPropertyOptional({
+    description:
+      'Whether there are no results of any severity; on the resolved route, those of the subject.',
+  })
   conforms?: boolean;
 
   @ApiPropertyOptional({
@@ -398,7 +408,10 @@ export class ResolvedShapeCollectionResponseDto {
   @ApiPropertyOptional({ type: SubjectValidationGraphTripleDto, isArray: true })
   triples?: SubjectValidationGraphTripleDto[];
 
-  @ApiPropertyOptional({ description: 'Complete stored RDF shape graph, including nested shapes, lists and paths; legacy summaries are not authoritative.' })
+  @ApiPropertyOptional({
+    description:
+      'Complete stored RDF shape graph, including nested shapes, lists and paths; legacy summaries are not authoritative.',
+  })
   shapeTriples?: import('../../validation/shacl/core-dataset').CoreTriple[];
 }
 
@@ -409,8 +422,8 @@ export function toShapeValidationResponseDto(
     valid: result.valid,
     appliedShapeIds: [...result.appliedShapeIds],
     errors: result.errors.map((error) => ({ ...error })),
-    ...(result.warnings ? {warnings:result.warnings} : {}),
-    ...(result.conforms !== undefined ? {conforms:result.conforms} : {}),
-    ...(result.truncated ? {truncated:true as const} : {}),
+    ...(result.warnings ? { warnings: result.warnings } : {}),
+    ...(result.conforms !== undefined ? { conforms: result.conforms } : {}),
+    ...(result.truncated ? { truncated: true as const } : {}),
   };
 }

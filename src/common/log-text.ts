@@ -14,7 +14,10 @@ export const LOG_TEXT_MAX_LENGTH = 256;
 const UNSPLIT_STACK_MAX_LENGTH = 4096;
 
 function escaped(character: string): string {
-  return Array.from({ length: character.length }, (_, index) => `\\u${character.charCodeAt(index).toString(16).padStart(4, '0')}`).join('');
+  return Array.from(
+    { length: character.length },
+    (_, index) => `\\u${character.charCodeAt(index).toString(16).padStart(4, '0')}`,
+  ).join('');
 }
 
 /**
@@ -22,7 +25,9 @@ function escaped(character: string): string {
  * and tabs stay, for a stack trace whose lines HD itself separates.
  */
 export function escapeLogText(text: string, keepLineBreaks = false): string {
-  return text.replace(DISGUISING, (character) => (keepLineBreaks && (character === '\n' || character === '\t') ? character : escaped(character)));
+  return text.replace(DISGUISING, (character) =>
+    keepLineBreaks && (character === '\n' || character === '\t') ? character : escaped(character),
+  );
 }
 
 /**
@@ -32,7 +37,9 @@ export function escapeLogText(text: string, keepLineBreaks = false): string {
  */
 export function boundedText(text: string, maxLength = LOG_TEXT_MAX_LENGTH): string {
   const characters = Array.from(text);
-  return characters.length <= maxLength ? text : `${characters.slice(0, maxLength).join('')}…[truncated]`;
+  return characters.length <= maxLength
+    ? text
+    : `${characters.slice(0, maxLength).join('')}…[truncated]`;
 }
 
 /**

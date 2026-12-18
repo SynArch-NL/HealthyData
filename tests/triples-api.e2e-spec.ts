@@ -293,10 +293,12 @@ describe('Triples API', () => {
     expect(result.limit).toBe(1);
     expect(result.items).toHaveLength(1);
     expect(result.nextCursor).toEqual(expect.any(String));
-    expect(result.items.map((item: { subject: { rawValue: string } }) => item.subject.rawValue)).toEqual([
-      subjects[0]!.subject,
-    ]);
-    for (const item of result.items as Array<{ triples: Array<{ predicate: { rawValue: string } }> }>) {
+    expect(
+      result.items.map((item: { subject: { rawValue: string } }) => item.subject.rawValue),
+    ).toEqual([subjects[0]!.subject]);
+    for (const item of result.items as Array<{
+      triples: Array<{ predicate: { rawValue: string } }>;
+    }>) {
       expect(item.triples.map((triple) => triple.predicate.rawValue)).toEqual(
         expect.arrayContaining([typePredicate, seasonPredicate]),
       );
@@ -373,7 +375,11 @@ describe('Triples API', () => {
     expect(largeTriples.json().items).toHaveLength(subjectCount);
     expect(largeTriples.json().nextCursor).toBeUndefined();
 
-    const tooLargeTriples = await app.inject({ method: 'GET', url: '/triples', query: query('1001') });
+    const tooLargeTriples = await app.inject({
+      method: 'GET',
+      url: '/triples',
+      query: query('1001'),
+    });
     expect(tooLargeTriples.statusCode).toBe(400);
 
     const search = (limit?: number | null) =>
@@ -520,8 +526,12 @@ describe('Triples API', () => {
   it('stores and returns literals far above the btree index entry limit through /triples/batch', async () => {
     let seed = 20261009;
     const next = () => (seed = (seed * 1103515245 + 12345) % 2147483648);
-    const longText = Array.from({ length: 50_000 }, () => String.fromCharCode(33 + (next() % 90))).join('');
-    const bytes = Array.from({ length: 30_000 }, () => (next() % 256).toString(16).padStart(2, '0').toUpperCase()).join('');
+    const longText = Array.from({ length: 50_000 }, () =>
+      String.fromCharCode(33 + (next() % 90)),
+    ).join('');
+    const bytes = Array.from({ length: 30_000 }, () =>
+      (next() % 256).toString(16).padStart(2, '0').toUpperCase(),
+    ).join('');
     const subject = 'https://example.org/Document/large-literals-api';
     const response = await app.inject({
       method: 'POST',
@@ -551,7 +561,9 @@ describe('Triples API', () => {
       query: { subjectType: 'uri', subjectValue: subject, includeMetadata: 'false' },
     });
     expect(queryResponse.statusCode).toBe(200);
-    const values = queryResponse.json().items.map((item: { object: { rawValue: unknown } }) => item.object.rawValue);
+    const values = queryResponse
+      .json()
+      .items.map((item: { object: { rawValue: unknown } }) => item.object.rawValue);
     expect(values).toEqual(expect.arrayContaining([longText, bytes]));
   });
 
@@ -853,15 +865,22 @@ describe('Triples API', () => {
     });
 
     // One triple, no annotations; the literal is not an IRI, so it is not in the IRI table.
-    const storedTriples = await databaseService.query<{ count: string }>('SELECT COUNT(*)::text AS "count" FROM "Triples"');
+    const storedTriples = await databaseService.query<{ count: string }>(
+      'SELECT COUNT(*)::text AS "count" FROM "Triples"',
+    );
     expect(storedTriples.rows[0]?.count).toBe('1');
-    const asIri = await databaseService.query<{ count: string }>('SELECT COUNT(*)::text AS "count" FROM "dtIri" WHERE "value" = $1', ['https://example.org/not-an-iri-resource']);
+    const asIri = await databaseService.query<{ count: string }>(
+      'SELECT COUNT(*)::text AS "count" FROM "dtIri" WHERE "value" = $1',
+      ['https://example.org/not-an-iri-resource'],
+    );
     expect(asIri.rows[0]?.count).toBe('0');
     const typed = await databaseService.query<{ datatype: string }>(
       'SELECT d."value" AS "datatype" FROM "dtTypedLiteral" AS l INNER JOIN "literalDatatypes" AS d ON d."id" = l."datatypeId" WHERE l."value" = $1',
       ['https://example.org/not-an-iri-resource'],
     );
-    expect(typed.rows.map((row) => row.datatype)).toEqual(['http://www.w3.org/2001/XMLSchema#anyURI']);
+    expect(typed.rows.map((row) => row.datatype)).toEqual([
+      'http://www.w3.org/2001/XMLSchema#anyURI',
+    ]);
   });
 
   it('supports semantically neutral query filters without /specification or /mapping routes', async () => {
@@ -965,14 +984,22 @@ describe('Triples API', () => {
   it('rejects invalid DTOs in the global ValidationPipe before a request mapper runs', async () => {
     // The request mappers word a limit error differently and ignore unknown fields,
     // so these responses can only come from class-validator in the ValidationPipe.
-    const tooLargeLimit = await app.inject({ method: 'GET', url: '/triples', query: { limit: '1001' } });
+    const tooLargeLimit = await app.inject({
+      method: 'GET',
+      url: '/triples',
+      query: { limit: '1001' },
+    });
     expect(tooLargeLimit.statusCode).toBe(400);
     expect(tooLargeLimit.json()).toMatchObject({
       statusCode: 400,
       message: 'limit must not be greater than 1000',
     });
 
-    const unknownQueryField = await app.inject({ method: 'GET', url: '/triples', query: { graph: 'default' } });
+    const unknownQueryField = await app.inject({
+      method: 'GET',
+      url: '/triples',
+      query: { graph: 'default' },
+    });
     expect(unknownQueryField.statusCode).toBe(400);
     expect(unknownQueryField.json()).toMatchObject({
       statusCode: 400,
@@ -1024,10 +1051,12 @@ describe('Triples API', () => {
       method: 'POST',
       url: '/triples/subjects/search',
       payload: {
-        patterns: [{
-          predicate: { type: 'uri', value: 'https://example.org/hasStatus' },
-          objects: [{ type: 'string', value: 'draft' }],
-        }],
+        patterns: [
+          {
+            predicate: { type: 'uri', value: 'https://example.org/hasStatus' },
+            objects: [{ type: 'string', value: 'draft' }],
+          },
+        ],
         cursor: 'not-a-database-id',
       },
     });
@@ -1047,7 +1076,11 @@ describe('Triples API', () => {
       const created = await app.inject({
         method: 'POST',
         url: '/triples',
-        payload: { subject: { type: 'uri', value: 'https://example.org/search/s' }, predicate: { type: 'uri', value: predicate }, object: { type: 'uri', value: `https://example.org/search/o${index}` } },
+        payload: {
+          subject: { type: 'uri', value: 'https://example.org/search/s' },
+          predicate: { type: 'uri', value: predicate },
+          object: { type: 'uri', value: `https://example.org/search/o${index}` },
+        },
       });
       expect(created.statusCode).toBe(201);
     }
@@ -1055,44 +1088,77 @@ describe('Triples API', () => {
     const patterns = Array.from({ length: 20 }, (_, index) => ({
       predicate: { type: 'uri', value: predicate },
       // 20 stored objects and 9,980 unknown ones: the maximum of 10,000 objects together.
-      objects: [object(`o${index}`), ...(index === 0 ? Array.from({ length: 9_980 }, (_unused, extra) => object(`unknown${extra}`)) : [])],
+      objects: [
+        object(`o${index}`),
+        ...(index === 0
+          ? Array.from({ length: 9_980 }, (_unused, extra) => object(`unknown${extra}`))
+          : []),
+      ],
     }));
-    const search = (body: unknown[]) => app.inject({ method: 'POST', url: '/triples/subjects/search', payload: { patterns: body } });
+    const search = (body: unknown[]) =>
+      app.inject({ method: 'POST', url: '/triples/subjects/search', payload: { patterns: body } });
     const statements = vi.spyOn(databaseService, 'query');
 
     const maximum = await search(patterns);
     const atMaximum = statements.mock.calls.length;
     statements.mockClear();
-    const single = await search([{ predicate: { type: 'uri', value: predicate }, objects: [object('o0')] }]);
+    const single = await search([
+      { predicate: { type: 'uri', value: predicate }, objects: [object('o0')] },
+    ]);
     const atOne = statements.mock.calls.length;
     statements.mockRestore();
 
     expect(maximum.statusCode).toBe(200);
-    expect(maximum.json().items.map((item: { subject: { rawValue: string } }) => item.subject.rawValue)).toEqual(['https://example.org/search/s']);
+    expect(
+      maximum.json().items.map((item: { subject: { rawValue: string } }) => item.subject.rawValue),
+    ).toEqual(['https://example.org/search/s']);
     expect(single.statusCode).toBe(200);
     expect(atMaximum).toBe(atOne);
 
     const tooManyPatterns = await search([...patterns.slice(1), patterns[1]!, patterns[2]!]);
     expect(tooManyPatterns.statusCode).toBe(400);
     expect(tooManyPatterns.json().message).toBe('patterns must contain at most 20 patterns');
-    const tooManyObjects = await search([{ ...patterns[0]!, objects: [...patterns[0]!.objects, object('one-more')] }, ...patterns.slice(1)]);
+    const tooManyObjects = await search([
+      { ...patterns[0]!, objects: [...patterns[0]!.objects, object('one-more')] },
+      ...patterns.slice(1),
+    ]);
     expect(tooManyObjects.statusCode).toBe(400);
-    expect(tooManyObjects.json().message).toBe('the patterns must contain at most 10000 objects together');
+    expect(tooManyObjects.json().message).toBe(
+      'the patterns must contain at most 10000 objects together',
+    );
   });
 
   it('finds a subject only when every pattern matches, also with equal patterns repeated', async () => {
     const subject = 'https://example.org/search/both';
-    for (const [p, o] of [['p1', 'a'], ['p2', 'b']]) {
+    for (const [p, o] of [
+      ['p1', 'a'],
+      ['p2', 'b'],
+    ]) {
       const created = await app.inject({
         method: 'POST',
         url: '/triples',
-        payload: { subject: { type: 'uri', value: subject }, predicate: { type: 'uri', value: `https://example.org/search/${p}` }, object: { type: 'uri', value: `https://example.org/search/${o}` } },
+        payload: {
+          subject: { type: 'uri', value: subject },
+          predicate: { type: 'uri', value: `https://example.org/search/${p}` },
+          object: { type: 'uri', value: `https://example.org/search/${o}` },
+        },
       });
       expect(created.statusCode).toBe(201);
     }
-    const one = (p: string, o: string) => ({ predicate: { type: 'uri', value: `https://example.org/search/${p}` }, objects: [{ type: 'uri', value: `https://example.org/search/${o}` }] });
+    const one = (p: string, o: string) => ({
+      predicate: { type: 'uri', value: `https://example.org/search/${p}` },
+      objects: [{ type: 'uri', value: `https://example.org/search/${o}` }],
+    });
     const search = async (patterns: unknown[]) =>
-      ((await app.inject({ method: 'POST', url: '/triples/subjects/search', payload: { patterns } })).json().items as Array<{ subject: { rawValue: string } }>).map((item) => item.subject.rawValue);
+      (
+        (
+          await app.inject({
+            method: 'POST',
+            url: '/triples/subjects/search',
+            payload: { patterns },
+          })
+        ).json().items as Array<{ subject: { rawValue: string } }>
+      ).map((item) => item.subject.rawValue);
 
     expect(await search([one('p1', 'a'), one('p2', 'b')])).toEqual([subject]);
     expect(await search([one('p1', 'a'), one('p1', 'a'), one('p2', 'b')])).toEqual([subject]);
@@ -1291,8 +1357,7 @@ describe('Triples API', () => {
     expect(response.statusCode).toBe(400);
     expect(response.json()).toMatchObject({
       statusCode: 400,
-      message:
-        `object.value looks like a time literal; use term '"13:45:00"^^xsd:time' or datatype "xsd:time" to make it explicit`,
+      message: `object.value looks like a time literal; use term '"13:45:00"^^xsd:time' or datatype "xsd:time" to make it explicit`,
       path: '/triples',
       method: 'POST',
     });
@@ -1345,7 +1410,9 @@ describe('Triples API', () => {
     expect(secondTriple).toEqual(firstTriple);
 
     // The only triple of the store, whatever kind an annotation triple would have.
-    const tripleCount = await databaseService.query<{ count: string }>('SELECT COUNT(*)::text AS "count" FROM "Triples"');
+    const tripleCount = await databaseService.query<{ count: string }>(
+      'SELECT COUNT(*)::text AS "count" FROM "Triples"',
+    );
     expect(tripleCount.rows[0]?.count).toBe('1');
   });
 
@@ -1377,7 +1444,9 @@ describe('Triples API', () => {
     expect(last.statusCode).toBe(200);
     expect(last.json().items).toEqual([
       expect.objectContaining({
-        object: expect.objectContaining({ rawValue: `https://example.org/large-batch/o${count - 1}` }),
+        object: expect.objectContaining({
+          rawValue: `https://example.org/large-batch/o${count - 1}`,
+        }),
       }),
     ]);
   }, 300_000);

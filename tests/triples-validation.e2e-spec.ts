@@ -25,8 +25,7 @@ describe('Triples API SHACL validation', () => {
 
     const testingModule = await Test.createTestingModule({
       imports: [AppModule],
-    })
-      .compile();
+    }).compile();
 
     app = testingModule.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
     configureHttpApp(app, { enableSwagger: false });
@@ -41,9 +40,27 @@ describe('Triples API SHACL validation', () => {
 
   beforeEach(async () => {
     await resetOneDbTestData(databaseService);
-    const quads = new Parser().parse('@prefix sh: <http://www.w3.org/ns/shacl#>. @prefix ex: <https://example.org/>. @prefix xsd: <http://www.w3.org/2001/XMLSchema#>. <https://example.org/shapes/ObservationShape> a sh:NodeShape;sh:targetClass ex:Observation;sh:property [sh:path ex:hasStatus;sh:nodeKind sh:Literal;sh:datatype xsd:string;sh:in ("draft" "final");sh:minCount 1;sh:maxCount 1].');
-    const term = (value: (typeof quads)[number]['object']) => value.termType === 'Literal' ? JSON.stringify(value.value)+'^^<'+value.datatype.value+'>' : '<'+(value.termType === 'BlankNode' ? 'urn:test-shape:'+value.value : value.value)+'>';
-    const response = await app.inject({method:'POST',url:'/triples/batch',payload:{mode:'all-or-nothing',items:quads.map(q => ({subject:{term:term(q.subject)},predicate:{term:term(q.predicate)},object:{term:term(q.object)}}))}});
+    const quads = new Parser().parse(
+      '@prefix sh: <http://www.w3.org/ns/shacl#>. @prefix ex: <https://example.org/>. @prefix xsd: <http://www.w3.org/2001/XMLSchema#>. <https://example.org/shapes/ObservationShape> a sh:NodeShape;sh:targetClass ex:Observation;sh:property [sh:path ex:hasStatus;sh:nodeKind sh:Literal;sh:datatype xsd:string;sh:in ("draft" "final");sh:minCount 1;sh:maxCount 1].',
+    );
+    const term = (value: (typeof quads)[number]['object']) =>
+      value.termType === 'Literal'
+        ? JSON.stringify(value.value) + '^^<' + value.datatype.value + '>'
+        : '<' +
+          (value.termType === 'BlankNode' ? 'urn:test-shape:' + value.value : value.value) +
+          '>';
+    const response = await app.inject({
+      method: 'POST',
+      url: '/triples/batch',
+      payload: {
+        mode: 'all-or-nothing',
+        items: quads.map((q) => ({
+          subject: { term: term(q.subject) },
+          predicate: { term: term(q.predicate) },
+          object: { term: term(q.object) },
+        })),
+      },
+    });
     expect(response.statusCode).toBe(201);
   });
 

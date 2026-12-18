@@ -28,41 +28,66 @@ describe('DTO validation metadata', () => {
   it('marks every nested DTO field as required (@IsDefined) or optional, and as an object, so a missing or wrong one answers 400', () => {
     // @ValidateNested alone lets an absent field through to the mapper, where it is a TypeError (500),
     // and validates the elements of an array given where one object belongs.
-    const unmarked = requestFields().filter((field) => field.rules.has('nestedValidation')).flatMap(({ name, rules, nested }) => [
-      ...(rules.has('isDefined') || rules.has('conditionalValidation') ? [] : [name]),
-      ...(rules.has('isObject') ? [] : [`${name} (no @IsObject)`]),
-      ...(nested ? [] : [`${name} (no @Type)`]),
-    ]);
+    const unmarked = requestFields()
+      .filter((field) => field.rules.has('nestedValidation'))
+      .flatMap(({ name, rules, nested }) => [
+        ...(rules.has('isDefined') || rules.has('conditionalValidation') ? [] : [name]),
+        ...(rules.has('isObject') ? [] : [`${name} (no @IsObject)`]),
+        ...(nested ? [] : [`${name} (no @Type)`]),
+      ]);
 
     expect(unmarked).toEqual([]);
-    expect(requestFields().filter(({ rules, nested }) => nested && !rules.has('nestedValidation')).map(({ name }) => name)).toEqual([]);
+    expect(
+      requestFields()
+        .filter(({ rules, nested }) => nested && !rules.has('nestedValidation'))
+        .map(({ name }) => name),
+    ).toEqual([]);
   });
 
   it('gives every array of a request a maximum length', () => {
     const arrays = requestFields().filter((field) => field.isArray);
-    expect(arrays.filter(({ rules }) => !rules.has('isArray')).map(({ name }) => `${name} (no @IsArray)`)).toEqual([]);
-    expectOnly(arrays.filter(({ rules }) => !rules.has('arrayMaxSize')).map(({ name }) => name), {
-      known: {
-        // Bounded by HTTP_BODY_LIMIT_BYTES alone. #151 gives them a maximum that is a setting; then they are accepted, as the two below.
-        '#151': [
-          'CreateTripleBatchDto.items', 'TripleTransactionDto.deleteTripleIds', 'TripleTransactionDto.insert',
-          'ShapeDefinitionDto.properties', 'ShapePropertyDefinitionDto.in',
-        ],
+    expect(
+      arrays
+        .filter(({ rules }) => !rules.has('isArray'))
+        .map(({ name }) => `${name} (no @IsArray)`),
+    ).toEqual([]);
+    expectOnly(
+      arrays.filter(({ rules }) => !rules.has('arrayMaxSize')).map(({ name }) => name),
+      {
+        known: {
+          // Bounded by HTTP_BODY_LIMIT_BYTES alone. #151 gives them a maximum that is a setting; then they are accepted, as the two below.
+          '#151': [
+            'CreateTripleBatchDto.items',
+            'TripleTransactionDto.deleteTripleIds',
+            'TripleTransactionDto.insert',
+            'ShapeDefinitionDto.properties',
+            'ShapePropertyDefinitionDto.in',
+          ],
+        },
+        accepted: {
+          'SubjectGraphSearchDto.patterns':
+            'the limit is a setting, TRIPLE_SEARCH_MAX_PATTERNS, which the search checks',
+          'SubjectGraphPatternDto.objects':
+            'the limit is a setting over all patterns, TRIPLE_SEARCH_MAX_OBJECTS, which the search checks',
+        },
       },
-      accepted: {
-        'SubjectGraphSearchDto.patterns': 'the limit is a setting, TRIPLE_SEARCH_MAX_PATTERNS, which the search checks',
-        'SubjectGraphPatternDto.objects': 'the limit is a setting over all patterns, TRIPLE_SEARCH_MAX_OBJECTS, which the search checks',
-      },
-    });
+    );
   });
 
   it('checks every id and cursor of a body or a query with @IsDatabaseId()', () => {
     // Without it PostgreSQL refuses the value, which answers 500. The ids of a path are no DTO fields: #67.
-    const ids = requestFields().filter(({ property }) => /(^i|[a-z]I)ds?$|[cC]ursor$/.test(property));
+    const ids = requestFields().filter(({ property }) =>
+      /(^i|[a-z]I)ds?$|[cC]ursor$/.test(property),
+    );
     expect(ids.map(({ name }) => name)).toContain('TripleTransactionDto.deleteTripleIds');
-    expectOnly(ids.filter(({ rules }) => !rules.has('isDatabaseId')).map(({ name }) => name), {
-      accepted: { 'ShapeDefinitionDto.id': "the caller's name for a JSON shape, not an id of the database" },
-    });
+    expectOnly(
+      ids.filter(({ rules }) => !rules.has('isDatabaseId')).map(({ name }) => name),
+      {
+        accepted: {
+          'ShapeDefinitionDto.id': "the caller's name for a JSON shape, not an id of the database",
+        },
+      },
+    );
   });
 });
 
@@ -88,11 +113,22 @@ function requestFields(): RequestField[] {
     seen.add(dto);
     const metadata = getMetadataStorage().getTargetValidationMetadatas(dto, '', true, false);
     for (const property of new Set(metadata.map((rule) => rule.propertyName))) {
-      const rules = new Set(metadata.filter((rule) => rule.propertyName === property).flatMap((rule) => [rule.type, ...(rule.name ? [rule.name] : [])]));
-      const nested = defaultMetadataStorage.findTypeMetadata(dto, property)?.typeFunction() as Constructor | undefined;
+      const rules = new Set(
+        metadata
+          .filter((rule) => rule.propertyName === property)
+          .flatMap((rule) => [rule.type, ...(rule.name ? [rule.name] : [])]),
+      );
+      const nested = defaultMetadataStorage.findTypeMetadata(dto, property)?.typeFunction() as
+        | Constructor
+        | undefined;
       fields.push({
-        name: `${dto.name}.${property}`, property, rules, nested,
-        isArray: rules.has('isArray') || Reflect.getMetadata('design:type', dto.prototype as object, property) === Array,
+        name: `${dto.name}.${property}`,
+        property,
+        rules,
+        nested,
+        isArray:
+          rules.has('isArray') ||
+          Reflect.getMetadata('design:type', dto.prototype as object, property) === Array,
       });
       if (nested) visit(nested);
     }

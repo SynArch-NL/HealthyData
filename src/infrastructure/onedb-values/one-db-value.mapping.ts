@@ -1,7 +1,14 @@
 import { BadRequestException } from '@nestjs/common';
 
 import { isCalendarDate, normalizeDateTimeForOneDbStorage } from '../../domain/lexical/date-time';
-import { INT_MAX, INT_MIN, LONG_MAX, LONG_MIN, SHORT_MAX, SHORT_MIN } from '../../domain/lexical/integer-ranges';
+import {
+  INT_MAX,
+  INT_MIN,
+  LONG_MAX,
+  LONG_MIN,
+  SHORT_MAX,
+  SHORT_MIN,
+} from '../../domain/lexical/integer-ranges';
 import { normalizeAndValidateAbsoluteUri } from '../../domain/lexical/uri';
 import { normalizeLanguageTag } from '../../domain/rdf/rdf-language-tag';
 import {
@@ -67,7 +74,9 @@ export interface ResolvedValueWrite {
   qualifier?: string;
 }
 
-export function getOneDbValueMappingByDataTypeId(dataTypeId: number): OneDbValueMapping | undefined {
+export function getOneDbValueMappingByDataTypeId(
+  dataTypeId: number,
+): OneDbValueMapping | undefined {
   return mappingsById.get(dataTypeId);
 }
 
@@ -181,7 +190,9 @@ export function resolveOneDbWriteMapping(input: ValueStorageInput): ResolvedValu
     const language = normalizeLanguageTag(input.language);
 
     if (language === undefined) {
-      throw new BadRequestException(`language ${JSON.stringify(input.language)} is not a well-formed BCP 47 language tag`);
+      throw new BadRequestException(
+        `language ${JSON.stringify(input.language)} is not a well-formed BCP 47 language tag`,
+      );
     }
 
     return {
@@ -234,7 +245,9 @@ function normalizeCanonicalIntegerValue(value: string | number | bigint, datatyp
   const normalized = normalizeIntegerToken(value, datatype);
 
   if (integerDigitCount(normalized) > NUMERIC_MAX_INTEGER_DIGITS) {
-    throw new BadRequestException(`${datatype} values must have at most ${NUMERIC_MAX_INTEGER_DIGITS} digits, as PostgreSQL's numeric holds`);
+    throw new BadRequestException(
+      `${datatype} values must have at most ${NUMERIC_MAX_INTEGER_DIGITS} digits, as PostgreSQL's numeric holds`,
+    );
   }
 
   return BigInt(normalized).toString();
@@ -290,9 +303,16 @@ function normalizeIntegerToken(value: string | number | bigint, datatype: string
   return normalized;
 }
 
-function validateBoundedIntegerRange(value: bigint, min: bigint, max: bigint, datatype: string): void {
+function validateBoundedIntegerRange(
+  value: bigint,
+  min: bigint,
+  max: bigint,
+  datatype: string,
+): void {
   if (value < min || value > max) {
-    throw new BadRequestException(`${datatype} values must fit the current OneDB PostgreSQL column range`);
+    throw new BadRequestException(
+      `${datatype} values must fit the current OneDB PostgreSQL column range`,
+    );
   }
 }
 
@@ -320,7 +340,10 @@ function normalizeDecimalStorageValue(value: string | number | bigint): string {
   const canonical = canonicalizeDecimalString(normalizedValue);
   const [integerPart = '', fractionPart = ''] = canonical.replace(/^-/, '').split('.');
 
-  if (integerPart.length > NUMERIC_MAX_INTEGER_DIGITS || fractionPart.length > NUMERIC_MAX_FRACTION_DIGITS) {
+  if (
+    integerPart.length > NUMERIC_MAX_INTEGER_DIGITS ||
+    fractionPart.length > NUMERIC_MAX_FRACTION_DIGITS
+  ) {
     throw new BadRequestException(
       `xsd:decimal values must have at most ${NUMERIC_MAX_INTEGER_DIGITS} digits before the decimal point and ${NUMERIC_MAX_FRACTION_DIGITS} after it, as PostgreSQL's numeric holds`,
     );
@@ -355,7 +378,10 @@ function withoutTrailingZeros(digits: string): string {
   return digits.slice(0, end);
 }
 
-function normalizeFloatingPointValue(value: string | number, datatype: 'xsd:double' | 'xsd:float'): number {
+function normalizeFloatingPointValue(
+  value: string | number,
+  datatype: 'xsd:double' | 'xsd:float',
+): number {
   let normalizedValue: number;
 
   if (typeof value === 'number') {
@@ -399,7 +425,9 @@ function normalizeTimeStorageValue(value: string): string {
   const normalizedValue = value.trim();
 
   if (!/^\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?$/.test(normalizedValue)) {
-    throw new BadRequestException('xsd:time values must use the lexical form HH:MM:SS or HH:MM:SS.ssssss');
+    throw new BadRequestException(
+      'xsd:time values must use the lexical form HH:MM:SS or HH:MM:SS.ssssss',
+    );
   }
 
   const [hoursToken, minutesToken, secondsToken] = normalizedValue.split(':');
@@ -409,12 +437,16 @@ function normalizeTimeStorageValue(value: string): string {
   const seconds = Number.parseInt(secondsPart ?? '', 10);
 
   if (hours > 23 || minutes > 59 || seconds > 59) {
-    throw new BadRequestException('xsd:time values must represent valid clock times without timezone');
+    throw new BadRequestException(
+      'xsd:time values must represent valid clock times without timezone',
+    );
   }
 
   // The canonical form, as PostgreSQL writes a time back: no trailing zeros in the fraction, and no
   // fraction of zero. Two spellings of one time are then one value before the database sees them.
-  return normalizedValue.replace(/\.(\d*?)0+$/, (_, digits: string) => (digits ? `.${digits}` : ''));
+  return normalizedValue.replace(/\.(\d*?)0+$/, (_, digits: string) =>
+    digits ? `.${digits}` : '',
+  );
 }
 
 function normalizeHexBinaryStorageValue(value: string): Buffer {

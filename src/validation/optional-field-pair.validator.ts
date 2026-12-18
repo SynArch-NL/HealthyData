@@ -1,4 +1,10 @@
-import { registerDecorator, type ValidationArguments, type ValidationOptions, ValidatorConstraint, type ValidatorConstraintInterface } from 'class-validator';
+import {
+  registerDecorator,
+  type ValidationArguments,
+  type ValidationOptions,
+  ValidatorConstraint,
+  type ValidatorConstraintInterface,
+} from 'class-validator';
 
 @ValidatorConstraint({ name: 'OptionalFieldPairComplete', async: false })
 class OptionalFieldPairCompleteConstraint implements ValidatorConstraintInterface {

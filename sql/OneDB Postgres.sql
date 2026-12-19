@@ -293,4 +293,44 @@ CREATE INDEX IF NOT EXISTS idx_valuelist_datatypeid ON "valueList" ("dataTypeId"
 
 REVOKE INSERT, UPDATE, DELETE ON TABLE "dataTypes" FROM PUBLIC;
 
+-- onedb_api, the role HD connects as, reads rows, adds rows and deletes triples (ADR 0008); "OneDB
+-- API Role.sql" grants that. Until 18 December 2026 that file also granted UPDATE and DELETE on
+-- every table, and it is applied once, to a new volume, while this file is applied on every start:
+-- so this file takes them back from a database that has them, on the tables that the database
+-- owner owns, who granted them; a relation of another owner is left alone. A conversion, removed
+-- again once every database has had it. An HD from before ADR 0008 cannot write to a database that
+-- has had it (ADR 0008, "Consequences", says how to grant them again).
+DO $$
+DECLARE
+  owned regclass;
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'onedb_api')
+    AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'onedb_owner')
+  THEN
+    FOR owned IN
+      SELECT c.oid
+      FROM pg_class AS c
+      JOIN pg_namespace AS n ON n.oid = c.relnamespace
+      WHERE n.nspname = 'public'
+        AND c.relkind IN ('r', 'p')
+        AND c.relowner = (SELECT oid FROM pg_roles WHERE rolname = 'onedb_owner')
+        AND (
+          has_any_column_privilege('onedb_api', c.oid, 'UPDATE')
+          OR has_table_privilege('onedb_api', c.oid, 'TRUNCATE, REFERENCES, TRIGGER')
+          OR (c.relname <> 'Triples' AND has_table_privilege('onedb_api', c.oid, 'DELETE'))
+        )
+    LOOP
+      EXECUTE format(
+        'REVOKE UPDATE, TRUNCATE, REFERENCES, TRIGGER ON TABLE %s FROM onedb_api',
+        owned
+      );
+      IF owned <> '"Triples"'::regclass THEN
+        EXECUTE format('REVOKE DELETE ON TABLE %s FROM onedb_api', owned);
+      END IF;
+    END LOOP;
+    ALTER DEFAULT PRIVILEGES FOR ROLE onedb_owner IN SCHEMA public
+      REVOKE UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER ON TABLES FROM onedb_api;
+  END IF;
+END $$;
+
 COMMIT;

@@ -13,13 +13,50 @@ import {
 } from './onedb-test-db';
 
 // Phase 2 of docs/architecture/authentication-implementation-plan.md: HD connects as onedb_api,
-// which reads and writes rows and nothing else; onedb_owner owns the database and applies the
-// schema. The suite connects as the bootstrap user of the test database (a superuser in CI) and
-// takes the roles with SET ROLE, so the roles need no login here.
+// which reads rows, adds rows and deletes triples, and nothing else (ADR 0008); onedb_owner owns
+// the database and applies the schema. The suite connects as the bootstrap user of the test
+// database (a superuser in CI) and takes the roles with SET ROLE, so the roles need no login here.
 
 const sql = (fileName: string): string =>
   readFileSync(join(process.cwd(), 'sql', fileName), 'utf8');
 const ROLE_FILES = ['OneDB Owner Role.sql', 'OneDB API Role.sql'];
+
+/**
+ * The privileges of onedb_api on each table of the public schema, column privileges included:
+ * what the role file grants it.
+ */
+async function apiPrivileges(client: Client): Promise<Record<string, string>> {
+  const result = await client.query<{ table: string; privileges: string }>(
+    `SELECT c.relname AS "table",
+            concat_ws(',',
+              CASE WHEN has_table_privilege('onedb_api', c.oid, 'SELECT') THEN 'SELECT' END,
+              CASE WHEN has_table_privilege('onedb_api', c.oid, 'INSERT') THEN 'INSERT' END,
+              CASE WHEN has_any_column_privilege('onedb_api', c.oid, 'UPDATE') THEN 'UPDATE' END,
+              CASE WHEN has_table_privilege('onedb_api', c.oid, 'DELETE') THEN 'DELETE' END,
+              CASE WHEN has_table_privilege('onedb_api', c.oid, 'TRUNCATE') THEN 'TRUNCATE' END,
+              CASE WHEN has_table_privilege('onedb_api', c.oid, 'REFERENCES') THEN 'REFERENCES' END,
+              CASE WHEN has_table_privilege('onedb_api', c.oid, 'TRIGGER') THEN 'TRIGGER' END
+            ) AS "privileges"
+     FROM pg_class AS c JOIN pg_namespace AS n ON n.oid = c.relnamespace
+     WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
+     ORDER BY 1`,
+  );
+  return Object.fromEntries(result.rows.map((row) => [row.table, row.privileges]));
+}
+
+/** What onedb_api may do with each table: read all, add rows but to dataTypes, delete triples. */
+function expectedPrivileges(tables: readonly string[]): Record<string, string> {
+  return Object.fromEntries(
+    tables.map((table) => [
+      table,
+      table === 'dataTypes'
+        ? 'SELECT'
+        : table === 'Triples'
+          ? 'SELECT,INSERT,DELETE'
+          : 'SELECT,INSERT',
+    ]),
+  );
+}
 
 /** The SQLSTATE of a statement run as `role` inside a transaction that is rolled back, or 'ok'. */
 async function attempt(client: Client, role: string, statement: string): Promise<string> {
@@ -114,20 +151,26 @@ describe('database roles onedb_owner and onedb_api', () => {
     expect(owners.rows.map((row) => row.owner)).toEqual(['onedb_owner']);
   });
 
-  it('lets onedb_api read and write rows, and nothing else', async () => {
+  it('gives onedb_api SELECT and INSERT on every table but dataTypes, which it only reads, and DELETE on Triples only', async () => {
+    const privileges = await apiPrivileges(client!);
+    expect(Object.keys(privileges)).toEqual(
+      expect.arrayContaining(['dataTypes', 'valueList', 'Triples', 'dtString', 'dtIri']),
+    );
+    expect(privileges).toEqual(expectedPrivileges(Object.keys(privileges)));
+  });
+
+  it('lets onedb_api read rows, add rows and delete triples, and nothing else', async () => {
     const insertString = `INSERT INTO "dtString" ("value") VALUES ('roles-e2e') RETURNING "id"`;
     expect(await attempt(client!, 'onedb_api', insertString)).toBe('ok');
     expect(await attempt(client!, 'onedb_api', 'SELECT count(*) FROM "Triples"')).toBe('ok');
-    expect(
-      await attempt(client!, 'onedb_api', 'UPDATE "dtString" SET "value" = "value" WHERE false'),
-    ).toBe('ok');
     expect(await attempt(client!, 'onedb_api', 'DELETE FROM "Triples" WHERE false')).toBe('ok');
     expect(await attempt(client!, 'onedb_api', 'SELECT count(*) FROM "dataTypes"')).toBe('ok');
     expect(await attempt(client!, 'onedb_api', 'SELECT pg_advisory_xact_lock(184702, 1)')).toBe(
       'ok',
     );
 
-    // 42501: insufficient privilege.
+    // 42501: insufficient privilege. A stored row cannot change, and only a triple can go: a value
+    // stays until the database owner erases it (docs/operations/erasing-values.md).
     expect(
       await attempt(
         client!,
@@ -135,6 +178,22 @@ describe('database roles onedb_owner and onedb_api', () => {
         `INSERT INTO "dataTypes" ("id", "value") VALUES (99, 'roles-e2e')`,
       ),
     ).toBe('42501');
+    for (const table of ['dtString', 'dtIri', 'valueList', 'Triples', 'languageTags']) {
+      expect({
+        table,
+        update: await attempt(
+          client!,
+          'onedb_api',
+          `UPDATE "${table}" SET "id" = "id" WHERE false`,
+        ),
+      }).toEqual({ table, update: '42501' });
+    }
+    for (const table of ['dtString', 'dtIri', 'valueList', 'literalDatatypes']) {
+      expect({
+        table,
+        delete: await attempt(client!, 'onedb_api', `DELETE FROM "${table}" WHERE false`),
+      }).toEqual({ table, delete: '42501' });
+    }
     expect(await attempt(client!, 'onedb_api', 'CREATE TABLE roles_e2e (x int)')).toBe('42501');
     expect(await attempt(client!, 'onedb_api', 'CREATE SCHEMA roles_e2e')).toBe('42501');
     expect(
@@ -143,6 +202,65 @@ describe('database roles onedb_owner and onedb_api', () => {
     expect(await attempt(client!, 'onedb_api', 'TRUNCATE "Triples"')).toBe('42501');
     expect(await attempt(client!, 'onedb_api', 'DROP TABLE "Triples"')).toBe('42501');
     expect(await attempt(client!, 'onedb_api', 'CREATE ROLE roles_e2e')).toBe('42501');
+  });
+
+  it('takes back the wider grants of an earlier role file when applied again', async () => {
+    // What the role file granted before ADR 0008, here and for the tables of a later schema.
+    await client!.query(
+      'GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO onedb_api',
+    );
+    await client!.query('GRANT UPDATE ("value") ON TABLE "dtString" TO onedb_api');
+    await client!.query(
+      'ALTER DEFAULT PRIVILEGES FOR ROLE onedb_owner IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO onedb_api',
+    );
+    expect((await apiPrivileges(client!)).dtString).toBe('SELECT,INSERT,UPDATE,DELETE');
+
+    await client!.query(sql('OneDB API Role.sql'));
+
+    const privileges = await apiPrivileges(client!);
+    expect(privileges).toEqual(expectedPrivileges(Object.keys(privileges)));
+    await client!.query('BEGIN');
+    try {
+      await client!.query('SET LOCAL ROLE onedb_owner');
+      await client!.query('CREATE TABLE roles_e2e_default (id bigserial PRIMARY KEY, x int)');
+      expect((await apiPrivileges(client!)).roles_e2e_default).toBe('SELECT,INSERT');
+    } finally {
+      await client!.query('ROLLBACK');
+    }
+  });
+
+  it('takes back those grants when onedb_owner applies the schema file, as a stack does on every start', async () => {
+    // A database whose roles came from the role file of before ADR 0008, which a stack applies only
+    // to a new volume. Granted as the superuser, which PostgreSQL records as the owner's grant.
+    await client!.query(
+      'GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO onedb_api',
+    );
+    await client!.query('REVOKE INSERT, UPDATE, DELETE ON TABLE "dataTypes" FROM onedb_api');
+    await client!.query(
+      'ALTER DEFAULT PRIVILEGES FOR ROLE onedb_owner IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO onedb_api',
+    );
+    expect((await apiPrivileges(client!)).valueList).toBe('SELECT,INSERT,UPDATE,DELETE');
+    await client!.query('BEGIN');
+    try {
+      // A relation that onedb_owner neither owns nor may use, added by the superuser: the schema
+      // file leaves it alone instead of failing on it.
+      await client!.query('CREATE VIEW roles_e2e_private AS SELECT 1 AS x');
+      await client!.query('REVOKE ALL ON roles_e2e_private FROM PUBLIC');
+      await client!.query('SET LOCAL ROLE onedb_owner');
+      await client!.query(
+        sql('OneDB Postgres.sql')
+          .replace(/^\s*BEGIN;\s*$/m, '')
+          .replace(/^\s*COMMIT;\s*$/m, ''),
+      );
+      const privileges = await apiPrivileges(client!);
+      expect(privileges).toEqual(expectedPrivileges(Object.keys(privileges)));
+      await client!.query('CREATE TABLE roles_e2e_schema (id bigserial PRIMARY KEY, x int)');
+      expect((await apiPrivileges(client!)).roles_e2e_schema).toBe('SELECT,INSERT');
+    } finally {
+      await client!.query('ROLLBACK');
+      // The role file grants the database what it had before this test.
+      await client!.query(sql('OneDB API Role.sql'));
+    }
   });
 
   it('runs the seed fixtures as onedb_api', async () => {
@@ -162,7 +280,7 @@ describe('database roles onedb_owner and onedb_api', () => {
     }
   });
 
-  it('lets onedb_owner apply the schema again, and gives onedb_api the rows of a table it adds', async () => {
+  it('lets onedb_owner apply the schema again, and lets onedb_api add rows to a table it adds', async () => {
     expect(
       await attempt(
         client!,
@@ -181,6 +299,11 @@ describe('database roles onedb_owner and onedb_api', () => {
       await expect(
         client!.query('INSERT INTO roles_e2e_later (x) VALUES (1)'),
       ).resolves.toBeDefined();
+      await client!.query('SAVEPOINT update_later');
+      await expect(client!.query('UPDATE roles_e2e_later SET x = 2')).rejects.toMatchObject({
+        code: '42501',
+      });
+      await client!.query('ROLLBACK TO SAVEPOINT update_later');
       await expect(client!.query('DROP TABLE roles_e2e_later')).rejects.toMatchObject({
         code: '42501',
       });

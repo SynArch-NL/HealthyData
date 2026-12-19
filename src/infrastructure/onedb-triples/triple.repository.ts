@@ -32,16 +32,28 @@ export class TripleRepository {
     const predicateValueListId = normalizeOneDbId(predicateValueListIdInput, 'Triples.predicateId');
     const objectValueListId = normalizeOneDbId(objectValueListIdInput, 'Triples.objectId');
 
-    const result = await executor.query<{ id: string | number | bigint }>(
+    const values = [subjectValueListId, predicateValueListId, objectValueListId];
+    // DO NOTHING, not an upsert that sets a column to itself: onedb_api may not update a stored
+    // triple (#152). A stored triple is read by a second statement, which in a write transaction
+    // (READ COMMITTED) sees what other transactions committed before it.
+    const inserted = await executor.query<{ id: string | number | bigint }>(
       `INSERT INTO "Triples" ("subjectId", "predicateId", "objectId")
        VALUES ($1, $2, $3)
-       ON CONFLICT ("subjectId", "predicateId", "objectId") DO UPDATE
-       SET "subjectId" = EXCLUDED."subjectId"
+       ON CONFLICT ("subjectId", "predicateId", "objectId") DO NOTHING
        RETURNING "id"`,
-      [subjectValueListId, predicateValueListId, objectValueListId],
+      values,
     );
+    const id =
+      inserted.rows[0]?.id ??
+      (
+        await executor.query<{ id: string | number | bigint }>(
+          `SELECT "id" FROM "Triples"
+           WHERE "subjectId" = $1 AND "predicateId" = $2 AND "objectId" = $3`,
+          values,
+        )
+      ).rows[0]?.id;
 
-    return normalizeOneDbId(result.rows[0]?.id, 'Triples.id');
+    return normalizeOneDbId(id, 'Triples.id');
   }
 
   async insertTriples(
@@ -54,21 +66,31 @@ export class TripleRepository {
     if (triples.length === 0) return [];
     // One array parameter per column: PostgreSQL takes at most 65,535 parameters per statement,
     // so one parameter per value would limit a batch to 21,845 triples.
-    const result = await executor.query<TripleRow>(
+    const columns = [
+      triples.map((triple) => normalizeOneDbId(triple.subjectValueListId, 'Triples.subjectId')),
+      triples.map((triple) => normalizeOneDbId(triple.predicateValueListId, 'Triples.predicateId')),
+      triples.map((triple) => normalizeOneDbId(triple.objectValueListId, 'Triples.objectId')),
+    ];
+    // DO NOTHING, as in insertTriple; the second statement reads the new and the stored triples.
+    await executor.query(
       `INSERT INTO "Triples" ("subjectId", "predicateId", "objectId")
        SELECT "input"."subjectId", "input"."predicateId", "input"."objectId"
        FROM unnest($1::bigint[], $2::bigint[], $3::bigint[]) WITH ORDINALITY
          AS "input"("subjectId", "predicateId", "objectId", "position")
        ORDER BY "input"."position"
-       ON CONFLICT ("subjectId", "predicateId", "objectId") DO UPDATE SET "subjectId" = EXCLUDED."subjectId"
-       RETURNING "id", "subjectId", "predicateId", "objectId"`,
-      [
-        triples.map((triple) => normalizeOneDbId(triple.subjectValueListId, 'Triples.subjectId')),
-        triples.map((triple) =>
-          normalizeOneDbId(triple.predicateValueListId, 'Triples.predicateId'),
-        ),
-        triples.map((triple) => normalizeOneDbId(triple.objectValueListId, 'Triples.objectId')),
-      ],
+       ON CONFLICT ("subjectId", "predicateId", "objectId") DO NOTHING`,
+      columns,
+    );
+    const result = await executor.query<TripleRow>(
+      `SELECT "stored"."id", "stored"."subjectId", "stored"."predicateId", "stored"."objectId"
+       FROM unnest($1::bigint[], $2::bigint[], $3::bigint[]) WITH ORDINALITY
+         AS "input"("subjectId", "predicateId", "objectId", "position")
+       INNER JOIN "Triples" AS "stored"
+         ON "stored"."subjectId" = "input"."subjectId"
+         AND "stored"."predicateId" = "input"."predicateId"
+         AND "stored"."objectId" = "input"."objectId"
+       ORDER BY "input"."position"`,
+      columns,
     );
     return result.rows.map((row) => mapRequiredTripleRow(row));
   }

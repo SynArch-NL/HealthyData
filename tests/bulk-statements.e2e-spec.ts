@@ -315,6 +315,29 @@ describe('Statements for a list of inputs', () => {
     );
   });
 
+  // The inserts leave a stored row alone (ON CONFLICT DO NOTHING, ADR 0008) and read its id with a
+  // second statement: written again, a value, a valueList row and a triple keep their ids.
+  it('returns the ids of stored rows when values, valueList rows and triples are written again', async () => {
+    const { mapping, writes } = typed([KINDS.iri!(0)]);
+    const [value] = await values.insertTypedValues(database, mapping, writes);
+    expect(await values.insertValueList(database, mapping.dataTypeId, value!.id)).toBe(iris[0]);
+    expect(
+      await values.insertValueLists(database, mapping.dataTypeId, [value!.id, value!.id]),
+    ).toEqual([{ id: iris[0], valueId: value!.id }]);
+    const [first] = rows(1);
+    expect(
+      await triples.insertTriple(
+        first!.subjectValueListId,
+        first!.predicateValueListId,
+        first!.objectValueListId,
+        database,
+      ),
+    ).toBe(stored[0]);
+    expect((await triples.insertTriples(rows(3), database)).map((triple) => triple.id)).toEqual(
+      stored.slice(0, 3),
+    );
+  });
+
   it('everything in src/ that holds SQL is listed here', () => {
     const listed = [
       ...Object.keys(FOR_A_LIST).map((name) => name.split(' ')[0]!),

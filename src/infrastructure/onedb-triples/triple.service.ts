@@ -503,8 +503,8 @@ export class TripleService {
           }),
         );
 
-        // PostgreSQL cannot upsert the same unique triple twice in one statement.
-        // Keep the request-level result shape intact while issuing one write per unique triple.
+        // Each unique triple is written once; every input maps back to its stored triple by its
+        // values, so the request-level result keeps its shape.
         const uniqueValuesByKey = new Map<string, ResolvedTripleValueListIds>();
         for (const values of resolvedInputs) {
           uniqueValuesByKey.set(tripleValueListKey(values), values);

@@ -85,18 +85,10 @@ export class InMemoryOneDb {
           objectValueListId: String(object),
         }).id;
       },
+      // ON CONFLICT DO NOTHING stores a triple that the list names twice once, and the second
+      // statement reads it for each input.
       insertTriples: async (triples, executor) => {
         this.expectTransaction(executor);
-        const keys = triples.map((triple) =>
-          JSON.stringify([
-            triple.subjectValueListId,
-            triple.predicateValueListId,
-            triple.objectValueListId,
-          ]),
-        );
-        // PostgreSQL refuses the statement, and its transaction with it.
-        if (new Set(keys).size !== keys.length)
-          throw new Error('ON CONFLICT DO UPDATE command cannot affect row a second time');
         return triples.map((triple) => this.insert(triple));
       },
       findTripleById: async (id) => record(String(id))[0] ?? null,

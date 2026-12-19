@@ -11,9 +11,10 @@
 #   schema + schema-cert               the migration step: applies sql/OneDB Postgres.sql as
 #                                      onedb_owner on every up, then exits
 #
-# Database roles (phase 2): HD connects as onedb_api (rows only), the schema step as onedb_owner
-# (owns the database), each with a client certificate whose CN is the role; the image's bootstrap
-# superuser (POSTGRES_USER) is used only by the init scripts and `docker compose exec postgres psql`.
+# Database roles (phase 2): HD connects as onedb_api (reads, adds rows, deletes triples), the schema
+# step as onedb_owner (owns the database), each with a client certificate whose CN is the role; the
+# image's bootstrap superuser (POSTGRES_USER) is used only by the init scripts and
+# `docker compose exec postgres psql`.
 #
 # Set CA_PROVISIONER_PASSWORD and POSTGRES_PASSWORD in .env before the first
 # `docker compose up --build` (see .env.example). PostgreSQL and the CA publish no port. HD answers on
@@ -191,7 +192,7 @@ services:
       DB_HOST: postgres.hd-dev.test
       DB_PORT: 5432
       DB_NAME: onedb
-      # Rows only: no DDL, no TRUNCATE, the datatype catalog read-only (sql/OneDB API Role.sql).
+      # Reads, adds rows and deletes triples: no UPDATE, no DDL, no TRUNCATE (sql/OneDB API Role.sql).
       DB_USER: onedb_api
       # No password: PostgreSQL authenticates HD by its client certificate (pg_hba method cert).
       DB_PASSWORD: ""

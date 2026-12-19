@@ -27,7 +27,8 @@ const DATA_TABLES = schemaTables().filter((table) => table !== 'dataTypes');
 
 /**
  * Statements of a test itself that `onedb_api` may not run, for one `query()` without parameters:
- * `onedb_owner` for DDL and the schema file, as the migration step of a stack; `none` is the user
+ * `onedb_owner` for DDL and the schema file, as the migration step of a stack, and for a stored value
+ * that only an older HD or SQL outside the API could have written; `none` is the user
  * that logged in. Afterwards the connection is `onedb_api` again.
  */
 export function asRole(role: 'onedb_owner' | 'none', sql: string): string {

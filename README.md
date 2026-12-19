@@ -166,7 +166,8 @@ Routes:
   the dataset as written once; a violation returns 400 and rolls back the whole
   transaction. A dry run validates the intended end state in memory, with the inserted values as
   storage will hold them, so it gives the verdict of the commit. Only exactly designated triples are
-  deleted; shared values and other graphs are preserved.
+  deleted; shared values and other graphs are preserved. A value stays stored after its last
+  triple is deleted; the database owner erases it ([`docs/operations/erasing-values.md`](docs/operations/erasing-values.md)).
 
 The subject routes under `/validation/subjects` are legacy adapters to the same engine (see
 [Legacy JSON shape adapters](#legacy-json-shape-adapters)); complete Core shapes are stored as RDF
@@ -662,7 +663,7 @@ The stack is laid out as if the CA, PostgreSQL and HD ran on separate hosts, whi
 docker compose exec -T ca step certificate fingerprint certs/root_ca.crt
 ```
 
-- `postgres` initializes the existing OneDB schema through `docker/postgres/initdb/10-onedb-schema.sh`, creates the roles `onedb_owner` (owner of the database and every table) and `onedb_api` (rows only) through `docker/postgres/initdb/20-onedb-roles.sh` with `sql/OneDB Owner Role.sql` and `sql/OneDB API Role.sql`, and writes a `pg_hba.conf` through `docker/postgres/initdb/30-pg-hba.sh` that accepts TCP connections only over TLS, only from `net-db`, and only for these two roles, each authenticated by its client certificate (method `cert`, no password). The image's bootstrap superuser `onedb` has no line over TCP: use `docker compose exec postgres psql -U onedb -d onedb` for administration. An existing data volume keeps the `pg_hba.conf` and the roles it has; `docs/operations/pki.md` ("PostgreSQL" and "Database roles") shows how to apply newer files to it.
+- `postgres` initializes the existing OneDB schema through `docker/postgres/initdb/10-onedb-schema.sh`, creates the roles `onedb_owner` (owner of the database and every table) and `onedb_api` (reads, adds rows and deletes triples) through `docker/postgres/initdb/20-onedb-roles.sh` with `sql/OneDB Owner Role.sql` and `sql/OneDB API Role.sql`, and writes a `pg_hba.conf` through `docker/postgres/initdb/30-pg-hba.sh` that accepts TCP connections only over TLS, only from `net-db`, and only for these two roles, each authenticated by its client certificate (method `cert`, no password). The image's bootstrap superuser `onedb` has no line over TCP: use `docker compose exec postgres psql -U onedb -d onedb` for administration. An existing data volume keeps the `pg_hba.conf` and the roles it has; `docs/operations/pki.md` ("PostgreSQL" and "Database roles") shows how to apply newer files to it.
 - `schema` applies the schema file as `onedb_owner` on every start of the stack, with the client certificate of `schema-cert`, so a newer HD's schema reaches an existing volume; the role cannot create roles or databases.
 - `api` starts NestJS + Fastify on HTTPS with the certificate of `api-cert` (mounted at `/certs`, reloaded on every renewal without a restart), connects to PostgreSQL as `onedb_api` with `DB_SSL_MODE=verify-full` against `/certs/root_ca.crt` and the client certificate of `api-db-cert` (`/certs/db-client.crt`, CN `onedb_api`, moved to a new connection pool on every renewal) without a password, and runs `npm run seed` idempotently for the generic fixtures. It asks its callers for client certificates of the stack's CA (`TLS_CLIENT_CA_FILE=/certs/root_ca.crt`). Its health check calls `/health` over HTTPS, without a client certificate, and verifies the certificate against `/certs/root_ca.crt`.
 - there are no projections or screen-specific helper layers

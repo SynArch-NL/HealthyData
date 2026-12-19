@@ -11,24 +11,44 @@ describe('TripleRepository', () => {
     const repository = new TripleRepository({} as DatabaseService);
 
     await expect(repository.insertTriple('11', '12', '13', executor)).resolves.toBe('901');
+    expect(executor.query).toHaveBeenCalledTimes(1);
     expect(executor.query).toHaveBeenCalledWith(
       `INSERT INTO "Triples" ("subjectId", "predicateId", "objectId")
        VALUES ($1, $2, $3)
-       ON CONFLICT ("subjectId", "predicateId", "objectId") DO UPDATE
-       SET "subjectId" = EXCLUDED."subjectId"
+       ON CONFLICT ("subjectId", "predicateId", "objectId") DO NOTHING
        RETURNING "id"`,
       ['11', '12', '13'],
     );
   });
 
-  it('upserts multiple triples in one query', async () => {
+  it('reads the id of a stored triple with a second statement, without updating it', async () => {
     const executor = {
-      query: vi.fn().mockResolvedValue({
-        rows: [
-          { id: 901, subjectId: 11, predicateId: 12, objectId: 13 },
-          { id: 902, subjectId: 21, predicateId: 22, objectId: 23 },
-        ],
-      }),
+      query: vi
+        .fn()
+        .mockResolvedValueOnce({ rows: [] })
+        .mockResolvedValueOnce({ rows: [{ id: 77 }] }),
+    } as unknown as QueryExecutor;
+    const repository = new TripleRepository({} as DatabaseService);
+
+    await expect(repository.insertTriple('11', '12', '13', executor)).resolves.toBe('77');
+    const statements = vi.mocked(executor.query).mock.calls.map(([statement]) => statement);
+    expect(statements).toHaveLength(2);
+    expect(statements[1]).toContain('SELECT "id" FROM "Triples"');
+    expect(statements.join('\n')).not.toContain('UPDATE');
+    expect(vi.mocked(executor.query).mock.calls[1]?.[1]).toEqual(['11', '12', '13']);
+  });
+
+  it('inserts multiple triples in one statement and reads them back by their values in a second', async () => {
+    const executor = {
+      query: vi
+        .fn()
+        .mockResolvedValueOnce({ rows: [] })
+        .mockResolvedValueOnce({
+          rows: [
+            { id: 901, subjectId: 11, predicateId: 12, objectId: 13 },
+            { id: 902, subjectId: 21, predicateId: 22, objectId: 23 },
+          ],
+        }),
     } as unknown as QueryExecutor;
     const repository = new TripleRepository({} as DatabaseService);
 
@@ -44,16 +64,23 @@ describe('TripleRepository', () => {
       { id: '901', subjectValueListId: '11', predicateValueListId: '12', objectValueListId: '13' },
       { id: '902', subjectValueListId: '21', predicateValueListId: '22', objectValueListId: '23' },
     ]);
-    expect(executor.query).toHaveBeenCalledWith(
-      expect.stringContaining(
+    const calls = vi.mocked(executor.query).mock.calls;
+    expect(calls).toHaveLength(2);
+    expect(calls[0]?.[0]).toContain(
+      'ON CONFLICT ("subjectId", "predicateId", "objectId") DO NOTHING',
+    );
+    expect(calls[1]?.[0]).toContain('INNER JOIN "Triples" AS "stored"');
+    for (const [statement, params] of calls) {
+      expect(statement).toContain(
         'FROM unnest($1::bigint[], $2::bigint[], $3::bigint[]) WITH ORDINALITY',
-      ),
-      [
+      );
+      expect(statement).not.toContain('UPDATE');
+      expect(params).toEqual([
         ['11', '21'],
         ['12', '22'],
         ['13', '23'],
-      ],
-    );
+      ]);
+    }
   });
 
   it('inserts more triples than PostgreSQL takes parameters, with one array parameter per column', async () => {

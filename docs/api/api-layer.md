@@ -50,7 +50,7 @@ The root module imports three API modules through [`src/app.module.ts`](../../sr
 - `TriplesModule`
 - `ValidationApiModule`
 
-next to `AuthModule` (the global guard and interceptors of [`src/auth`](../../src/auth/)) and `TlsModule` (the listener's certificate, [`src/infrastructure/tls`](../../src/infrastructure/tls/)).
+next to `ConfigModule` (the configuration, [`src/config`](../../src/config/)), `AuthModule` (the global guard and interceptors, registered by [`src/auth`](../../src/auth/)) and `TlsModule` (the listener's certificate, [`src/infrastructure/tls`](../../src/infrastructure/tls/)).
 
 Route groups and the scope each one requires (see [Authentication, scopes and TLS](#authentication-scopes-and-tls)):
 

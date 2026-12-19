@@ -33,19 +33,27 @@ Now:
 - **Tests:**
   - the suites build `AppModule.forRoot()`;
   - those that build only `DatabaseModule` add `ConfigModule.forRoot()`;
-  - the walker of the controllers (`scripts/dto-validation-metadata.ts`) follows dynamic modules, and `tests/auth/route-scopes.spec.ts` uses it instead of its own copy;
-  - `tests/config-module.spec.ts` (new) checks that a configuration that is passed in is used without parsing the environment again, and that without one the module parses it once.
+  - the walker of the controllers (`scripts/dto-validation-metadata.ts`) follows dynamic modules, their controllers and imports included, and `tests/auth/route-scopes.spec.ts` uses it instead of its own copy;
+  - `tests/config-module.spec.ts` (new) checks that a configuration that is passed in is used without parsing the environment again, and that without one the module parses it once. It also checks that `parseEnv` is called only in `src/main.ts` and in the module, and that `src/main.ts` hands its result to `AppModule.forRoot(config)`: no test starts `src/main.ts`;
+  - `tests/source-rules.spec.ts` has samples for the two new rules of the layers.
 - **Documents:**
   - AGENTS.md: the rule of the layers, `src/config` and `src/common` in "Layers";
   - the README: the source tree, with `src/common`, `src/config` and `src/infrastructure/files`;
-  - the paths in ADR 0011 and the standing decisions.
+  - the paths in ADR 0011, the standing decisions and the code list of phase 3 of the authentication plan;
+  - `docs/api/api-layer.md`, "Modules And Routing": `ConfigModule`.
 
 ## Verification
 
 - `npm run check:format`, `npm run typecheck`, `npm run build`, `npm run check:build` and `npm run check:documents`: pass.
 - `npm test` against a disposable PostgreSQL 16: 1,682 tests passed, 104 files.
 - `npm run check:mutations`: 14 of 14 mutations rejected.
-- Review: the independent review of the pull request; its outcome follows with the commit of its fixes.
+- Review: two reviewers, for correctness and tests, and for security and documentation, and a third agent that tried to refute each finding. No P0, P1 or P2 finding survived, and nothing was found on security. Six P3 findings and nits did, and this pull request fixes them:
+  - nothing tested that `src/main.ts` hands its configuration to the module: with `AppModule.forRoot()` in its place, every test passed;
+  - the two new rules of the layers had no sample, so a broken pattern would have passed;
+  - the walker did not follow the controllers of a dynamic module;
+  - the documents: the code list of phase 3 of the authentication plan, "Modules And Routing", and the readers and files of `src/common` in AGENTS.md.
+
+  Each new test fails when its subject is broken.
 
 ## Remarks
 

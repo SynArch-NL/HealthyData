@@ -382,7 +382,7 @@ An `AUTH_CLIENTS` entry gains `tokenClientId`, the value of `AUTH_JWT_CLIENT_CLA
 
 ### Code
 
-- `src/validation/env.schema.ts`: the variables above, their refusals and warnings; `src/auth/auth.config.ts`: `tokenClientId`, `tokenRequired`, the refusal of a client id that decodes to a JSON object.
+- `src/config/env.schema.ts`: the variables above, their refusals and warnings; `src/config/auth.config.ts`: `tokenClientId`, `tokenRequired`, the refusal of a client id that decodes to a JSON object.
 - `src/auth/access-token.ts` (new): the key set (discovery, URI or file; reload, backoff, staleness, state for `/health`), the verifier (the steps above), the thumbprint comparison, claim and scope mapping.
 - `ClientAuthenticator.authenticate` becomes asynchronous; its certificate and bearer paths stay as they are. Its result is kept per request (a `WeakMap` on the raw request), so the guard uses what the pre-parsing hook found, and computes it itself when the hook did not run. The guard's `canActivate` returns a promise. The `503` is an `HttpException` with the error payload's `code` and `retryable`; the hook writes the same body.
 - The request client's credential type gains `token`. A token request's audit line has `credential: token`, the certificate as for `credential: certificate`, and `token: { client, jti }` (the client claim, `jti` when present).

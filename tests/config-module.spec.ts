@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from 'node:fs';
+
 import { Test } from '@nestjs/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -41,5 +43,19 @@ describe('the configuration module', () => {
     expect(module.get(APP_CONFIG)).toMatchObject({ NODE_ENV: 'test' });
     expect(parseEnv).toHaveBeenCalledTimes(1);
     await module.close();
+  });
+});
+
+describe('the parsing of the environment', () => {
+  // Without it, a `forRoot()` in main.ts would parse the environment a second time, and every test
+  // would still pass: none starts main.ts.
+  it('happens in main.ts, which hands the result to the module, and in the module only without it', () => {
+    const callers = readdirSync('src', { recursive: true, encoding: 'utf8' })
+      .filter((file) => file.endsWith('.ts'))
+      .filter((file) => /(?<!function )\bparseEnv\(/.test(readFileSync(`src/${file}`, 'utf8')))
+      .map((file) => file.replaceAll('\\', '/'))
+      .sort();
+    expect(callers).toEqual(['config/config.module.ts', 'main.ts']);
+    expect(readFileSync('src/main.ts', 'utf8')).toMatch(/\bAppModule\.forRoot\(config\)/);
   });
 });

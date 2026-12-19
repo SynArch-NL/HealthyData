@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 
+import { normalizeAndValidateIriReference } from '../../domain/lexical/uri';
 import { normalizeRdfDatatype } from '../../domain/rdf/rdf-datatype-registry';
 import { normalizeLanguageTag } from '../../domain/rdf/rdf-language-tag';
 import { defaultRdfSemanticsForDatatype } from '../../domain/rdf/rdf-term-semantics';
@@ -9,7 +10,7 @@ import type {
   TripleValueInput,
 } from '../../infrastructure/onedb-triples/triple.types';
 import {
-  looksLikeAbsoluteUri,
+  isAbsoluteIri,
   looksLikeBooleanToken,
   looksLikeDateLexicalForm,
   looksLikeDateTimeLexicalForm,
@@ -234,7 +235,7 @@ function inferLiteralFromJsonValue(
     );
   }
 
-  if (looksLikeAbsoluteUri(normalized)) {
+  if (isAbsoluteIri(normalized)) {
     throw new BadRequestException(
       `${fieldName}.value looks like an IRI/URI literal; use term "<...>", datatype "xsd:anyURI", or legacy type "uri" to make it explicit`,
     );
@@ -334,20 +335,15 @@ function parseQuotedLiteralTerm(
 }
 
 /**
- * A language-tagged literal (`rdf:langString`), stored in `dtLangString` with its language. RDF
- * allows literals only as the object of a triple, so the subject and predicate refuse it.
+ * A language-tagged literal (`rdf:langString`), stored in `dtLangString` with its language. Like
+ * every literal it can only be the object of a triple, which `TripleService` enforces for every
+ * write (ADR 0009).
  */
 function parseLanguageTaggedLiteral(
   lexicalForm: string,
   tag: string,
   fieldName: 'subject' | 'predicate' | 'object',
 ): TripleValueInput {
-  if (fieldName !== 'object') {
-    throw new BadRequestException(
-      `${fieldName} cannot be a language-tagged literal; only an object can`,
-    );
-  }
-
   const language = typeof tag === 'string' ? normalizeLanguageTag(tag) : undefined;
 
   if (language === undefined) {
@@ -452,10 +448,11 @@ function parseExplicitDatatypeLiteral(
         rdfDatatype: 'xsd:time',
       };
     case 'xsd:anyURI':
-      // A literal, not an IRI: it is stored as a typed literal, apart from the IRIs.
+      // A literal, not an IRI: it is stored as a typed literal, apart from the IRIs, and may be
+      // relative, as XSD allows (ADR 0009).
       return {
         type: 'typedLiteral',
-        value: parsePrimitiveValue('uri', lexicalForm, valueFieldName, 'body'),
+        value: normalizeAndValidateIriReference(lexicalForm, valueFieldName),
         rdfTermType: 'literal',
         rdfDatatype: 'xsd:anyURI',
       };

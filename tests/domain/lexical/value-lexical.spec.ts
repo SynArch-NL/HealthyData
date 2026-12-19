@@ -10,8 +10,10 @@ import {
   normalizeDateTimeForOneDbStorage,
 } from '../../../src/domain/lexical/date-time';
 import {
-  looksLikeAbsoluteUri,
-  normalizeAndValidateAbsoluteUri,
+  isAbsoluteIri,
+  isIriReference,
+  normalizeAndValidateAbsoluteIri,
+  normalizeAndValidateIriReference,
 } from '../../../src/domain/lexical/uri';
 
 describe('shared lexical helpers', () => {
@@ -106,107 +108,90 @@ describe('shared lexical helpers', () => {
     expect(isCalendarDate(10000, 1, 1)).toBe(false);
   });
 
-  it('applies one absolute-URI validation rule across callers', () => {
-    expect(normalizeAndValidateAbsoluteUri('  https://example.org/a  ', 'subject.value')).toBe(
+  it('applies one IRI rule across callers, and trims', () => {
+    expect(normalizeAndValidateAbsoluteIri('  https://example.org/a  ', 'subject.value')).toBe(
       'https://example.org/a',
     );
-    expect(looksLikeAbsoluteUri('https://example.org/a')).toBe(true);
-    expect(looksLikeAbsoluteUri('relative/path')).toBe(false);
-    expect(() => normalizeAndValidateAbsoluteUri('relative/path', 'subject.value')).toThrow(
-      BadRequestException,
+    expect(() => normalizeAndValidateAbsoluteIri('relative/path', 'subject.value')).toThrow(
+      'subject.value must be an absolute IRI',
+    );
+    expect(() => normalizeAndValidateAbsoluteIri('   ', 'subject.value')).toThrow(
+      'subject.value must not be empty',
+    );
+    expect(normalizeAndValidateIriReference(' ../a#x ', 'object.value')).toBe('../a#x');
+    expect(() => normalizeAndValidateIriReference('a b', 'object.value')).toThrow(
+      'object.value must be an IRI reference',
     );
   });
 
+  // ADR 0009: the characters that Turtle's IRIREF refuses and RFC 3987 does not allow; the authority
+  // and the path are not parsed, so a host or port that a URL parser refuses is an IRI.
   it.each([
     'http://x',
     'https://example.org/path?q=1#f',
     'HTTP://EXAMPLE.ORG',
     'http:foo',
-    'http:/foo',
-    'ftp:h',
-    'ws://h',
-    'wss://h:443/x',
-    'http://user:pw@h/',
-    'http://h:',
-    'http://1.2.3.4',
-    'http://[::1]',
-    'http://[::1]:8080/',
-    'http://exa_mple.org',
-    'http://a..b',
-    'http://é.org',
-    'https://example.org/x y',
-    'http://x ',
-    ' http://x',
-    'file://',
+    'http:',
+    'http://',
     'file:///tmp/x',
-    'mailto:x',
     'mailto:',
     'urn:a',
     'a:',
-    'urn:healthydata:onedb:meta:x',
+    'x:y:z',
     'tel:+31',
     'data:text/plain,hi',
-    'x:y:z',
-    'Tijd: 13:45',
-    'Note: hi',
-    'Error: something went wrong',
     'javascript:alert(1)',
-    'about:blank',
-    'C:\\path',
-    // IPv4 in its short, hexadecimal and octal forms, a trailing dot, an IPv4-mapped IPv6 address, a port
-    // with leading zeros, a label that only looks numeric.
-    'http://1.2.3',
-    'http://0x7f.1',
-    'http://127.1',
-    'http://1.2.3.4.',
-    'http://[::ffff:1.2.3.4]',
-    'http://012.1.1.1',
-    'http://0x.1',
-    'http://0x',
-    'http://4294967295',
-    'http://1.2.65535',
-    'http://1.a',
-    'http://h:0000080',
-    'http://[::1]:80',
-    'http://1.2.3.4:',
-    'http://exa%41mple.org',
-  ])('takes %j as an absolute URI, as the WHATWG URL parser does', (candidate) => {
-    expect(looksLikeAbsoluteUri(candidate)).toBe(true);
+    'urn:healthydata:onedb:meta:x',
+    'http://é.org/ü',
+    'http://[::1]:8080/',
+    'http://[fe80::1%25eth0]',
+    'http://a.1',
+    'http://999.999.999.999',
+    'https://example.org:abc',
+    'http://exa%41mple.org/%7e',
+    'urn:emoji:\u{1F600}',
+  ])('takes %j as an absolute IRI', (candidate) => {
+    expect(isAbsoluteIri(candidate)).toBe(true);
+    expect(isIriReference(candidate)).toBe(true);
   });
 
   it.each([
     '',
     'abc',
+    '../a',
+    '#x',
+    '//host/path',
     '13:45:00',
-    '2026-04-15T13:45:00Z',
-    'key=value',
     '1abc:x',
-    'http:',
-    'http://',
-    'https://exa mple.org',
-    'https://[bad',
-    'https://example.org:abc',
-    'https://example.org:99999',
-    'http://a:b:c',
+    '-a:x',
+    '2026-04-15T13:45:00Z',
+  ])('takes %j as a relative IRI reference only', (candidate) => {
+    expect(isAbsoluteIri(candidate)).toBe(false);
+    expect(isIriReference(candidate)).toBe(true);
+  });
+
+  it.each([
+    'https://example.org/x y',
+    'Note: hi',
+    'Tijd: 13:45',
+    'http://x\n',
+    'http://x\t',
+    'http://x\u0000',
+    'http://x\u007f',
+    'http://x\u0085',
+    'http://a/> <http://evil/',
     'http://exa<mple.org',
+    'http://a/"b',
+    'http://a/{b}',
     'http://exa|mple.org',
-    // An invalid IPv4 address when the last label is a number, an invalid IPv6 address, a port that does
-    // not fit a number.
-    'http://999.999.999.999',
-    'http://[::::]',
-    'http://h:999999999999999999999999',
-    'http://1.2.3.4.5',
-    'http://12345678901',
-    'http://08.1.1.1',
-    'http://1.2.3.256',
-    'http://[1.2.3.4]',
-    'http://1..2',
-    'http://4294967296',
-    'http://1.2.65536',
-    'http://a.1',
-    'http://a.0x1',
-    'http://[fe80::1%25eth0]',
-  ])('does not take %j as an absolute URI', (candidate) => {
-    expect(looksLikeAbsoluteUri(candidate)).toBe(false);
+    'http://a/^b',
+    'http://a/`b',
+    'C:\\path',
+    'http://a/%',
+    'http://a/%4',
+    'http://a/%zz',
+  ])('refuses %j as an IRI', (candidate) => {
+    expect(isAbsoluteIri(candidate)).toBe(false);
+    expect(isIriReference(candidate)).toBe(false);
   });
 });

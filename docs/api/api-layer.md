@@ -125,6 +125,15 @@ The API layer normalizes both forms into an internal `TripleCreateInput`, so the
 
 An `xsd:decimal` or `xsd:integer` is stored in PostgreSQL's `numeric`, which holds at most 131,072 digits before the decimal point and 16,383 after it. A larger value answers `400` with a message that names the limit, written and in a dry run alike. The limits count the value as stored, without leading zeros or the trailing zeros of a fraction.
 
+### IRIs, and where a literal may stand
+
+Two rules of [ADR 0009](../architecture/adr-0009-subjects-and-predicates-are-iris.md):
+
+- **The subject and the predicate of a triple are IRIs; only the object can be a literal.** `POST /triples`, `POST /triples/batch` and `POST /triples/transaction`, dry runs included, answer `400` with `subject must be an IRI; only the object of a triple can be a literal` (or `predicate …`) for a subject `{ "type": "string", "value": "abc" }` or a predicate `{ "term": "5" }`. In a best-effort batch only that item fails. Reads and searches are not restricted.
+- **An IRI follows the IRI grammar.** It holds no whitespace or other control character (U+0000 to U+0020, U+007F to U+009F), none of `<>"{}|^`, the backtick or the backslash, and a `%` only where it starts a percent-encoding (`%7E`). An IRI as subject, predicate or object, and a datatype IRI, is absolute: it starts with a scheme such as `https:` or `urn:`. HD does not parse the host or the path further, so `http://a.1` is an IRI. The value of an `xsd:anyURI` literal follows the same grammar and may be relative, as XSD allows: `"../a"^^xsd:anyURI` and `"#x"^^xsd:anyURI` are stored. Anything else answers `400`.
+
+Triples and IRIs that an older HD stored, or that SQL outside the API wrote, stay readable and can be deleted. [`docs/operations/terms-outside-the-iri-rules.md`](../operations/terms-outside-the-iri-rules.md) lists them. A stored IRI outside the grammar cannot be a search value, which answers `400`: it is found by its `valueListId`. Its `rdfTerm` writes each character that the grammar refuses as a `\uXXXX` escape, so `<http://a/\u003E\u0020\u003Chttp://b/>` is one IRI.
+
 ### Dates and times
 
 - `xsd:dateTime` takes the lexical form `YYYY-MM-DDThh:mm:ss`, with an optional fraction and a time zone, `Z` or `+hh:mm`/`-hh:mm` up to 14 hours. The year runs from `0001` to `9999`, also after the conversion to UTC, and the date must exist in the calendar; `24:00:00` is the start of the next day. Anything else answers `400`: also a time without seconds, a date without a time, a lowercase `t` or `z`, an extended year such as `+002026`, and forms that JavaScript's `Date` would accept, such as `April 15, 2026 13:45:00 Z`.
@@ -157,7 +166,7 @@ An object can be a language-tagged literal (`rdf:langString`), as a term such as
 
 - The tag must be a well-formed BCP 47 language tag (RFC 5646); otherwise the write answers `400`. RDF compares tags case-insensitively, so HD stores, matches and returns them in lower case: `"x"@NL-be` is `"x"@nl-be`.
 - `datatype` may be left out or be `rdf:langString`; any other datatype together with a language answers `400`, and so does `rdf:langString` without a language. A `null` in any of the term fields answers `400` as well.
-- Only an object can be language-tagged: RDF allows literals only there. A language-tagged subject or predicate answers `400`.
+- Only an object can be language-tagged, as only an object can be a literal (see "IRIs, and where a literal may stand").
 - The literal is stored in its own table, `dtLangString`, with its tag in the lookup table `languageTags` (ADR 0002). `"x"@nl`, `"x"@en` and `"x"` (`xsd:string`, in `dtString`) are three different values and, on one subject and predicate, three triples; a pattern in `POST /triples/subjects/search` matches on value and language, and a transaction that deletes one leaves the others.
 - `POST /triples`, `POST /triples/batch`, `POST /triples/transaction` and `POST /triples/subjects/search` accept them; so does `sh:in` of the legacy `POST /validation/subjects/:subjectValueListId`, and the resolved shape summaries return the language of such a member.
 

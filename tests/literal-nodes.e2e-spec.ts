@@ -14,6 +14,7 @@ import {
   ensureOneDbTestSchema,
   resetOneDbTestData,
 } from './onedb-test-db';
+import { storeIriBelowTheMapping, storeTripleBelowTheApi } from './stored-triples.helper';
 
 const EX = 'https://literal-nodes.test/';
 const SH = 'http://www.w3.org/ns/shacl#';
@@ -178,34 +179,133 @@ describe.each([false, true])('Literals as nodes, with incremental validation %s'
     ).toBe(400);
   });
 
-  it('hashes the triples of a literal subject, so a dry run that has gone stale answers 409', async () => {
-    const insert = [
-      {
-        subject: { type: 'string', value: `${EX}s` },
-        predicate: iri(`${EX}p`),
-        object: term('"a"'),
+  // ADR 0009: a subject and a predicate are IRIs, on every write route; only the object can be a
+  // literal. The requests of issue #123 first.
+  it('refuses a literal subject or predicate on every write route', async () => {
+    const message = (position: string) =>
+      `${position} must be an IRI; only the object of a triple can be a literal`;
+    const literalSubject = {
+      subject: { type: 'string', value: 'abc' },
+      predicate: iri(`${EX}p`),
+      object: term('"a"'),
+    };
+    const literalPredicate = { subject: iri(`${EX}s`), predicate: term('5'), object: term('"a"') };
+    const languageSubject = {
+      subject: term('"Hallo"@nl'),
+      predicate: iri(`${EX}p`),
+      object: term('"a"'),
+    };
+    for (const [body, position] of [
+      [literalSubject, 'subject'],
+      [literalPredicate, 'predicate'],
+      [languageSubject, 'subject'],
+    ] as const) {
+      const single = await post(body);
+      expect(single.statusCode, single.body).toBe(400);
+      expect(single.json().message).toBe(message(position));
+      expect((await batch([triple(`${EX}s`, `${EX}p`, term('"b"')), body])).statusCode).toBe(400);
+      for (const dryRun of [true, false]) {
+        const response = await transaction({ deleteTripleIds: [], insert: [body], dryRun });
+        expect(response.statusCode, response.body).toBe(400);
+        expect(response.json().message).toBe(message(position));
+      }
+    }
+    const bestEffort = await app.inject({
+      method: 'POST',
+      url: '/triples/batch',
+      payload: {
+        mode: 'best-effort',
+        items: [triple(`${EX}s`, `${EX}p`, term('"b"')), literalPredicate],
       },
-    ];
-    const dryRun = await transaction({ deleteTripleIds: [], insert, dryRun: true });
+    });
+    expect(bestEffort.json().items).toMatchObject([
+      { index: 0, success: true },
+      { index: 1, success: false, error: { statusCode: 400, message: message('predicate') } },
+    ]);
+    expect(await datasets.read(db)).toHaveLength(1);
+  });
+
+  // ADR 0009, decision 4: what an older HD stored outside the rules stays readable, is validated as
+  // it is, and can be deleted.
+  it('reads, validates and deletes an IRI stored outside the grammar and a literal predicate', async () => {
+    const stored = 'http://a/> <http://p> ?o . ?s ?q ?r } #';
+    const outside = await storeIriBelowTheMapping(app, stored);
+    const asSubject = await storeTripleBelowTheApi(
+      app,
+      outside,
+      { type: 'uri', value: `${EX}p` },
+      { type: 'string', value: 'a' },
+    );
+    const asObject = await storeTripleBelowTheApi(
+      app,
+      { type: 'uri', value: `${EX}s` },
+      { type: 'uri', value: `${EX}p` },
+      outside,
+    );
+    const literalPredicate = await storeTripleBelowTheApi(
+      app,
+      { type: 'uri', value: `${EX}s` },
+      { type: 'integer', value: '5' },
+      { type: 'string', value: 'b' },
+    );
+    const read = await app.inject({ method: 'GET', url: `/triples/${asSubject}` });
+    expect(read.statusCode, read.body).toBe(200);
+    expect(read.json().subject).toMatchObject({
+      rawValue: stored,
+      rdfTermType: 'iri',
+      rdfTerm: '<http://a/%3E%20%3Chttp://p%3E%20?o%20.%20?s%20?q%20?r%20%7D%20#>',
+    });
+    const predicate = await app.inject({ method: 'GET', url: `/triples/${literalPredicate}` });
+    expect(predicate.json().predicate).toMatchObject({ rawValue: '5', rdfTerm: '5' });
+    expect(await audit()).toMatchObject({ valid: true });
+    const deletion = { deleteTripleIds: [asSubject, asObject, literalPredicate], insert: [] };
+    const dryRun = await transaction({ ...deletion, dryRun: true });
+    expect(dryRun.statusCode, dryRun.body).toBe(200);
+    const commit = await transaction({
+      ...deletion,
+      dryRun: false,
+      expectedStateHash: dryRun.json().expectedStateHash,
+    });
+    expect(commit.statusCode, commit.body).toBe(200);
+    expect(await datasets.read(db)).toEqual([]);
+  });
+
+  it('hashes the triples of a literal subject stored before the rule, so a stale dry run answers 409', async () => {
+    const literal = { type: 'string', value: `${EX}s` } as const;
+    const stored = await storeTripleBelowTheApi(
+      app,
+      literal,
+      { type: 'uri', value: `${EX}p` },
+      { type: 'string', value: 'a' },
+    );
+    const other = await storeTripleBelowTheApi(
+      app,
+      literal,
+      { type: 'uri', value: `${EX}q` },
+      { type: 'string', value: 'b' },
+    );
+    const deletion = { deleteTripleIds: [stored], insert: [] };
+    const dryRun = await transaction({ ...deletion, dryRun: true });
     expect(dryRun.statusCode, dryRun.body).toBe(200);
     // A write to the IRI of its spelling is a write to another subject.
     expect((await post(triple(`${EX}s`, `${EX}q`, term('"b"')))).statusCode).toBe(201);
-    expect(
-      (await transaction({ deleteTripleIds: [], insert, dryRun: true })).json().expectedStateHash,
-    ).toBe(dryRun.json().expectedStateHash);
-    // Another write to the literal subject.
+    expect((await transaction({ ...deletion, dryRun: true })).json().expectedStateHash).toBe(
+      dryRun.json().expectedStateHash,
+    );
+    // Deleting another triple of the literal subject changes its graph.
+    const otherDeletion = { deleteTripleIds: [other], insert: [] };
+    const otherDryRun = await transaction({ ...otherDeletion, dryRun: true });
     expect(
       (
-        await post({
-          subject: { type: 'string', value: `${EX}s` },
-          predicate: iri(`${EX}q`),
-          object: term('"b"'),
+        await transaction({
+          ...otherDeletion,
+          dryRun: false,
+          expectedStateHash: otherDryRun.json().expectedStateHash,
         })
       ).statusCode,
-    ).toBe(201);
+    ).toBe(200);
     const commit = await transaction({
-      deleteTripleIds: [],
-      insert,
+      ...deletion,
       dryRun: false,
       expectedStateHash: dryRun.json().expectedStateHash,
     });
@@ -214,23 +314,24 @@ describe.each([false, true])('Literals as nodes, with incremental validation %s'
 
   it('hashes a literal subject that has no form the storage mapping accepts, from the whole dataset', async () => {
     // A float that an earlier version stored as infinity reads back as "INF", which the storage mapping
-    // refuses (#182), so the subject cannot be looked up by its value.
-    const stored = await post({
-      subject: { type: 'float', value: '1.5' },
-      predicate: iri(`${EX}p`),
-      object: term('"a"'),
-    });
-    expect(stored.statusCode, stored.body).toBe(201);
+    // refuses (#182), so the subject cannot be looked up by its value. A literal subject stored before
+    // ADR 0009.
+    const storedId = await storeTripleBelowTheApi(
+      app,
+      { type: 'float', value: '1.5' },
+      { type: 'uri', value: `${EX}p` },
+      { type: 'string', value: 'a' },
+    );
     const other = await post(triple(`${EX}x`, `${EX}q`, term('"b"')));
     expect(other.statusCode, other.body).toBe(201);
     await db.query(asRole('onedb_owner', `UPDATE "dtFloat" SET "value" = 'Infinity'::real`));
-    const deletion = { deleteTripleIds: [stored.json().tripleId], insert: [] };
+    const deletion = { deleteTripleIds: [storedId], insert: [] };
     const dryRun = await transaction({ ...deletion, dryRun: true });
     expect(dryRun.statusCode, dryRun.body).toBe(200);
     // Another triple of that subject, written as SQL outside the API would, makes the dry run stale.
     await db.query(
       'INSERT INTO "Triples" ("subjectId", "predicateId", "objectId") SELECT s."subjectId", o."predicateId", o."objectId" FROM "Triples" AS s, "Triples" AS o WHERE s."id" = $1 AND o."id" = $2',
-      [stored.json().tripleId, other.json().tripleId],
+      [storedId, other.json().tripleId],
     );
     expect(
       (
@@ -274,15 +375,13 @@ describe.each([false, true])('Literals as nodes, with incremental validation %s'
         ])
       ).statusCode,
     ).toBe(201);
-    expect(
-      (
-        await post({
-          subject: { type: 'string', value: `${EX}s` },
-          predicate: iri(`${EX}p`),
-          object: term('"of the literal"'),
-        })
-      ).statusCode,
-    ).toBe(201);
+    // A literal subject stored before ADR 0009.
+    await storeTripleBelowTheApi(
+      app,
+      { type: 'string', value: `${EX}s` },
+      { type: 'uri', value: `${EX}p` },
+      { type: 'string', value: 'of the literal' },
+    );
     const stored = await datasets.read(db);
     expect(stored).toHaveLength(objects.length + 2);
     const reader = datasets.reader(db);

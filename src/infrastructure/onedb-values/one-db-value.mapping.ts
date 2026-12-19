@@ -9,7 +9,7 @@ import {
   SHORT_MAX,
   SHORT_MIN,
 } from '../../domain/lexical/integer-ranges';
-import { normalizeAndValidateAbsoluteUri } from '../../domain/lexical/uri';
+import { normalizeAndValidateAbsoluteIri } from '../../domain/lexical/uri';
 import { normalizeLanguageTag } from '../../domain/rdf/rdf-language-tag';
 import {
   isBooleanValueInput,
@@ -174,7 +174,7 @@ export function resolveOneDbWriteMapping(input: ValueStorageInput): ResolvedValu
   if (isUriValueInput(input)) {
     return {
       mapping: requireMapping(14),
-      rawValue: normalizeAndValidateAbsoluteUri(input.value, 'URI values'),
+      rawValue: normalizeAndValidateAbsoluteIri(input.value, 'IRIs'),
     };
   }
 
@@ -182,7 +182,7 @@ export function resolveOneDbWriteMapping(input: ValueStorageInput): ResolvedValu
     return {
       mapping: requireMapping(15),
       rawValue: input.value,
-      qualifier: normalizeAndValidateAbsoluteUri(input.datatype, 'literal datatypes'),
+      qualifier: normalizeAndValidateAbsoluteIri(input.datatype, 'literal datatypes'),
     };
   }
 

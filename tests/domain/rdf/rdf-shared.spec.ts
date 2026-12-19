@@ -1,3 +1,4 @@
+import { Parser } from 'n3';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -87,6 +88,33 @@ describe('shared RDF helpers', () => {
         rawValue: '2026-04-15T13:45:00.000Z',
       }),
     ).toEqual({ rdfTermType: 'literal', rdfDatatype: 'xsd:dateTime' });
+  });
+
+  // ADR 0009: an IRI stored before the IRI grammar is returned as one term, percent-encoded. A `\u`
+  // escape would not do: SPARQL 1.1 undoes it in the whole query before it parses.
+  it.each([
+    [
+      'http://a/> <http://p> ?o . ?s ?q ?r } #',
+      '<http://a/%3E%20%3Chttp://p%3E%20?o%20.%20?s%20?q%20?r%20%7D%20#>',
+    ],
+    ['urn:a\nb', '<urn:a%0Ab>'],
+    ['urn:a\r\tb', '<urn:a%0D%09b>'],
+    ['urn:a\u0085b', '<urn:a%C2%85b>'],
+    ['urn:a"{}|^`b', '<urn:a%22%7B%7D%7C%5E%60b>'],
+    ['C:\\path', '<C:%5Cpath>'],
+    ['urn:a%zz%4', '<urn:a%25zz%254>'],
+  ])('renders the stored IRI %j as one term, %s', (stored, term) => {
+    const rendered = buildRdfTerm(stored, 'iri');
+    expect(rendered).toBe(term);
+    expect(rendered.slice(1, -1)).not.toMatch(/[\u0000-\u0020\u007F-\u009F<>"{}|^`\\]/);
+    const [quad, ...rest] = new Parser().parse(`<urn:s> <urn:p> ${rendered} .`);
+    expect(rest).toEqual([]);
+    expect(quad?.object.value).toBe(term.slice(1, -1));
+  });
+
+  it('renders an IRI that follows the grammar as it is stored', () => {
+    for (const iri of ['urn:a%41', 'http://é.org/ü?q=1#f', 'urn:emoji:\u{1F600}', 'urn:x\u2028y'])
+      expect(buildRdfTerm(iri, 'iri')).toBe(`<${iri}>`);
   });
 
   it('renders RDF terms consistently from shared semantics', () => {

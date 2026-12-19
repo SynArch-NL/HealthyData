@@ -80,7 +80,7 @@ export class TripleService {
     dryRun: boolean;
   }) {
     const core = this.core;
-    assertNotReserved(request.insert);
+    assertWritable(request.insert);
     const result = await this.databaseService.exclusiveTransaction(
       validationLock,
       async (executor) => {
@@ -204,14 +204,13 @@ export class TripleService {
   }
 
   async createTripleBatch(input: TripleBatchCreateRequest): Promise<TripleBatchCreateResult> {
-    // An item in the reserved annotation namespace is invalid input: it fails an all-or-nothing
-    // batch with 400, and fails on its own in a best-effort batch.
-    const items = input.items.map(
-      (item): TripleBatchPreparedItem =>
-        !isPreparedBatchFailure(item) && isReservedInput(item.input)
-          ? { error: { statusCode: 400, message: RESERVED_NAMESPACE_MESSAGE } }
-          : item,
-    );
+    // An item that may not be written (a literal subject or predicate, or a triple in the reserved
+    // annotation namespace) is invalid input: it fails an all-or-nothing batch with 400, and fails
+    // on its own in a best-effort batch.
+    const items = input.items.map((item): TripleBatchPreparedItem => {
+      const refusal = isPreparedBatchFailure(item) ? undefined : refusedInput(item.input);
+      return refusal === undefined ? item : { error: { statusCode: 400, message: refusal } };
+    });
 
     if (input.mode === 'all-or-nothing') {
       return this.createAllOrNothingBatch(items, input.includeItems ?? true);
@@ -453,7 +452,7 @@ export class TripleService {
   }
 
   private async createTripleFromInputs(input: TripleCreateInput): Promise<ExpandedTriple> {
-    assertNotReserved([input]);
+    assertWritable([input]);
     const tripleId = await this.createValidatedTriple(input);
 
     return this.readExpandedTripleById(tripleId);
@@ -820,14 +819,27 @@ function isEmptyFilter(value: string[] | undefined): boolean {
   return value !== undefined && value.length === 0;
 }
 
-function isReservedInput(input: TripleCreateInput): boolean {
-  return isReservedMetadataTriple(input.subject.value, input.predicate.value);
+/**
+ * Why a triple may not be written, or `undefined`: a subject or predicate that is not an IRI,
+ * judged by the table that would hold it (ADR 0009), or a subject or predicate in HD's reserved
+ * annotation namespace. Triples stored before the rule stay readable, and can be deleted.
+ */
+function refusedInput(input: TripleCreateInput): string | undefined {
+  for (const position of ['subject', 'predicate'] as const) {
+    if (input[position].type !== 'uri') {
+      return `${position} must be an IRI; only the object of a triple can be a literal`;
+    }
+  }
+  return isReservedMetadataTriple(input.subject.value, input.predicate.value)
+    ? RESERVED_NAMESPACE_MESSAGE
+    : undefined;
 }
 
-/** Refuses triples in HD's reserved annotation namespace, for every client (400). */
-function assertNotReserved(inputs: readonly TripleCreateInput[]): void {
-  if (inputs.some(isReservedInput)) {
-    throw new BadRequestException(RESERVED_NAMESPACE_MESSAGE);
+/** Refuses, for every client, a write with a triple that {@link refusedInput} refuses (400). */
+function assertWritable(inputs: readonly TripleCreateInput[]): void {
+  for (const input of inputs) {
+    const refusal = refusedInput(input);
+    if (refusal !== undefined) throw new BadRequestException(refusal);
   }
 }
 

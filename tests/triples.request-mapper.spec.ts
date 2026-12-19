@@ -293,20 +293,12 @@ describe('triples request mapper', () => {
       { object: { termType: 'literal', value: 'Hallo', datatype: null } },
       'object.datatype must not be null',
     ],
-    [
-      { subject: { term: '"Hallo"@nl' } },
-      'subject cannot be a language-tagged literal; only an object can',
-    ],
-    [
-      { predicate: { termType: 'literal', value: 'Hallo', language: 'nl' } },
-      'predicate cannot be a language-tagged literal; only an object can',
-    ],
   ])('refuses the language-tagged input %j', (override, message) => {
     const input = {
       subject: { term: '<https://example.org/Concept/1>' },
       predicate: { term: '<http://www.w3.org/2000/01/rdf-schema#label>' },
       object: { term: '"Hallo"@nl' },
-      ...override,
+      ...(override as object),
     } as unknown as Parameters<typeof toCreateTripleInput>[0];
 
     expect(() => toCreateTripleInput(input)).toThrow(message);
@@ -434,7 +426,46 @@ describe('triples request mapper', () => {
     });
   });
 
-  it('applies the same absolute URI validation to legacy uri and xsd:anyURI inputs', () => {
+  // ADR 0009: a literal without a datatype whose value is an absolute IRI must be made explicit; one
+  // that the IRI grammar refuses is a string.
+  it.each([
+    ['urn:a', true],
+    ['http://a.1', true],
+    ['http:', true],
+    ['x:y:z', true],
+    ['Note: hi', false],
+    ['https://example.org/x y', false],
+    ['https://example.org/patients/{id}', false],
+    ['C:\\path', false],
+    ['13:45 uur', false],
+  ])(
+    'takes the literal %j without a datatype as an IRI to make explicit: %s',
+    (value, looksLikeIri) => {
+      const parse = () =>
+        toCreateTripleInput({
+          subject: { term: '<https://example.org/s>' },
+          predicate: { term: '<https://example.org/p>' },
+          object: { termType: 'literal', value },
+        } as never);
+      if (looksLikeIri) expect(parse).toThrow('object.value looks like an IRI/URI literal');
+      else expect(parse().object).toMatchObject({ type: 'string', value });
+    },
+  );
+
+  it('parses a literal subject or predicate, which TripleService refuses to write (ADR 0009)', () => {
+    expect(
+      toCreateTripleInput({
+        subject: { term: '"Hallo"@nl' },
+        predicate: { termType: 'literal', value: 'Hallo', language: 'nl' },
+        object: { term: '"Hallo"@nl' },
+      }),
+    ).toMatchObject({
+      subject: { type: 'langString', rdfTermType: 'literal', language: 'nl' },
+      predicate: { type: 'langString', rdfTermType: 'literal', language: 'nl' },
+    });
+  });
+
+  it('takes an IRI only when it is absolute, and an xsd:anyURI literal when it is relative too', () => {
     expect(
       toCreateTripleInput({
         subject: { type: 'uri', value: '  https://example.org/Patient/legacy-trimmed  ' },
@@ -467,17 +498,33 @@ describe('triples request mapper', () => {
       }),
     ).toThrow(BadRequestException);
 
-    expect(() =>
+    expect(
       toCreateTripleInput({
         subject: { term: '<https://example.org/Observation/77>' },
         predicate: { term: '<https://example.org/openEHR/value>' },
-        object: {
-          termType: 'literal',
-          datatype: 'xsd:anyURI',
-          value: 'relative/path',
-        },
-      }),
-    ).toThrow(BadRequestException);
+        object: { termType: 'literal', datatype: 'xsd:anyURI', value: '../relative/path#x' },
+      }).object,
+    ).toMatchObject({ type: 'typedLiteral', value: '../relative/path#x' });
+    expect(
+      toCreateTripleInput({
+        subject: { term: '<https://example.org/Observation/77>' },
+        predicate: { term: '<https://example.org/openEHR/value>' },
+        object: { term: '""^^xsd:anyURI' },
+      }).object,
+    ).toMatchObject({ type: 'typedLiteral', value: '' });
+
+    for (const object of [
+      { term: '<relative/path>' },
+      { term: '"a b"^^xsd:anyURI' },
+      { termType: 'literal' as const, datatype: 'xsd:anyURI', value: 'https://example.org/a>' },
+    ])
+      expect(() =>
+        toCreateTripleInput({
+          subject: { term: '<https://example.org/Observation/77>' },
+          predicate: { term: '<https://example.org/openEHR/value>' },
+          object,
+        }),
+      ).toThrow(BadRequestException);
   });
 
   it('defaults includeMetadata to true and accepts explicit false query values', () => {

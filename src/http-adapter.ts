@@ -6,7 +6,7 @@ import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from
 
 import { stackForLog } from './common/log-text';
 import { httpsServerOptions, type TlsSettings } from './infrastructure/tls/tls-context.service';
-import type { AppConfig } from './validation/env.schema';
+import type { AppConfig } from './config/env.schema';
 
 export type HttpAdapterConfig = Pick<AppConfig, 'HTTP_BODY_LIMIT_BYTES'> &
   Partial<Pick<AppConfig, 'HTTP_REQUEST_TIMEOUT_MS'>> &

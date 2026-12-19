@@ -41,7 +41,7 @@ describe.each([false, true])(
       configureOneDbTestEnv();
       await ensureOneDbTestDatabase();
       process.env.SHACL_INCREMENTAL_VALIDATION = String(incremental);
-      const module = await Test.createTestingModule({ imports: [AppModule] }).compile();
+      const module = await Test.createTestingModule({ imports: [AppModule.forRoot()] }).compile();
       app = module.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
       configureHttpApp(app, { enableSwagger: false });
       authenticateAsTestClient(app);

@@ -15,7 +15,7 @@ import {
   pgSslWatchedFiles,
   pgVerifiedName,
 } from '../../src/infrastructure/db/pg-ssl-options';
-import { configurationWarnings, parseEnv } from '../../src/validation/env.schema';
+import { configurationWarnings, parseEnv } from '../../src/config/env.schema';
 
 const dir = mkdtempSync(join(tmpdir(), 'hd-pg-ssl-'));
 

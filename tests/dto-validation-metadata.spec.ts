@@ -16,7 +16,7 @@ import { expectOnly } from './known-violations.helper';
 // `npm run check:build` checks the tsc build the same way (scripts/check-build-metadata.ts).
 describe('DTO validation metadata', () => {
   it('resolves every whole @Body() and @Query() parameter to a class-validator DTO', () => {
-    const parameters = dtoParameters(AppModule);
+    const parameters = dtoParameters(AppModule.forRoot());
     const unvalidated = parameters.filter((parameter) => !hasValidationRules(parameter.type));
 
     expect(parameters.length).toBeGreaterThan(0);
@@ -151,6 +151,6 @@ function requestFields(): RequestField[] {
       if (nested) visit(nested);
     }
   };
-  for (const parameter of dtoParameters(AppModule)) visit(parameter.type as Constructor);
+  for (const parameter of dtoParameters(AppModule.forRoot())) visit(parameter.type as Constructor);
   return fields;
 }

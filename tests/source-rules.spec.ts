@@ -62,12 +62,6 @@ describe('The rules for the code of src/', () => {
           'src/domain/rdf/rdf-term-renderer.ts imports src/infrastructure/onedb-triples/triple.types',
           'src/domain/rdf/rdf-term-semantics.ts imports src/infrastructure/onedb-triples/triple.types',
           'src/domain/rdf/rdf-term-semantics.ts imports src/infrastructure/onedb-values/one-db-value.types',
-          // The configuration token and its provider are in the database module.
-          'src/auth/audit.interceptor.ts imports src/infrastructure/db/database.constants',
-          'src/auth/auth.module.ts imports src/infrastructure/db/database.module',
-          'src/auth/client-authenticator.ts imports src/infrastructure/db/database.constants',
-          'src/auth/pre-parsing-authentication.ts imports src/infrastructure/db/database.constants',
-          'src/infrastructure/db/database.service.ts imports src/auth/request-context',
         ],
       },
     });

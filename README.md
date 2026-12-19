@@ -24,14 +24,17 @@ The API explicitly remains a service layer:
 ```text
 src/
   api/                    HTTP controllers, DTOs and request mappers
-  auth/                   client authentication, scopes, request context and audit line
+  auth/                   client authentication, scopes and audit line
+  common/                 exception filter, log text, HTTP error helpers and the request context
+  config/                 the configuration: environment schema, clients and scopes, ConfigModule
   application/services/   health use case
   domain/                 RDF and XSD lexical helpers, without SQL (not yet free of Nest, infrastructure types and table names: #143)
   infrastructure/db/      PostgreSQL connection and transactions
+  infrastructure/files/   the watch on certificate files, for their reload
   infrastructure/tls/     the HTTPS listener's certificate and its reload
   infrastructure/onedb-values/   typed-value mapping, storage and reads
   infrastructure/onedb-triples/  triple orchestration (TripleService) and SQL
-  validation/             environment validation and SHACL Core validation (validation/shacl)
+  validation/             SHACL Core validation (validation/shacl) and class-validator rules of the DTOs
 tests/
 sql/
 ```

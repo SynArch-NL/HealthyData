@@ -2,8 +2,7 @@ import { isIP } from 'node:net';
 
 import { z } from 'zod';
 
-import { authClientsEnvSchema, DEVELOPMENT_SECRET_HASH } from '../auth/auth.config';
-import { DB_SSL_MODES, isPemContent } from '../infrastructure/db/pg-ssl-options';
+import { authClientsEnvSchema, DEVELOPMENT_SECRET_HASH } from './auth.config';
 
 const booleanFlag = z
   .enum(['true', 'false'])
@@ -18,6 +17,18 @@ const timeLimit = z.coerce
   .int()
   .min(1)
   .max(24 * 60 * 60 * 1000);
+
+/**
+ * How HD connects to PostgreSQL (`DB_SSL_MODE`); `src/infrastructure/db/pg-ssl-options.ts` maps
+ * it to the `ssl` option of `pg`.
+ */
+export const DB_SSL_MODES = ['disable', 'require', 'verify-full'] as const;
+export type DbSslMode = (typeof DB_SSL_MODES)[number];
+
+/** `DB_SSL_CA` holds PEM content when it contains a PEM block, and names a file otherwise. */
+export function isPemContent(value: string): boolean {
+  return value.includes('-----BEGIN ');
+}
 
 /** An empty value, as in a copied `.env.example`, counts as unset. */
 const unsetWhenEmpty = (value: unknown) => (value === '' ? undefined : value);
@@ -94,7 +105,7 @@ const envSchema = z
     // watched.
     TLS_CLIENT_CA_FILE: z.string().trim().default(''),
     TLS_CLIENT_CERT: z.enum(['off', 'optional', 'required']).default('off'),
-    // The clients of HD with their scopes and hashed secrets (src/auth/auth.config.ts).
+    // The clients of HD with their scopes and hashed secrets (src/config/auth.config.ts).
     AUTH_CLIENTS: authClientsEnvSchema,
     // Accepts requests without credentials as an anonymous client holding every scope. Needs
     // NODE_ENV=development or test; for local development and tests only.

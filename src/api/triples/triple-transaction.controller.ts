@@ -17,12 +17,12 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { RequireScopes } from '../../auth/require-scopes.decorator';
-import { APP_CONFIG } from '../../infrastructure/db/database.constants';
+import { APP_CONFIG } from '../../config/config.constants';
 import { TripleService } from '../../infrastructure/onedb-triples/triple.service';
 import { IsDatabaseId } from '../../validation/database-id.validator';
 import { CreateTripleDto } from './triples.contracts';
 import { assertAtMost, toCreateTripleInput } from './triples.request-mapper';
-import type { AppConfig } from '../../validation/env.schema';
+import type { AppConfig } from '../../config/env.schema';
 import { toShapeValidationResponseDto } from '../validation/validation.contracts';
 
 export class TripleTransactionDto {

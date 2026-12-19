@@ -143,7 +143,7 @@ describe('The documents', () => {
     return { [path]: text.replace(from, () => to).replaceAll('\n', '\r\n') };
   };
   const SCHEMA = 'sql/OneDB Postgres.sql',
-    SETTINGS = 'src/validation/env.schema.ts',
+    SETTINGS = 'src/config/env.schema.ts',
     COMPOSE = 'docker-compose.yml';
 
   it('a new table, setting or service is missing from each list', () => {

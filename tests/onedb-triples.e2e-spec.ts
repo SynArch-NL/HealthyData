@@ -2,6 +2,7 @@ import type { TestingModule } from '@nestjs/testing';
 import { Test } from '@nestjs/testing';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
+import { ConfigModule } from '../src/config/config.module';
 import { DatabaseModule } from '../src/infrastructure/db/database.module';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
 import { OneDbTriplesModule } from '../src/infrastructure/onedb-triples/onedb-triples.module';
@@ -32,7 +33,7 @@ describe('OneDB triples integration', () => {
     await ensureOneDbTestDatabase();
 
     moduleRef = await Test.createTestingModule({
-      imports: [DatabaseModule, OneDbTypedValuesModule, OneDbTriplesModule],
+      imports: [ConfigModule.forRoot(), DatabaseModule, OneDbTypedValuesModule, OneDbTriplesModule],
     }).compile();
 
     const resolvedDatabaseService = moduleRef.get(DatabaseService);

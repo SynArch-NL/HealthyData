@@ -8,7 +8,7 @@ import { TripleQueryDto } from '../src/api/triples/triples.contracts';
 import { AppModule } from '../src/app.module';
 import { dtoParameters, hasValidationRules } from './dto-validation-metadata';
 
-const parameters = dtoParameters(AppModule);
+const parameters = dtoParameters(AppModule.forRoot());
 const findTriples = parameters.find(
   (parameter) =>
     parameter.route === 'TriplesController.findTriples' && parameter.source === 'query',

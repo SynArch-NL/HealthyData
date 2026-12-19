@@ -15,7 +15,7 @@ import {
   type ValueReadService,
 } from '../../src/infrastructure/onedb-values/value-read.service';
 import type { ValueStorageService } from '../../src/infrastructure/onedb-values/value-storage.service';
-import { parseEnv } from '../../src/validation/env.schema';
+import { parseEnv } from '../../src/config/env.schema';
 import {
   type CoreDatasetRepository,
   type CoreTriple,

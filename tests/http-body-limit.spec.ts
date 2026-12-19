@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import { AllExceptionsFilter } from '../src/common/filters/all-exceptions.filter';
 import { createHttpAdapter } from '../src/http-adapter';
-import { parseEnv } from '../src/validation/env.schema';
+import { parseEnv } from '../src/config/env.schema';
 
 describe('HTTP body limit configuration', () => {
   it('defaults to an eight MiB generic request body limit', () => {

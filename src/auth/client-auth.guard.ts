@@ -10,7 +10,7 @@ import { Reflector } from '@nestjs/core';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 
 import { clientFields } from './audit.interceptor';
-import { type Scope, scopeRequiredMessage } from './auth.config';
+import { type Scope, scopeRequiredMessage } from '../config/auth.config';
 import {
   AUTHENTICATION_REQUIRED_MESSAGE,
   ClientAuthenticator,
@@ -19,7 +19,7 @@ import {
   refusalDetails,
 } from './client-authenticator';
 import { IS_PUBLIC } from './public.decorator';
-import { type RequestClient, setRequestClient } from './request-context';
+import { type RequestClient, setRequestClient } from '../common/request-context';
 import { REQUIRED_SCOPES } from './require-scopes.decorator';
 
 export {

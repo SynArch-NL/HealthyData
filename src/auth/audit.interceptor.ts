@@ -10,17 +10,17 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import { type Observable, tap } from 'rxjs';
 
 import { resolveStatusCode } from '../common/filters/all-exceptions.filter';
-import { APP_CONFIG } from '../infrastructure/db/database.constants';
-import type { AppConfig } from '../validation/env.schema';
+import { APP_CONFIG } from '../config/config.constants';
+import type { AppConfig } from '../config/env.schema';
 import { auditJson, auditLog, auditPeer, auditRoute } from './audit-line';
-import type { Scope } from './auth.config';
+import type { Scope } from '../config/auth.config';
 import {
   getRequestClient,
   markAudited,
   type RequestClient,
   wasAudited,
   wasCommitted,
-} from './request-context';
+} from '../common/request-context';
 import { REQUIRED_SCOPES } from './require-scopes.decorator';
 
 /** Routes with one of these scopes change data; the others are reads. */

@@ -4,8 +4,8 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 
 import { logRefusedRequest } from '../common/filters/all-exceptions.filter';
 import { routerErrorPayload, setRouterErrorHandler } from '../http-adapter';
-import { APP_CONFIG } from '../infrastructure/db/database.constants';
-import type { AppConfig } from '../validation/env.schema';
+import { APP_CONFIG } from '../config/config.constants';
+import type { AppConfig } from '../config/env.schema';
 import { rememberPeer } from './audit-line';
 import { isMutating, writeAuditLine } from './audit.interceptor';
 import {
@@ -20,7 +20,7 @@ import {
   getAuthenticatedBeforeParsing,
   setAuthenticatedBeforeParsing,
   wasAudited,
-} from './request-context';
+} from '../common/request-context';
 import { ROUTE_CONFIG_SCOPES } from './require-scopes.decorator';
 
 /**

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Pool } from 'pg';
 
 import { DatabaseService } from '../../src/infrastructure/db/database.service';
-import { parseEnv } from '../../src/validation/env.schema';
+import { parseEnv } from '../../src/config/env.schema';
 
 // node-postgres would build a Date from a timestamp in the process's local time: an instant in a
 // daylight-saving gap moves an hour, the years 0 to 99 become 1900 to 1999, microseconds are lost.

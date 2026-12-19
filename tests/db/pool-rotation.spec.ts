@@ -7,7 +7,7 @@ import { Logger } from '@nestjs/common';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DatabaseService } from '../../src/infrastructure/db/database.service';
-import { parseEnv } from '../../src/validation/env.schema';
+import { parseEnv } from '../../src/config/env.schema';
 
 /** A stand-in for pg's Pool that records what DatabaseService does with it. */
 const fake = vi.hoisted(() => {

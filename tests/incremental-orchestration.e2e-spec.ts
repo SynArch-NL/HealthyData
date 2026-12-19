@@ -46,7 +46,7 @@ describe('Incremental validation decides against the stored shapes', () => {
     process.env.SHACL_INCREMENTAL_VALIDATION = 'true';
     await ensureOneDbTestDatabase();
     for (let instance = 0; instance < 2; instance += 1) {
-      const module = await Test.createTestingModule({ imports: [AppModule] }).compile();
+      const module = await Test.createTestingModule({ imports: [AppModule.forRoot()] }).compile();
       const app = module.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
       configureHttpApp(app, { enableSwagger: false });
       authenticateAsTestClient(app);

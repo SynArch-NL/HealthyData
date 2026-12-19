@@ -5,6 +5,7 @@ import type { TestingModule } from '@nestjs/testing';
 import { Test } from '@nestjs/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { ConfigModule } from '../src/config/config.module';
 import { DatabaseModule } from '../src/infrastructure/db/database.module';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
 import {
@@ -41,7 +42,7 @@ describe('generic seed fixtures', () => {
     await ensureOneDbTestDatabase();
 
     moduleRef = await Test.createTestingModule({
-      imports: [DatabaseModule],
+      imports: [ConfigModule.forRoot(), DatabaseModule],
     }).compile();
 
     const resolvedDatabaseService = moduleRef.get(DatabaseService);

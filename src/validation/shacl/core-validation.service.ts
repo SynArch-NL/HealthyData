@@ -7,9 +7,9 @@ import {
 } from '@nestjs/common';
 import { boundedText, escapeLogText } from '../../common/log-text';
 import { Worker } from 'node:worker_threads';
-import { APP_CONFIG } from '../../infrastructure/db/database.constants';
+import { APP_CONFIG } from '../../config/config.constants';
 import { DatabaseService, type QueryExecutor } from '../../infrastructure/db/database.service';
-import type { AppConfig } from '../env.schema';
+import type { AppConfig } from '../../config/env.schema';
 import {
   CoreDatasetRepository,
   validationLock,

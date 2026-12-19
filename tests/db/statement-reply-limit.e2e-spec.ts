@@ -2,9 +2,9 @@ import { ServiceUnavailableException } from '@nestjs/common';
 import { connect, createServer, type Server, type Socket } from 'node:net';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
-import { runWithRequestClient } from '../../src/auth/request-context';
+import { runWithRequestClient } from '../../src/common/request-context';
 import { DatabaseService } from '../../src/infrastructure/db/database.service';
-import { parseEnv } from '../../src/validation/env.schema';
+import { parseEnv } from '../../src/config/env.schema';
 import { validationLock } from '../../src/validation/shacl/core-dataset';
 import { configureOneDbTestEnv, ensureOneDbTestDatabase } from '../onedb-test-db';
 

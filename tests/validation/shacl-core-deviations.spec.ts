@@ -5,7 +5,7 @@ import type { DatabaseService } from '../../src/infrastructure/db/database.servi
 import type { CoreDatasetRepository, CoreTriple } from '../../src/validation/shacl/core-dataset';
 import { analyzeShapes } from '../../src/validation/shacl/core-read-patterns';
 import { CoreValidationService } from '../../src/validation/shacl/core-validation.service';
-import { parseEnv } from '../../src/validation/env.schema';
+import { parseEnv } from '../../src/config/env.schema';
 
 // Where shacl-engine deviates from SHACL Core, HD refuses what makes a verdict wrong or costly and
 // documents the rest (#142, ADR 0006).

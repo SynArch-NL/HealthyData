@@ -32,7 +32,7 @@ describe('The legacy subject routes and the validation lock', () => {
     configureOneDbTestEnv();
     process.env.DB_LOCK_TIMEOUT_MS = String(LOCK_TIMEOUT_MS);
     await ensureOneDbTestDatabase();
-    const module = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    const module = await Test.createTestingModule({ imports: [AppModule.forRoot()] }).compile();
     app = module.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
     configureHttpApp(app, { enableSwagger: false });
     authenticateAsTestClient(app);

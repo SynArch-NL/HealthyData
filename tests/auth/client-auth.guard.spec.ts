@@ -7,12 +7,12 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { ClientAuthGuard } from '../../src/auth/client-auth.guard';
 import { ClientAuthenticator } from '../../src/auth/client-authenticator';
 import { Public } from '../../src/auth/public.decorator';
-import { currentRequestClient, RequestContextInterceptor } from '../../src/auth/request-context';
+import { currentRequestClient, RequestContextInterceptor } from '../../src/common/request-context';
 import { RequireScopes } from '../../src/auth/require-scopes.decorator';
 import { generateSecret, hashSecret } from '../../src/auth/client-credentials';
 import { AllExceptionsFilter } from '../../src/common/filters/all-exceptions.filter';
-import { APP_CONFIG } from '../../src/infrastructure/db/database.constants';
-import { parseEnv } from '../../src/validation/env.schema';
+import { APP_CONFIG } from '../../src/config/config.constants';
+import { parseEnv } from '../../src/config/env.schema';
 import { authClientsJson, bearer, type TestClient } from './test-client.helper';
 
 const reader: TestClient = { id: 'reader', secret: generateSecret(), scopes: ['triples:read'] };

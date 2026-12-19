@@ -2,7 +2,7 @@ import { ServiceUnavailableException } from '@nestjs/common';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { DatabaseService } from '../../src/infrastructure/db/database.service';
-import { parseEnv } from '../../src/validation/env.schema';
+import { parseEnv } from '../../src/config/env.schema';
 import { asRole, configureOneDbTestEnv, ensureOneDbTestDatabase } from '../onedb-test-db';
 
 // pg emits 'error' on a checked-out client whose connection ends between two queries. Without a

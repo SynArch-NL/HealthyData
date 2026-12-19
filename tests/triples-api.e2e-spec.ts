@@ -27,7 +27,7 @@ describe('Triples API', () => {
     await ensureOneDbTestDatabase();
 
     const testingModule = await Test.createTestingModule({
-      imports: [AppModule],
+      imports: [AppModule.forRoot()],
     }).compile();
 
     // The request body limit of production (HTTP_BODY_LIMIT_BYTES), not Fastify's 1 MiB.

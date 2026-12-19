@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { AUDIT_TEXT_MAX_LENGTH } from '../../src/auth/audit-line';
 import { ClientAuthenticator, refusalDetails } from '../../src/auth/client-authenticator';
-import type { AppConfig } from '../../src/validation/env.schema';
+import type { AppConfig } from '../../src/config/env.schema';
 
 /**
  * A TLS socket as far as `presentedCertificate` reads it. OpenSSL refuses to issue a CN longer

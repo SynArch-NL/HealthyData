@@ -8,7 +8,12 @@ import {
 } from '@nestjs/common';
 import type { Observable } from 'rxjs';
 
-import { ALL_SCOPES, ANONYMOUS_CLIENT_ID, type Scope, SYSTEM_CLIENT_ID } from './auth.config';
+import {
+  ALL_SCOPES,
+  ANONYMOUS_CLIENT_ID,
+  type Scope,
+  SYSTEM_CLIENT_ID,
+} from '../config/auth.config';
 
 export { ANONYMOUS_CLIENT_ID, SYSTEM_CLIENT_ID };
 

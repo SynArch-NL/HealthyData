@@ -1,6 +1,7 @@
 import { Test, type TestingModule } from '@nestjs/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { ConfigModule } from '../src/config/config.module';
 import { DatabaseModule } from '../src/infrastructure/db/database.module';
 import { DatabaseService, type QueryExecutor } from '../src/infrastructure/db/database.service';
 import { TripleRepository } from '../src/infrastructure/onedb-triples/triple.repository';
@@ -12,7 +13,7 @@ import { ValueReadService } from '../src/infrastructure/onedb-values/value-read.
 import { CoreDatasetRepository, type CoreTerm } from '../src/validation/shacl/core-dataset';
 import { OneDbSubjectGraphRepository } from '../src/validation/shacl/onedb-subject-graph.repository';
 import { ShapeRepository } from '../src/validation/shacl/shape.repository';
-import { parseEnv } from '../src/validation/env.schema';
+import { parseEnv } from '../src/config/env.schema';
 import {
   configureOneDbTestEnv,
   ensureOneDbTestDatabase,
@@ -107,7 +108,9 @@ describe('Statements for a list of inputs', () => {
   beforeAll(async () => {
     configureOneDbTestEnv();
     await ensureOneDbTestDatabase();
-    moduleRef = await Test.createTestingModule({ imports: [DatabaseModule] }).compile();
+    moduleRef = await Test.createTestingModule({
+      imports: [ConfigModule.forRoot(), DatabaseModule],
+    }).compile();
     database = moduleRef.get(DatabaseService);
     await ensureOneDbTestSchema(database);
     await resetOneDbTestData(database);

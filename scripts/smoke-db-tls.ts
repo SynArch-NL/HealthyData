@@ -20,7 +20,7 @@ import type { ConnectionOptions } from 'node:tls';
 import { Client, type ClientConfig } from 'pg';
 
 import { pgSslOptions } from '../src/infrastructure/db/pg-ssl-options';
-import { type AppConfig, parseEnv } from '../src/validation/env.schema';
+import { type AppConfig, parseEnv } from '../src/config/env.schema';
 
 interface SessionRow {
   user: string;

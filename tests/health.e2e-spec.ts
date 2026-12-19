@@ -22,7 +22,7 @@ describe('GET /health', () => {
     configureTestAuthEnv();
 
     const moduleRef = await Test.createTestingModule({
-      imports: [AppModule],
+      imports: [AppModule.forRoot()],
     })
       .overrideProvider(DatabaseService)
       .useValue(databaseService)

@@ -3,16 +3,13 @@ import { readFileSync } from 'node:fs';
 import { isIP } from 'node:net';
 import { checkServerIdentity, type ConnectionOptions, createSecureContext } from 'node:tls';
 
-import type { AppConfig } from '../../validation/env.schema';
+import { type AppConfig, type DbSslMode, isPemContent } from '../../config/env.schema';
 
 /**
  * TLS of HD's PostgreSQL connections (phase 1b.1 of the authentication plan). `DatabaseService`,
  * `scripts/seed.ts` and the test bootstrap (`tests/onedb-test-db.ts`) all build their `ssl` option
  * here, so no path connects with weaker settings than the configuration asks for.
  */
-export const DB_SSL_MODES = ['disable', 'require', 'verify-full'] as const;
-export type DbSslMode = (typeof DB_SSL_MODES)[number];
-
 export type PgSslSettings = Pick<
   AppConfig,
   'DB_HOST' | 'DB_SSL_MODE' | 'DB_SSL_CA' | 'DB_SSL_CERT' | 'DB_SSL_KEY' | 'DB_SSL_SERVERNAME'
@@ -29,11 +26,6 @@ export function pgVerifiedName(
   return isIP(settings.DB_HOST) !== 0 && settings.DB_SSL_SERVERNAME
     ? settings.DB_SSL_SERVERNAME
     : settings.DB_HOST;
-}
-
-/** `DB_SSL_CA` holds PEM content when it contains a PEM block, and names a file otherwise. */
-export function isPemContent(value: string): boolean {
-  return value.includes('-----BEGIN ');
 }
 
 /** HD's client certificate as `/health` and the log report it. */

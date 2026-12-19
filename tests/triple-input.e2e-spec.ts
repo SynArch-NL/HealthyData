@@ -28,7 +28,7 @@ describe('Triple input that the API refuses with 400', () => {
   beforeAll(async () => {
     configureOneDbTestEnv();
     await ensureOneDbTestDatabase();
-    const module = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    const module = await Test.createTestingModule({ imports: [AppModule.forRoot()] }).compile();
     app = module.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
     configureHttpApp(app, { enableSwagger: false });
     authenticateAsTestClient(app);

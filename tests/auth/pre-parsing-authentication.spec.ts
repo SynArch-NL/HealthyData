@@ -16,12 +16,12 @@ import {
   isPublicRoute,
 } from '../../src/auth/pre-parsing-authentication';
 import { Public } from '../../src/auth/public.decorator';
-import { currentRequestClient, RequestContextInterceptor } from '../../src/auth/request-context';
+import { currentRequestClient, RequestContextInterceptor } from '../../src/common/request-context';
 import { RequireScopes } from '../../src/auth/require-scopes.decorator';
 import { AllExceptionsFilter } from '../../src/common/filters/all-exceptions.filter';
 import { createHttpAdapter } from '../../src/http-adapter';
-import { APP_CONFIG } from '../../src/infrastructure/db/database.constants';
-import { parseEnv } from '../../src/validation/env.schema';
+import { APP_CONFIG } from '../../src/config/config.constants';
+import { parseEnv } from '../../src/config/env.schema';
 import { generateSecret } from '../../src/auth/client-credentials';
 import { authClientsJson, bearer, TEST_CLIENT, type TestClient } from './test-client.helper';
 

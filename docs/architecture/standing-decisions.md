@@ -1,6 +1,6 @@
 # Standing decisions
 
-Decisions that are in force but were taken without a record of their own: in passing, in a commit, or with the first version of a file. Each section states what holds and why, as far as a commit note, an ADR, an issue or the history of the repository records a reason; where none does, the section says so rather than supply one. The [decision index](README.md) links to every section.
+Decisions that are in force but were taken without a record of their own: in passing, in a commit, with the first version of a file, or by the owner on an issue. Each section states what holds and why, as far as a commit note, an ADR, an issue or the history of the repository records a reason; where none does, the section says so rather than supply one. The [decision index](README.md) links to every section.
 
 ## One validation lock for every validated write
 
@@ -61,3 +61,21 @@ HD answers every failed authentication with the same `401` and counts no failure
 The workflow (`.github/workflows/ci.yml`) names its actions by major tag, `actions/checkout@v7` and `actions/setup-node@v7`, which moves with each release of that major; it pins none by commit. The images of Node (`node:22-bookworm-slim`, in the `Dockerfile`) and PostgreSQL (`postgres:16-alpine`, in `docker-compose.yml` and the workflow) are named by major version, and so follow the updates within that major. The images of the certificate authority and its sidecars (`smallstep/step-ca:0.30.2`, `smallstep/step-cli:0.31.0`) and of ShellCheck (`koalaman/shellcheck:v0.11.0`, in the workflow) are named by exact version. No image is pinned by digest. Each has been named this way since it was added.
 
 For ShellCheck the workflow records the reason: a pinned image is the same on every runner. For the others the reason was not recorded.
+
+## The indexes of `Triples` stay for the paged subject reads
+
+`Triples` keeps its indexes of `sql/OneDB Postgres.sql` for the paged reads of one subject (`GET /triples/subjects/:subjectValueListId` and its predicate route, which read `"subjectId" = $1 AND "id" > $2 ORDER BY "id" LIMIT $3` since [#151](https://github.com/SynArch-NL/HealthyData/issues/151)):
+- no index on `("subjectId", "id")` is added;
+- `idx_triples_subjectid` stays, although `uq_triples_subject_predicate_object` begins with `subjectId` too.
+
+The owner decided this on 2026-12-19 ([#250](https://github.com/SynArch-NL/HealthyData/issues/250)). The question in that issue, whether an index is a persistent structure in the sense of ADR 0002, was not needed for it and stays open.
+
+Why: the measurement on [#250](https://github.com/SynArch-NL/HealthyData/issues/250) compared the three index sets on synthetic stores of 250,000 and 1,000,000 triples, on PostgreSQL 16.
+- **An index on `("subjectId", "id")`.**
+  - It speeds up the worst first pages, in the store of a million triples: those of a subject of 50,000 triples or more, or of one written all early or all late. They go from about 50 ms to 1–2 ms.
+  - Middle pages, and the statements that take a list of subjects (`= ANY(...)`), stay as they are.
+  - It costs no insert time, about 9% more WAL, and 19–27 MiB of index per million triples.
+- **Dropping only `idx_triples_subjectid`** saves 11 MiB, but the read of a subject graph of 200,000 triples goes from 54 to 69 ms.
+- **The known consumers** read subjects of at most about 1,800 triples. That is one page, and it takes a few milliseconds with any of the three sets.
+
+What it costs: in a store of a million triples, such a first page takes tens of milliseconds, because PostgreSQL scans the primary key and filters out the other subjects. Take it up again when a consumer reads subjects of more than one page (`TRIPLE_SUBJECT_PAGE_SIZE`), or when these reads show in its response times.

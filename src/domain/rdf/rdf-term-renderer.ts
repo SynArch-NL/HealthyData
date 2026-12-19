@@ -1,22 +1,15 @@
 import type { RdfTermType, TripleRawValue } from '../../infrastructure/onedb-triples/triple.types';
+import { percentEncodeRefused } from '../lexical/uri';
 import type { SupportedRdfLiteralDatatype } from './rdf-datatype-registry';
 
-/** The characters that the IRIREF of Turtle and N-Triples refuses between `<` and `>`. */
-const IRIREF_REFUSED = /[\u0000-\u0020<>"{}|^`\\]/g;
-
 /**
- * The term of an IRI, between `<` and `>`. HD refuses such characters in new IRIs (ADR 0009), but
- * an IRI stored before that rule can hold them: each is written as a `\uXXXX` escape, so that the
- * term is one IRIREF token and a `>` or a line break cannot end it.
+ * The term of an IRI, between `<` and `>`. HD refuses some characters in new IRIs (ADR 0009), but
+ * an IRI stored before that rule can hold them: each is percent-encoded as UTF-8, so that a `>` or
+ * a line break cannot end the term. A `\u` escape would not do: SPARQL 1.1 undoes it before it
+ * parses a query. The term is then another IRI than the stored one, which `rawValue` keeps.
  */
 export function iriTerm(iri: string): string {
-  return `<${iri.replace(IRIREF_REFUSED, uchar)}>`;
-}
-
-/** The `\uXXXX` escape of a character of the Basic Multilingual Plane. */
-function uchar(character: string): string {
-  const hex = character.charCodeAt(0).toString(16).toUpperCase();
-  return `\\u${hex.padStart(4, '0')}`;
+  return `<${percentEncodeRefused(iri)}>`;
 }
 
 export function buildRdfTerm(

@@ -28,8 +28,10 @@ LEFT JOIN "valueList" AS v ON v."dataTypeId" = 14 AND v."valueId" = i."id"
 WHERE i."value" !~ '^[A-Za-z][A-Za-z0-9+.-]*:'
    OR i."value" ~ '[\u0001-\u0020\u007F-\u009F<>"{}|^`\\]|%(?![0-9A-Fa-f]{2})'
 UNION ALL
-SELECT 'datatype IRI', NULL, d."value"
+SELECT 'datatype IRI', v."id", d."value"
 FROM "literalDatatypes" AS d
+LEFT JOIN "dtTypedLiteral" AS l ON l."datatypeId" = d."id"
+LEFT JOIN "valueList" AS v ON v."dataTypeId" = 15 AND v."valueId" = l."id"
 WHERE d."value" !~ '^[A-Za-z][A-Za-z0-9+.-]*:'
    OR d."value" ~ '[\u0001-\u0020\u007F-\u009F<>"{}|^`\\]|%(?![0-9A-Fa-f]{2})'
 UNION ALL
@@ -42,6 +44,8 @@ WHERE d."value" = 'http://www.w3.org/2001/XMLSchema#anyURI'
 ORDER BY "kind", "valueListId";
 ```
 
-The regular expressions are those of `src/domain/lexical/uri.ts`. An IRI or an `xsd:anyURI` literal needs its `valueListId` to be found again: `GET /triples` takes it as `subjectId`, `predicateId` or `objectId`. A search by its value answers `400`, because the API refuses the value as input. Each triple that uses the value can then be deleted, and inserted again with a value that follows the grammar, as above. A row without a `valueListId` is used by no triple; the database owner can erase it ([`erasing-values.md`](erasing-values.md)). HD writes one datatype IRI, that of `xsd:anyURI`; any other one was stored by SQL outside the API.
+The regular expressions are those of `src/domain/lexical/uri.ts`. The `valueListId` of an IRI or an `xsd:anyURI` literal is its row of `valueList`; a datatype IRI has a row for each literal of that datatype, with the literal's `valueListId`. A value needs its `valueListId` to be found again: `GET /triples` takes it as `subjectId`, `predicateId` or `objectId`. A search by its value answers `400`, because the API refuses the value as input ([#239](https://github.com/SynArch-NL/HealthyData/issues/239)). Each triple that uses the value can then be deleted, and inserted again with a value that follows the grammar, as above.
+
+A row without a `valueListId` is used by no triple. The database owner can erase such an IRI or literal ([`erasing-values.md`](erasing-values.md)), and delete such a datatype IRI from `literalDatatypes`; PostgreSQL refuses to delete one that a literal still uses. HD writes one datatype IRI, that of `xsd:anyURI`; any other one was stored by SQL outside the API.
 
 `tests/terms-outside-the-iri-rules.e2e-spec.ts` runs both queries, and compares the second with the rule of `src/domain/lexical/uri.ts`.

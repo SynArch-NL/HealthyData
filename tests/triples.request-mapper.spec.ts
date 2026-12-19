@@ -426,6 +426,32 @@ describe('triples request mapper', () => {
     });
   });
 
+  // ADR 0009: a literal without a datatype whose value is an absolute IRI must be made explicit; one
+  // that the IRI grammar refuses is a string.
+  it.each([
+    ['urn:a', true],
+    ['http://a.1', true],
+    ['http:', true],
+    ['x:y:z', true],
+    ['Note: hi', false],
+    ['https://example.org/x y', false],
+    ['https://example.org/patients/{id}', false],
+    ['C:\\path', false],
+    ['13:45 uur', false],
+  ])(
+    'takes the literal %j without a datatype as an IRI to make explicit: %s',
+    (value, looksLikeIri) => {
+      const parse = () =>
+        toCreateTripleInput({
+          subject: { term: '<https://example.org/s>' },
+          predicate: { term: '<https://example.org/p>' },
+          object: { termType: 'literal', value },
+        } as never);
+      if (looksLikeIri) expect(parse).toThrow('object.value looks like an IRI/URI literal');
+      else expect(parse().object).toMatchObject({ type: 'string', value });
+    },
+  );
+
   it('parses a literal subject or predicate, which TripleService refuses to write (ADR 0009)', () => {
     expect(
       toCreateTripleInput({
@@ -479,6 +505,13 @@ describe('triples request mapper', () => {
         object: { termType: 'literal', datatype: 'xsd:anyURI', value: '../relative/path#x' },
       }).object,
     ).toMatchObject({ type: 'typedLiteral', value: '../relative/path#x' });
+    expect(
+      toCreateTripleInput({
+        subject: { term: '<https://example.org/Observation/77>' },
+        predicate: { term: '<https://example.org/openEHR/value>' },
+        object: { term: '""^^xsd:anyURI' },
+      }).object,
+    ).toMatchObject({ type: 'typedLiteral', value: '' });
 
     for (const object of [
       { term: '<relative/path>' },

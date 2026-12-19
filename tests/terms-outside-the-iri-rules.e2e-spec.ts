@@ -74,6 +74,8 @@ const CANDIDATES = [
   'http://a/%',
   'http://a/%4',
   'http://a/%zz',
+  // Each character from U+0001 to U+00FF, so that both sides of each refused range are compared.
+  ...Array.from({ length: 0xff }, (_, index) => `urn:a${String.fromCharCode(index + 1)}b`),
 ];
 
 describe('the queries of docs/operations/terms-outside-the-iri-rules.md', () => {
@@ -165,14 +167,18 @@ describe('the queries of docs/operations/terms-outside-the-iri-rules.md', () => 
       const asAnyUri = await storeValue('dtTypedLiteral', candidate, ANY_URI);
       if (!isIriReference(candidate))
         expected.push({ kind: 'xsd:anyURI literal', valueListId: asAnyUri, value: candidate });
-      // A datatype IRI with a literal that the query does not list: its datatype is not xsd:anyURI.
-      await storeValue('dtTypedLiteral', 'a b', candidate);
+      // A datatype IRI is listed with each literal of it; the literal itself is not listed as an
+      // xsd:anyURI literal, as its datatype is another.
+      const ofDatatype = await storeValue('dtTypedLiteral', 'a b', candidate);
       if (!isAbsoluteIri(candidate))
-        expected.push({ kind: 'datatype IRI', valueListId: null, value: candidate });
+        expected.push({ kind: 'datatype IRI', valueListId: ofDatatype, value: candidate });
     }
     // An IRI that no triple uses any longer has no row in valueList.
-    await client.query(`INSERT INTO "dtIri" ("value") VALUES ('urn:a b')`);
-    expected.push({ kind: 'IRI', valueListId: null, value: 'urn:a b' });
+    await client.query(`INSERT INTO "dtIri" ("value") VALUES ('urn:unused b')`);
+    expected.push({ kind: 'IRI', valueListId: null, value: 'urn:unused b' });
+    // A datatype IRI that no literal uses.
+    await client.query(`INSERT INTO "literalDatatypes" ("value") VALUES ('urn:unused datatype')`);
+    expected.push({ kind: 'datatype IRI', valueListId: null, value: 'urn:unused datatype' });
 
     const listed = await asOwner<{ kind: string; valueListId: string | null; value: string }>(
       OUTSIDE_THE_GRAMMAR,

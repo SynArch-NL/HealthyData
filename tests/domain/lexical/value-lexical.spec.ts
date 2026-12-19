@@ -14,6 +14,7 @@ import {
   isIriReference,
   normalizeAndValidateAbsoluteIri,
   normalizeAndValidateIriReference,
+  percentEncodeRefused,
 } from '../../../src/domain/lexical/uri';
 
 describe('shared lexical helpers', () => {
@@ -119,6 +120,9 @@ describe('shared lexical helpers', () => {
       'subject.value must not be empty',
     );
     expect(normalizeAndValidateIriReference(' ../a#x ', 'object.value')).toBe('../a#x');
+    // XSD allows an xsd:anyURI of no characters, the empty relative reference.
+    expect(normalizeAndValidateIriReference('  ', 'object.value')).toBe('');
+    expect(percentEncodeRefused('urn:a> b%z%41\u0085')).toBe('urn:a%3E%20b%25z%41%C2%85');
     expect(() => normalizeAndValidateIriReference('a b', 'object.value')).toThrow(
       'object.value must be an IRI reference',
     );
@@ -150,6 +154,10 @@ describe('shared lexical helpers', () => {
     'https://example.org:abc',
     'http://exa%41mple.org/%7e',
     'urn:emoji:\u{1F600}',
+    // The characters just outside the refused ranges.
+    'urn:a!b',
+    'urn:a~b',
+    'urn:a\u00A0b',
   ])('takes %j as an absolute IRI', (candidate) => {
     expect(isAbsoluteIri(candidate)).toBe(true);
     expect(isIriReference(candidate)).toBe(true);
@@ -179,6 +187,9 @@ describe('shared lexical helpers', () => {
     'http://x\u0000',
     'http://x\u007f',
     'http://x\u0085',
+    'http://x\u009F',
+    'http://x\u0080',
+    'http://x\u001F',
     'http://a/> <http://evil/',
     'http://exa<mple.org',
     'http://a/"b',

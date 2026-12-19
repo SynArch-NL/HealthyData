@@ -4,12 +4,14 @@ import { BadRequestException } from '@nestjs/common';
  * What HD takes as an IRI (ADR 0009). An IRI reference holds no whitespace or other control
  * character (U+0000 to U+0020, U+007F to U+009F), none of `<>"{}|^`, the backtick or the
  * backslash, and no `%` that does not start a percent-encoding: the characters that the IRIREF of
- * Turtle and N-Triples refuses, and those that RFC 3987 does not allow. An absolute IRI starts with
- * a scheme as well. The authority and the path are not parsed further: a host such as `a.1` is an
- * IRI too. A lone surrogate is the API's to refuse (#176), as in any text.
+ * Turtle and N-Triples refuses, the C1 controls, and a stray `%`. An absolute IRI starts with a
+ * scheme as well. RFC 3987's further limits are not checked: the authority and the path are not
+ * parsed, so a host such as `a.1` is an IRI too. A lone surrogate is the API's to refuse (#176),
+ * as in any text.
  */
 const SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/;
 const REFUSED = /[\u0000-\u0020\u007F-\u009F<>"{}|^`\\]|%(?![0-9A-Fa-f]{2})/;
+const EACH_REFUSED = new RegExp(REFUSED.source, 'g');
 
 const IRI_CHARACTERS =
   'no whitespace or control characters, none of <>"{}|^`\\, and a % only in a percent-encoding';
@@ -22,6 +24,14 @@ export function isIriReference(value: string): boolean {
 /** Whether `value` is an absolute IRI: a scheme, then an IRI reference. */
 export function isAbsoluteIri(value: string): boolean {
   return SCHEME.test(value) && isIriReference(value);
+}
+
+/**
+ * `value` with each character that an IRI may not hold percent-encoded as UTF-8, and a stray `%` as
+ * `%25`: an IRI reference, which needs no `\u` escape in Turtle or SPARQL.
+ */
+export function percentEncodeRefused(value: string): string {
+  return value.replace(EACH_REFUSED, (character) => encodeURIComponent(character));
 }
 
 /** An absolute IRI without leading and trailing whitespace, or a `400`. */
@@ -43,14 +53,10 @@ export function normalizeAndValidateAbsoluteIri(value: string, fieldName: string
 
 /**
  * An IRI reference without leading and trailing whitespace, or a `400`: the lexical form of an
- * `xsd:anyURI` literal, which may be relative.
+ * `xsd:anyURI` literal, which may be relative, and empty, as XSD allows.
  */
 export function normalizeAndValidateIriReference(value: string, fieldName: string): string {
   const normalizedValue = value.trim();
-
-  if (normalizedValue.length === 0) {
-    throw new BadRequestException(`${fieldName} must not be empty`);
-  }
 
   if (!isIriReference(normalizedValue)) {
     throw new BadRequestException(`${fieldName} must be an IRI reference: ${IRI_CHARACTERS}`);

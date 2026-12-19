@@ -1,4 +1,4 @@
-import type { Worker } from 'node:worker_threads';
+import type { ChildProcess } from 'node:child_process';
 import { Logger } from '@nestjs/common';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -9,7 +9,7 @@ import { parseEnv } from '../../src/config/env.schema';
 
 // After a timeout, a crash or an exit of the worker during a validation, HD answers 503 and the next
 // validation runs in a new worker (#135). A worker that stops between two validations is replaced as well,
-// before the next validation could wait for it (#216).
+// before the next validation could wait for it (#216). The worker is a child process (ADR 0012).
 
 const EX = 'https://recovery.test/';
 const SH = 'http://www.w3.org/ns/shacl#';
@@ -66,19 +66,25 @@ afterEach(async () => {
 });
 
 const workerOf = (service: CoreValidationService) =>
-  (service as unknown as { worker: Worker | undefined }).worker;
-/** A worker has a thread ID of -1 once its thread has ended. */
-const ended = (worker: Worker) =>
+  (service as unknown as { worker: ChildProcess | undefined }).worker;
+/** The worker's process has ended, and its output and channel are closed. */
+const ended = (worker: ChildProcess) =>
   new Promise<void>((resolve) => {
-    if (worker.threadId === -1) resolve();
-    // Not events.once, which rejects when the worker emits an error first.
-    else worker.once('exit', () => resolve());
+    if (worker.exitCode !== null || worker.signalCode !== null) resolve();
+    // Not events.once, which rejects when the process emits an error first.
+    else worker.once('close', () => resolve());
   });
+/** Stops the worker from outside, as an operator or the system would. */
+const stop = async (worker: ChildProcess) => {
+  const closed = ended(worker);
+  worker.kill('SIGTERM');
+  await closed;
+};
 
 /** The service judges again, in a worker other than `previous`. */
 async function expectToValidateAgain(
   service: CoreValidationService,
-  previous: Worker,
+  previous: ChildProcess,
 ): Promise<void> {
   expect(await service.validate(conforming)).toMatchObject({ valid: true, errors: [] });
   expect((await service.validate(violating)).errors).toEqual([
@@ -102,7 +108,7 @@ describe('the validation worker after a failure', () => {
     });
     expect((await waiting).errors).toEqual([expect.objectContaining({ code: 'PatternViolation' })]);
 
-    // The thread of the endless validation does not go on in the background.
+    // The process of the endless validation does not go on in the background.
     await ended(first);
     await expectToValidateAgain(service, first);
   });
@@ -115,10 +121,10 @@ describe('the validation worker after a failure', () => {
     const interrupted = service.validate(endless);
     // Once the service's own queue has handed the validation to the worker.
     await new Promise((resolve) => setImmediate(resolve));
-    const [refusal] = await Promise.allSettled([interrupted, first.terminate()]);
+    const [refusal] = await Promise.allSettled([interrupted, stop(first)]);
     expect(refusal).toMatchObject({
       status: 'rejected',
-      reason: { status: 503, response: { code: 'ValidationEngineFailure' } },
+      reason: { status: 503, response: { code: 'ValidationEngineFailure', retryable: true } },
     });
     await expectToValidateAgain(service, first);
   });
@@ -129,18 +135,44 @@ describe('the validation worker after a failure', () => {
     expect((await service.validate(conforming)).valid).toBe(true);
     const first = workerOf(service)!;
 
-    // The worker's message handler cannot read null: the rejection that nothing handles ends the thread.
-    first.postMessage(null);
+    // The worker's message handler cannot read null: the rejection that nothing handles ends the process.
+    first.send(null as never);
+    // A new process would crash the same way: not retryable.
     await expect(service.validate(endless)).rejects.toMatchObject({
       status: 503,
-      response: { code: 'ValidationEngineFailure' },
+      response: { code: 'ValidationEngineFailure', retryable: false },
     });
     await ended(first);
     expect(warn.mock.calls).toEqual([
-      [expect.stringMatching(/^SHACL validation engine failure: /)],
+      [expect.stringMatching(/^SHACL validation engine failure: TypeError: /)],
     ]);
     await expectToValidateAgain(service, first);
   });
+
+  // Windows has no SIGSTOP or SIGCONT to hold the process and let it go on.
+  it.skipIf(process.platform === 'win32')(
+    'handles one message per turn, so that a crash ends it before the next validation runs',
+    async () => {
+      vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      const service = engine(3000);
+      expect((await service.validate(conforming)).valid).toBe(true);
+      const first = workerOf(service)!;
+
+      // Both messages wait in the channel until the process goes on, and arrive in one read. Handled
+      // in the same turn, the endless validation would start before the crash of the first could end
+      // the process, and the answer would be the time limit.
+      first.kill('SIGSTOP');
+      first.send(null as never);
+      const next = service.validate(endless);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      first.kill('SIGCONT');
+      await expect(next).rejects.toMatchObject({
+        status: 503,
+        response: { code: 'ValidationEngineFailure' },
+      });
+      await ended(first);
+    },
+  );
 });
 
 describe('the validation worker that ends between two validations', () => {
@@ -153,11 +185,11 @@ describe('the validation worker that ends between two validations', () => {
     expect((await service.validate(conforming)).valid).toBe(true);
     const first = workerOf(service)!;
 
-    await first.terminate();
+    await stop(first);
     expect(workerOf(service)).toBeUndefined();
     await expectToValidateAgain(service, first);
     expect(warn.mock.calls).toEqual([
-      ['SHACL validation worker ended between validations: exit code 1'],
+      ['SHACL validation worker ended between validations: signal SIGTERM'],
     ]);
   });
 
@@ -167,14 +199,13 @@ describe('the validation worker that ends between two validations', () => {
     expect((await service.validate(conforming)).valid).toBe(true);
     const first = workerOf(service)!;
 
-    // As above: nothing in the worker handles this rejection. Without a listener for the worker's error,
-    // it is an uncaught exception of this process, which fails the test run.
-    first.postMessage(null);
+    // As above: nothing in the worker handles this rejection, and its process ends.
+    first.send(null as never);
     await ended(first);
     await expectToValidateAgain(service, first);
-    // One line, for the error; the exit that follows it adds nothing.
+    // One line, with the error that ended it.
     expect(warn.mock.calls).toEqual([
-      [expect.stringMatching(/^SHACL validation worker ended between validations: (?!exit code)/)],
+      [expect.stringMatching(/^SHACL validation worker ended between validations: TypeError\b/)],
     ]);
   });
 
@@ -195,13 +226,13 @@ describe('the validation worker that ends between two validations', () => {
 
     const interrupted = service.validate(endless);
     await new Promise((resolve) => setImmediate(resolve));
-    const [refusal] = await Promise.allSettled([interrupted, second.terminate()]);
+    const [refusal] = await Promise.allSettled([interrupted, stop(second)]);
     expect(refusal).toMatchObject({
       status: 'rejected',
       reason: { response: { code: 'ValidationEngineFailure', retryable: true } },
     });
     expect(warn.mock.calls).toEqual([
-      ['SHACL validation engine failure: Validation worker exited: 1'],
+      ['SHACL validation engine failure: Validation worker exited: SIGTERM'],
     ]);
   });
 

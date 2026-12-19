@@ -55,6 +55,10 @@ Now:
 
   Each new test fails when its subject is broken.
 
+## Merge of `main` after #254
+
+`main` was merged into this branch after #254 (#248, ADR 0012: validation in a child process) was merged. One conflict: both branches change the imports at the top of `src/validation/shacl/core-validation.service.ts`. #254 replaces the import of `node:worker_threads` with one of `node:child_process`, and this branch takes `APP_CONFIG` from `src/config/config.constants.ts`. The resolution keeps both changes. Git took this branch's import of `AppConfig` from `src/config/env.schema.ts`, two lines below, without a conflict. A file that #254 adds, `tests/validation/worker-process.spec.ts`, imported `parseEnv` from `src/validation/env.schema.ts`, which this branch moves; it imports it from `src/config/env.schema.ts` now. Git merged the other files that both branches change without a conflict: `AGENTS.md`, `README.md`, `docs/api/api-layer.md`, and the tests `tests/validation/report-contract.spec.ts` and `tests/validation/worker-recovery.spec.ts`, where this branch changes the import of `parseEnv` and #254 the tests of the child process. After the merge, the full check ran again: `npm run check:format`, `npm run typecheck`, `npm run build`, `npm run check:build`, `npm run check:documents`, `npm test` (1,695 tests in 105 files) and `npm run check:mutations` (14 of 14 mutations rejected). A review of the merge redid the three-way merge file by file and compared it with the result: nothing of either side was lost or doubled, no code of #254 calls `parseEnv` or reads a path that this branch moves, and the documents of #254 name none. It corrected the list of files above.
+
 ## Remarks
 
 - The rest of #143 follows in its own pull requests:

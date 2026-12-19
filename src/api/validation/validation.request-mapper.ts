@@ -8,7 +8,7 @@ import { ValidateSubjectAgainstShapeDto } from './validation.contracts';
 
 /**
  * The maxima of a JSON shape: its properties (`VALIDATION_SHAPE_MAX_PROPERTIES`), and the `in`
- * values of one property (`VALIDATION_SHAPE_MAX_IN_VALUES`).
+ * values of all of them together (`VALIDATION_SHAPE_MAX_IN_VALUES`).
  */
 export interface ShapeDefinitionLimits {
   maxProperties: number;
@@ -20,11 +20,16 @@ export function toShapeDefinition(
   limits: ShapeDefinitionLimits,
 ): ShapeDefinition {
   assertAtMost(dto.properties, limits.maxProperties, 'shape.properties', 'properties');
-  dto.properties.forEach((property, index) => {
-    if (property.in) {
-      assertAtMost(property.in, limits.maxInValues, `shape.properties[${index}].in`, 'values');
-    }
-  });
+  // Every value counts as sent, repeated ones too, as the objects of the subject search.
+  const inValues = dto.properties.reduce(
+    (total, property) => total + (property.in?.length ?? 0),
+    0,
+  );
+  if (inValues > limits.maxInValues) {
+    throw new BadRequestException(
+      `shape.properties must contain at most ${limits.maxInValues} in values together`,
+    );
+  }
 
   return {
     id: dto.id,

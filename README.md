@@ -127,7 +127,7 @@ Every route except `GET /health` and the OpenAPI document requires a client cred
 
 The HTTP request body limit is configurable through `HTTP_BODY_LIMIT_BYTES` (default `8388608`, i.e. 8 MiB; at most 64 MiB). It applies to all routes, including the transactional `POST /triples/batch`; a body above the configured limit returns `413` before any processing or storage starts. A JSON body may nest at most 32 levels of objects and arrays; a deeper one returns `400` before it is validated.
 
-The arrays of a request have maxima of their own, each a setting; a request above one returns `400` with the maximum before anything is read or written ([`docs/api/api-layer.md`](docs/api/api-layer.md#batch-behavior-of-post-triplesbatch)):
+The arrays of a request and the `offset` of `GET /triples` have maxima of their own, each a setting; a request above one returns `400` with the maximum before anything is read or written ([`docs/api/api-layer.md`](docs/api/api-layer.md#batch-behavior-of-post-triplesbatch)). The page size of the subject reads refuses nothing: it splits a read into pages.
 
 | Setting | Bounds | Default |
 | --- | --- | --- |
@@ -138,7 +138,7 @@ The arrays of a request have maxima of their own, each a setting; a request abov
 | `TRIPLE_QUERY_MAX_OFFSET` | the `offset` of `GET /triples`; a deeper page follows `nextCursor` | `100000` |
 | `TRIPLE_SUBJECT_PAGE_SIZE` | the triples in one response of `GET /triples/subjects/:subjectValueListId` and its predicate route | `10000` |
 | `VALIDATION_SHAPE_MAX_PROPERTIES` | the `properties` of the JSON shape of `POST /validation/subjects/:subjectValueListId` | `1000` |
-| `VALIDATION_SHAPE_MAX_IN_VALUES` | the `in` values of one of those properties | `1000` |
+| `VALIDATION_SHAPE_MAX_IN_VALUES` | the `in` values of all those properties together | `10000` |
 
 The defaults of the batch and the transaction are those of `SHACL_MAX_DATA_TRIPLES`: a client may write or replace a whole dataset in one request.
 

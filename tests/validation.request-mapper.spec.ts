@@ -8,7 +8,7 @@ import { toShapeDefinition as toShapeDefinitionWithin } from '../src/api/validat
 
 /** The mapper with the default maxima of `VALIDATION_SHAPE_MAX_PROPERTIES` and `..._IN_VALUES`. */
 const toShapeDefinition = (shape: Parameters<typeof toShapeDefinitionWithin>[0]) =>
-  toShapeDefinitionWithin(shape, { maxProperties: 1000, maxInValues: 1000 });
+  toShapeDefinitionWithin(shape, { maxProperties: 1000, maxInValues: 10000 });
 
 describe('validation request mapper', () => {
   // #151: the arrays of a JSON shape are bounded by settings.
@@ -25,13 +25,14 @@ describe('validation request mapper', () => {
     const limits = { maxProperties: 2, maxInValues: 3 };
 
     expect(
-      toShapeDefinitionWithin(shape([property(3), property(1)]), limits).properties,
+      toShapeDefinitionWithin(shape([property(2), property(1)]), limits).properties,
     ).toHaveLength(2);
     expect(() =>
       toShapeDefinitionWithin(shape([property(1), property(1), property(1)]), limits),
     ).toThrow(new BadRequestException('shape.properties must contain at most 2 properties'));
-    expect(() => toShapeDefinitionWithin(shape([property(1), property(4)]), limits)).toThrow(
-      new BadRequestException('shape.properties[1].in must contain at most 3 values'),
+    // The in values count over all properties, as the objects of the subject search do.
+    expect(() => toShapeDefinitionWithin(shape([property(2), property(2)]), limits)).toThrow(
+      new BadRequestException('shape.properties must contain at most 3 in values together'),
     );
   });
 

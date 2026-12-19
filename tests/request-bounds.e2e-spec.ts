@@ -24,7 +24,7 @@ const BOUNDS = {
   TRIPLE_QUERY_MAX_OFFSET: '5',
   TRIPLE_SUBJECT_PAGE_SIZE: '2',
   VALIDATION_SHAPE_MAX_PROPERTIES: '2',
-  VALIDATION_SHAPE_MAX_IN_VALUES: '2',
+  VALIDATION_SHAPE_MAX_IN_VALUES: '3',
 };
 
 const SUBJECT = 'https://example.org/Bounds/1';
@@ -119,27 +119,44 @@ describe('request bounds', () => {
   });
 
   it('pages the subject reads by TRIPLE_SUBJECT_PAGE_SIZE triples with nextCursor', async () => {
+    // Five triples of one subject are three pages, the middle one full; two of another are one page.
+    const OTHER = 'https://example.org/Bounds/2';
     await post('/triples/batch', { items: triples(3) });
-    await post('/triples', triple(9, 'https://example.org/Bounds/2'));
-    const subjectId = (
-      await get(`/triples?subjectType=uri&subjectValue=${encodeURIComponent(SUBJECT)}&limit=1`)
-    ).json<{ items: { subjectValueListId: string; predicateValueListId: string }[] }>().items[0]!;
+    await post('/triples/batch', { items: [triple(3), triple(4)] });
+    await post('/triples/batch', { items: [triple(7, OTHER), triple(8, OTHER)] });
+    type Ids = { items: { subjectValueListId: string; predicateValueListId: string }[] };
+    const idsOf = async (subject: string) =>
+      (
+        await get(`/triples?subjectType=uri&subjectValue=${encodeURIComponent(subject)}&limit=1`)
+      ).json<Ids>().items[0]!;
+    const routes = ({ subjectValueListId, predicateValueListId }: Ids['items'][number]) => [
+      `/triples/subjects/${subjectValueListId}`,
+      `/triples/subjects/${subjectValueListId}/predicates/${predicateValueListId}`,
+    ];
+    type Page = { items: { object: { rawValue: string } }[]; limit: number; nextCursor?: string };
+    const values = (page: Page) => page.items.map((item) => item.object.rawValue);
 
-    for (const route of [
-      `/triples/subjects/${subjectId.subjectValueListId}`,
-      `/triples/subjects/${subjectId.subjectValueListId}/predicates/${subjectId.predicateValueListId}`,
-    ]) {
-      type Page = { items: { object: { rawValue: string } }[]; limit: number; nextCursor?: string };
+    for (const route of routes(await idsOf(SUBJECT))) {
       const first = (await get(route)).json<Page>();
-      expect(first.items.map((item) => item.object.rawValue)).toEqual(['0', '1']);
+      expect(values(first)).toEqual(['0', '1']);
       expect(first.limit).toBe(2);
       expect(first.nextCursor).toEqual(expect.any(String));
 
-      const last = (await get(`${route}?cursor=${first.nextCursor}`)).json<Page>();
-      expect(last.items.map((item) => item.object.rawValue)).toEqual(['2']);
+      const middle = (await get(`${route}?cursor=${first.nextCursor}`)).json<Page>();
+      expect(values(middle)).toEqual(['2', '3']);
+      expect(middle.nextCursor).toEqual(expect.any(String));
+
+      const last = (await get(`${route}?cursor=${middle.nextCursor}`)).json<Page>();
+      expect(values(last)).toEqual(['4']);
       expect(last).not.toHaveProperty('nextCursor');
 
       expect((await get(`${route}?cursor=abc`)).statusCode).toBe(400);
+    }
+    // A subject of exactly one page has no nextCursor, which would lead to an empty page.
+    for (const route of routes(await idsOf(OTHER))) {
+      const only = (await get(route)).json<Page>();
+      expect(values(only)).toEqual(['7', '8']);
+      expect(only).not.toHaveProperty('nextCursor');
     }
   });
 
@@ -161,14 +178,14 @@ describe('request bounds', () => {
         },
       });
 
-    expect((await validate([property(2), property(2)])).statusCode).toBe(200);
+    expect((await validate([property(2), property(1)])).statusCode).toBe(200);
     expectRefused(
       await validate([property(1), property(1), property(1)]),
       'shape.properties must contain at most 2 properties',
     );
     expectRefused(
-      await validate([property(1), property(3)]),
-      'shape.properties[1].in must contain at most 2 values',
+      await validate([property(2), property(2)]),
+      'shape.properties must contain at most 3 in values together',
     );
   });
 });

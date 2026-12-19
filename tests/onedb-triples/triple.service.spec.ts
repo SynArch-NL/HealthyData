@@ -592,6 +592,13 @@ describe('TripleService reads', () => {
     });
     expect(last.items.map((triple) => triple.tripleId)).toEqual(['4']);
     expect(last).not.toHaveProperty('nextCursor');
+    // A page that holds exactly the rest names no cursor, which would lead to an empty page.
+    const exact = await store.service.getExpandedTriplesBySubject(subjectValueListId, {
+      ...page,
+      limit: 3,
+    });
+    expect(exact.items.map((triple) => triple.tripleId)).toEqual(['1', '2', '4']);
+    expect(exact).not.toHaveProperty('nextCursor');
     const { items: triples } = await store.service.getExpandedTriplesBySubjectAndPredicate(
       subjectValueListId,
       predicateValueListId,

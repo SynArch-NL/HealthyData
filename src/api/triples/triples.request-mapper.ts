@@ -124,7 +124,8 @@ export function toCreateTripleBatchInput(
 ): TripleBatchCreateRequest {
   const mode = dto.mode ?? 'all-or-nothing';
   assertAtMost(dto.items, limits.maxItems, 'items', 'items');
-  if (mode === 'best-effort') {
+  // As TripleService: every mode but all-or-nothing writes each item on its own.
+  if (mode !== 'all-or-nothing') {
     assertAtMost(
       dto.items,
       limits.maxBestEffortItems,

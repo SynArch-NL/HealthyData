@@ -127,9 +127,10 @@ const envSchema = z
     // the rest by nextCursor.
     TRIPLE_SUBJECT_PAGE_SIZE: z.coerce.number().int().min(1).max(100000).default(10000),
     // The JSON shape of POST /validation/subjects/:id: at most this many properties, and this many
-    // sh:in values in one property.
+    // sh:in values over all of them. The worker gets the shape beside the stored data, and two
+    // triples per sh:in value; 50,000 values took 3.1 s and 100,000 ran out of the default heap.
     VALIDATION_SHAPE_MAX_PROPERTIES: z.coerce.number().int().min(1).max(10000).default(1000),
-    VALIDATION_SHAPE_MAX_IN_VALUES: z.coerce.number().int().min(1).max(100000).default(1000),
+    VALIDATION_SHAPE_MAX_IN_VALUES: z.coerce.number().int().min(1).max(50000).default(10000),
     SHACL_MUTATION_TIMEOUT_MS: z.coerce.number().int().min(1).default(30000),
     SHACL_AUDIT_TIMEOUT_MS: z.coerce.number().int().min(1).default(300000),
     SHACL_MAX_DATA_TRIPLES: z.coerce.number().int().min(1).default(250000),
@@ -250,7 +251,6 @@ export function parseEnv(env: NodeJS.ProcessEnv): AppConfig {
   throw new Error(`Invalid environment configuration: ${details}`);
 }
 
-/** Settings that are allowed but deserve a line in the log at startup. */
 /**
  * The triples a full validation can hold in a worker heap of `heapMb` MiB, with a margin of 25%.
  * Measured on 2026-12-19 (#151, `docs/commits/2026-12-19-request-bounds.md`): a full validation
@@ -259,6 +259,8 @@ export function parseEnv(env: NodeJS.ProcessEnv): AppConfig {
 export function workerHeapHolds(heapMb: number): number {
   return Math.max(0, Math.floor((heapMb - 64) * 265));
 }
+
+/** Settings that are allowed but deserve a line in the log at startup. */
 
 export function configurationWarnings(config: AppConfig): string[] {
   const warnings: string[] = [];
@@ -320,9 +322,14 @@ export function configurationWarnings(config: AppConfig): string[] {
   }
   const holds = workerHeapHolds(config.SHACL_WORKER_MAX_OLD_GENERATION_MB);
   if (config.SHACL_MAX_DATA_TRIPLES > holds) {
+    // The largest heap the schema takes cannot hold more than workerHeapHolds(65536).
     const needed = Math.ceil(config.SHACL_MAX_DATA_TRIPLES / 265) + 64;
+    const advice =
+      needed <= 65536
+        ? `Set SHACL_WORKER_MAX_OLD_GENERATION_MB to at least ${needed}, or lower SHACL_MAX_DATA_TRIPLES.`
+        : 'Lower SHACL_MAX_DATA_TRIPLES.';
     warnings.push(
-      `SHACL_MAX_DATA_TRIPLES=${config.SHACL_MAX_DATA_TRIPLES} is more than a worker heap of ${config.SHACL_WORKER_MAX_OLD_GENERATION_MB} MiB holds with a margin (about ${holds} triples): a full validation of a store that size can run out of the heap. Set SHACL_WORKER_MAX_OLD_GENERATION_MB to at least ${needed}, or lower SHACL_MAX_DATA_TRIPLES.`,
+      `SHACL_MAX_DATA_TRIPLES=${config.SHACL_MAX_DATA_TRIPLES} is more than a worker heap of ${config.SHACL_WORKER_MAX_OLD_GENERATION_MB} MiB holds with a margin (about ${holds} triples): a full validation of a store that size can run out of the heap. ${advice}`,
     );
   }
   if (

@@ -24,7 +24,7 @@ import {
 const filterInput = (dto: Parameters<typeof toTripleFilterInput>[0]) =>
   toTripleFilterInput(dto, { maxOffset: 100000 });
 const batchInput = (dto: Parameters<typeof toCreateTripleBatchInput>[0]) =>
-  toCreateTripleBatchInput(dto, { maxItems: 10000, maxBestEffortItems: 100 });
+  toCreateTripleBatchInput(dto, { maxItems: 250000, maxBestEffortItems: 100 });
 
 /** The mapper with the default maxima of `TRIPLE_SEARCH_MAX_PATTERNS` and `TRIPLE_SEARCH_MAX_OBJECTS`. */
 const searchInput = (dto: Parameters<typeof toSubjectGraphSearchInput>[0]) =>

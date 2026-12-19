@@ -82,7 +82,7 @@ describe('DTO validation metadata', () => {
           'ShapeDefinitionDto.properties':
             'the limit is a setting, VALIDATION_SHAPE_MAX_PROPERTIES, which the shape mapper checks',
           'ShapePropertyDefinitionDto.in':
-            'the limit is a setting, VALIDATION_SHAPE_MAX_IN_VALUES, which the shape mapper checks',
+            'the limit is a setting over all properties, VALIDATION_SHAPE_MAX_IN_VALUES, which the shape mapper checks',
           'SubjectGraphSearchDto.patterns':
             'the limit is a setting, TRIPLE_SEARCH_MAX_PATTERNS, which the search checks',
           'SubjectGraphPatternDto.objects':

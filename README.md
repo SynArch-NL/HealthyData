@@ -34,7 +34,7 @@ src/
   infrastructure/tls/     the HTTPS listener's certificate and its reload
   infrastructure/onedb-values/   typed-value mapping, storage and reads
   infrastructure/onedb-triples/  triple orchestration (TripleService) and its SQL (TripleRepository)
-  validation/             SHACL Core validation (validation/shacl) and class-validator rules of the DTOs
+  validation/             SHACL Core validation (validation/shacl, with the repositories of its reads) and class-validator rules of the DTOs
 tests/
 sql/
 ```

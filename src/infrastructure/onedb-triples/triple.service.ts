@@ -111,13 +111,15 @@ export class TripleService {
         ]);
         // The graphs of the touched subjects, read by term. A literal subject that cannot be looked
         // up by its value (UnreadableNode) is found in the whole dataset, as full validation reads
-        // it.
+        // it; a dry run validates with that read instead of a second one.
+        let whole: CoreTriple[] | undefined;
         const graphs = await core.datasets
           .reader(executor)
           .triplesOfSubjects(subjects)
           .catch(async (error: unknown) => {
             if (!(error instanceof UnreadableNode)) throw error;
-            return core.datasets.read(executor, core.config.SHACL_MAX_DATA_TRIPLES);
+            whole = await core.datasets.read(executor, core.config.SHACL_MAX_DATA_TRIPLES);
+            return whole;
           });
         const hash = stateHash(graphs, subjects);
         if (request.expectedStateHash && request.expectedStateHash !== hash)
@@ -135,10 +137,11 @@ export class TripleService {
         if (request.dryRun) {
           return {
             ...counts,
-            validation: await core.validatePlanned(executor, {
-              deleted: deletedTriples,
-              inserted: inserts,
-            }),
+            validation: await core.validatePlanned(
+              executor,
+              { deleted: deletedTriples, inserted: inserts },
+              whole,
+            ),
           };
         }
         const since = await core.datasets.lastTripleId(executor);
@@ -640,13 +643,8 @@ export class TripleService {
   private async createTripleInTransaction(
     input: TripleCreateInput,
     executor: QueryExecutor,
-    valueListIdsByValue?: Map<string, string>,
   ): Promise<ResolvedTripleValueListIds & { tripleId: string }> {
-    const resolvedValues = await this.resolveTripleValuesInTransaction(
-      input,
-      executor,
-      valueListIdsByValue,
-    );
+    const resolvedValues = await this.resolveTripleValuesInTransaction(input, executor);
     const tripleId = await this.tripleRepository.insertTriple(
       resolvedValues.subjectValueListId,
       resolvedValues.predicateValueListId,
@@ -663,21 +661,9 @@ export class TripleService {
   private async resolveTripleValuesInTransaction(
     input: TripleCreateInput,
     executor: QueryExecutor,
-    valueListIdsByValue?: Map<string, string>,
   ): Promise<ResolvedTripleValueListIds> {
-    const storeValue = async (
-      value: Parameters<ValueStorageService['storeValueInTransaction']>[1],
-    ): Promise<string> => {
-      const cacheKey = storageInputKey(value);
-      const cached = valueListIdsByValue?.get(cacheKey);
-      if (cached) {
-        return cached;
-      }
-
-      const stored = await this.valueStorageService.storeValueInTransaction(executor, value);
-      valueListIdsByValue?.set(cacheKey, stored);
-      return stored;
-    };
+    const storeValue = (value: Parameters<ValueStorageService['storeValueInTransaction']>[1]) =>
+      this.valueStorageService.storeValueInTransaction(executor, value);
     const subjectValueListId = await storeValue(toStoredValueInput(input.subject, 'subject'));
     const predicateValueListId = await storeValue(toStoredValueInput(input.predicate, 'predicate'));
     const objectValueListId = await storeValue(toStoredValueInput(input.object, 'object'));

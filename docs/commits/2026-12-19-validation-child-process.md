@@ -23,14 +23,16 @@ When a worker thread reaches its heap limit, Node terminates it. If the allocati
     - otherwise: a retryable `ValidationEngineFailure`.
   - `ProcessErrorOutput` notes the heap error anywhere in the stream, because V8 writes it before a native stack trace that can be longer than the 4,096 characters kept.
   - A timeout and the shutdown end the process with `SIGKILL`.
+  - A process that does not start answers one engine failure. A validation that cannot be sent because the process's channel has closed is a retryable one: a retry starts a new process.
 - `src/validation/shacl/core-worker-source.ts`:
   - the program uses `process.on('message')` and `process.send` instead of `parentPort`;
   - it ends when its channel closes;
   - it handles each message in its own turn of the event loop, as a worker thread's port delivered them. Without that, an error that ends the process could come after the next message had started.
-- `tests/validation/worker-recovery.spec.ts`: the recovery tests stop and crash the process instead of the thread.
+- `tests/validation/worker-recovery.spec.ts` and `tests/validation/report-contract.spec.ts`: the tests stop and crash the process instead of the thread.
 - `tests/validation/worker-process.spec.ts` (new):
   - a validation that runs out of a 64 MiB heap answers `503` `ValidationResourceLimit`, and the next one runs in a new process;
   - the process gets the heap, the stack and none of HD's environment;
+  - a process that does not start answers `503` once, and the next validation starts one;
   - it ends when its channel closes;
   - `ProcessErrorOutput` tells the heap error, also behind a long stack trace and across chunks.
 - `docs/architecture/adr-0012-validation-in-a-child-process.md` (new), and its row in the decision index.
@@ -55,7 +57,7 @@ When a worker thread reaches its heap limit, Node terminates it. If the allocati
   - chains of 3,000 and 5,000 nested `sh:node` shapes validate on both;
   - one of 6,000 answers an engine failure on both.
   - Without `--stack-size`, the child failed at 3,000.
-- Review: REVIEW.
+- Review: the independent review of the pull request; its outcome follows with the commit of its fixes.
 
 ## Remarks
 

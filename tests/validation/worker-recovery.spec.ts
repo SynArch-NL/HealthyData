@@ -124,7 +124,7 @@ describe('the validation worker after a failure', () => {
     const [refusal] = await Promise.allSettled([interrupted, stop(first)]);
     expect(refusal).toMatchObject({
       status: 'rejected',
-      reason: { status: 503, response: { code: 'ValidationEngineFailure' } },
+      reason: { status: 503, response: { code: 'ValidationEngineFailure', retryable: true } },
     });
     await expectToValidateAgain(service, first);
   });
@@ -137,15 +137,37 @@ describe('the validation worker after a failure', () => {
 
     // The worker's message handler cannot read null: the rejection that nothing handles ends the process.
     first.send(null as never);
+    // A new process would crash the same way: not retryable.
     await expect(service.validate(endless)).rejects.toMatchObject({
+      status: 503,
+      response: { code: 'ValidationEngineFailure', retryable: false },
+    });
+    await ended(first);
+    expect(warn.mock.calls).toEqual([
+      [expect.stringMatching(/^SHACL validation engine failure: TypeError: /)],
+    ]);
+    await expectToValidateAgain(service, first);
+  });
+
+  it('handles one message per turn, so that a crash ends it before the next validation runs', async () => {
+    vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const service = engine(3000);
+    expect((await service.validate(conforming)).valid).toBe(true);
+    const first = workerOf(service)!;
+
+    // Both messages wait in the channel until the process goes on, and arrive in one read. Handled
+    // in the same turn, the endless validation would start before the crash of the first could end
+    // the process, and the answer would be the time limit.
+    first.kill('SIGSTOP');
+    first.send(null as never);
+    const next = service.validate(endless);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    first.kill('SIGCONT');
+    await expect(next).rejects.toMatchObject({
       status: 503,
       response: { code: 'ValidationEngineFailure' },
     });
     await ended(first);
-    expect(warn.mock.calls).toEqual([
-      [expect.stringMatching(/^SHACL validation engine failure: /)],
-    ]);
-    await expectToValidateAgain(service, first);
   });
 });
 

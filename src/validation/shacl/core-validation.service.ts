@@ -386,7 +386,13 @@ export class CoreValidationService implements OnModuleDestroy {
       new Promise<ShapeValidationResult>((resolve, reject) => {
         // A worker started now would outlive the shutdown.
         if (this.stopped) return reject(this.engineFailure('The service is shutting down', true));
-        const worker = (this.worker ??= this.startWorker());
+        let worker: ChildProcess;
+        try {
+          worker = this.worker ??= this.startWorker();
+        } catch (error) {
+          // Node throws a failed start that it does not report as an `error` event, such as ENOMEM.
+          return reject(this.engineFailure(error instanceof Error ? error.message : String(error)));
+        }
         const timeout = setTimeout(
           () => {
             this.worker = undefined;
@@ -432,8 +438,8 @@ export class CoreValidationService implements OnModuleDestroy {
           reject(this.engineFailure(error.message, retryable));
         };
         // The process ended during the validation. V8 ends a process that runs out of its heap
-        // (#248): that is a resource limit, as the triple limit is. A crash is an engine failure;
-        // an end without one, such as a signal from outside, may be retried with a new process.
+        // (#248): that is a resource limit, as the triple limit is. An error or a crash would end a
+        // new process the same way; only a process stopped from outside may be retried.
         const onClose = (code: number | null, signal: NodeJS.Signals | null) => {
           cleanup();
           this.worker = undefined;
@@ -443,7 +449,10 @@ export class CoreValidationService implements OnModuleDestroy {
               ? validationUnavailable('ValidationResourceLimit', 'SHACL worker heap limit exceeded')
               : failure !== undefined
                 ? this.engineFailure(failure)
-                : this.engineFailure('Validation worker exited: ' + (signal ?? code), true),
+                : this.engineFailure(
+                    'Validation worker exited: ' + (signal ?? code),
+                    stoppedFromOutside(code, signal),
+                  ),
           );
         };
         // Before the listeners of startWorker, which then see that this validation has handled the
@@ -451,6 +460,9 @@ export class CoreValidationService implements OnModuleDestroy {
         worker.once('message', onMessage);
         worker.prependOnceListener('error', onError);
         worker.prependOnceListener('close', onClose);
+        // A process that could not start for lack of file descriptors has no channel, and its
+        // `error` event follows; one whose channel has closed ends, and `close` follows.
+        if (!worker.connected) return;
         worker.send(
           {
             triples,
@@ -630,6 +642,22 @@ export function workerEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
     ),
   );
 }
+
+/**
+ * Whether a validation process that ended without an error was stopped from outside, so that a
+ * new process may succeed: a signal that asks it to stop (`SIGKILL` also from the system's
+ * out-of-memory killer), or its own end when its channel closed. A crash signal (`SIGSEGV`,
+ * `SIGABRT`, …) or an exit code would end a new process the same way.
+ */
+export function stoppedFromOutside(code: number | null, signal: NodeJS.Signals | null): boolean {
+  return signal === null ? code === 0 : STOP_SIGNALS.has(signal);
+}
+const STOP_SIGNALS: ReadonlySet<NodeJS.Signals> = new Set([
+  'SIGTERM',
+  'SIGKILL',
+  'SIGINT',
+  'SIGHUP',
+]);
 
 /** Ends a validation process and waits until it has. */
 function stopProcess(worker: ChildProcess): Promise<void> {

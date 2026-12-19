@@ -24,19 +24,23 @@ Every client of that HD lost it until it was restarted.
 2. **Everything else stays.** There is one process, with the same queue, time limits, report limits and capabilities, and the setting keeps its name.
 3. **A process that ends during a validation answers by why it ended:**
    - out of its heap, which V8 writes to its standard error: `503` `ValidationResourceLimit`;
-   - an error that ended it: `503` `ValidationEngineFailure`;
-   - any other end, such as a signal from outside: a retryable `ValidationEngineFailure`.
+   - an error, a crash signal such as `SIGSEGV` or `SIGABRT`, or an exit code: `503` `ValidationEngineFailure`, not retryable, because a new process would end the same way;
+   - a signal that stops it (`SIGTERM`, `SIGKILL`, `SIGINT`, `SIGHUP`), as at shutdown, or its own end when its channel closed: a retryable `ValidationEngineFailure`. The system's out-of-memory killer also stops a process with `SIGKILL`.
+
+   A process that does not start answers one `ValidationEngineFailure`, also when the system has no file descriptors or memory for it.
 
    The next validation starts a new process.
-4. **The process gets none of HD's settings.** Its environment holds only `TZ`, `LANG` and `LC_*`, so not the database password or the clients. It ends when its channel to HD closes, so it does not outlive HD.
+4. **The process gets none of HD's settings.** Its environment holds only `TZ`, `LANG` and `LC_*`, so not the database password or the clients. It ends when its channel to HD closes: at once when it is idle, and after its validation when it is busy.
 
 ## Consequences
 
 - **A validation that runs out of its heap ends only the child.** HD answers `503` and goes on. Of three full validations of 1,000,000 triples at 2,048 MiB, all three ended the child, and HD answered each.
 - **Time is unchanged.** A full validation of 250,000 triples took 5.7–6.1 s, against 5.7–5.8 s in the worker thread.
-- **Memory is split over two processes.** At 250,000 triples and the default heap, HD's process peaked at about 360 MiB and the child at about 1,045 MiB: about 1.4 GB together, against 1.25 GB in one process before. A container's memory limit counts both. When the system must end a process for memory, the child is the larger one.
+- **Memory is split over two processes.** At 250,000 triples and the default heap, HD's process peaked at about 360 MiB and the child at about 1,045 MiB: at most about 1,400 MiB together, as the two peaks need not coincide, against about 1,250 MiB in one process before. A container's memory limit counts both. When the system must end a process for memory, the child is the larger one.
+- **A busy child can outlive HD.** When HD ends abruptly (`SIGKILL`, a crash) during a validation, the child goes on until the validation is done, without HD's time limit. A validation that does not end, such as a backtracking `sh:pattern`, goes on until something ends the process. In HD's image, HD is the container's first process, so the end of the container ends the child as well; so does a service manager that stops HD's whole process group or control group. A deployment that runs HD under a supervisor that ends only HD's own process stops the child itself.
+- **Running out of the heap aborts the child.** V8 ends it with `SIGABRT`. A system that keeps core dumps writes one for each such validation, of about the heap's size, with the validated data in it. The Docker stack sets HD's core limit to 0 (`ulimits: core: 0`); an installation that keeps core dumps does the same for HD.
 - **The container runs a second `node` process.** It runs only while HD runs, and only after the first validation. The image's first process is still `node dist/src/main.js` ([ADR 0010](adr-0010-reference-production-image.md)).
-- **The child's stack relies on the operating system.** Its main thread needs at least about 4 MiB of stack. Linux gives 8 MiB by default (`ulimit -s`), and HD's image does too. There, shapes nested as deep as in the worker thread validate: 5,000 nested `sh:node` shapes, while 6,000 answer an engine failure in both. With a smaller system stack, a deeper validation ends the child instead of failing in the engine; HD still answers `503`.
+- **The child's stack relies on the operating system.** Its main thread needs at least about 4 MiB of stack. Linux gives 8 MiB by default (`ulimit -s`), and so does the container runtime of the Docker stack; an image sets no such limit. There, shapes nested as deep as in the worker thread validate: 5,000 nested `sh:node` shapes, while 6,000 answer an engine failure in both. With a smaller system stack, a deeper validation ends the child instead of failing in the engine; HD still answers `503`.
 - **The program is still JavaScript in a string** ([#141](https://github.com/SynArch-NL/HealthyData/issues/141)). It now uses `process.on('message')` and `process.send`.
 
 ## Options considered

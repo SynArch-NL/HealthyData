@@ -7,6 +7,7 @@ import type { CoreDatasetRepository, CoreTriple } from '../../src/validation/sha
 import {
   CoreValidationService,
   ProcessErrorOutput,
+  stoppedFromOutside,
   workerEnvironment,
 } from '../../src/validation/shacl/core-validation.service';
 import { parseEnv } from '../../src/validation/env.schema';
@@ -15,16 +16,45 @@ import { parseEnv } from '../../src/validation/env.schema';
 // process and not HD (#248).
 
 const spawned = vi.hoisted(() => [] as SpawnOptions[]);
-/** A command that replaces Node's for the next process, which then does not start. */
-const missing = vi.hoisted(() => ({ command: undefined as string | undefined }));
+/**
+ * For the next process: a command that replaces Node's, which then does not start; the error of a
+ * start without file descriptors, which Node reports before the process has a channel; or one that
+ * Node throws, as for a start without memory.
+ */
+const missing = vi.hoisted(() => ({
+  command: undefined as string | undefined,
+  descriptors: false,
+  memory: false,
+}));
 vi.mock('node:child_process', async (actual) => {
   const module = await actual<typeof import('node:child_process')>();
+  const { EventEmitter } = await import('node:events');
   return {
     ...module,
     spawn: (command: string, args: string[], options: SpawnOptions) => {
       spawned.push(options);
       const replaced = missing.command;
       missing.command = undefined;
+      if (missing.memory) {
+        missing.memory = false;
+        throw Object.assign(new Error('spawn ENOMEM'), { code: 'ENOMEM' });
+      }
+      if (missing.descriptors) {
+        missing.descriptors = false;
+        // As Node's ChildProcess after EMFILE: no channel, no pipes, and the error on the next tick.
+        const child = Object.assign(new EventEmitter(), {
+          connected: false,
+          exitCode: null,
+          signalCode: null,
+          stdin: null,
+          stderr: null,
+          kill: () => false,
+        });
+        process.nextTick(() =>
+          child.emit('error', Object.assign(new Error('spawn EMFILE'), { code: 'EMFILE' })),
+        );
+        return child;
+      }
       return module.spawn(replaced ?? command, args, options);
     },
   };
@@ -82,6 +112,7 @@ afterEach(async () => {
   for (const service of services.splice(0)) await service.onModuleDestroy();
   spawned.splice(0);
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 });
 const workerOf = (service: CoreValidationService) =>
   (service as unknown as { worker: ChildProcess | undefined }).worker;
@@ -121,7 +152,6 @@ describe('the validation process', () => {
     const env = spawned[0]!.env!;
     expect(env).not.toHaveProperty('DB_PASSWORD');
     expect(env.TZ).toBe('Europe/Amsterdam');
-    vi.unstubAllEnvs();
 
     expect(
       workerEnvironment({
@@ -151,7 +181,33 @@ describe('the validation process', () => {
     ]);
   });
 
-  it('ends when its channel to HD closes, so that it does not outlive HD', async () => {
+  it('answers 503 once when there are no file descriptors to start it, and the next starts one', async () => {
+    const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const service = engine();
+    missing.descriptors = true;
+    await expect(service.validate(dataset(1))).rejects.toMatchObject({
+      status: 503,
+      response: { code: 'ValidationEngineFailure', retryable: false },
+    });
+    expect((await service.validate(dataset(1))).valid).toBe(true);
+    expect(warn.mock.calls).toEqual([['SHACL validation engine failure: spawn EMFILE']]);
+  });
+
+  it('answers 503 when its start throws, and the next starts one', async () => {
+    const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const service = engine();
+    missing.memory = true;
+    await expect(service.validate(dataset(1))).rejects.toMatchObject({
+      status: 503,
+      response: { code: 'ValidationEngineFailure', retryable: false },
+    });
+    expect((await service.validate(dataset(1))).valid).toBe(true);
+    expect(warn.mock.calls).toEqual([['SHACL validation engine failure: spawn ENOMEM']]);
+  });
+
+  // An idle process would also end without its handler of the channel's close: nothing else keeps
+  // it running. A process in the middle of a validation ends only after it (ADR 0012).
+  it('ends when its channel to HD closes', async () => {
     const service = engine();
     await service.validate(dataset(1));
     const worker = workerOf(service)!;
@@ -160,6 +216,18 @@ describe('the validation process', () => {
     );
     worker.disconnect();
     expect(await closed).toBe(0);
+  });
+});
+
+describe('the end of a validation process without an error', () => {
+  it('may be retried only when the process was stopped from outside', () => {
+    for (const signal of ['SIGTERM', 'SIGKILL', 'SIGINT', 'SIGHUP'] as const)
+      expect(stoppedFromOutside(null, signal)).toBe(true);
+    expect(stoppedFromOutside(0, null)).toBe(true);
+    for (const signal of ['SIGSEGV', 'SIGABRT', 'SIGBUS', 'SIGILL', 'SIGFPE'] as const)
+      expect(stoppedFromOutside(null, signal)).toBe(false);
+    expect(stoppedFromOutside(1, null)).toBe(false);
+    expect(stoppedFromOutside(134, null)).toBe(false);
   });
 });
 

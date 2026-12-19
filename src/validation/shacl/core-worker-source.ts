@@ -8,7 +8,8 @@ import { REPORT_CODES, REPORT_MAX_CHARACTERS } from './validation-errors';
 /**
  * Plain JS keeps native ESM imports intact in the CommonJS build. No user code is executed. It runs
  * in a child process of HD (ADR 0012): it gets a validation over the IPC channel and sends the
- * answer back, and it ends when HD does.
+ * answer back. It ends when its channel to HD closes: at once when it is idle, and after its
+ * validation when it is busy, which does not end when HD ends abruptly (ADR 0012).
  */
 export const coreWorkerSource = String.raw`
 process.on('disconnect', () => process.exit(0));

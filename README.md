@@ -219,11 +219,14 @@ never a bypass. The error response carries the code in `code` (`ValidationEngine
 `ValidationTimeout`, `ValidationResourceLimit`, the last also when the worker runs out of its heap) and
 `retryable`, which is `false` for all three: the same request against the same data and shapes takes
 the same time and memory, and fails in the engine again. Only a validation whose worker was stopped
-from outside, as at shutdown, is a retryable `ValidationEngineFailure`. An engine failure answers with a
+from outside by a signal, as at shutdown or by the system's out-of-memory killer, is a retryable
+`ValidationEngineFailure`; a crash of the worker is not. An engine failure answers with a
 fixed message; the engine's own goes to the log. The worker caches compiled shapes by content hash, never data.
 The worker is a child process of HD ([ADR 0012](docs/architecture/adr-0012-validation-in-a-child-process.md)),
-which gets none of HD's environment: a validation that runs out of its heap ends that process, not HD,
-and the next validation starts a new one.
+which gets none of HD's settings: a validation that runs out of its heap ends that process, not HD,
+and the next validation starts a new one. That process aborts, so the Docker stack keeps no core dumps
+of HD's container (`ulimits: core: 0`): a core would hold the validated data. An installation that keeps
+core dumps does the same.
 Defaults: 30 seconds of engine execution per mutation, 5 minutes for an audit,
 250,000 stored triples and a worker heap limit of 1,024 MiB.
 All four are configurable through the SHACL environment variables; the heap through

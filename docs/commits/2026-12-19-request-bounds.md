@@ -61,7 +61,7 @@ The default worker heap goes from 512 to 1,024 MiB: by measurement the smaller o
 - The defaults were chosen from what the known consumers send today ([#241](https://github.com/SynArch-NL/HealthyData/issues/241)):
   - The largest batch and transaction write or replace a whole dataset of up to about 200,000 triples in one request, so those maxima default to 250,000, the default triple limit.
   - The largest subject read holds about 1,800 triples, against a page of 10,000.
-  - No consumer sends a best-effort batch, an `offset` or a JSON shape.
+  - No consumer sends a best-effort batch or a JSON shape. One consumer's tool that fingerprints the whole store paged `GET /triples` by `offset`, which stops at 100,000 by default; it pages by cursor before this change reaches it. Deeper pages are read by cursor, which costs the same for every page.
 - The heap was measured on synthetic data, on Node 22, with the build of this branch's base:
   - The data: 745 shape triples (14 node shapes with about 100 property shapes using `sh:datatype`, `sh:minCount`, `sh:maxCount`, `sh:class`, `sh:in`, `sh:pattern` and `sh:nodeKind`), and resources of 12 classes with about 10 triples each (strings, integers, booleans, dates, date-times, language-tagged strings and links).
   - Each run was a full validation in the default mode (`assertWritten`), in a fresh process, with data that conforms and with 5% of the resources violating a shape.

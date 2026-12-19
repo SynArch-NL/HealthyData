@@ -361,9 +361,10 @@ describe.each([
       expect(contents(store).filter((triple) => triple.startsWith('ex:a'))).toEqual([
         'ex:a ex:status final',
       ]);
-      // One validation, of the store as written. Full validation reads it before the write, for the hash, and after it.
+      // One validation, of the store as written. Full validation reads the whole store once, to
+      // validate it; the hash needs only the touched subjects' graphs (#143).
       expect([read.mock.calls.length, validate.mock.calls.length]).toEqual([
-        incremental ? 0 : 2,
+        incremental ? 0 : 1,
         1,
       ]);
       expect(store.transactions).toEqual(['lock', 'commit', 'lock', 'commit']);

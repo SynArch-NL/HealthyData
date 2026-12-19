@@ -1,61 +1,12 @@
 import { Body, Controller, HttpCode, Inject, Post } from '@nestjs/common';
-import { Type } from 'class-transformer';
-import {
-  IsArray,
-  IsBoolean,
-  IsDefined,
-  IsObject,
-  IsOptional,
-  Matches,
-  ValidateNested,
-} from 'class-validator';
-import {
-  ApiOkResponse,
-  ApiOperation,
-  ApiProperty,
-  ApiPropertyOptional,
-  ApiTags,
-} from '@nestjs/swagger';
+import { ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { RequireScopes } from '../../auth/require-scopes.decorator';
 import { APP_CONFIG } from '../../config/config.constants';
 import { TripleService } from '../../infrastructure/onedb-triples/triple.service';
-import { IsDatabaseId } from '../../validation/database-id.validator';
-import { CreateTripleDto } from './triples.contracts';
+import { TripleTransactionDto } from './triples.contracts';
 import { assertAtMost, toCreateTripleInput } from './triples.request-mapper';
 import type { AppConfig } from '../../config/env.schema';
 import { toShapeValidationResponseDto } from '../validation/validation.contracts';
-
-export class TripleTransactionDto {
-  @ApiProperty({
-    type: [String],
-    description:
-      'Exact existing triple IDs to delete; no pattern deletes. At most TRIPLE_TRANSACTION_MAX_DELETES (default 250,000).',
-  })
-  @IsArray()
-  @IsDatabaseId({ each: true })
-  deleteTripleIds!: string[];
-  @ApiProperty({
-    type: () => CreateTripleDto,
-    isArray: true,
-    description: 'The triples to insert: at most TRIPLE_TRANSACTION_MAX_INSERTS (default 250,000).',
-  })
-  @IsDefined()
-  @IsArray()
-  @IsObject({ each: true })
-  @ValidateNested({ each: true })
-  @Type(() => CreateTripleDto)
-  insert!: CreateTripleDto[];
-  @ApiPropertyOptional({
-    description: 'Touched subject-graph SHA-256 from dry-run; required for commit.',
-  })
-  @IsOptional()
-  @Matches(/^[a-f0-9]{64}$/)
-  expectedStateHash?: string;
-  @ApiPropertyOptional({ default: false })
-  @IsOptional()
-  @IsBoolean()
-  dryRun?: boolean;
-}
 
 @ApiTags('triples')
 @Controller('triples')

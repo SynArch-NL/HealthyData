@@ -84,15 +84,11 @@ export class TripleService {
     const result = await this.databaseService.exclusiveTransaction(
       validationLock,
       async (executor) => {
-        // With incremental validation, only the triples that the change touches are read: the
-        // deleted ones and the graphs of the touched subjects. Otherwise the whole dataset, once.
-        const before = core.config.SHACL_INCREMENTAL_VALIDATION
-          ? undefined
-          : await core.datasets.read(executor, core.config.SHACL_MAX_DATA_TRIPLES);
+        // Only the triples that the change touches are read here: the deleted ones and the graphs
+        // of the touched subjects. The validation reads what its mode needs, so that a full
+        // validation reads the whole dataset once (#143).
         const deleted = new Set(request.deleteTripleIds);
-        const deletedTriples = before
-          ? before.filter((t) => deleted.has(t.id))
-          : await core.datasets.readByIds(executor, [...deleted]);
+        const deletedTriples = await core.datasets.readByIds(executor, [...deleted]);
         if (
           deleted.size !== request.deleteTripleIds.length ||
           deletedTriples.length !== deleted.size
@@ -115,16 +111,16 @@ export class TripleService {
         ]);
         // The graphs of the touched subjects, read by term. A literal subject that cannot be looked
         // up by its value (UnreadableNode) is found in the whole dataset, as full validation reads
-        // it.
-        const graphs =
-          before ??
-          (await core.datasets
-            .reader(executor)
-            .triplesOfSubjects(subjects)
-            .catch(async (error: unknown) => {
-              if (!(error instanceof UnreadableNode)) throw error;
-              return core.datasets.read(executor, core.config.SHACL_MAX_DATA_TRIPLES);
-            }));
+        // it; a dry run validates with that read instead of a second one.
+        let whole: CoreTriple[] | undefined;
+        const graphs = await core.datasets
+          .reader(executor)
+          .triplesOfSubjects(subjects)
+          .catch(async (error: unknown) => {
+            if (!(error instanceof UnreadableNode)) throw error;
+            whole = await core.datasets.read(executor, core.config.SHACL_MAX_DATA_TRIPLES);
+            return whole;
+          });
         const hash = stateHash(graphs, subjects);
         if (request.expectedStateHash && request.expectedStateHash !== hash)
           throw new ConflictException('Touched subject graphs have changed');
@@ -144,26 +140,18 @@ export class TripleService {
             validation: await core.validatePlanned(
               executor,
               { deleted: deletedTriples, inserted: inserts },
-              before,
+              whole,
             ),
           };
         }
         const since = await core.datasets.lastTripleId(executor);
-        if (deleted.size)
-          await executor.query('DELETE FROM "Triples" WHERE "id" = ANY($1::bigint[])', [
-            request.deleteTripleIds,
-          ]);
-        const valueCache = new Map<string, string>();
-        const insertedIds: string[] = [];
-        for (const input of request.insert)
-          insertedIds.push(
-            (await this.createTripleInTransaction(input, executor, valueCache)).tripleId,
-          );
+        await this.tripleRepository.deleteTriples(request.deleteTripleIds, executor);
+        const insertedIds = await this.insertTriplesInTransaction(request.insert, executor);
         // A commit validates once: the dataset as written, inside the transaction. A violation
         // throws, which rolls the whole transaction back.
         const validation = await core.assertWritten(executor, {
           deleted: deletedTriples,
-          insertedIds,
+          insertedIds: [...new Set(insertedIds)],
           since,
         });
         return { ...counts, validation };
@@ -501,49 +489,8 @@ export class TripleService {
           executor,
           preparedInputs.map((input, index) => inputTriple(input, `pending-${index}`)),
         );
-        const createdTripleIds: string[] = [];
-        const valueInputs = preparedInputs.flatMap((input) => [
-          toStoredValueInput(input.subject, 'subject'),
-          toStoredValueInput(input.predicate, 'predicate'),
-          toStoredValueInput(input.object, 'object'),
-        ]);
-        const valueListIds = await this.valueStorageService.storeValuesInTransaction(
-          executor,
-          valueInputs,
-        );
-        const resolvedInputs = preparedInputs.map(
-          (_, index): ResolvedTripleValueListIds => ({
-            subjectValueListId: valueListIds[3 * index]!,
-            predicateValueListId: valueListIds[3 * index + 1]!,
-            objectValueListId: valueListIds[3 * index + 2]!,
-          }),
-        );
-
-        // Each unique triple is written once; every input maps back to its stored triple by its
-        // values, so the request-level result keeps its shape.
-        const uniqueValuesByKey = new Map<string, ResolvedTripleValueListIds>();
-        for (const values of resolvedInputs) {
-          uniqueValuesByKey.set(tripleValueListKey(values), values);
-        }
         const since = await this.core.datasets.lastTripleId(executor);
-        const createdTriples = await this.tripleRepository.insertTriples(
-          [...uniqueValuesByKey.values()],
-          executor,
-        );
-        const createdTriplesByKey = new Map(
-          createdTriples.map((triple) => [tripleValueListKey(triple), triple]),
-        );
-
-        for (const values of resolvedInputs) {
-          const createdRecord = createdTriplesByKey.get(tripleValueListKey(values));
-          if (!createdRecord) {
-            throw new InternalServerErrorException(
-              'Bulk triple insert did not return a stored triple.',
-            );
-          }
-          createdTripleIds.push(createdRecord.id);
-        }
-
+        const createdTripleIds = await this.insertTriplesInTransaction(preparedInputs, executor);
         await this.core.assertWritten(executor, {
           deleted: [],
           insertedIds: [...new Set(createdTripleIds)],
@@ -625,6 +572,57 @@ export class TripleService {
     };
   }
 
+  /**
+   * Stores the values of the inputs and writes their triples with a fixed number of statements:
+   * those of `storeValuesInTransaction` and two for the triples, however many there are. Each input
+   * gets the id of its triple, also when the triple was stored already or occurs twice. The caller
+   * holds the validation lock and validates.
+   */
+  private async insertTriplesInTransaction(
+    inputs: readonly TripleCreateInput[],
+    executor: QueryExecutor,
+  ): Promise<string[]> {
+    const valueListIds = await this.valueStorageService.storeValuesInTransaction(
+      executor,
+      inputs.flatMap((input) => [
+        toStoredValueInput(input.subject, 'subject'),
+        toStoredValueInput(input.predicate, 'predicate'),
+        toStoredValueInput(input.object, 'object'),
+      ]),
+    );
+    const resolvedInputs = inputs.map(
+      (_, index): ResolvedTripleValueListIds => ({
+        subjectValueListId: valueListIds[3 * index]!,
+        predicateValueListId: valueListIds[3 * index + 1]!,
+        objectValueListId: valueListIds[3 * index + 2]!,
+      }),
+    );
+
+    // Each unique triple is written once; every input maps back to its stored triple by its
+    // values, so the request-level result keeps its shape.
+    const uniqueValuesByKey = new Map<string, ResolvedTripleValueListIds>();
+    for (const values of resolvedInputs) {
+      uniqueValuesByKey.set(tripleValueListKey(values), values);
+    }
+    const createdTriples = await this.tripleRepository.insertTriples(
+      [...uniqueValuesByKey.values()],
+      executor,
+    );
+    const createdTriplesByKey = new Map(
+      createdTriples.map((triple) => [tripleValueListKey(triple), triple]),
+    );
+
+    return resolvedInputs.map((values) => {
+      const createdRecord = createdTriplesByKey.get(tripleValueListKey(values));
+      if (!createdRecord) {
+        throw new InternalServerErrorException(
+          'Bulk triple insert did not return a stored triple.',
+        );
+      }
+      return createdRecord.id;
+    });
+  }
+
   private async createValidatedTripleInTransaction(
     input: TripleCreateInput,
     executor: QueryExecutor,
@@ -645,13 +643,8 @@ export class TripleService {
   private async createTripleInTransaction(
     input: TripleCreateInput,
     executor: QueryExecutor,
-    valueListIdsByValue?: Map<string, string>,
   ): Promise<ResolvedTripleValueListIds & { tripleId: string }> {
-    const resolvedValues = await this.resolveTripleValuesInTransaction(
-      input,
-      executor,
-      valueListIdsByValue,
-    );
+    const resolvedValues = await this.resolveTripleValuesInTransaction(input, executor);
     const tripleId = await this.tripleRepository.insertTriple(
       resolvedValues.subjectValueListId,
       resolvedValues.predicateValueListId,
@@ -668,21 +661,9 @@ export class TripleService {
   private async resolveTripleValuesInTransaction(
     input: TripleCreateInput,
     executor: QueryExecutor,
-    valueListIdsByValue?: Map<string, string>,
   ): Promise<ResolvedTripleValueListIds> {
-    const storeValue = async (
-      value: Parameters<ValueStorageService['storeValueInTransaction']>[1],
-    ): Promise<string> => {
-      const cacheKey = storageInputKey(value);
-      const cached = valueListIdsByValue?.get(cacheKey);
-      if (cached) {
-        return cached;
-      }
-
-      const stored = await this.valueStorageService.storeValueInTransaction(executor, value);
-      valueListIdsByValue?.set(cacheKey, stored);
-      return stored;
-    };
+    const storeValue = (value: Parameters<ValueStorageService['storeValueInTransaction']>[1]) =>
+      this.valueStorageService.storeValueInTransaction(executor, value);
     const subjectValueListId = await storeValue(toStoredValueInput(input.subject, 'subject'));
     const predicateValueListId = await storeValue(toStoredValueInput(input.predicate, 'predicate'));
     const objectValueListId = await storeValue(toStoredValueInput(input.object, 'object'));

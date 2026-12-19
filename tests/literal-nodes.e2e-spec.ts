@@ -1,6 +1,6 @@
 import { Test } from '@nestjs/testing';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AppModule } from '../src/app.module';
 import { configureHttpApp } from '../src/app.setup';
@@ -326,7 +326,13 @@ describe.each([false, true])('Literals as nodes, with incremental validation %s'
     expect(other.statusCode, other.body).toBe(201);
     await db.query(asRole('onedb_owner', `UPDATE "dtFloat" SET "value" = 'Infinity'::real`));
     const deletion = { deleteTripleIds: [storedId], insert: [] };
+    const read = vi.spyOn(CoreDatasetRepository.prototype, 'read');
     const dryRun = await transaction({ ...deletion, dryRun: true });
+    // Full validation validates with the read for the hash (#143). Incremental validation falls
+    // back to a full one for the node it cannot look up, and reads the dataset itself, as before;
+    // how often depends on whether it knows the shapes yet.
+    if (!incremental) expect(read).toHaveBeenCalledTimes(1);
+    read.mockRestore();
     expect(dryRun.statusCode, dryRun.body).toBe(200);
     // Another triple of that subject, written as SQL outside the API would, makes the dry run stale.
     await db.query(

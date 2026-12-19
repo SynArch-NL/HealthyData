@@ -19,9 +19,11 @@ const triple = (object: object) => ({ subject: iri(`${EX}s`), predicate: iri(`${
 
 // PostgreSQL's numeric holds at most 131,072 digits before the decimal point and 16,383 after it. A
 // value beyond them failed in PostgreSQL with 500, and a dry run accepted it (#178).
+// The parse of the datatype names the field it refuses (#140): `object` in the legacy style,
+// `object.value` in the others.
 const DECIMAL_MESSAGE =
-  'xsd:decimal values must have at most 131072 digits before the decimal point and 16383 after it';
-const INTEGER_MESSAGE = 'xsd:integer values must have at most 131072 digits';
+  'object must be an xsd:decimal of at most 131072 digits before the decimal point and 16383 after it';
+const INTEGER_MESSAGE = 'object.value must be an xsd:integer of at most 131072 digits';
 const tooManyFractionDigits = { type: 'decimal', value: `0.${'9'.repeat(16_384)}` };
 const tooManyIntegerDigits = { type: 'decimal', value: '9'.repeat(131_073) };
 const tooLongInteger = {

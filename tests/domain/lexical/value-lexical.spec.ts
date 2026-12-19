@@ -7,9 +7,7 @@ import {
   dateFromStoredDate,
   dateTimeFromStoredTimestamp,
   isCalendarDate,
-  looksLikeDateTimeLexicalForm,
   normalizeAndValidateDateTimeLiteral,
-  normalizeDateTimeForOneDbStorage,
 } from '../../../src/domain/lexical/date-time';
 import {
   isAbsoluteIri,
@@ -20,18 +18,17 @@ import {
 } from '../../../src/domain/lexical/uri';
 
 describe('shared lexical helpers', () => {
-  it('normalizes xsd:dateTime values consistently for API and OneDB storage paths', () => {
+  // The storage mapping writes this form as it is (tests/onedb-values/one-db-value.mapping.spec.ts).
+  it('normalizes an xsd:dateTime to UTC and refuses one without a time zone', () => {
     expect(normalizeAndValidateDateTimeLiteral('2026-04-15T15:45:00+02:00', 'object.value')).toBe(
       '2026-04-15T13:45:00.000Z',
     );
-    expect(
-      normalizeDateTimeForOneDbStorage('2026-04-15T15:45:00+02:00', 'xsd:dateTime values'),
-    ).toBe('2026-04-15 13:45:00.000');
-    expect(looksLikeDateTimeLexicalForm('2026-04-15T15:45:00+02:00')).toBe(true);
-    expect(looksLikeDateTimeLexicalForm('2026-04-15T15:45:00')).toBe(true);
     expect(() =>
       normalizeAndValidateDateTimeLiteral('2026-04-15T15:45:00', 'object.value'),
     ).toThrow(InvalidValueError);
+    expect(() =>
+      normalizeAndValidateDateTimeLiteral('2026-04-15T15:45:00', 'object.value'),
+    ).toThrow('object.value must include an explicit timezone offset or Z');
   });
 
   it.each([
@@ -83,9 +80,6 @@ describe('shared lexical helpers', () => {
       '2026-04-15T13:45:00.123Z',
     );
     expect(dateTimeFromStoredTimestamp('2026-04-15 13:45:00.1')).toBe('2026-04-15T13:45:00.100Z');
-    expect(
-      normalizeDateTimeForOneDbStorage('2026-04-15T13:45:00.123456Z', 'xsd:dateTime values'),
-    ).toBe('2026-04-15 13:45:00.123');
   });
 
   // Stored before HD refused them, or by SQL outside the API: read, so that they can be deleted.

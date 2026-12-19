@@ -165,31 +165,20 @@ describe('triples request mapper', () => {
     });
   });
 
-  it('rejects ambiguous string literals without an explicit RDF datatype', () => {
-    expect(() =>
-      toCreateTripleInput({
-        subject: { term: '<https://example.org/Observation/77>' },
-        predicate: { term: '<https://example.org/openEHR/value>' },
-        object: {
-          termType: 'literal',
-          value: '2',
-        },
-      }),
-    ).toThrow(BadRequestException);
-  });
-
-  it('rejects date-like string literals without an explicit RDF datatype', () => {
-    expect(() =>
-      toCreateTripleInput({
-        subject: { term: '<https://example.org/Observation/77>' },
-        predicate: { term: '<https://example.org/openEHR/value>' },
-        object: {
-          termType: 'literal',
-          value: '2026-04-15',
-        },
-      }),
-    ).toThrow(BadRequestException);
-  });
+  // #140, the owner's decision 1: a literal without a datatype is an xsd:string, whatever it looks
+  // like. These two were refused as look-alikes of a number and a date before.
+  it.each(['2', '2026-04-15'])(
+    'takes the string literal %j without an RDF datatype as an xsd:string',
+    (value) => {
+      expect(
+        toCreateTripleInput({
+          subject: { term: '<https://example.org/Observation/77>' },
+          predicate: { term: '<https://example.org/openEHR/value>' },
+          object: { termType: 'literal', value },
+        }).object,
+      ).toEqual({ type: 'string', value, rdfTermType: 'literal', rdfDatatype: 'xsd:string' });
+    },
+  );
 
   it('parses language-tagged literals as rdf:langString with a lower-case tag', () => {
     const subject = { term: '<https://example.org/Concept/1>' };
@@ -363,10 +352,12 @@ describe('triples request mapper', () => {
     });
   });
 
-  // The only check of the type: the storage mapping passes a boolean and a string on as they are (#139).
+  // The only check of the type: the storage mapping writes what the parse gave (#139, #140). A
+  // string that is no xsd:boolean form gets the message of the parse of every style.
   it.each([
-    ['boolean', 'yes', 'object must be a boolean-compatible value'],
-    ['boolean', '', 'object must be a boolean-compatible value'],
+    ['boolean', 'yes', 'object must be a valid xsd:boolean lexical form: true, false, 1 or 0'],
+    ['boolean', '', 'object must be a valid xsd:boolean lexical form: true, false, 1 or 0'],
+    ['boolean', 'TRUE', 'object must be a valid xsd:boolean lexical form: true, false, 1 or 0'],
     ['boolean', 1, 'object must be a boolean-compatible value'],
     ['string', 5, 'object must be a string for datatype string'],
     ['string', true, 'object must be a string for datatype string'],
@@ -395,7 +386,12 @@ describe('triples request mapper', () => {
           {
             subject: { term: '<https://example.org/Observation/batch-2>' },
             predicate: { term: '<https://example.org/hasStatus>' },
-            object: { termType: 'literal', value: '13:45:00' },
+            object: { termType: 'literal', value: '13:45:00', datatype: 'xsd:time' },
+          },
+          {
+            subject: { term: '<https://example.org/Observation/batch-3>' },
+            predicate: { term: '<https://example.org/hasStatus>' },
+            object: { termType: 'literal', value: '25:00:00', datatype: 'xsd:time' },
           },
         ],
       }),
@@ -420,10 +416,25 @@ describe('triples request mapper', () => {
           },
         },
         {
+          input: {
+            subject: {
+              type: 'uri',
+              value: 'https://example.org/Observation/batch-2',
+              rdfTermType: 'iri',
+            },
+            predicate: { type: 'uri', value: 'https://example.org/hasStatus', rdfTermType: 'iri' },
+            object: {
+              type: 'time',
+              value: '13:45:00',
+              rdfTermType: 'literal',
+              rdfDatatype: 'xsd:time',
+            },
+          },
+        },
+        {
           error: {
             statusCode: 400,
-            message:
-              'object.value looks like a time literal; use term \'"13:45:00"^^xsd:time\' or datatype "xsd:time" to make it explicit',
+            message: 'object.value must be a valid xsd:time lexical form',
           },
         },
       ],
@@ -493,31 +504,27 @@ describe('triples request mapper', () => {
     });
   });
 
-  // ADR 0009: a literal without a datatype whose value is an absolute IRI must be made explicit; one
-  // that the IRI grammar refuses is a string.
+  // #140, the owner's decision 1: a literal without a datatype is an xsd:string, also one that looks
+  // like an IRI. ADR 0009 refused the first four as IRIs to make explicit before.
   it.each([
-    ['urn:a', true],
-    ['http://a.1', true],
-    ['http:', true],
-    ['x:y:z', true],
-    ['Note: hi', false],
-    ['https://example.org/x y', false],
-    ['https://example.org/patients/{id}', false],
-    ['C:\\path', false],
-    ['13:45 uur', false],
-  ])(
-    'takes the literal %j without a datatype as an IRI to make explicit: %s',
-    (value, looksLikeIri) => {
-      const parse = () =>
-        toCreateTripleInput({
-          subject: { term: '<https://example.org/s>' },
-          predicate: { term: '<https://example.org/p>' },
-          object: { termType: 'literal', value },
-        } as never);
-      if (looksLikeIri) expect(parse).toThrow('object.value looks like an IRI/URI literal');
-      else expect(parse().object).toMatchObject({ type: 'string', value });
-    },
-  );
+    'urn:a',
+    'http://a.1',
+    'http:',
+    'x:y:z',
+    'Note: hi',
+    'https://example.org/x y',
+    'https://example.org/patients/{id}',
+    'C:\\path',
+    '13:45 uur',
+  ])('takes the literal %j without a datatype as an xsd:string', (value) => {
+    expect(
+      toCreateTripleInput({
+        subject: { term: '<https://example.org/s>' },
+        predicate: { term: '<https://example.org/p>' },
+        object: { termType: 'literal', value },
+      } as never).object,
+    ).toEqual({ type: 'string', value, rdfTermType: 'literal', rdfDatatype: 'xsd:string' });
+  });
 
   it('parses a literal subject or predicate, which TripleService refuses to write (ADR 0009)', () => {
     expect(

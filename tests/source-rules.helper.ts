@@ -283,6 +283,31 @@ export function literals(source: Source, pattern: RegExp): string[] {
   });
 }
 
+/**
+ * Each regular expression, string or template of src/ outside `home` that holds the text of one of
+ * `patterns` without its anchors (`^`, `$`): a copy of a lexical form that its declaration in
+ * `home` should give. One line per copy: the file and the name of the pattern.
+ */
+export function patternCopies(
+  source: Source,
+  patterns: Readonly<Record<string, RegExp>>,
+  home: string,
+): string[] {
+  const bodies = Object.entries(patterns).map(
+    ([name, pattern]) => [name, pattern.source.replace(/^\^|\$$/g, '')] as const,
+  );
+  return collect(source, (node, path) => {
+    if (path === home) return undefined;
+    let text: string;
+    if (ts.isRegularExpressionLiteral(node)) text = node.text.slice(1, node.text.lastIndexOf('/'));
+    else if (ts.isStringLiteral(node)) text = node.text;
+    else if (ts.isNoSubstitutionTemplateLiteral(node) || ts.isTemplateLiteralToken(node))
+      text = node.rawText ?? node.text;
+    else return undefined;
+    return bodies.filter(([, body]) => text.includes(body)).map(([name]) => `${path}: ${name}`);
+  });
+}
+
 // ------------------------------------------------------------------------------------ line width
 
 const WORKER = 'src/validation/shacl/core-worker-source.ts';

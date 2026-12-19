@@ -35,9 +35,10 @@ describe('ValueStorageService.storeValueInTransaction', () => {
       { dataTypeId: 5, tableName: 'dtInteger' },
       '9223372036854775808',
     ],
-    [{ type: 'decimal', value: '67890.500' }, { dataTypeId: 4, tableName: 'dtDecimal' }, '67890.5'],
+    // The parse gave the canonical decimal, which the storage mapping writes as it is (#140).
+    [{ type: 'decimal', value: '67890.5' }, { dataTypeId: 4, tableName: 'dtDecimal' }, '67890.5'],
     [
-      { type: 'hexBinary', value: '0a0b' },
+      { type: 'hexBinary', value: '0A0B' },
       { dataTypeId: 13, tableName: 'dtBinary' },
       Buffer.from('0a0b', 'hex'),
     ],

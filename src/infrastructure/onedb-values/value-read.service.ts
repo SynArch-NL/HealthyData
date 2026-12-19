@@ -15,6 +15,7 @@ import type {
   SupportedPrimitiveValue,
   ValueReadResult,
 } from './one-db-value.types';
+import { LEXICAL_PATTERNS } from '../../domain/datatypes/lexical-patterns';
 import { dateFromStoredDate, dateTimeFromStoredTimestamp } from '../../domain/lexical/date-time';
 
 @Injectable()
@@ -249,7 +250,7 @@ function normalizeTimeReadValue(rawValue: StoredPrimitiveValue): string {
 
   const normalizedValue = rawValue.trim();
 
-  if (!/^\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?$/.test(normalizedValue)) {
+  if (!LEXICAL_PATTERNS.time.test(normalizedValue)) {
     throw new InternalServerErrorException('dtTime values must round-trip as time strings');
   }
 

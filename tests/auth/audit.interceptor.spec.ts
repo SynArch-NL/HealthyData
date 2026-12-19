@@ -21,6 +21,7 @@ import { ClientAuthenticator, writeRefusalLine } from '../../src/auth/client-aut
 import { markCommitted, RequestContextInterceptor } from '../../src/common/request-context';
 import { RequireScopes } from '../../src/auth/require-scopes.decorator';
 import { AllExceptionsFilter } from '../../src/common/filters/all-exceptions.filter';
+import { InvalidValueError } from '../../src/domain/invalid-value.error';
 import { APP_CONFIG } from '../../src/config/config.constants';
 import { createLogLevels } from '../../src/common/logging/log-levels';
 import { parseEnv } from '../../src/config/env.schema';
@@ -42,6 +43,10 @@ class ProbeController {
   }
   @RequireScopes('triples:write') @Post('fail') fail() {
     throw new BadRequestException('invalid');
+  }
+  // A value that the domain refuses, as a parser does in a controller.
+  @RequireScopes('triples:write') @Post('refused-value') refusedValue() {
+    throw new InvalidValueError('object.value must not be empty');
   }
   // A write that committed and then failed to answer, as a failed read-back does.
   @RequireScopes('triples:write') @Post('committed') committed() {
@@ -142,6 +147,14 @@ describe('AuditInterceptor', () => {
     const { audit, send } = await start();
     expect((await send('POST', '/probe/fail')).statusCode).toBe(400);
     expect(audit()).toEqual([expect.objectContaining({ route: '/probe/fail', status: 400 })]);
+  });
+
+  it('records the 400 of a value that the domain refuses, as the response has it', async () => {
+    const { audit, send } = await start();
+    expect((await send('POST', '/probe/refused-value')).statusCode).toBe(400);
+    expect(audit()).toEqual([
+      expect.objectContaining({ route: '/probe/refused-value', status: 400, committed: false }),
+    ]);
   });
 
   it('tells a committed write from one that was not, whatever its status', async () => {

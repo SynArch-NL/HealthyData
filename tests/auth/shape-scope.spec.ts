@@ -10,7 +10,7 @@ import {
 } from '../../src/common/request-context';
 import type { DatabaseService, QueryExecutor } from '../../src/infrastructure/db/database.service';
 import { TripleService } from '../../src/infrastructure/onedb-triples/triple.service';
-import type { TripleCreateInput } from '../../src/infrastructure/onedb-triples/triple.types';
+import type { TripleCreateInput } from '../../src/domain/triples/triple-values';
 import { type CoreTriple, validationLock } from '../../src/validation/shacl/core-dataset';
 import {
   containsShapeTriples,

@@ -1,5 +1,6 @@
-import { HttpException, Logger } from '@nestjs/common';
+import { BadRequestException, HttpException, Logger } from '@nestjs/common';
 
+import { InvalidValueError } from '../../domain/invalid-value.error';
 import { boundedText, escapeLogText, stackForLog } from '../log-text';
 
 const unexpectedErrorLogger = new Logger('BatchItem');
@@ -19,6 +20,16 @@ export interface HttpErrorDetails {
 export interface HttpErrorSummary extends HttpErrorDetails {
   statusCode: number;
   message: string;
+}
+
+/**
+ * An error as HD answers it: the domain's refusal of a value (`InvalidValueError`) is the caller's
+ * error, a `400` with its message, as the HTTP layer would have thrown it; anything else is
+ * returned as it is. Code that tells the caller's errors from HD's by `HttpException` asks this
+ * first.
+ */
+export function asHttpError(error: unknown): unknown {
+  return error instanceof InvalidValueError ? new BadRequestException(error.message) : error;
 }
 
 /** The details of an `HttpException`, as both a whole response and a batch item carry them. */
@@ -67,7 +78,8 @@ export function resolveHttpExceptionMessage(exception: HttpException): string {
   return exception.message;
 }
 
-export function toHttpErrorSummary(error: unknown, fallbackMessage: string): HttpErrorSummary {
+export function toHttpErrorSummary(caught: unknown, fallbackMessage: string): HttpErrorSummary {
+  const error = asHttpError(caught);
   if (error instanceof HttpException) {
     return {
       statusCode: error.getStatus(),

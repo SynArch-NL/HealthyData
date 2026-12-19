@@ -1,4 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
+
+import { InvalidValueError } from '../../../src/domain/invalid-value.error';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -29,7 +31,7 @@ describe('shared lexical helpers', () => {
     expect(looksLikeDateTimeLexicalForm('2026-04-15T15:45:00')).toBe(true);
     expect(() =>
       normalizeAndValidateDateTimeLiteral('2026-04-15T15:45:00', 'object.value'),
-    ).toThrow(BadRequestException);
+    ).toThrow(InvalidValueError);
   });
 
   it.each([

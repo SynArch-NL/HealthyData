@@ -12,6 +12,7 @@ import type { PoolClient, QueryResult, QueryResultRow } from 'pg';
 import { Pool, types } from 'pg';
 
 import { currentRequestClient, type RequestClient } from '../../common/request-context';
+import { asHttpError } from '../../common/errors/http-error.util';
 import { stackForLog } from '../../common/log-text';
 import type { AppConfig, DbSslMode } from '../../config/env.schema';
 import { type FileWatch, watchFiles } from '../files/watch-files';
@@ -309,7 +310,9 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
       await this.withReplyLimit(client, () => client.query('COMMIT'));
 
       return result;
-    } catch (error: unknown) {
+    } catch (caught: unknown) {
+      // A value the domain refuses is the caller's error, as a 4xx of the callback is.
+      const error = asHttpError(caught);
       if (!connectionError) {
         // A ROLLBACK on a connection that is ending fails too; that failure is not worth a line.
         await this.rollbackQuietly(client, () => connectionError !== undefined);

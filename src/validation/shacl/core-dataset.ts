@@ -5,16 +5,14 @@ import { ValueReadService } from '../../infrastructure/onedb-values/value-read.s
 import { ValueLookupService } from '../../infrastructure/onedb-values/value-lookup.service';
 import { resolveOneDbWriteMapping } from '../../infrastructure/onedb-values/one-db-value.mapping';
 import type { ValueStorageInput } from '../../infrastructure/onedb-values/one-db-value.types';
-import {
-  defaultRdfSemanticsForDatatype,
-  inferRdfSemanticsFromStoredValue,
-} from '../../domain/rdf/rdf-term-semantics';
+import { defaultRdfSemanticsForDatatype } from '../../domain/rdf/rdf-term-semantics';
+import { inferRdfSemanticsFromStoredValue } from '../../infrastructure/onedb-values/stored-value-semantics';
 import { rdfDatatypeToIri } from '../../domain/rdf/rdf-datatype-registry';
 import {
   TRIPLE_RAW_DATATYPES,
   type TripleCreateInput,
   type TripleRawDatatype,
-} from '../../infrastructure/onedb-triples/triple.types';
+} from '../../domain/triples/triple-values';
 import { termKey, UnreadableNode, type GraphReader } from './core-incremental';
 import { RDF_FIRST, RDF_REST, SHACL_NAMESPACE } from './core-read-patterns';
 import {

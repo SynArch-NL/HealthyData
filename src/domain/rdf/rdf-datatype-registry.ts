@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { InvalidValueError } from '../invalid-value.error';
 
 export const XSD_NAMESPACE = 'http://www.w3.org/2001/XMLSchema#';
 const RDF_NAMESPACE = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
@@ -28,7 +28,7 @@ export function normalizeRdfDatatype(datatypeToken: string): SupportedRdfLiteral
   const normalizedToken = datatypeToken.trim();
 
   if (normalizedToken.length === 0) {
-    throw new BadRequestException('RDF literal datatypes must not be empty');
+    throw new InvalidValueError('RDF literal datatypes must not be empty');
   }
 
   switch (normalizedToken) {
@@ -78,7 +78,7 @@ export function normalizeRdfDatatype(datatypeToken: string): SupportedRdfLiteral
     case `<${RDF_LANG_STRING_IRI}>`:
       return 'rdf:langString';
     default:
-      throw new BadRequestException(
+      throw new InvalidValueError(
         `Unsupported RDF literal datatype ${normalizedToken}. Supported datatypes are ${SUPPORTED_RDF_LITERAL_DATATYPES.join(', ')}`,
       );
   }

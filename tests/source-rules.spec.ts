@@ -52,19 +52,7 @@ describe('The rules for the code of src/', () => {
   }, 60_000);
 
   it('a layer imports only what it may', () => {
-    expectOnly(forbiddenImports(source), {
-      known: {
-        '#143': [
-          // Nest exceptions: #143 moves them out or records why they stay.
-          'src/domain/lexical/date-time.ts imports @nestjs/common',
-          'src/domain/lexical/uri.ts imports @nestjs/common',
-          'src/domain/rdf/rdf-datatype-registry.ts imports @nestjs/common',
-          'src/domain/rdf/rdf-term-renderer.ts imports src/infrastructure/onedb-triples/triple.types',
-          'src/domain/rdf/rdf-term-semantics.ts imports src/infrastructure/onedb-triples/triple.types',
-          'src/domain/rdf/rdf-term-semantics.ts imports src/infrastructure/onedb-values/one-db-value.types',
-        ],
-      },
-    });
+    expect(forbiddenImports(source)).toEqual([]);
   });
 
   it('SQL is in repositories and adapters', () => {

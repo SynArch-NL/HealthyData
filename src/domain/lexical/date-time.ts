@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { InvalidValueError } from '../invalid-value.error';
 
 const DATE_TIME_LOOKALIKE_PATTERN =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+\-]\d{2}:\d{2})?$/;
@@ -50,18 +50,18 @@ export function normalizeAndValidateDateTimeLiteral(value: string, fieldName: st
   const normalizedValue = value.trim();
 
   if (normalizedValue.length === 0) {
-    throw new BadRequestException(`${fieldName} must not be empty`);
+    throw new InvalidValueError(`${fieldName} must not be empty`);
   }
 
   const match = DATE_TIME_PATTERN.exec(normalizedValue);
 
   if (!match) {
     if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(normalizedValue)) {
-      throw new BadRequestException(
+      throw new InvalidValueError(
         `${fieldName} must include an explicit timezone offset or Z so it can be normalized safely`,
       );
     }
-    throw new BadRequestException(
+    throw new InvalidValueError(
       `${fieldName} must be a valid ISO 8601 date-time literal (YYYY-MM-DDThh:mm:ss with Z or an offset)`,
     );
   }
@@ -88,7 +88,7 @@ export function normalizeAndValidateDateTimeLiteral(value: string, fieldName: st
 
   const endOfDay = hour === 24 && minute === 0 && second === 0 && /^0*$/.test(fraction);
   if (!isCalendarDate(year, month, day) || (hour > 23 && !endOfDay) || minute > 59 || second > 59) {
-    throw new BadRequestException(
+    throw new InvalidValueError(
       `${fieldName} must be a valid xsd:dateTime: a calendar date and a time of day`,
     );
   }
@@ -99,7 +99,7 @@ export function normalizeAndValidateDateTimeLiteral(value: string, fieldName: st
     const offsetHours = Number(zone!.slice(1, 3));
     const offsetRest = Number(zone!.slice(4, 6));
     if (offsetRest > 59 || offsetHours * 60 + offsetRest > 14 * 60) {
-      throw new BadRequestException(
+      throw new InvalidValueError(
         `${fieldName} must have a time zone offset between -14:00 and +14:00`,
       );
     }
@@ -112,7 +112,7 @@ export function normalizeAndValidateDateTimeLiteral(value: string, fieldName: st
   instant.setUTCHours(hour, minute - offsetMinutes, second, 0);
   const utcYear = instant.getUTCFullYear();
   if (utcYear < 1 || utcYear > 9999) {
-    throw new BadRequestException(`${fieldName} must lie between the years 0001 and 9999 in UTC`);
+    throw new InvalidValueError(`${fieldName} must lie between the years 0001 and 9999 in UTC`);
   }
 
   return `${formatUtc(instant)}.${millisecondFraction(fraction)}Z`;

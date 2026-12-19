@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { configureHttpApp } from '../../src/app.setup';
 import { createHttpAdapter } from '../../src/http-adapter';
 import { AllExceptionsFilter } from '../../src/common/filters/all-exceptions.filter';
+import { InvalidValueError } from '../../src/domain/invalid-value.error';
 import { ValidationFailedException } from '../../src/validation/shacl/validation.exception';
 
 /** Characters a log line must never carry raw: controls (C0 other than line feed and tab, C1), format characters, separators. */
@@ -52,6 +53,20 @@ describe('AllExceptionsFilter', () => {
       expect.stringContaining('Handled HTTP exception 503 on GET /health'),
     );
     expect(errorSpy).not.toHaveBeenCalled();
+  });
+
+  it("answers a value that the domain refuses as the caller's 400, without a log line", () => {
+    const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const error = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const { host, send } = createHttpHost('POST', '/triples');
+
+    new AllExceptionsFilter().catch(new InvalidValueError('object.value must not be empty'), host);
+
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({ statusCode: 400, message: 'object.value must not be empty' }),
+    );
+    expect(warn).not.toHaveBeenCalled();
+    expect(error).not.toHaveBeenCalled();
   });
 
   it('passes on the machine-readable code and retryability of a handled exception', () => {

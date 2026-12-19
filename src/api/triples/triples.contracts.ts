@@ -22,15 +22,15 @@ import type {
   ExpandedTriple,
   TripleBatchCreateResult,
   TripleBatchResultItem,
-  TripleRawDatatype,
 } from '../../infrastructure/onedb-triples/triple.types';
+import type { TripleRawDatatype } from '../../domain/triples/triple-values';
 import {
   TRIPLE_BATCH_MODES,
   TRIPLE_DEFAULT_LIMIT,
   TRIPLE_MAX_LIMIT,
   TRIPLE_MAX_OFFSET,
-  TRIPLE_RAW_DATATYPES,
 } from '../../infrastructure/onedb-triples/triple.types';
+import { TRIPLE_RAW_DATATYPES } from '../../domain/triples/triple-values';
 import type {
   OneDbDataTypeName,
   SupportedPrimitiveValue,

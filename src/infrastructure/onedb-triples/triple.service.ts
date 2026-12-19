@@ -34,7 +34,7 @@ import { UnreadableNode, uniqueTerms } from '../../validation/shacl/core-increme
 import { CoreValidationService } from '../../validation/shacl/core-validation.service';
 import { containsShapeTriples, listNodeSubjects } from '../../validation/shacl/core-read-patterns';
 import { isReservedMetadataTriple, RESERVED_NAMESPACE_MESSAGE } from './triple-rdf-metadata';
-import { inferRdfSemanticsFromStoredValue } from '../../domain/rdf/rdf-term-semantics';
+import { inferRdfSemanticsFromStoredValue } from '../onedb-values/stored-value-semantics';
 import { rdfDatatypeToIri } from '../../domain/rdf/rdf-datatype-registry';
 import type {
   TripleBatchCreateRequest,
@@ -45,17 +45,16 @@ import type {
   TripleBatchPreparedSuccessItem,
   TripleBatchResultFailureItem,
   TripleBatchResultSuccessItem,
-  TripleCreateInput,
   TripleFilterInput,
   TripleRepositorySubjectGraphPattern,
   TripleSubjectGraphSearchInput,
   ExpandedTriple,
   ExpandedTripleCollection,
   ExpandedTripleValue,
-  TripleValueInput,
   TripleRecord,
   SubjectTriplePage,
 } from './triple.types';
+import type { TripleCreateInput, TripleValueInput } from '../../domain/triples/triple-values';
 
 @Injectable()
 export class TripleService {
@@ -817,7 +816,7 @@ function toStoredValueInput(
     return { type: 'langString', value: String(input.value), language: input.language };
   }
 
-  // The API's parser gives each legacy datatype a value of its JavaScript type
+  // The domain's parser gives each legacy datatype a value of its JavaScript type
   // (`parsePrimitiveValue`). The storage mapping checks the lexical form again, but not of a
   // boolean or a string.
   return { type: input.type, value: input.value } as ValueStorageInput;

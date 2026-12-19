@@ -11,6 +11,26 @@ const toShapeDefinition = (shape: Parameters<typeof toShapeDefinitionWithin>[0])
   toShapeDefinitionWithin(shape, { maxProperties: 1000, maxInValues: 10000 });
 
 describe('validation request mapper', () => {
+  // The domain refuses the value with its own error (#143); the mapper answers it as the 400 that names
+  // the shape's field, not the triple's object.
+  it('names the in-value in the 400 of a value that the domain refuses', () => {
+    const shape = {
+      id: 'https://example.org/shapes/S',
+      targetClass: 'https://example.org/C',
+      properties: [{ path: 'https://example.org/p', in: [{ term: '<relative/path>' }] }],
+    };
+    let refusal: unknown;
+    try {
+      toShapeDefinition(shape);
+    } catch (caught) {
+      refusal = caught;
+    }
+    expect(refusal).toBeInstanceOf(BadRequestException);
+    expect((refusal as BadRequestException).message).toMatch(
+      /^shape property in-value\.term must be an absolute IRI/,
+    );
+  });
+
   // #151: the arrays of a JSON shape are bounded by settings.
   it('takes a shape up to its maxima and refuses one above them, naming the maximum', () => {
     const property = (values: number) => ({

@@ -8,7 +8,7 @@ import { DatabaseService } from '../src/infrastructure/db/database.service';
 import { OneDbTriplesModule } from '../src/infrastructure/onedb-triples/onedb-triples.module';
 import { TripleRepository } from '../src/infrastructure/onedb-triples/triple.repository';
 import { TripleService } from '../src/infrastructure/onedb-triples/triple.service';
-import type { TripleCreateInput } from '../src/infrastructure/onedb-triples/triple.types';
+import type { TripleCreateInput } from '../src/domain/triples/triple-values';
 import { normalizeOneDbId } from '../src/infrastructure/onedb-values/one-db-value.db.util';
 import type { ValueStorageInput } from '../src/infrastructure/onedb-values/one-db-value.types';
 import { OneDbTypedValuesModule } from '../src/infrastructure/onedb-values/onedb-typed-values.module';

@@ -28,7 +28,7 @@ src/
   common/                 exception filter, log text, HTTP error helpers and the request context
   config/                 the configuration: environment schema, clients and scopes, ConfigModule
   application/services/   health use case
-  domain/                 RDF and XSD lexical helpers, without SQL (not yet free of Nest, infrastructure types and table names: #143)
+  domain/                 the model of a triple and its values, RDF and XSD lexical helpers and parsers, without Nest or SQL
   infrastructure/db/      PostgreSQL connection and transactions
   infrastructure/files/   the watch on certificate files, for their reload
   infrastructure/tls/     the HTTPS listener's certificate and its reload

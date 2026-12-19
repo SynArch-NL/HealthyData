@@ -1,6 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 
-import { inferRdfSemanticsFromStoredValue } from '../../domain/rdf/rdf-term-semantics';
+import { inferRdfSemanticsFromStoredValue } from '../../infrastructure/onedb-values/stored-value-semantics';
 import { rdfDatatypeIriToPrefixed } from '../../domain/rdf/rdf-datatype-registry';
 import { DatabaseService, type QueryExecutor } from '../../infrastructure/db/database.service';
 import type { TripleRecord } from '../../infrastructure/onedb-triples/triple.types';

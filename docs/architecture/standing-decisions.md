@@ -14,7 +14,7 @@ What it costs: there is one lock per database, so the validated writes of every 
 
 `package.json` pins the packages of the validation worker to one exact version each, not to a range: `shacl-engine`, `grapoi`, `@rdfjs/data-model`, `@rdfjs/dataset`, `@rdfjs/to-ntriples` and `ret`, which the worker imports, and `lodash` and `rdf-validation`, which `shacl-engine` loads. `n3` and `@types/n3`, with which the tests parse Turtle, are pinned the same way among the development dependencies. `shacl-engine`, the first two RDF/JS packages, `lodash`, `n3` and `@types/n3` have been exact since the first SHACL Core validation (2026-10-05), and each later change kept them so ([shacl-engine 1.1.3](../commits/2026-11-15-shacl-engine-1.1.3.md), [declared packages](../commits/2026-11-15-declared-packages.md), [`n3` 2](../commits/2026-11-18-zod-4-dotenv-18-n3-2.md)).
 
-Why: recorded for three of them. `lodash` and `rdf-validation` pin the versions that `shacl-engine` resolves (AGENTS.md, ["Conventions"](../../AGENTS.md#conventions)), and `grapoi` is pinned at the version `shacl-engine` resolves so that both use one copy; `tests/package-dependencies.spec.ts` checks that `shacl-engine` resolves the root copies of the three. For the others the reason was not recorded.
+Why: recorded for four of them. `lodash` and `rdf-validation` pin the versions that `shacl-engine` resolves (AGENTS.md, ["Conventions"](../../AGENTS.md#conventions)), and `grapoi` is pinned at the version `shacl-engine` resolves so that both use one copy; `tests/package-dependencies.spec.ts` checks that `shacl-engine` resolves the root copies of the three. `@rdfjs/to-ntriples` is the version `shacl-engine` installs and writes the terms of its messages with, so that the messages keep their form ([commit note](../commits/2026-12-17-values-in-messages.md)). For the others the reason was not recorded.
 
 ## HD is built as CommonJS
 
@@ -26,7 +26,7 @@ Why HD is built as CommonJS was not recorded.
 
 HD runs on Node 22. `engines` in `package.json` is `^22.18.0`, the reference image builds and runs on `node:22-bookworm-slim`, and CI sets up Node 22; `tests/package-dependencies.spec.ts` checks that the three name the same major version. From 22.18.0 Node runs a TypeScript file as it is, which the check of the documents in CI relies on ([commit note](../commits/2026-12-17-documents-lists-and-mutations.md)). A deployment runs the version of `engines` (README, ["Running HD outside the development stack"](../../README.md#running-hd-outside-the-development-stack)). Node 22 has been the version of the `Dockerfile` since it was added on 2026-04-21.
 
-PostgreSQL 16 (`postgres:16-alpine`) is the database of the Docker stack, of the tests in CI and of the development commands in the README, also since 2026-04-21. No other version is tested, and no document names a lowest or highest version of PostgreSQL that HD supports.
+PostgreSQL 16 (`postgres:16-alpine`) is the database of the Docker stack, since 2026-04-21, and of the tests in CI and the development commands in the README, since 2026-10-11. No other version is tested, and no document names a lowest or highest version of PostgreSQL that HD supports.
 
 Why Node 22 and PostgreSQL 16 were chosen was not recorded.
 
@@ -46,7 +46,7 @@ Why the hash is not stretched was not recorded.
 
 The triple routes take two input forms side by side: the legacy form, `type` with `value`, and the RDF term form, `term`, or `termType` with `datatype` or `language`. The API layer maps both to one internal `TripleCreateInput`, so the services do not see which form a client used ([API layer, "Triple input"](../api/api-layer.md#triple-input)). The legacy form is the one the triples API started with, on 2026-04-15; the RDF term form was added next to it the same day.
 
-Why the legacy form stays was not recorded. The legacy JSON shape routes are another matter: they stay for existing clients (README, ["Legacy JSON shape adapters"](../../README.md#legacy-json-shape-adapters)).
+The OpenAPI description of the legacy `type` field calls it the field "for the existing API form" and says that for new clients the RDF term input is preferred (`src/api/triples/triples.contracts.ts`). No further reason why the legacy form stays was recorded. The legacy JSON shape routes are another matter: they stay for existing clients (README, ["Legacy JSON shape adapters"](../../README.md#legacy-json-shape-adapters)).
 
 ## No limit on failed authentication
 
@@ -60,4 +60,4 @@ HD answers every failed authentication with the same `401` and counts no failure
 
 The workflow (`.github/workflows/ci.yml`) names its actions by major tag, `actions/checkout@v7` and `actions/setup-node@v7`, which moves with each release of that major; it pins none by commit. The images of Node (`node:22-bookworm-slim`, in the `Dockerfile`) and PostgreSQL (`postgres:16-alpine`, in `docker-compose.yml` and the workflow) are named by major version, and so follow the updates within that major. The images of the certificate authority and its sidecars (`smallstep/step-ca:0.30.2`, `smallstep/step-cli:0.31.0`) and of ShellCheck (`koalaman/shellcheck:v0.11.0`, in the workflow) are named by exact version. No image is pinned by digest. Each has been named this way since it was added.
 
-The reason was not recorded.
+For ShellCheck the workflow records the reason: a pinned image is the same on every runner. For the others the reason was not recorded.

@@ -5,8 +5,14 @@ import { defaultMetadataStorage } from 'class-transformer/cjs/storage';
 import { getMetadataStorage } from 'class-validator';
 import { describe, expect, it } from 'vitest';
 
-import { dtoParameters, hasValidationRules } from '../scripts/dto-validation-metadata';
+import {
+  collectControllers,
+  dtoParameters,
+  hasValidationRules,
+} from '../scripts/dto-validation-metadata';
+import { HealthController } from '../src/api/health/health.controller';
 import { TripleQueryDto } from '../src/api/triples/triples.contracts';
+import { TriplesController } from '../src/api/triples/triples.controller';
 import { AppModule } from '../src/app.module';
 import { expectOnly } from './known-violations.helper';
 
@@ -26,6 +32,18 @@ describe('DTO validation metadata', () => {
       type: TripleQueryDto,
     });
     expect(unvalidated.map((parameter) => `${parameter.route} (${parameter.source})`)).toEqual([]);
+  });
+
+  it('finds the controllers of a dynamic module and of its imports', () => {
+    class Inner {}
+    Reflect.defineMetadata('controllers', [TriplesController], Inner);
+    class Outer {}
+    const found = collectControllers({
+      module: Outer,
+      controllers: [HealthController],
+      imports: [Inner],
+    });
+    expect(found).toEqual([HealthController, TriplesController]);
   });
 
   it('resolves them the same under the runner of npm run dev (@swc-node/register)', () => {

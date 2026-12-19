@@ -44,11 +44,13 @@ export function hasValidationRules(type: unknown): boolean {
 }
 
 /** A module class, or a dynamic module such as `AppModule.forRoot()`. */
-export type ModuleReference = Constructor | { module: Constructor; imports?: unknown[] };
+export type ModuleReference =
+  Constructor | { module: Constructor; imports?: unknown[]; controllers?: Constructor[] };
 
 /**
  * The controllers of a module and of the modules it imports: a module class's own metadata, and the
- * imports of a dynamic module besides. A `forwardRef` or a promised import is not followed.
+ * controllers and imports of a dynamic module besides. A `forwardRef` or a promised import is not
+ * followed.
  */
 export function collectControllers(
   reference: ModuleReference,
@@ -56,14 +58,17 @@ export function collectControllers(
 ): Constructor[] {
   const moduleClass = typeof reference === 'function' ? reference : reference.module;
   const dynamicImports = typeof reference === 'function' ? [] : (reference.imports ?? []);
+  const dynamicControllers = typeof reference === 'function' ? [] : (reference.controllers ?? []);
   if (visited.has(moduleClass)) {
     return [];
   }
 
   visited.add(moduleClass);
 
-  const controllers = (Reflect.getMetadata(MODULE_METADATA.CONTROLLERS, moduleClass) ??
-    []) as Constructor[];
+  const controllers = [
+    ...((Reflect.getMetadata(MODULE_METADATA.CONTROLLERS, moduleClass) ?? []) as Constructor[]),
+    ...dynamicControllers,
+  ];
   const imports = [
     ...((Reflect.getMetadata(MODULE_METADATA.IMPORTS, moduleClass) ?? []) as unknown[]),
     ...dynamicImports,

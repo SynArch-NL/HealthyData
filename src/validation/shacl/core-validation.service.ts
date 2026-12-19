@@ -6,7 +6,7 @@ import {
   type OnModuleDestroy,
 } from '@nestjs/common';
 import { boundedText, escapeLogText } from '../../common/log-text';
-import { Worker } from 'node:worker_threads';
+import { type ChildProcess, spawn } from 'node:child_process';
 import { APP_CONFIG } from '../../config/config.constants';
 import { DatabaseService, type QueryExecutor } from '../../infrastructure/db/database.service';
 import type { AppConfig } from '../../config/env.schema';
@@ -40,7 +40,8 @@ import { ENGINE_FAILURE_MESSAGE, validationUnavailable } from './validation-erro
 @Injectable()
 export class CoreValidationService implements OnModuleDestroy {
   private readonly logger = new Logger(CoreValidationService.name);
-  private worker: Worker | undefined;
+  /** The child process that runs the validations (ADR 0012), started at the first one. */
+  private worker: ChildProcess | undefined;
   private stopped = false;
   private queue: Promise<unknown> = Promise.resolve();
   /** The shapes of the stored dataset as of `fingerprint`, kept for incremental validation. */
@@ -385,11 +386,17 @@ export class CoreValidationService implements OnModuleDestroy {
       new Promise<ShapeValidationResult>((resolve, reject) => {
         // A worker started now would outlive the shutdown.
         if (this.stopped) return reject(this.engineFailure('The service is shutting down', true));
-        const worker = (this.worker ??= this.startWorker());
+        let worker: ChildProcess;
+        try {
+          worker = this.worker ??= this.startWorker();
+        } catch (error) {
+          // Node throws a failed start that it does not report as an `error` event, such as ENOMEM.
+          return reject(this.engineFailure(error instanceof Error ? error.message : String(error)));
+        }
         const timeout = setTimeout(
           () => {
             this.worker = undefined;
-            void worker.terminate();
+            worker.kill('SIGKILL');
             cleanup();
             reject(
               validationUnavailable('ValidationTimeout', 'SHACL validation time limit exceeded'),
@@ -397,11 +404,13 @@ export class CoreValidationService implements OnModuleDestroy {
           },
           audit ? this.config.SHACL_AUDIT_TIMEOUT_MS : this.config.SHACL_MUTATION_TIMEOUT_MS,
         );
+        let settled = false;
         const cleanup = () => {
+          settled = true;
           clearTimeout(timeout);
           worker.off('message', onMessage);
           worker.off('error', onError);
-          worker.off('exit', onExit);
+          worker.off('close', onClose);
         };
         const onMessage = (response: {
           result?: ShapeValidationResult;
@@ -416,37 +425,58 @@ export class CoreValidationService implements OnModuleDestroy {
             );
           else resolve(response.result!);
         };
-        // A worker that runs out of its heap is a resource limit, as the triple limit is.
-        const onError = (error: Error & { code?: string }) => {
+        // The process did not start or could not be stopped (an `error` event), or the validation
+        // could not be sent to it. Sending fails when the process's channel has closed, as when it
+        // ended after the previous validation: a retry finds a new one. Its callback can come after
+        // the validation has ended another way, also after a failed start: then it adds nothing,
+        // and the process it would forget may be the next validation's.
+        const onError = (error: Error, retryable?: boolean) => {
+          if (settled) return;
           cleanup();
           this.worker = undefined;
-          reject(
-            error.code === 'ERR_WORKER_OUT_OF_MEMORY'
-              ? validationUnavailable('ValidationResourceLimit', 'SHACL worker heap limit exceeded')
-              : this.engineFailure(error.message),
-          );
+          worker.kill('SIGKILL');
+          reject(this.engineFailure(error.message, retryable));
         };
-        // An exit without an error event: the worker was stopped from outside, so a retry finds a
-        // new one.
-        const onExit = (code: number) => {
+        // The process ended during the validation. V8 ends a process that runs out of its heap
+        // (#248): that is a resource limit, as the triple limit is. An error or a crash would end a
+        // new process the same way; only a process stopped from outside may be retried.
+        const onClose = (code: number | null, signal: NodeJS.Signals | null) => {
           cleanup();
           this.worker = undefined;
-          reject(this.engineFailure('Validation worker exited: ' + code, true));
+          const failure = this.errorOutput.get(worker)?.failure();
+          reject(
+            failure === OUT_OF_MEMORY
+              ? validationUnavailable('ValidationResourceLimit', 'SHACL worker heap limit exceeded')
+              : failure !== undefined
+                ? this.engineFailure(failure)
+                : this.engineFailure(
+                    'Validation worker exited: ' + (signal ?? code),
+                    stoppedFromOutside(code, signal),
+                  ),
+          );
         };
         // Before the listeners of startWorker, which then see that this validation has handled the
         // end.
         worker.once('message', onMessage);
         worker.prependOnceListener('error', onError);
-        worker.prependOnceListener('exit', onExit);
-        worker.postMessage({
-          triples,
-          explicitShapes,
-          subject,
-          inspect,
-          focus,
-          maxResults: this.config.SHACL_MAX_REPORT_RESULTS,
-          ...(change ? { change } : {}),
-        });
+        worker.prependOnceListener('close', onClose);
+        // A process that could not start for lack of file descriptors has no channel, and its
+        // `error` event follows; one whose channel has closed ends, and `close` follows.
+        if (!worker.connected) return;
+        worker.send(
+          {
+            triples,
+            explicitShapes,
+            subject,
+            inspect,
+            focus,
+            maxResults: this.config.SHACL_MAX_REPORT_RESULTS,
+            ...(change ? { change } : {}),
+          },
+          (error) => {
+            if (error) onError(error, true);
+          },
+        );
       });
     const result = this.queue.then(run, run);
     this.queue = result.catch(() => undefined);
@@ -454,15 +484,33 @@ export class CoreValidationService implements OnModuleDestroy {
   }
 
   /**
-   * Starts a worker and forgets it when it fails or ends between two validations, so that the next
-   * one starts another instead of waiting for an answer until its time limit (#216). An `error`
-   * without a listener would end the process.
+   * Starts the validation process and forgets it when it fails or ends between two validations, so
+   * that the next one starts another instead of waiting for an answer until its time limit (#216).
+   * It is a child process, not a worker thread, so that running out of its heap ends only it
+   * (ADR 0012). It reads the program from its standard input, and gets none of HD's settings. An
+   * `error` without a listener would end HD.
    */
-  private startWorker(): Worker {
-    const worker = new Worker(coreWorkerSource, {
-      eval: true,
-      resourceLimits: { maxOldGenerationSizeMb: this.config.SHACL_WORKER_MAX_OLD_GENERATION_MB },
-    });
+  private startWorker(): ChildProcess {
+    const worker = spawn(
+      process.execPath,
+      [
+        `--max-old-space-size=${this.config.SHACL_WORKER_MAX_OLD_GENERATION_MB}`,
+        `--stack-size=${WORKER_STACK_KB}`,
+        '-',
+      ],
+      {
+        stdio: ['pipe', 'ignore', 'pipe', 'ipc'],
+        serialization: 'advanced',
+        env: workerEnvironment(process.env),
+      },
+    );
+    const output = new ProcessErrorOutput();
+    this.errorOutput.set(worker, output);
+    worker.stderr?.setEncoding('utf8');
+    worker.stderr?.on('data', (chunk: string) => output.add(chunk));
+    // A process that ends before it has read its program closes the pipe: its end says why.
+    worker.stdin?.on('error', () => undefined);
+    worker.stdin?.end(coreWorkerSource);
     const ended = (reason: string) => {
       if (this.worker !== worker) return;
       this.worker = undefined;
@@ -471,9 +519,14 @@ export class CoreValidationService implements OnModuleDestroy {
       );
     };
     worker.on('error', (error: Error) => ended(error.message));
-    worker.on('exit', (code) => ended('exit code ' + code));
+    worker.on('close', (code, signal) =>
+      ended(output.failure() ?? (signal ? 'signal ' + signal : 'exit code ' + code)),
+    );
     return worker;
   }
+
+  /** What each validation process wrote to its standard error, at most its last characters. */
+  private readonly errorOutput = new WeakMap<ChildProcess, ProcessErrorOutput>();
 
   /** A 503 with a fixed message; the engine's own goes to the log. */
   private engineFailure(message: string, retryable?: boolean) {
@@ -485,7 +538,7 @@ export class CoreValidationService implements OnModuleDestroy {
     this.stopped = true;
     const worker = this.worker;
     this.worker = undefined;
-    await worker?.terminate();
+    if (worker) await stopProcess(worker);
   }
 }
 
@@ -543,4 +596,74 @@ function structureTriples(triples: readonly CoreTriple[]): CoreTriple[] {
 function plannedStructure(change: DatasetChange): StructureChange {
   const inserted = change.inserted.map((triple) => triple.id);
   return { deleted: structureTriples(change.deleted), inserted, created: inserted };
+}
+
+/**
+ * The stack of a worker thread, which the validation ran in before ADR 0012: Node gives it 4 MiB
+ * and lets V8 stop 192 KiB before its end. A process's main thread gets V8's default of about
+ * 1 MiB instead, too little for shapes nested a few thousand deep; the operating system gives it
+ * 8 MiB (Linux's default `ulimit -s`, also in HD's image).
+ */
+const WORKER_STACK_KB = 4 * 1024 - 192;
+/** The last characters of a validation process's standard error that are kept, for its failure. */
+const ERROR_OUTPUT_KEPT = 4096;
+const OUT_OF_MEMORY = 'JavaScript heap out of memory';
+
+/** What a validation process wrote to its standard error, for why it failed. */
+export class ProcessErrorOutput {
+  private text = '';
+  private outOfMemory = false;
+
+  add(chunk: string): void {
+    const text = this.text + chunk;
+    // V8 writes its fatal error before a native stack trace, which can be longer than what is kept.
+    if (text.includes(OUT_OF_MEMORY)) this.outOfMemory = true;
+    this.text = text.slice(-ERROR_OUTPUT_KEPT);
+  }
+
+  /** Out of its heap, the first line of an error that ended it, or nothing for an end without. */
+  failure(): string | undefined {
+    if (this.outOfMemory) return OUT_OF_MEMORY;
+    return this.text
+      .split('\n')
+      .map((line) => line.trim())
+      .find((line) => /^[A-Za-z]*Error\b/.test(line));
+  }
+}
+
+/**
+ * The environment of a validation process: the time zone and the locale, and none of HD's settings,
+ * such as its database password and its clients.
+ */
+export function workerEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return Object.fromEntries(
+    Object.entries(env).filter(
+      ([name]) => name === 'TZ' || name === 'LANG' || name.startsWith('LC_'),
+    ),
+  );
+}
+
+/**
+ * Whether a validation process that ended without an error was stopped from outside, so that a
+ * new process may succeed: a signal that asks it to stop (`SIGKILL` also from the system's
+ * out-of-memory killer), or its own end when its channel closed. A crash signal (`SIGSEGV`,
+ * `SIGABRT`, …) or an exit code would end a new process the same way.
+ */
+export function stoppedFromOutside(code: number | null, signal: NodeJS.Signals | null): boolean {
+  return signal === null ? code === 0 : STOP_SIGNALS.has(signal);
+}
+const STOP_SIGNALS: ReadonlySet<NodeJS.Signals> = new Set([
+  'SIGTERM',
+  'SIGKILL',
+  'SIGINT',
+  'SIGHUP',
+]);
+
+/** Ends a validation process and waits until it has. */
+function stopProcess(worker: ChildProcess): Promise<void> {
+  if (worker.exitCode !== null || worker.signalCode !== null) return Promise.resolve();
+  return new Promise((resolve) => {
+    worker.once('exit', () => resolve());
+    worker.kill('SIGKILL');
+  });
 }

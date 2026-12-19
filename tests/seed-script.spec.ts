@@ -3,6 +3,16 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
+/** The variables of the test's own environment among `names`, those it has. */
+function pick(...names: string[]): Record<string, string> {
+  return Object.fromEntries(
+    names.flatMap((name) => {
+      const value = process.env[name];
+      return value === undefined ? [] : [[name, value]];
+    }),
+  );
+}
+
 describe('scripts/seed.ts', () => {
   it('refuses NODE_ENV=production before it connects to the database', () => {
     const result = spawnSync(
@@ -11,11 +21,13 @@ describe('scripts/seed.ts', () => {
       {
         encoding: 'utf8',
         timeout: 20_000,
-        // Only these variables: a developer's .env stays out (DOTENV_PATH), and so does the shell's.
-        // Production accepts the configuration, and nothing answers on the database's port, so a
-        // seed that tried to connect would wait and retry instead of ending at once.
+        // Only these variables: a developer's .env stays out (DOTENV_PATH), and so does the shell's,
+        // except what Node needs for its temporary folder on Windows. Production accepts the
+        // configuration; the files it names do not exist, so a seed that went on past the refusal
+        // would fail on the database's CA instead (ENOENT).
         env: {
           PATH: process.env.PATH ?? '',
+          ...pick('SystemRoot', 'TEMP', 'TMP'),
           DOTENV_PATH: '/dev/null',
           NODE_ENV: 'production',
           TLS_MODE: 'required',
@@ -37,7 +49,7 @@ describe('scripts/seed.ts', () => {
     expect(result.stderr).toContain(
       'npm run seed refuses NODE_ENV=production: the generic fixtures are example data',
     );
-    expect(result.stdout).not.toContain('Waiting for PostgreSQL');
+    expect(result.stderr).not.toContain('ENOENT');
     expect(result.status).toBe(1);
   });
 });

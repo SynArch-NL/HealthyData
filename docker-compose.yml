@@ -6,6 +6,8 @@
 #   postgres + postgres-cert           PostgreSQL with TLS (net-db); the sidecar reloads it with SIGHUP
 #   api + api-cert + api-db-cert       HD on HTTPS (net-db to PostgreSQL, net-api to its callers);
 #                                      api-db-cert holds HD's client certificate for PostgreSQL
+#   tools                              HD's development tools in HD's host group (net-db): seeds
+#                                      the fixtures on every up, then exits
 #   client-cert                        the client certificate of hd-dev, the development client, as
 #                                      a caller's host group holds it; the operator copies it out
 #   schema + schema-cert               the migration step: applies sql/OneDB Postgres.sql as

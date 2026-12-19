@@ -105,6 +105,7 @@ api-cert:
     CA_PROVISIONER: <application>
     CERT_SUBJECT: healthydata.<stack>.test
     CERT_SANS: healthydata.<stack>.test,healthydata,localhost
+    CERT_OWNER: "1000:1000"   # the user of HD's reference image, which must read the key
   secrets: [ca_provisioner_password]
   volumes:
     - api_certs:/certs

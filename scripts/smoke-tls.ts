@@ -47,8 +47,8 @@
 // authenticates; under optional a bearer credential does too and a certificate of another CA is
 // ignored, under required a bearer credential alone and a certificate of another CA get the 401.
 // When asked, the CA refuses a name outside its policy. In every mode, the global ValidationPipe
-// refuses a query field that TripleQueryDto does not declare, which shows that the stack's runner
-// (npm run dev) emits the decorator metadata the pipe needs (docs/api/api-layer.md). When asked, HD's
+// refuses a query field that TripleQueryDto does not declare, which shows that the stack's build
+// carries the decorator metadata the pipe needs (docs/api/api-layer.md). When asked, HD's
 // write paths run against the stack's PostgreSQL, where HD is onedb_api by its own login and grants:
 // a validated batch with a shape, a best-effort batch, a single write, and a transaction with a delete
 // and an insert, each also with a write that the shape refuses.

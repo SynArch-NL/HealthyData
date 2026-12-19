@@ -212,10 +212,15 @@ jobs:
         run: docker compose up -d --build --wait --wait-timeout 420
 
       # What a deployment runs (ADR 0010): node as the container's first process, so that the stop
-      # signal reaches HD, under NODE_ENV=production, not as root, without the sources or the
-      # development dependencies.
+      # signal reaches HD, under NODE_ENV=production, not as root, over files that belong to root,
+      # without the sources or the development dependencies.
       - name: Check that the stack runs HD's reference image
         run: |
+          not_root="$(docker compose exec -T api find /app ! -user root -print -quit)"
+          if [ -n "$not_root" ]; then
+            echo "::error::A file of the image does not belong to root: $not_root"
+            exit 1
+          fi
           docker compose exec -T api node -e '
             const { existsSync, readFileSync } = require("node:fs");
             const hd = (file) => readFileSync(`/proc/1/${file}`, "utf8");
@@ -224,11 +229,13 @@ jobs:
               uid: Number(/^Uid:\s+(\d+)/m.exec(hd("status"))[1]),
               production: hd("environ").split("\0").includes("NODE_ENV=production"),
               sources: existsSync("src"),
-              tsx: existsSync("node_modules/tsx"),
+              development: ["tsx", "vitest", "@typescript/native", "@biomejs/biome"].filter((name) =>
+                existsSync(`node_modules/${name}`),
+              ),
             };
             console.log(JSON.stringify(facts));
             const image = facts.command === "node dist/src/main.js" && facts.uid === 1000 &&
-              facts.production && !facts.sources && !facts.tsx;
+              facts.production && !facts.sources && facts.development.length === 0;
             process.exitCode = image ? 0 : 1;
           '
 

@@ -409,7 +409,8 @@ The pipe finds the DTO of a route through decorator metadata. The `tsc` build (`
 
 - the tests: the e2e test `rejects invalid DTOs in the global ValidationPipe before a request mapper runs` and `tests/dto-validation-metadata.spec.ts`, both compiled by SWC as the tests are;
 - the `tsc` build: `npm run check:build`, which CI runs after `npm run build`. It loads the build's `AppModule` and fails when a whole `@Body()` or `@Query()` parameter does not resolve to a class with validation rules;
-- `npm run dev`: the TLS smoke test (`npm run smoke:tls`), which CI runs against the Docker stack, where HD starts this way. It sends `GET /triples` with a query field `TripleQueryDto` does not declare and expects the pipe's 400; without the metadata the request would get 200.
+- `npm run dev`: `tests/dto-validation-metadata.spec.ts` runs the check of `npm run check:build` from the sources under `@swc-node/register`, the runner of `npm run dev`.
+- the running build: the TLS smoke test (`npm run smoke:tls`), which CI runs against the Docker stack, whose HD is the reference image. It sends `GET /triples` with a query field `TripleQueryDto` does not declare and expects the pipe's 400; without the metadata the request would get 200.
 
 The request mappers still check what matters, such as the page limit, as a second line. They turn `limit: null`, which `@IsOptional()` lets through, into the default page, and stay correct for a caller without the pipe.
 

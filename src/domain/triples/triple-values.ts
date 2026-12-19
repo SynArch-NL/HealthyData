@@ -30,7 +30,7 @@ export type TripleRawDatatype = (typeof TRIPLE_RAW_DATATYPES)[number];
  */
 export type TripleStoredDatatype = TripleRawDatatype | 'typedLiteral' | 'langString';
 
-export type TripleRawValue = boolean | number | bigint | string;
+export type TripleRawValue = boolean | number | string;
 
 /** One component of a triple as HD writes it: a value, and the RDF term it is. */
 export interface TripleValueInput {

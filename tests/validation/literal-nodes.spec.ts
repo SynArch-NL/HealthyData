@@ -24,9 +24,16 @@ const literal = (value: string, datatype?: string, language?: string): CoreTerm 
 describe('literalStorageInput', () => {
   it.each([
     [literal('1.5', XSD + 'decimal'), { type: 'decimal', value: '1.5' }],
-    [literal('7', XSD + 'short'), { type: 'short', value: '7' }],
+    // The value of the parse of the datatype (#140), as the API gives it to the storage mapping.
+    [literal('7', XSD + 'short'), { type: 'short', value: 7 }],
     [literal('true', XSD + 'boolean'), { type: 'boolean', value: true }],
     [literal('false', XSD + 'boolean'), { type: 'boolean', value: false }],
+    [literal('1', XSD + 'boolean'), { type: 'boolean', value: true }],
+    [literal('1.5', XSD + 'float'), { type: 'float', value: 1.5 }],
+    [
+      literal('2026-04-15T13:45:00.000Z', XSD + 'dateTime'),
+      { type: 'dateTime', value: '2026-04-15T13:45:00.000Z' },
+    ],
     [literal('0AFF', XSD + 'hexBinary'), { type: 'hexBinary', value: '0AFF' }],
     [literal('text', XSD + 'string'), { type: 'string', value: 'text' }],
     [literal('text'), { type: 'string', value: 'text' }],
@@ -42,10 +49,19 @@ describe('literalStorageInput', () => {
     expect(literalStorageInput(term)).toEqual(input);
   });
 
+  // A stored value can read back in a form that the parse refuses: a float that an earlier version
+  // stored as infinity, a dateTime after the year 9999.
   it.each([
     literal('x', XSD + 'int'),
     literal('yes', XSD + 'boolean'),
+    literal('TRUE', XSD + 'boolean'),
     literal('1.5', XSD + 'integer'),
+    literal('INF', XSD + 'float'),
+    literal('-INF', XSD + 'double'),
+    literal('0x1F', XSD + 'double'),
+    literal('10000-01-01T00:00:00.000Z', XSD + 'dateTime'),
+    literal('tekst', 'http://www.w3.org/1999/02/22-rdf-syntax-ns#langString', 'not a tag'),
+    literal('x', 'not an IRI'),
   ])('has no stored form for %j', (term) => {
     expect(() => literalStorageInput(term)).toThrow(UnreadableNode);
   });

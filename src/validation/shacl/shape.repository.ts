@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 
 import { inferRdfSemanticsFromStoredValue } from '../../infrastructure/onedb-values/stored-value-semantics';
+import { LEXICAL_PATTERNS } from '../../domain/datatypes/lexical-patterns';
 import { rdfDatatypeIriToPrefixed } from '../../domain/rdf/rdf-datatype-registry';
 import { DatabaseService, type QueryExecutor } from '../../infrastructure/db/database.service';
 import type { TripleRecord } from '../../infrastructure/onedb-triples/triple.types';
@@ -326,7 +327,7 @@ function firstIntegerObject(
   if (typeof value.rawValue === 'number' && Number.isInteger(value.rawValue)) {
     return value.rawValue;
   }
-  return typeof value.rawValue === 'string' && /^[+-]?\d+$/.test(value.rawValue)
+  return typeof value.rawValue === 'string' && LEXICAL_PATTERNS.integer.test(value.rawValue)
     ? Number.parseInt(value.rawValue, 10)
     : undefined;
 }

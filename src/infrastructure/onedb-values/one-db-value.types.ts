@@ -20,19 +20,28 @@ export type SupportedPrimitiveValue = boolean | number | string;
 export type OneDbWriteValue = SupportedPrimitiveValue | Buffer;
 export type StoredPrimitiveValue = SupportedPrimitiveValue | Date | Buffer;
 
+/**
+ * A value to store or look up, as the parse of its datatype gave it (`parseLiteralValue` in
+ * `src/domain/datatypes/literal-datatypes.ts`, `IRI_TERMS.parse` for an IRI): in its canonical
+ * form, and checked. The storage mapping trusts it and writes it as it is (#140), so nothing may
+ * build one from input that did not go through that parse.
+ */
 export type ValueStorageInput =
   | { type: 'boolean'; value: boolean }
-  | { type: 'short'; value: string | number | bigint }
-  | { type: 'int'; value: string | number | bigint }
-  | { type: 'long'; value: string | number | bigint }
-  | { type: 'integer'; value: string | number | bigint }
-  | { type: 'decimal'; value: string | number | bigint }
-  | { type: 'numeric'; value: string | number | bigint }
-  | { type: 'double'; value: string | number }
-  | { type: 'float'; value: string | number }
+  | { type: 'short'; value: number }
+  | { type: 'int'; value: number }
+  /** A number where JavaScript holds it exactly, otherwise its canonical digits. */
+  | { type: 'long'; value: number | string }
+  | { type: 'integer'; value: number | string }
+  | { type: 'decimal'; value: string }
+  | { type: 'numeric'; value: string }
+  | { type: 'double'; value: number }
+  | { type: 'float'; value: number }
   | { type: 'date'; value: string }
   | { type: 'time'; value: string }
+  /** The canonical `xsd:dateTime`, in UTC: `YYYY-MM-DDThh:mm:ss.fffZ`. */
   | { type: 'dateTime'; value: string }
+  /** Upper-case hexadecimal digits. */
   | { type: 'hexBinary'; value: string }
   | { type: 'string'; value: string }
   | { type: 'uri'; value: string }
@@ -81,49 +90,47 @@ export function isBooleanValueInput(
 
 export function isShortValueInput(
   input: ValueStorageInput,
-): input is { type: 'short'; value: string | number | bigint } {
+): input is { type: 'short'; value: number } {
   return input.type === 'short';
 }
 
-export function isIntValueInput(
-  input: ValueStorageInput,
-): input is { type: 'int'; value: string | number | bigint } {
+export function isIntValueInput(input: ValueStorageInput): input is { type: 'int'; value: number } {
   return input.type === 'int';
 }
 
 export function isLongValueInput(
   input: ValueStorageInput,
-): input is { type: 'long'; value: string | number | bigint } {
+): input is { type: 'long'; value: number | string } {
   return input.type === 'long';
 }
 
 export function isIntegerValueInput(
   input: ValueStorageInput,
-): input is { type: 'integer'; value: string | number | bigint } {
+): input is { type: 'integer'; value: number | string } {
   return input.type === 'integer';
 }
 
 export function isDecimalValueInput(
   input: ValueStorageInput,
-): input is { type: 'decimal'; value: string | number | bigint } {
+): input is { type: 'decimal'; value: string } {
   return input.type === 'decimal';
 }
 
 export function isNumericValueInput(
   input: ValueStorageInput,
-): input is { type: 'numeric'; value: string | number | bigint } {
+): input is { type: 'numeric'; value: string } {
   return input.type === 'numeric';
 }
 
 export function isDoubleValueInput(
   input: ValueStorageInput,
-): input is { type: 'double'; value: string | number } {
+): input is { type: 'double'; value: number } {
   return input.type === 'double';
 }
 
 export function isFloatValueInput(
   input: ValueStorageInput,
-): input is { type: 'float'; value: string | number } {
+): input is { type: 'float'; value: number } {
   return input.type === 'float';
 }
 

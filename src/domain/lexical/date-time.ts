@@ -1,12 +1,6 @@
+import { LEXICAL_PATTERNS } from '../datatypes/lexical-patterns';
 import { InvalidValueError } from '../invalid-value.error';
 
-const DATE_TIME_LOOKALIKE_PATTERN =
-  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+\-]\d{2}:\d{2})?$/;
-/**
- * The lexical form of `xsd:dateTime` that HD accepts: a four-digit year and an explicit time zone.
- */
-const DATE_TIME_PATTERN =
-  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(Z|[+\-]\d{2}:\d{2})$/;
 /**
  * PostgreSQL's text form of a `timestamp without time zone`, with any year it holds: HD writes the
  * years 0001 to 9999, but older versions of HD wrote later years, and SQL outside the API can write
@@ -44,23 +38,17 @@ export function isCalendarDate(year: number, month: number, day: number): boolea
 /**
  * Validates an `xsd:dateTime` against its lexical form, with a time zone (`Z` or `±hh:mm`) and a
  * year from 0001 to 9999, and returns the instant in UTC in its canonical form, to the millisecond:
- * `YYYY-MM-DDThh:mm:ss.fffZ`. `24:00:00` is the start of the next day, as XSD defines.
+ * `YYYY-MM-DDThh:mm:ss.fffZ`. `24:00:00` is the start of the next day, as XSD defines. `value` is
+ * without XSD's whitespace at its ends: the registry's parse of `xsd:dateTime` calls this.
  */
 export function normalizeAndValidateDateTimeLiteral(value: string, fieldName: string): string {
-  const normalizedValue = value.trim();
-
-  if (normalizedValue.length === 0) {
+  if (value.length === 0) {
     throw new InvalidValueError(`${fieldName} must not be empty`);
   }
 
-  const match = DATE_TIME_PATTERN.exec(normalizedValue);
+  const match = LEXICAL_PATTERNS.dateTime.exec(value);
 
   if (!match) {
-    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(normalizedValue)) {
-      throw new InvalidValueError(
-        `${fieldName} must include an explicit timezone offset or Z so it can be normalized safely`,
-      );
-    }
     throw new InvalidValueError(
       `${fieldName} must be a valid ISO 8601 date-time literal (YYYY-MM-DDThh:mm:ss with Z or an offset)`,
     );
@@ -77,6 +65,11 @@ export function normalizeAndValidateDateTimeLiteral(value: string, fieldName: st
     fraction = '',
     zone,
   ] = match;
+  if (zone === undefined) {
+    throw new InvalidValueError(
+      `${fieldName} must include an explicit timezone offset or Z so it can be normalized safely`,
+    );
+  }
   const [year, month, day, hour, minute, second] = [
     yearToken,
     monthToken,
@@ -95,9 +88,9 @@ export function normalizeAndValidateDateTimeLiteral(value: string, fieldName: st
 
   let offsetMinutes = 0;
   if (zone !== 'Z') {
-    const sign = zone!.startsWith('-') ? -1 : 1;
-    const offsetHours = Number(zone!.slice(1, 3));
-    const offsetRest = Number(zone!.slice(4, 6));
+    const sign = zone.startsWith('-') ? -1 : 1;
+    const offsetHours = Number(zone.slice(1, 3));
+    const offsetRest = Number(zone.slice(4, 6));
     if (offsetRest > 59 || offsetHours * 60 + offsetRest > 14 * 60) {
       throw new InvalidValueError(
         `${fieldName} must have a time zone offset between -14:00 and +14:00`,
@@ -116,11 +109,6 @@ export function normalizeAndValidateDateTimeLiteral(value: string, fieldName: st
   }
 
   return `${formatUtc(instant)}.${millisecondFraction(fraction)}Z`;
-}
-
-/** The storage form of an `xsd:dateTime` for `timestamp without time zone`, in UTC. */
-export function normalizeDateTimeForOneDbStorage(value: string, fieldName: string): string {
-  return normalizeAndValidateDateTimeLiteral(value, fieldName).replace('T', ' ').replace(/Z$/, '');
 }
 
 /**
@@ -160,10 +148,6 @@ function xsdYear(year: string, bc: string | undefined): string {
   const before = Number(year) - 1;
 
   return before === 0 ? '0000' : `-${String(before).padStart(4, '0')}`;
-}
-
-export function looksLikeDateTimeLexicalForm(value: string): boolean {
-  return DATE_TIME_LOOKALIKE_PATTERN.test(value);
 }
 
 function formatUtc(instant: Date): string {

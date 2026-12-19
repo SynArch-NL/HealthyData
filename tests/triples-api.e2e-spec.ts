@@ -597,7 +597,8 @@ describe('Triples API', () => {
             },
             object: {
               termType: 'literal',
-              value: '13:45:00',
+              value: '25:00:00',
+              datatype: 'xsd:time',
             },
           },
         ],
@@ -607,8 +608,7 @@ describe('Triples API', () => {
     expect(response.statusCode).toBe(400);
     expect(response.json()).toMatchObject({
       statusCode: 400,
-      message:
-        'object.value looks like a time literal; use term \'"13:45:00"^^xsd:time\' or datatype "xsd:time" to make it explicit',
+      message: 'object.value must be a valid xsd:time lexical form',
       path: '/triples/batch',
       method: 'POST',
     });
@@ -660,7 +660,8 @@ describe('Triples API', () => {
             },
             object: {
               termType: 'literal',
-              value: '13:45:00',
+              value: '25:00:00',
+              datatype: 'xsd:time',
             },
           },
         ],
@@ -686,8 +687,7 @@ describe('Triples API', () => {
       success: false,
       error: {
         statusCode: 400,
-        message:
-          'object.value looks like a time literal; use term \'"13:45:00"^^xsd:time\' or datatype "xsd:time" to make it explicit',
+        message: 'object.value must be a valid xsd:time lexical form',
       },
     });
 
@@ -1336,7 +1336,9 @@ describe('Triples API', () => {
     });
   });
 
-  it('rejects ambiguous string literals when RDF datatype intent is unclear', async () => {
+  // #140, the owner's decision 1: a literal without a datatype is an xsd:string, also one that looks
+  // like a time. It was refused as a look-alike of xsd:time before.
+  it('stores a literal without a datatype that looks like a time as an xsd:string', async () => {
     const response = await app.inject({
       method: 'POST',
       url: '/triples',
@@ -1354,12 +1356,14 @@ describe('Triples API', () => {
       },
     });
 
-    expect(response.statusCode).toBe(400);
-    expect(response.json()).toMatchObject({
-      statusCode: 400,
-      message: `object.value looks like a time literal; use term '"13:45:00"^^xsd:time' or datatype "xsd:time" to make it explicit`,
-      path: '/triples',
-      method: 'POST',
+    expect(response.statusCode, response.body).toBe(201);
+    expect(response.json().object).toMatchObject({
+      dataTypeId: 11,
+      dataType: 'dtString',
+      rawValue: '13:45:00',
+      rdfTermType: 'literal',
+      rdfDatatype: 'xsd:string',
+      rdfTerm: '"13:45:00"',
     });
   });
 

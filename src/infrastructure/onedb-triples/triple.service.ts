@@ -94,8 +94,8 @@ export class TripleService {
           deletedTriples.length !== deleted.size
         )
           throw new ConflictException('Deleted triples are missing or duplicated');
-        // The terms as the commit stores and reads them back, so the dry run judges the same forms,
-        // refuses what storage refuses, and hashes the subjects as stored.
+        // The terms as the commit stores and reads them back, so the dry run judges the same forms
+        // and hashes the subjects as stored. The API's parse refused what storage cannot hold.
         const inserts = await this.planInserts(request.insert, executor);
         // HD's reserved namespace is not for the API to delete from either.
         if (
@@ -164,7 +164,8 @@ export class TripleService {
 
   /**
    * Triples to insert, with the terms the commit will store and read back (#121): each value goes
-   * through the storage mapping, which refuses what storage refuses, and is read back as stored.
+   * through the storage mapping and is read back as stored. The API's parse refused already what
+   * storage cannot hold.
    */
   async planInserts(
     inputs: readonly TripleCreateInput[],
@@ -797,9 +798,8 @@ function toStoredValueInput(
     return { type: 'langString', value: String(input.value), language: input.language };
   }
 
-  // The domain's parser gives each legacy datatype a value of its JavaScript type
-  // (`parsePrimitiveValue`). The storage mapping checks the lexical form again, but not of a
-  // boolean or a string.
+  // The API parsed the value with its datatype's row of the registry (`parseLiteralValue`), which
+  // gives each datatype its value in the type and form that the storage mapping writes as it is.
   return { type: input.type, value: input.value } as ValueStorageInput;
 }
 

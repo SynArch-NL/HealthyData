@@ -87,6 +87,8 @@ describe('OneDB typed values integration', () => {
     });
   });
 
+  // The inputs are values as the parse of their datatype gives them (#140), which the storage
+  // mapping writes as they are.
   it.each([
     {
       input: { type: 'boolean', value: true } as const,
@@ -109,19 +111,19 @@ describe('OneDB typed values integration', () => {
       expected: { dataTypeId: 5, dataType: 'dtInteger', rawValue: '9223372036854775808' },
     },
     {
-      input: { type: 'decimal', value: '9876543210.500' } as const,
+      input: { type: 'decimal', value: '9876543210.5' } as const,
       expected: { dataTypeId: 4, dataType: 'dtDecimal', rawValue: '9876543210.5' },
     },
     {
-      input: { type: 'numeric', value: 12.5 } as const,
+      input: { type: 'numeric', value: '12.5' } as const,
       expected: { dataTypeId: 4, dataType: 'dtDecimal', rawValue: '12.5' },
     },
     {
-      input: { type: 'double', value: '12.5' } as const,
+      input: { type: 'double', value: 12.5 } as const,
       expected: { dataTypeId: 7, dataType: 'dtDouble', rawValue: 12.5 },
     },
     {
-      input: { type: 'float', value: '12.5' } as const,
+      input: { type: 'float', value: 12.5 } as const,
       expected: { dataTypeId: 6, dataType: 'dtFloat', rawValue: Math.fround(12.5) },
     },
     {
@@ -133,7 +135,7 @@ describe('OneDB typed values integration', () => {
       expected: { dataTypeId: 9, dataType: 'dtTime', rawValue: '13:45:00.123' },
     },
     {
-      input: { type: 'dateTime', value: '2026-04-15T15:45:00+02:00' } as const,
+      input: { type: 'dateTime', value: '2026-04-15T13:45:00.000Z' } as const,
       expected: { dataTypeId: 10, dataType: 'dtDateTime', rawValue: '2026-04-15T13:45:00.000Z' },
     },
     {
@@ -158,7 +160,7 @@ describe('OneDB typed values integration', () => {
       },
     },
     {
-      input: { type: 'langString', value: 'Hallo', language: 'NL' } as const,
+      input: { type: 'langString', value: 'Hallo', language: 'nl' } as const,
       expected: { dataTypeId: 16, dataType: 'dtLangString', rawValue: 'Hallo', language: 'nl' },
     },
     {

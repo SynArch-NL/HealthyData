@@ -33,7 +33,7 @@ export function uniqueTerms(terms: Iterable<CoreTerm>): CoreTerm[] {
 }
 
 /**
- * A node that a reader cannot look up in the store: a literal whose value the storage mapping
+ * A node that a reader cannot look up in the store: a literal whose value the parse of its datatype
  * refuses. Incremental validation then validates in full, which needs no lookup.
  */
 export class UnreadableNode extends Error {}

@@ -19,11 +19,7 @@ import {
   TRIPLE_MAX_LIMIT,
   TRIPLE_MAX_OFFSET,
 } from '../../infrastructure/onedb-triples/triple.types';
-import {
-  defaultRdfSemanticsForDatatype,
-  parsePrimitiveValue,
-  parseTripleBodyComponent,
-} from './triple-rdf-term';
+import { parseLegacyComponent, parseTripleBodyComponent } from './triple-rdf-term';
 import { assertStorableText } from './triple-rdf-term-parser';
 import { DATABASE_ID_MAX, isDatabaseId } from '../../validation/database-id.validator';
 import {
@@ -242,11 +238,8 @@ function toOptionalQueryValueInput(
   }
 
   assertStorableText(value, `${fieldName}Value`);
-  return {
-    type,
-    value: parsePrimitiveValue(type, value, `${fieldName}Value`, 'query'),
-    ...defaultRdfSemanticsForDatatype(type),
-  };
+  // The value of a filter is parsed as the legacy style of a body parses it (#140).
+  return parseLegacyComponent(type, value, `${fieldName}Value`);
 }
 
 function resolveLimit(value: unknown): number {

@@ -5,14 +5,16 @@ import { ValueReadService } from '../../infrastructure/onedb-values/value-read.s
 import { ValueLookupService } from '../../infrastructure/onedb-values/value-lookup.service';
 import { resolveOneDbWriteMapping } from '../../infrastructure/onedb-values/one-db-value.mapping';
 import type { ValueStorageInput } from '../../infrastructure/onedb-values/one-db-value.types';
-import { defaultRdfSemanticsForDatatype } from '../../domain/rdf/rdf-term-semantics';
+import {
+  IRI_TERMS,
+  literalDatatypeOfIri,
+  parseLiteralValue,
+} from '../../domain/datatypes/literal-datatypes';
+import { InvalidValueError } from '../../domain/invalid-value.error';
+import { normalizeLanguageTag } from '../../domain/rdf/rdf-language-tag';
 import { inferRdfSemanticsFromStoredValue } from '../../infrastructure/onedb-values/stored-value-semantics';
 import { rdfDatatypeToIri } from '../../domain/rdf/rdf-datatype-registry';
-import {
-  TRIPLE_RAW_DATATYPES,
-  type TripleCreateInput,
-  type TripleRawDatatype,
-} from '../../domain/triples/triple-values';
+import type { TripleCreateInput } from '../../domain/triples/triple-values';
 import { termKey, UnreadableNode, type GraphReader } from './core-incremental';
 import { RDF_FIRST, RDF_REST, SHACL_NAMESPACE } from './core-read-patterns';
 import {
@@ -482,44 +484,39 @@ export function storedTerm(value: StoredValue): CoreTerm {
   };
 }
 
-/** The legacy datatype of each literal datatype that has a value table of its own. */
-const STORAGE_TYPES = new Map<string, TripleRawDatatype>();
-for (const type of TRIPLE_RAW_DATATYPES) {
-  const { rdfDatatype } = defaultRdfSemanticsForDatatype(type);
-  if (rdfDatatype && !STORAGE_TYPES.has(rdfDatatypeToIri(rdfDatatype)))
-    STORAGE_TYPES.set(rdfDatatypeToIri(rdfDatatype), type);
-}
-
 /**
  * The storage input of a literal term, the inverse of {@link storedTerm}: a language-tagged literal
  * goes to its table with its language, a literal of a datatype with a table of its own to that
- * table, any other literal is a typed literal. A value that the mapping refuses throws
+ * table, with the value that the parse of its datatype gives (#140), and any other literal is a
+ * typed literal, looked up as stored. A literal that the parse refuses throws
  * {@link UnreadableNode}. Stored literals can read back in such a form: a float that an earlier
- * version stored as infinity reads back as "INF", which the mapping refuses; a dateTime after the
+ * version stored as infinity reads back as "INF", which the parse refuses; a dateTime after the
  * year 9999 that an older version wrote, or a date before the common era that SQL outside the API
- * wrote, have no form the mapping takes.
+ * wrote, have no form the parse takes.
  */
 export function literalStorageInput(term: CoreTerm): ValueStorageInput {
-  const datatype = term.datatype ?? STRING_DATATYPE;
-  const type = STORAGE_TYPES.get(datatype);
-  let input: ValueStorageInput | undefined;
-  if (term.language) input = { type: 'langString', value: term.value, language: term.language };
-  else if (type === undefined) input = { type: 'typedLiteral', value: term.value, datatype };
-  // A stored boolean reads back as true or false.
-  else if (type === 'boolean')
-    input =
-      term.value === 'true' || term.value === 'false'
-        ? { type, value: term.value === 'true' }
-        : undefined;
-  else input = { type, value: term.value } as ValueStorageInput;
   try {
-    if (input !== undefined) resolveOneDbWriteMapping(input);
-  } catch {
-    input = undefined;
+    if (term.language) {
+      const language = normalizeLanguageTag(term.language);
+      if (language === undefined) throw new InvalidValueError('not a language tag');
+      return { type: 'langString', value: term.value, language };
+    }
+    const iri = term.datatype ?? STRING_DATATYPE;
+    const datatype = literalDatatypeOfIri(iri);
+    if (datatype === undefined || datatype.storedAs === 'typedLiteral')
+      return {
+        type: 'typedLiteral',
+        value: term.value,
+        datatype: IRI_TERMS.parse(iri, 'datatype'),
+      };
+    return {
+      type: datatype.storedAs,
+      value: parseLiteralValue(datatype, term.value, 'literal'),
+    } as ValueStorageInput;
+  } catch (error) {
+    if (!(error instanceof InvalidValueError)) throw error;
+    throw new UnreadableNode('A literal has no form that the parse of its datatype takes');
   }
-  if (input === undefined)
-    throw new UnreadableNode('A literal has no form that the storage mapping accepts');
-  return input;
 }
 
 /**

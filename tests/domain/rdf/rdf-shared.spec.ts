@@ -8,7 +8,10 @@ import {
   rdfDatatypeToIri,
 } from '../../../src/domain/rdf/rdf-datatype-registry';
 import { buildRdfTerm } from '../../../src/domain/rdf/rdf-term-renderer';
-import { defaultRdfSemanticsForDatatype } from '../../../src/domain/rdf/rdf-term-semantics';
+import {
+  IRI_TERMS,
+  literalDatatypeOfLegacyName,
+} from '../../../src/domain/datatypes/literal-datatypes';
 import { inferRdfSemanticsFromStoredValue } from '../../../src/infrastructure/onedb-values/stored-value-semantics';
 
 describe('shared RDF helpers', () => {
@@ -46,11 +49,10 @@ describe('shared RDF helpers', () => {
   });
 
   it('shares default RDF semantics and fallback inference across the stack', () => {
-    expect(defaultRdfSemanticsForDatatype('uri')).toEqual({ rdfTermType: 'iri' });
-    expect(defaultRdfSemanticsForDatatype('dateTime')).toEqual({
-      rdfTermType: 'literal',
-      rdfDatatype: 'xsd:dateTime',
-    });
+    // A legacy type names an IRI or a literal datatype of the registry (#140).
+    expect(literalDatatypeOfLegacyName('uri')).toBeUndefined();
+    expect(IRI_TERMS.legacyNames).toEqual(['uri']);
+    expect(literalDatatypeOfLegacyName('dateTime')?.prefixed).toBe('xsd:dateTime');
 
     // The table decides the term kind (ADR 0002): a string that looks like an IRI is a string.
     expect(

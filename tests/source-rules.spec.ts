@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 
 import { beforeAll, describe, expect, it } from 'vitest';
 
+import { LEXICAL_PATTERNS } from '../src/domain/datatypes/lexical-patterns';
 import { expectOnly } from './known-violations.helper';
 import {
   forbiddenImports,
@@ -9,6 +10,7 @@ import {
   loadSource,
   longLines,
   optionalInjections,
+  patternCopies,
   probedCollaborators,
   type Source,
   sqlOutsideAdapters,
@@ -40,6 +42,8 @@ const integerLimits = (source: Source) =>
     /(?<!\d)(?:32767|32768|2147483647|2147483648|9223372036854775807|9223372036854775808)(?!\d)/g,
   );
 const advisoryLocks = (source: Source) => literals(source, /pg_\w*advisory\w*|184702/g);
+const LEXICAL = 'src/domain/datatypes/lexical-patterns.ts';
+const lexicalCopies = (source: Source) => patternCopies(source, LEXICAL_PATTERNS, LEXICAL);
 /** The width of a line in the form of the formatter. */
 const WIDTH = (
   JSON.parse(readFileSync('biome.json', 'utf8')) as { formatter: { lineWidth: number } }
@@ -145,6 +149,11 @@ describe('The rules for the code of src/', () => {
           'the largest OneDB id, not a value of xsd:long',
       },
     });
+  });
+
+  // The lexical forms of the literal datatypes, which the parse of each datatype checks (#140).
+  it('the lexical forms of the literal datatypes are each declared once', () => {
+    expect(lexicalCopies(source)).toEqual([]);
   });
 
   it('a line is longer than the width of the formatter only for a string, a template or a regular expression', () => {
@@ -333,6 +342,13 @@ describe('The rules for the code of src/', () => {
         export const e = 'SELECT pg_try_advisory_lock(184702, 2)';
         export const f = (name: string) => \`\${name} 32768 \${name} 32768\`;
         // http://www.w3.org/ns/shacl# and 32768`,
+      'src/api/patterns.sample.ts': `
+        export const a = /^[+-]?\\d+$/;
+        export const b = new RegExp('^(?:true|false|1|0)$', 'i');
+        export const c = String.raw\`\\d{4}-\\d{2}-\\d{2}T\\d{2}\`;
+        export const d = /^\\d+$/;
+        export const e = '[+-]?(?:\\\\d+(?:\\\\.\\\\d*)?|\\\\.\\\\d+)';
+        export const f = new RegExp(\`^\\\\d{2}:\\\\d{2}:\\\\d{2}(?:\\\\.\\\\d{1,6})?$\`);`,
       'src/api/logs.sample.ts': `
         import { ConsoleLogger, Logger } from '@nestjs/common';
         import { boundedText, escapeLogText, stackForLog } from '../common/log-text';
@@ -450,6 +466,13 @@ describe('The rules for the code of src/', () => {
         integerLimits,
         ['2147483647', '2147483647', '32767', '32767', '32768', '32768', '9223372036854775808'].map(
           (limit) => `src/api/constants.sample.ts: ${limit}`,
+        ),
+      ],
+      [
+        'lexical forms',
+        lexicalCopies,
+        ['boolean', 'date', 'decimal', 'integer', 'time'].map(
+          (name) => `src/api/patterns.sample.ts: ${name}`,
         ),
       ],
       [

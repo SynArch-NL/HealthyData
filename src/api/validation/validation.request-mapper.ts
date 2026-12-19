@@ -142,12 +142,8 @@ function normalizeAllowedValueRawValue(
     | 'uri'
     | 'typedLiteral'
     | 'langString',
-  value: boolean | number | bigint | string,
+  value: boolean | number | string,
 ): boolean | number | string {
-  if (typeof value === 'bigint') {
-    return value.toString();
-  }
-
   switch (type) {
     case 'boolean':
     case 'short':

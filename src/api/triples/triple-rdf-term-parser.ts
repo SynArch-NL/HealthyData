@@ -1,25 +1,21 @@
 import { BadRequestException } from '@nestjs/common';
 
-import { normalizeAndValidateIriReference } from '../../domain/lexical/uri';
+import {
+  IRI_TERMS,
+  literalDatatypeOfLegacyName,
+  literalDatatypeOfPrefixed,
+  parseLiteralValue,
+  type LiteralDatatype,
+  type LiteralValue,
+} from '../../domain/datatypes/literal-datatypes';
+import { LEXICAL_PATTERNS, trimXsdWhitespace } from '../../domain/datatypes/lexical-patterns';
 import { normalizeRdfDatatype } from '../../domain/rdf/rdf-datatype-registry';
 import { normalizeLanguageTag } from '../../domain/rdf/rdf-language-tag';
-import { defaultRdfSemanticsForDatatype } from '../../domain/rdf/rdf-term-semantics';
 import type {
   RdfTermType,
   TripleRawDatatype,
   TripleValueInput,
 } from '../../domain/triples/triple-values';
-import {
-  isAbsoluteIri,
-  looksLikeBooleanToken,
-  looksLikeDateLexicalForm,
-  looksLikeDateTimeLexicalForm,
-  looksLikeDecimalToken,
-  looksLikeIntegerToken,
-  looksLikeTimeLexicalForm,
-  parseBooleanLexicalForm,
-  parsePrimitiveValue,
-} from '../../domain/lexical/xsd-lexical-parsers';
 
 interface TripleBodyComponentInput {
   type?: TripleRawDatatype;
@@ -90,11 +86,7 @@ export function parseTripleBodyComponent(
       );
     }
 
-    return {
-      type: component.type,
-      value: parsePrimitiveValue(component.type, component.value, fieldName, 'body'),
-      ...defaultRdfSemanticsForDatatype(component.type),
-    };
+    return parseLegacyComponent(component.type, component.value, fieldName);
   }
 
   throw new BadRequestException(
@@ -125,11 +117,7 @@ function parseStructuredRdfInput(
       throw new BadRequestException(`${fieldName} language is only allowed for literal RDF terms`);
     }
 
-    return {
-      type: 'uri',
-      value: parsePrimitiveValue('uri', component.value, `${fieldName}.value`, 'body'),
-      rdfTermType: 'iri',
-    };
+    return iriInput(component.value, `${fieldName}.value`);
   }
 
   if (component.language !== undefined) {
@@ -165,88 +153,35 @@ function parseStructuredRdfInput(
   return inferLiteralFromJsonValue(component.value, fieldName);
 }
 
+/**
+ * A structured literal without a datatype: a JSON boolean is an `xsd:boolean`, a JSON integer an
+ * `xsd:integer`, and a string an `xsd:string`, as RDF defines a literal without a datatype and as
+ * the term style and the legacy `string` store it, whatever it looks like (#140).
+ */
 function inferLiteralFromJsonValue(
   rawValue: boolean | number | string,
   fieldName: 'subject' | 'predicate' | 'object',
 ): TripleValueInput {
-  if (typeof rawValue === 'boolean') {
-    return {
-      type: 'boolean',
-      value: rawValue,
-      rdfTermType: 'literal',
-      rdfDatatype: 'xsd:boolean',
-    };
-  }
-
+  const valueFieldName = `${fieldName}.value`;
   if (typeof rawValue === 'number') {
     if (!Number.isFinite(rawValue)) {
-      throw new BadRequestException(`${fieldName}.value must be a finite JSON number`);
+      throw new BadRequestException(`${valueFieldName} must be a finite JSON number`);
     }
 
     if (!Number.isInteger(rawValue)) {
       throw new BadRequestException(
-        `${fieldName}.value looks like a non-integer numeric literal; use an explicit RDF datatype such as xsd:decimal, xsd:float or xsd:double to make it explicit`,
+        `${valueFieldName} looks like a non-integer numeric literal; use an explicit RDF datatype such as xsd:decimal, xsd:float or xsd:double to make it explicit`,
       );
     }
-
-    return {
-      type: 'integer',
-      value: rawValue,
-      rdfTermType: 'literal',
-      rdfDatatype: 'xsd:integer',
-    };
   }
 
-  const normalized = rawValue.trim();
-
-  if (looksLikeBooleanToken(normalized)) {
-    throw new BadRequestException(
-      `${fieldName}.value looks like a boolean literal; use term "true"/"false", datatype "xsd:boolean", or legacy type "boolean" to make it explicit`,
-    );
-  }
-
-  if (looksLikeIntegerToken(normalized)) {
-    throw new BadRequestException(
-      `${fieldName}.value looks like an integer literal; use term "2", datatype "xsd:integer", or legacy type "integer" to make it explicit`,
-    );
-  }
-
-  if (looksLikeDecimalToken(normalized)) {
-    throw new BadRequestException(
-      `${fieldName}.value looks like a decimal literal; use an explicit RDF datatype such as xsd:decimal or an explicit string datatype`,
-    );
-  }
-
-  if (looksLikeDateTimeLexicalForm(normalized)) {
-    throw new BadRequestException(
-      `${fieldName}.value looks like a dateTime literal; use term "\"2026-04-15T13:45:00Z\"^^xsd:dateTime" or datatype "xsd:dateTime" to make it explicit`,
-    );
-  }
-
-  if (looksLikeDateLexicalForm(normalized)) {
-    throw new BadRequestException(
-      `${fieldName}.value looks like a date literal; use term '"2026-04-15"^^xsd:date' or datatype "xsd:date" to make it explicit`,
-    );
-  }
-
-  if (looksLikeTimeLexicalForm(normalized)) {
-    throw new BadRequestException(
-      `${fieldName}.value looks like a time literal; use term '"13:45:00"^^xsd:time' or datatype "xsd:time" to make it explicit`,
-    );
-  }
-
-  if (isAbsoluteIri(normalized)) {
-    throw new BadRequestException(
-      `${fieldName}.value looks like an IRI/URI literal; use term "<...>", datatype "xsd:anyURI", or legacy type "uri" to make it explicit`,
-    );
-  }
-
-  return {
-    type: 'string',
-    value: rawValue,
-    rdfTermType: 'literal',
-    rdfDatatype: 'xsd:string',
-  };
+  const datatype =
+    typeof rawValue === 'boolean'
+      ? 'xsd:boolean'
+      : typeof rawValue === 'number'
+        ? 'xsd:integer'
+        : 'xsd:string';
+  return literalInput(literalDatatypeOfPrefixed(datatype)!, rawValue, valueFieldName);
 }
 
 function parseTurtleLikeTerm(
@@ -260,36 +195,26 @@ function parseTurtleLikeTerm(
   }
 
   if (normalizedTerm.startsWith('<') && normalizedTerm.endsWith('>')) {
-    return {
-      type: 'uri',
-      value: parsePrimitiveValue('uri', normalizedTerm.slice(1, -1), `${fieldName}.term`, 'body'),
-      rdfTermType: 'iri',
-    };
+    return iriInput(normalizedTerm.slice(1, -1), `${fieldName}.term`);
   }
 
   if (normalizedTerm.startsWith('"')) {
     return parseQuotedLiteralTerm(normalizedTerm, fieldName);
   }
 
-  if (normalizedTerm === 'true' || normalizedTerm === 'false') {
-    return {
-      type: 'boolean',
-      value: normalizedTerm === 'true',
-      rdfTermType: 'literal',
-      rdfDatatype: 'xsd:boolean',
-    };
+  // Turtle's bare literals: `true` and `false` are booleans, digits an integer. They are lexical
+  // forms, so only XSD's whitespace goes, as in the other styles: `trim()` also removes a no-break
+  // space, which makes no such form in any style (#140).
+  const token = trimXsdWhitespace(term);
+  if (token === 'true' || token === 'false') {
+    return literalInput(literalDatatypeOfPrefixed('xsd:boolean')!, token, `${fieldName}.term`);
   }
 
-  if (looksLikeIntegerToken(normalizedTerm)) {
-    return {
-      type: 'integer',
-      value: parsePrimitiveValue('integer', normalizedTerm, `${fieldName}.term`, 'body'),
-      rdfTermType: 'literal',
-      rdfDatatype: 'xsd:integer',
-    };
+  if (LEXICAL_PATTERNS.integer.test(token)) {
+    return literalInput(literalDatatypeOfPrefixed('xsd:integer')!, token, `${fieldName}.term`);
   }
 
-  if (looksLikeDecimalToken(normalizedTerm)) {
+  if (LEXICAL_PATTERNS.floatingPoint.test(token)) {
     throw new BadRequestException(
       `${fieldName}.term uses a non-integer numeric Turtle literal; use an explicit datatype such as xsd:decimal, xsd:float or xsd:double if that is intended`,
     );
@@ -315,12 +240,7 @@ function parseQuotedLiteralTerm(
   const remainder = term.slice(closingQuoteIndex + 1).trim();
 
   if (remainder.length === 0) {
-    return {
-      type: 'string',
-      value: lexicalForm,
-      rdfTermType: 'literal',
-      rdfDatatype: 'xsd:string',
-    };
+    return literalInput(literalDatatypeOfPrefixed('xsd:string')!, lexicalForm, `${fieldName}.term`);
   }
 
   if (remainder.startsWith('^^')) {
@@ -366,115 +286,53 @@ function parseExplicitDatatypeLiteral(
   lexicalForm: string,
   fieldName: 'subject' | 'predicate' | 'object',
 ): TripleValueInput {
-  const datatype = normalizeRdfDatatype(datatypeToken);
-  const valueFieldName = `${fieldName}.value`;
+  const datatype = literalDatatypeOfPrefixed(normalizeRdfDatatype(datatypeToken));
 
-  switch (datatype) {
-    case 'xsd:string':
-      return {
-        type: 'string',
-        value: lexicalForm,
-        rdfTermType: 'literal',
-        rdfDatatype: 'xsd:string',
-      };
-    case 'xsd:boolean':
-      return {
-        type: 'boolean',
-        value: parseBooleanLexicalForm(lexicalForm, fieldName),
-        rdfTermType: 'literal',
-        rdfDatatype: 'xsd:boolean',
-      };
-    case 'xsd:short':
-      return {
-        type: 'short',
-        value: parsePrimitiveValue('short', lexicalForm, valueFieldName, 'body'),
-        rdfTermType: 'literal',
-        rdfDatatype: 'xsd:short',
-      };
-    case 'xsd:int':
-      return {
-        type: 'int',
-        value: parsePrimitiveValue('int', lexicalForm, valueFieldName, 'body'),
-        rdfTermType: 'literal',
-        rdfDatatype: 'xsd:int',
-      };
-    case 'xsd:long':
-      return {
-        type: 'long',
-        value: parsePrimitiveValue('long', lexicalForm, valueFieldName, 'body'),
-        rdfTermType: 'literal',
-        rdfDatatype: 'xsd:long',
-      };
-    case 'xsd:integer':
-      return {
-        type: 'integer',
-        value: parsePrimitiveValue('integer', lexicalForm, valueFieldName, 'body'),
-        rdfTermType: 'literal',
-        rdfDatatype: 'xsd:integer',
-      };
-    case 'xsd:decimal':
-      return {
-        type: 'decimal',
-        value: parsePrimitiveValue('decimal', lexicalForm, valueFieldName, 'body'),
-        rdfTermType: 'literal',
-        rdfDatatype: 'xsd:decimal',
-      };
-    case 'xsd:double':
-      return {
-        type: 'double',
-        value: parsePrimitiveValue('double', lexicalForm, valueFieldName, 'body'),
-        rdfTermType: 'literal',
-        rdfDatatype: 'xsd:double',
-      };
-    case 'xsd:float':
-      return {
-        type: 'float',
-        value: parsePrimitiveValue('float', lexicalForm, valueFieldName, 'body'),
-        rdfTermType: 'literal',
-        rdfDatatype: 'xsd:float',
-      };
-    case 'xsd:date':
-      return {
-        type: 'date',
-        value: parsePrimitiveValue('date', lexicalForm, valueFieldName, 'body'),
-        rdfTermType: 'literal',
-        rdfDatatype: 'xsd:date',
-      };
-    case 'xsd:time':
-      return {
-        type: 'time',
-        value: parsePrimitiveValue('time', lexicalForm, valueFieldName, 'body'),
-        rdfTermType: 'literal',
-        rdfDatatype: 'xsd:time',
-      };
-    case 'xsd:anyURI':
-      // A literal, not an IRI: it is stored as a typed literal, apart from the IRIs, and may be
-      // relative, as XSD allows (ADR 0009).
-      return {
-        type: 'typedLiteral',
-        value: normalizeAndValidateIriReference(lexicalForm, valueFieldName),
-        rdfTermType: 'literal',
-        rdfDatatype: 'xsd:anyURI',
-      };
-    case 'xsd:dateTime':
-      return {
-        type: 'dateTime',
-        value: parsePrimitiveValue('dateTime', lexicalForm, valueFieldName, 'body'),
-        rdfTermType: 'literal',
-        rdfDatatype: 'xsd:dateTime',
-      };
-    case 'xsd:hexBinary':
-      return {
-        type: 'hexBinary',
-        value: parsePrimitiveValue('hexBinary', lexicalForm, valueFieldName, 'body'),
-        rdfTermType: 'literal',
-        rdfDatatype: 'xsd:hexBinary',
-      };
-    case 'rdf:langString':
-      throw new BadRequestException(
-        `${fieldName} has datatype rdf:langString without a language; use a term such as "text"@en or the language field`,
-      );
+  if (datatype === undefined) {
+    throw new BadRequestException(
+      `${fieldName} has datatype rdf:langString without a language; use a term such as "text"@en or the language field`,
+    );
   }
+
+  return literalInput(datatype, lexicalForm, `${fieldName}.value`);
+}
+
+/**
+ * The legacy `{type, value}` form, and a filter of `GET /triples` (`objectType`, `objectValue`):
+ * an IRI for `uri`, otherwise a literal of the datatype that `type` names.
+ */
+export function parseLegacyComponent(
+  type: TripleRawDatatype,
+  value: LiteralValue,
+  fieldName: string,
+): TripleValueInput {
+  if (type === 'uri') {
+    return iriInput(value, fieldName);
+  }
+  const datatype = literalDatatypeOfLegacyName(type);
+  // The DTO refuses another type already; a caller without the pipe gets a 400 as well.
+  if (datatype === undefined) {
+    throw new BadRequestException(`${fieldName} has the unknown type ${JSON.stringify(type)}`);
+  }
+  return literalInput(datatype, value, fieldName);
+}
+
+/** A literal of `datatype`, parsed by its row of the registry, as every input style does (#140). */
+function literalInput(
+  datatype: LiteralDatatype,
+  value: LiteralValue,
+  fieldName: string,
+): TripleValueInput {
+  return {
+    type: datatype.storedAs,
+    value: parseLiteralValue(datatype, value, fieldName),
+    rdfTermType: 'literal',
+    rdfDatatype: datatype.prefixed,
+  };
+}
+
+function iriInput(value: LiteralValue, fieldName: string): TripleValueInput {
+  return { type: 'uri', value: IRI_TERMS.parse(value, fieldName), rdfTermType: 'iri' };
 }
 
 function parseQuotedLexicalForm(token: string, fieldName: string): string {

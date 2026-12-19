@@ -312,13 +312,13 @@ describe.each([false, true])('Literals as nodes, with incremental validation %s'
     expect(commit.statusCode).toBe(409);
   });
 
-  it('hashes a literal subject that has no form the storage mapping accepts, from the whole dataset', async () => {
-    // A float that an earlier version stored as infinity reads back as "INF", which the storage mapping
-    // refuses (#182), so the subject cannot be looked up by its value. A literal subject stored before
-    // ADR 0009.
+  it('hashes a literal subject that has no form the parse of its datatype takes, from the whole dataset', async () => {
+    // A float that an earlier version stored as infinity reads back as "INF", which the parse of
+    // xsd:float refuses (#182, #140), so the subject cannot be looked up by its value. A literal
+    // subject stored before ADR 0009.
     const storedId = await storeTripleBelowTheApi(
       app,
-      { type: 'float', value: '1.5' },
+      { type: 'float', value: 1.5 },
       { type: 'uri', value: `${EX}p` },
       { type: 'string', value: 'a' },
     );

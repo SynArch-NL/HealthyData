@@ -1,19 +1,3 @@
-import { BadRequestException } from '@nestjs/common';
-
-import { isCalendarDate, normalizeDateTimeForOneDbStorage } from '../../domain/lexical/date-time';
-import {
-  INT_MAX,
-  INT_MIN,
-  integerDigitCount,
-  LONG_MAX,
-  LONG_MIN,
-  NUMERIC_MAX_FRACTION_DIGITS,
-  NUMERIC_MAX_INTEGER_DIGITS,
-  SHORT_MAX,
-  SHORT_MIN,
-} from '../../domain/lexical/integer-ranges';
-import { normalizeAndValidateAbsoluteIri } from '../../domain/lexical/uri';
-import { normalizeLanguageTag } from '../../domain/rdf/rdf-language-tag';
 import {
   isBooleanValueInput,
   isDateTimeValueInput,
@@ -83,136 +67,82 @@ export function getOneDbValueMappingByDataTypeId(
   return mappingsById.get(dataTypeId);
 }
 
+/**
+ * The table of a value and what its column gets. The value is what the parse of its datatype gave
+ * (`ValueStorageInput`), so the mapping checks nothing again (#140): it only converts a value whose
+ * column takes another form.
+ */
 export function resolveOneDbWriteMapping(input: ValueStorageInput): ResolvedValueWrite {
   if (isBooleanValueInput(input)) {
-    return {
-      mapping: requireMapping(12),
-      rawValue: input.value,
-    };
+    return { mapping: requireMapping(12), rawValue: input.value };
   }
 
   if (isShortValueInput(input)) {
-    return {
-      mapping: requireMapping(1),
-      rawValue: normalizeBoundedIntegerNumber(input.value, SHORT_MIN, SHORT_MAX, 'xsd:short'),
-    };
+    return { mapping: requireMapping(1), rawValue: input.value };
   }
 
   if (isIntValueInput(input)) {
-    return {
-      mapping: requireMapping(2),
-      rawValue: normalizeBoundedIntegerNumber(input.value, INT_MIN, INT_MAX, 'xsd:int'),
-    };
+    return { mapping: requireMapping(2), rawValue: input.value };
   }
 
   if (isLongValueInput(input)) {
-    return {
-      mapping: requireMapping(3),
-      rawValue: normalizeBoundedIntegerString(input.value, LONG_MIN, LONG_MAX, 'xsd:long'),
-    };
+    return { mapping: requireMapping(3), rawValue: String(input.value) };
   }
 
   if (isIntegerValueInput(input)) {
-    return {
-      mapping: requireMapping(5),
-      rawValue: normalizeCanonicalIntegerValue(input.value, 'xsd:integer'),
-    };
+    return { mapping: requireMapping(5), rawValue: String(input.value) };
   }
 
   if (isDecimalValueInput(input) || isNumericValueInput(input)) {
-    return {
-      mapping: requireMapping(4),
-      rawValue: normalizeDecimalStorageValue(input.value),
-    };
+    return { mapping: requireMapping(4), rawValue: input.value };
   }
 
   if (isDoubleValueInput(input)) {
-    return {
-      mapping: requireMapping(7),
-      rawValue: normalizeFloatingPointValue(input.value, 'xsd:double'),
-    };
+    return { mapping: requireMapping(7), rawValue: input.value };
   }
 
   if (isFloatValueInput(input)) {
-    // A double beyond the float range rounds to infinity, which HD does not store (#182).
-    const rawValue = Math.fround(normalizeFloatingPointValue(input.value, 'xsd:float'));
-    if (!Number.isFinite(rawValue)) {
-      throw new BadRequestException('xsd:float values must be finite numeric literals');
-    }
-
-    return {
-      mapping: requireMapping(6),
-      rawValue,
-    };
+    // The 32-bit value that PostgreSQL's real stores; the parse refused one that is not finite.
+    return { mapping: requireMapping(6), rawValue: Math.fround(input.value) };
   }
 
   if (isDateValueInput(input)) {
-    return {
-      mapping: requireMapping(8),
-      rawValue: normalizeDateStorageValue(input.value),
-    };
+    return { mapping: requireMapping(8), rawValue: input.value };
   }
 
   if (isTimeValueInput(input)) {
-    return {
-      mapping: requireMapping(9),
-      rawValue: normalizeTimeStorageValue(input.value),
-    };
+    return { mapping: requireMapping(9), rawValue: input.value };
   }
 
   if (isDateTimeValueInput(input)) {
+    // A `timestamp without time zone` holds the instant in UTC.
     return {
       mapping: requireMapping(10),
-      rawValue: normalizeDateTimeForOneDbStorage(input.value, 'xsd:dateTime values'),
+      rawValue: input.value.replace('T', ' ').replace(/Z$/, ''),
     };
   }
 
   if (isHexBinaryValueInput(input)) {
-    return {
-      mapping: requireMapping(13),
-      rawValue: normalizeHexBinaryStorageValue(input.value),
-    };
+    return { mapping: requireMapping(13), rawValue: Buffer.from(input.value, 'hex') };
   }
 
   if (isUriValueInput(input)) {
-    return {
-      mapping: requireMapping(14),
-      rawValue: normalizeAndValidateAbsoluteIri(input.value, 'IRIs'),
-    };
+    return { mapping: requireMapping(14), rawValue: input.value };
   }
 
   if (isTypedLiteralValueInput(input)) {
-    return {
-      mapping: requireMapping(15),
-      rawValue: input.value,
-      qualifier: normalizeAndValidateAbsoluteIri(input.datatype, 'literal datatypes'),
-    };
+    return { mapping: requireMapping(15), rawValue: input.value, qualifier: input.datatype };
   }
 
   if (isLangStringValueInput(input)) {
-    const language = normalizeLanguageTag(input.language);
-
-    if (language === undefined) {
-      throw new BadRequestException(
-        `language ${JSON.stringify(input.language)} is not a well-formed BCP 47 language tag`,
-      );
-    }
-
-    return {
-      mapping: requireMapping(16),
-      rawValue: input.value,
-      qualifier: language,
-    };
+    return { mapping: requireMapping(16), rawValue: input.value, qualifier: input.language };
   }
 
   if (isStringValueInput(input)) {
-    return {
-      mapping: requireMapping(11),
-      rawValue: input.value,
-    };
+    return { mapping: requireMapping(11), rawValue: input.value };
   }
 
-  throw new BadRequestException('Unsupported value input');
+  throw new Error('Unsupported value input');
 }
 
 function requireMapping(dataTypeId: number): OneDbValueMapping {
@@ -223,224 +153,4 @@ function requireMapping(dataTypeId: number): OneDbValueMapping {
   }
 
   return mapping;
-}
-
-function normalizeCanonicalIntegerValue(value: string | number | bigint, datatype: string): string {
-  const normalized = normalizeIntegerToken(value, datatype);
-
-  if (integerDigitCount(normalized) > NUMERIC_MAX_INTEGER_DIGITS) {
-    throw new BadRequestException(
-      `${datatype} values must have at most ${NUMERIC_MAX_INTEGER_DIGITS} digits, as PostgreSQL's numeric holds`,
-    );
-  }
-
-  return BigInt(normalized).toString();
-}
-
-function normalizeBoundedIntegerNumber(
-  value: string | number | bigint,
-  min: bigint,
-  max: bigint,
-  datatype: string,
-): number {
-  const normalized = BigInt(normalizeIntegerToken(value, datatype));
-
-  validateBoundedIntegerRange(normalized, min, max, datatype);
-
-  return Number(normalized);
-}
-
-function normalizeBoundedIntegerString(
-  value: string | number | bigint,
-  min: bigint,
-  max: bigint,
-  datatype: string,
-): string {
-  const normalized = BigInt(normalizeIntegerToken(value, datatype));
-
-  validateBoundedIntegerRange(normalized, min, max, datatype);
-
-  return normalized.toString();
-}
-
-function normalizeIntegerToken(value: string | number | bigint, datatype: string): string {
-  if (typeof value === 'bigint') {
-    return value.toString();
-  }
-
-  if (typeof value === 'number') {
-    if (!Number.isSafeInteger(value)) {
-      throw new BadRequestException(
-        `${datatype} number inputs must be safe integers; use a string lexical form for larger values`,
-      );
-    }
-
-    return String(value);
-  }
-
-  const normalized = value.trim();
-
-  if (!/^[+-]?\d+$/.test(normalized)) {
-    throw new BadRequestException(`${datatype} values must be whole-number lexical forms`);
-  }
-
-  return normalized;
-}
-
-function validateBoundedIntegerRange(
-  value: bigint,
-  min: bigint,
-  max: bigint,
-  datatype: string,
-): void {
-  if (value < min || value > max) {
-    throw new BadRequestException(
-      `${datatype} values must fit the current OneDB PostgreSQL column range`,
-    );
-  }
-}
-
-function normalizeDecimalStorageValue(value: string | number | bigint): string {
-  let normalizedValue: string;
-
-  if (typeof value === 'bigint') {
-    normalizedValue = value.toString();
-  } else if (typeof value === 'number') {
-    if (!Number.isFinite(value)) {
-      throw new BadRequestException('xsd:decimal values must be finite numeric literals');
-    }
-
-    normalizedValue = String(value);
-  } else {
-    normalizedValue = value.trim();
-  }
-
-  if (!/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(normalizedValue)) {
-    throw new BadRequestException(
-      'xsd:decimal values must use a plain decimal lexical form without exponent notation',
-    );
-  }
-
-  const canonical = canonicalizeDecimalString(normalizedValue);
-  const [integerPart = '', fractionPart = ''] = canonical.replace(/^-/, '').split('.');
-
-  if (
-    integerPart.length > NUMERIC_MAX_INTEGER_DIGITS ||
-    fractionPart.length > NUMERIC_MAX_FRACTION_DIGITS
-  ) {
-    throw new BadRequestException(
-      `xsd:decimal values must have at most ${NUMERIC_MAX_INTEGER_DIGITS} digits before the decimal point and ${NUMERIC_MAX_FRACTION_DIGITS} after it, as PostgreSQL's numeric holds`,
-    );
-  }
-
-  return canonical;
-}
-
-function canonicalizeDecimalString(value: string): string {
-  const isNegative = value.startsWith('-');
-  const unsignedValue = value.startsWith('+') || value.startsWith('-') ? value.slice(1) : value;
-  const [integerPartRaw, fractionalPartRaw] = unsignedValue.split('.');
-  const integerPart = (integerPartRaw ?? '0').replace(/^0+(?=\d)/, '') || '0';
-  const fractionalPart = withoutTrailingZeros(fractionalPartRaw ?? '');
-  const isZero = integerPart === '0' && fractionalPart.length === 0;
-  const sign = isNegative && !isZero ? '-' : '';
-
-  if (fractionalPart.length === 0) {
-    return `${sign}${integerPart}`;
-  }
-
-  return `${sign}${integerPart}.${fractionalPart}`;
-}
-
-/**
- * Digits without their trailing zeros. A scan, not `replace(/0+$/, '')`: that regex tries every
- * position of a run of zeros that a non-zero digit ends, which takes quadratic time (#178).
- */
-function withoutTrailingZeros(digits: string): string {
-  let end = digits.length;
-  while (end > 0 && digits.charCodeAt(end - 1) === 48) end--;
-  return digits.slice(0, end);
-}
-
-function normalizeFloatingPointValue(
-  value: string | number,
-  datatype: 'xsd:double' | 'xsd:float',
-): number {
-  let normalizedValue: number;
-
-  if (typeof value === 'number') {
-    normalizedValue = value;
-  } else {
-    const trimmedValue = value.trim();
-
-    if (trimmedValue.length === 0) {
-      throw new BadRequestException(`${datatype} values must not be empty`);
-    }
-
-    normalizedValue = Number(trimmedValue);
-  }
-
-  if (!Number.isFinite(normalizedValue)) {
-    throw new BadRequestException(`${datatype} values must be finite numeric literals`);
-  }
-
-  return normalizedValue;
-}
-
-function normalizeDateStorageValue(value: string): string {
-  const normalizedValue = value.trim();
-
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(normalizedValue)) {
-    throw new BadRequestException('xsd:date values must use the lexical form YYYY-MM-DD');
-  }
-
-  const [yearToken, monthToken, dayToken] = normalizedValue.split('-');
-  const year = Number.parseInt(yearToken ?? '', 10);
-  const month = Number.parseInt(monthToken ?? '', 10);
-  const day = Number.parseInt(dayToken ?? '', 10);
-  if (!isCalendarDate(year, month, day)) {
-    throw new BadRequestException('xsd:date values must be valid calendar dates');
-  }
-
-  return normalizedValue;
-}
-
-function normalizeTimeStorageValue(value: string): string {
-  const normalizedValue = value.trim();
-
-  if (!/^\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?$/.test(normalizedValue)) {
-    throw new BadRequestException(
-      'xsd:time values must use the lexical form HH:MM:SS or HH:MM:SS.ssssss',
-    );
-  }
-
-  const [hoursToken, minutesToken, secondsToken] = normalizedValue.split(':');
-  const hours = Number.parseInt(hoursToken ?? '', 10);
-  const minutes = Number.parseInt(minutesToken ?? '', 10);
-  const [secondsPart] = (secondsToken ?? '').split('.');
-  const seconds = Number.parseInt(secondsPart ?? '', 10);
-
-  if (hours > 23 || minutes > 59 || seconds > 59) {
-    throw new BadRequestException(
-      'xsd:time values must represent valid clock times without timezone',
-    );
-  }
-
-  // The canonical form, as PostgreSQL writes a time back: no trailing zeros in the fraction, and no
-  // fraction of zero. Two spellings of one time are then one value before the database sees them.
-  return normalizedValue.replace(/\.(\d*?)0+$/, (_, digits: string) =>
-    digits ? `.${digits}` : '',
-  );
-}
-
-function normalizeHexBinaryStorageValue(value: string): Buffer {
-  const normalizedValue = value.trim();
-
-  if (!/^(?:[0-9A-Fa-f]{2})*$/.test(normalizedValue)) {
-    throw new BadRequestException(
-      'xsd:hexBinary values must contain an even number of hexadecimal digits',
-    );
-  }
-
-  return Buffer.from(normalizedValue, 'hex');
 }

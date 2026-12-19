@@ -657,3 +657,36 @@ function toTripleBatchItemResponseDto(item: TripleBatchResultItem): TripleBatchI
     error: { ...item.error },
   };
 }
+
+/** The body of `POST /triples/transaction`: exact deletions and inserts in one transaction. */
+export class TripleTransactionDto {
+  @ApiProperty({
+    type: [String],
+    description:
+      'Exact existing triple IDs to delete; no pattern deletes. At most TRIPLE_TRANSACTION_MAX_DELETES (default 250,000).',
+  })
+  @IsArray()
+  @IsDatabaseId({ each: true })
+  deleteTripleIds!: string[];
+  @ApiProperty({
+    type: () => CreateTripleDto,
+    isArray: true,
+    description: 'The triples to insert: at most TRIPLE_TRANSACTION_MAX_INSERTS (default 250,000).',
+  })
+  @IsDefined()
+  @IsArray()
+  @IsObject({ each: true })
+  @ValidateNested({ each: true })
+  @Type(() => CreateTripleDto)
+  insert!: CreateTripleDto[];
+  @ApiPropertyOptional({
+    description: 'Touched subject-graph SHA-256 from dry-run; required for commit.',
+  })
+  @IsOptional()
+  @Matches(/^[a-f0-9]{64}$/)
+  expectedStateHash?: string;
+  @ApiPropertyOptional({ default: false })
+  @IsOptional()
+  @IsBoolean()
+  dryRun?: boolean;
+}

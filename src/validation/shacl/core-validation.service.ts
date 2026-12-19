@@ -125,19 +125,14 @@ export class CoreValidationService implements OnModuleDestroy {
     return result;
   }
 
-  /**
-   * Validates the dataset that a planned change would give, without writing (a dry run). `stored`
-   * is the whole stored dataset when the caller has already read it.
-   */
+  /** Validates the dataset that a planned change would give, without writing (a dry run). */
   async validatePlanned(
     executor: QueryExecutor,
     change: DatasetChange,
-    stored?: CoreTriple[],
   ): Promise<ShapeValidationResult> {
     if (!this.config.SHACL_INCREMENTAL_VALIDATION) {
       const deleted = new Set(change.deleted.map((triple) => triple.id));
-      const before =
-        stored ?? (await this.datasets.read(executor, this.config.SHACL_MAX_DATA_TRIPLES));
+      const before = await this.datasets.read(executor, this.config.SHACL_MAX_DATA_TRIPLES);
       return this.validate(
         [...before.filter((triple) => !deleted.has(triple.id)), ...change.inserted],
         false,

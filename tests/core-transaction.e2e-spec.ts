@@ -1,9 +1,10 @@
 import { Test } from '@nestjs/testing';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
-import { beforeAll, afterAll, beforeEach, describe, it, expect } from 'vitest';
+import { beforeAll, afterAll, beforeEach, describe, it, expect, vi } from 'vitest';
 import { AppModule } from '../src/app.module';
 import { configureHttpApp } from '../src/app.setup';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
+import { CoreDatasetRepository } from '../src/validation/shacl/core-dataset';
 import { authenticateAsTestClient } from './auth/test-client.helper';
 import {
   configureOneDbTestEnv,
@@ -104,6 +105,33 @@ describe('Core validation and atomic triple transactions', () => {
         })
       ).statusCode,
     ).toBe(409);
+  });
+  // The default, full validation reads the whole dataset to validate; the transaction itself reads
+  // only the deleted triples and the touched subjects' graphs (#143).
+  it('reads the whole dataset once for a dry run and once for a commit', async () => {
+    await maxOne();
+    const old = (await batch([t(base + 'a', base + 'value', 'old', true)])).json().items[0].triple
+      .tripleId;
+    const request = {
+      deleteTripleIds: [old],
+      insert: [t(base + 'a', base + 'value', 'new', true)],
+    };
+    const read = vi.spyOn(CoreDatasetRepository.prototype, 'read');
+    try {
+      const preview = await mutate({ ...request, dryRun: true });
+      expect(preview.statusCode).toBe(200);
+      expect(read).toHaveBeenCalledTimes(1);
+      read.mockClear();
+      const commit = await mutate({
+        ...request,
+        dryRun: false,
+        expectedStateHash: preview.json().expectedStateHash,
+      });
+      expect(commit.statusCode).toBe(200);
+      expect(read).toHaveBeenCalledTimes(1);
+    } finally {
+      read.mockRestore();
+    }
   });
   it('rejects invalid candidates and rolls back all-or-nothing writes', async () => {
     await maxOne();

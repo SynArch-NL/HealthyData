@@ -56,13 +56,7 @@ describe('The rules for the code of src/', () => {
   });
 
   it('SQL is in repositories and adapters', () => {
-    expectOnly(sqlOutsideAdapters(source), {
-      known: {
-        '#143': [
-          'src/infrastructure/onedb-triples/triple.service.ts: DELETE FROM "Triples" WHERE "id" = ANY($1::bigint[])',
-        ],
-      },
-    });
+    expect(sqlOutsideAdapters(source)).toEqual([]);
   });
 
   it('a constructor parameter of an injectable is optional only with @Optional()', () => {

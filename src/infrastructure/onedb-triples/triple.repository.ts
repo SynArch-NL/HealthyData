@@ -95,6 +95,19 @@ export class TripleRepository {
     return result.rows.map((row) => mapRequiredTripleRow(row));
   }
 
+  /**
+   * Deletes the triples with these ids, in the caller's transaction. Their values stay: the
+   * database owner erases a value without triples (docs/operations/erasing-values.md).
+   */
+  async deleteTriples(
+    idsInput: readonly (string | number | bigint)[],
+    executor: QueryExecutor,
+  ): Promise<void> {
+    if (idsInput.length === 0) return;
+    const ids = idsInput.map((id) => normalizeOneDbId(id, 'Triples.id'));
+    await executor.query('DELETE FROM "Triples" WHERE "id" = ANY($1::bigint[])', [ids]);
+  }
+
   async findTripleById(idInput: string | number | bigint): Promise<TripleRecord | null> {
     const id = normalizeOneDbId(idInput, 'Triples.id');
     const result = await this.databaseService.query<TripleRow>(

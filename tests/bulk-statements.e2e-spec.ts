@@ -70,8 +70,6 @@ const PARTS = [
   'qualifierJoin',
   'valueMatch',
 ];
-/** One `DELETE` with an array parameter; source-rules.spec.ts lists its text (#143). */
-const OUTSIDE_A_REPOSITORY = ['TripleService.mutateTriples'];
 
 /** One kind of value per form of statement: the tables without and with a qualifier, and those that compare a hash. */
 const KINDS: Record<string, (i: number) => ValueStorageInput> = {
@@ -169,6 +167,12 @@ describe('Statements for a list of inputs', () => {
   /** Each method with a statement for a list, called with n inputs. */
   const FOR_A_LIST: Record<string, (n: number) => Promise<unknown>> = {
     'TripleRepository.insertTriples': (n) => triples.insertTriples(rows(n)),
+    // Ids that no triple has, so that the triples of the other methods stay.
+    'TripleRepository.deleteTriples': (n) =>
+      triples.deleteTriples(
+        Array.from({ length: n }, (_, i) => String(1_000_000_000 + i)),
+        recorded,
+      ),
     'TripleRepository.findByIds': (n) => triples.findByIds(stored.slice(0, n)),
     'TripleRepository.findBySubjects': (n) => triples.findBySubjects(iris.slice(0, n)),
     'TripleRepository.findByFilters': (n) =>
@@ -347,7 +351,6 @@ describe('Statements for a list of inputs', () => {
       ...Object.keys(FOR_STORED_SHAPES),
       ...WITHOUT_A_LIST,
       ...PARTS,
-      ...OUTSIDE_A_REPOSITORY,
     ];
     expect([...new Set(listed)].sort()).toEqual(sqlHolders(loadSource()));
   }, 60_000);

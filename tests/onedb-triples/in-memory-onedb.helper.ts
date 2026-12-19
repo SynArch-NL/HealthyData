@@ -39,7 +39,6 @@ const SHAPE_PREDICATES = [
   'http://www.w3.org/2000/01/rdf-schema#subClassOf',
   'http://www.w3.org/2002/07/owl#imports',
 ];
-const DELETE_TRIPLES = 'DELETE FROM "Triples" WHERE "id" = ANY($1::bigint[])';
 
 /**
  * A collaborator with some methods of the real class, which the type checker compares with that class. A
@@ -90,6 +89,11 @@ export class InMemoryOneDb {
       insertTriples: async (triples, executor) => {
         this.expectTransaction(executor);
         return triples.map((triple) => this.insert(triple));
+      },
+      deleteTriples: async (ids, executor) => {
+        this.expectTransaction(executor);
+        const deleted = ids.map(String);
+        this.rows = this.rows.filter((row) => !deleted.includes(row.id));
       },
       findTripleById: async (id) => record(String(id))[0] ?? null,
       findByIds: async (ids) => this.rows.filter((row) => ids.map(String).includes(row.id)),
@@ -212,7 +216,7 @@ export class InMemoryOneDb {
         if (this.executor) throw new Error('A transaction inside a transaction');
         const before = { stored: new Map(this.stored), rows: [...this.rows] };
         const executor: QueryExecutor = {
-          query: async (sql, params) => this.statement(sql, params) as never,
+          query: async (sql) => this.statement(sql),
         };
         this.executor = executor;
         this.transactions.push('lock');
@@ -275,12 +279,9 @@ export class InMemoryOneDb {
       throw new Error('A write outside the transaction that holds the validation lock');
   }
 
-  private statement(sql: string, params: readonly unknown[] = []) {
-    if (sql !== DELETE_TRIPLES)
-      throw new Error(`A statement the store in memory does not know: ${sql}`);
-    const ids = params[0] as string[];
-    this.rows = this.rows.filter((row) => !ids.includes(row.id));
-    return { rows: [], rowCount: ids.length };
+  // The service runs no SQL of its own: its statements are the repositories' (#143).
+  private statement(sql: string): never {
+    throw new Error(`A statement the store in memory does not know: ${sql}`);
   }
 
   private insert(triple: Triple): TripleRecord {

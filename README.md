@@ -110,6 +110,7 @@ Key choices:
 - The subject and the predicate of a triple are IRIs, and an IRI follows the IRI grammar; an `xsd:anyURI` literal may be relative ([ADR 0009](./docs/architecture/adr-0009-subjects-and-predicates-are-iris.md), [docs/api/api-layer.md](./docs/api/api-layer.md#iris-and-where-a-literal-may-stand)). What an older HD stored outside these rules stays readable, and [docs/operations/terms-outside-the-iri-rules.md](./docs/operations/terms-outside-the-iri-rules.md) lists it.
 - `dateTime` is normalized to UTC before the value is stored in `dtDateTime`, to the millisecond; see [docs/api/api-layer.md](./docs/api/api-layer.md#dates-and-times) for the accepted forms.
 - `time` is stored without a time zone, matching `time` in PostgreSQL.
+- Every input style of a value, the semantic filters of `GET /triples` and the `sh:in` values of the legacy shape routes parse a literal with one parse per datatype (`src/domain/datatypes/literal-datatypes.ts`), so a value gives the same stored value in each style, or `400` in each. A literal without a datatype is an `xsd:string`, whatever it looks like; a boolean is `true`, `false`, `1` or `0`; a number takes the XSD lexical form of its datatype, so `0x1F` is no `xsd:double`. See [docs/api/api-layer.md](./docs/api/api-layer.md#triple-input) for the input styles.
 
 ## Generic triples
 

@@ -121,7 +121,17 @@ More RDF-oriented example:
 }
 ```
 
-The API layer normalizes both forms into an internal `TripleCreateInput`, so the underlying services do not need to know which HTTP form the client used.
+The API layer normalizes both forms into an internal `TripleCreateInput`, so the underlying services do not need to know which HTTP form the client used. Every form parses a literal with the same parse of its datatype, so a value gives the same stored value in each form, or `400` in each (decided on 2026-12-19, [#140](https://github.com/SynArch-NL/HealthyData/issues/140)):
+
+| Form | A literal is |
+| --- | --- |
+| `{ "type": "<legacy type>", "value": … }` | The datatype that `type` names (`numeric` is `xsd:decimal`; `uri` is an IRI), with the lexical form of that datatype as a string. A JSON boolean is valid for `boolean`, and a JSON number for a numeric type where its value fits the datatype. |
+| `{ "term": "…" }` | `"…"^^datatype` with the datatype as a prefixed name or an IRI in `<…>`, `"…"@tag`, or `"…"` for an `xsd:string`. A bare `true` or `false` is an `xsd:boolean` and a bare whole number such as `42` an `xsd:integer`; another bare number, such as `1.5`, answers `400`. |
+| `{ "termType": "literal", "value": …, "datatype": … }` | The datatype that `datatype` names, with its lexical form as `value`. Without a datatype, a string `value` is an `xsd:string`, a JSON boolean an `xsd:boolean` and a JSON integer an `xsd:integer`; another JSON number answers `400`. |
+
+- **No look-alikes.** A literal without a datatype is an `xsd:string`, whatever it looks like: `"true"`, `"42"`, `"1.5"`, `"2026-04-15"`, `"13:45:00"`, `"2026-04-15T13:45:00Z"` and `"urn:a"` are strings. A client that means another datatype names it.
+- **Lexical forms.** A literal of a datatype other than `xsd:string` takes the lexical forms of XSD only, after XSD's whitespace collapse (tab, line feed, carriage return and space; an `xsd:string` keeps its whitespace). An `xsd:boolean` is `true`, `false`, `1` or `0`, case-sensitive, and is stored and returned as `true` or `false`, so `TRUE` and `True` answer `400` in every form. A number takes the XSD form of its datatype: an integer type takes an optional sign and decimal digits, `xsd:decimal` adds a fraction (`1.`, `.5`), and `xsd:double` and `xsd:float` add an exponent (`1e3`). A form that JavaScript's `Number()` reads but XSD does not, such as `0x1F`, `Infinity` or `1_000`, answers `400`.
+- **JSON numbers.** A JSON number in the legacy form is valid where its value fits the datatype. For `decimal`, a JSON number that JavaScript writes with an exponent, such as `0.0000001` (`1e-7`), answers `400` before the write starts; send such a decimal as a string.
 
 An `xsd:decimal` or `xsd:integer` is stored in PostgreSQL's `numeric`, which holds at most 131,072 digits before the decimal point and 16,383 after it. A larger value answers `400` with a message that names the limit, written and in a dry run alike. The limits count the value as stored, without leading zeros or the trailing zeros of a fraction.
 
@@ -190,6 +200,7 @@ Key rules:
 - `POST /triples/subjects/search` paginates the same way with `cursor` and `limit` (between `1` and `1000`, default `50`); there `limit` is a JSON integer or a string of decimal digits, as in the query of `GET /triples`, so `"0x10"`, `"+5"` and `true` answer `400`, and it counts subjects, each with all of its triples. A search takes at most `TRIPLE_SEARCH_MAX_PATTERNS` patterns (default `20`, configurable up to `50`) and at most `TRIPLE_SEARCH_MAX_OBJECTS` objects over all its patterns (default `10000`); every pattern and object counts as sent, repeated ones too, and more answers `400` before any value is looked up. HD looks the values of all patterns up together and searches patterns that resolve to the same values once
 - `includeMetadata=false` leaves the RDF term fields out of collection reads
 - the semantic filters name a table through the legacy `type`: `objectType=string&objectValue=x` finds the `xsd:string` literal `"x"` in `dtString`, not `"x"@nl` in `dtLangString`; `POST /triples/subjects/search` takes language-tagged terms
+- the value of a semantic filter parses as the legacy form of a body parses its value (see "Triple input"): `objectType=boolean&objectValue=1` finds the stored `true`, and `objectValue=TRUE` or `objectType=double&objectValue=0x1F` answers `400`
 
 ## Response Conventions
 
@@ -246,7 +257,7 @@ By default, batch writes return the expanded triple for each successful input. A
 
 `POST /triples/transaction` deletes exact triples by ID and inserts new ones in one transaction: `{deleteTripleIds, insert, expectedStateHash, dryRun}`. It is meant for managing data and shapes, and requires the `triples:transaction` scope; inserting or deleting a shape triple also requires `shapes:write`, for the dry run as well. Only client credentials grant them: the `x-triple-mutation-token` header was removed (see below).
 
-1. Send the change with `dryRun: true`. The response contains `expectedStateHash` (a SHA-256 of the exact graphs of all affected subjects), the counts and the validation report of the intended end state. The report judges the inserted values as storage will hold and read them back (a decimal `"1.50"` as `1.5`, a time `"13:45:00.10"` as `13:45:00.1`, a float as PostgreSQL writes its 32-bit value, `"133.203125"` as `133.20312`), so it gives the commit's verdict, and a value that HD's storage mapping refuses answers `400` here as it would at the commit. Nothing is written.
+1. Send the change with `dryRun: true`. The response contains `expectedStateHash` (a SHA-256 of the exact graphs of all affected subjects), the counts and the validation report of the intended end state. The report judges the inserted values as storage will hold and read them back (a decimal `"1.50"` as `1.5`, a time `"13:45:00.10"` as `13:45:00.1`, a float as PostgreSQL writes its 32-bit value, `"133.203125"` as `133.20312`), so it gives the commit's verdict, and a value that the parse of its datatype refuses answers `400` here as it would at the commit. Nothing is written.
 2. Send the same change with `dryRun: false` and that hash. If an ID to delete is missing or duplicated, or the affected graphs have changed since the dry run, the route answers `409`. A violation answers `400` and rolls back the whole transaction.
 
 Only the designated triples are deleted; shared values and other graphs stay. A value also stays after its last triple is deleted, and a later write of it uses it again; the database owner erases it ([`docs/operations/erasing-values.md`](../operations/erasing-values.md), ADR 0008).

@@ -64,18 +64,20 @@ For ShellCheck the workflow records the reason: a pinned image is the same on ev
 
 ## The indexes of `Triples` stay for the paged subject reads
 
-`Triples` keeps its indexes of `sql/OneDB Postgres.sql` for the paged reads of one subject (`GET /triples/subjects/:subjectValueListId` and its predicate route, which read `"subjectId" = $1 AND "id" > $2 ORDER BY "id" LIMIT $3` since [#151](https://github.com/SynArch-NL/HealthyData/issues/151)):
+`Triples` keeps its indexes of `sql/OneDB Postgres.sql` for the paged reads of one subject (`GET /triples/subjects/:subjectValueListId` and its predicate route, which read `"subjectId" = $1 AND "id" > $2 ORDER BY "id" LIMIT $3`, the predicate route with `"predicateId"` as well, since [#151](https://github.com/SynArch-NL/HealthyData/issues/151)):
 - no index on `("subjectId", "id")` is added;
 - `idx_triples_subjectid` stays, although `uq_triples_subject_predicate_object` begins with `subjectId` too.
 
-The owner decided this on 2026-12-19 ([#250](https://github.com/SynArch-NL/HealthyData/issues/250)). The question in that issue, whether an index is a persistent structure in the sense of ADR 0002, was not needed for it and stays open.
+The owner decided this on 2026-12-19 ([#250](https://github.com/SynArch-NL/HealthyData/issues/250)). The question in that issue, whether an index is a persistent structure in the sense of ADR 0002, was not needed for it and was not decided.
 
 Why: the measurement on [#250](https://github.com/SynArch-NL/HealthyData/issues/250) compared the three index sets on synthetic stores of 250,000 and 1,000,000 triples, on PostgreSQL 16.
-- **An index on `("subjectId", "id")`.**
-  - It speeds up the worst first pages, in the store of a million triples: those of a subject of 50,000 triples or more, or of one written all early or all late. They go from about 50 ms to 1–2 ms.
-  - Middle pages, and the statements that take a list of subjects (`= ANY(...)`), stay as they are.
-  - It costs no insert time, about 9% more WAL, and 19–27 MiB of index per million triples.
+- **An index on `("subjectId", "id")` in place of `idx_triples_subjectid`.** In the store of a million triples, it speeds up the slowest pages:
+  - the first page of a large subject written late, and the last page of one written early: from about 50 ms to 0.2–1.5 ms;
+  - the first page of a subject of 50,000 triples spread over the store: from 15 to 1.5 ms;
+  - the worst case of the predicate route: from 54 to 0.3 ms.
+
+  Middle pages, and the statements that take a list of subjects (`= ANY(...)`), stay about as they are. It costs no insert time, about 9% more WAL, and 19–27 MiB of index per million triples.
 - **Dropping only `idx_triples_subjectid`** saves 11 MiB, but the read of a subject graph of 200,000 triples goes from 54 to 69 ms.
 - **The known consumers** read subjects of at most about 1,800 triples. That is one page, and it takes a few milliseconds with any of the three sets.
 
-What it costs: in a store of a million triples, such a first page takes tens of milliseconds, because PostgreSQL scans the primary key and filters out the other subjects. Take it up again when a consumer reads subjects of more than one page (`TRIPLE_SUBJECT_PAGE_SIZE`), or when these reads show in its response times.
+What it costs: in a store of a million triples, such a page takes tens of milliseconds, because PostgreSQL scans the primary key and filters out the other subjects. Take it up again when a consumer reads subjects of more than one page (`TRIPLE_SUBJECT_PAGE_SIZE`), or when these reads show in its response times.

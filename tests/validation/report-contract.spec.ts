@@ -732,7 +732,8 @@ describe('the validation report contract (#129)', () => {
     }, 30_000);
 
     // A value is kept in the order of the results by the start and hash of its text, not by a slice that
-    // keeps the whole text: without that, these values take more than the worker's heap of 512 MB.
+    // keeps the whole text: without that, these values take more than a worker heap of 512 MB, which
+    // this test sets (the default is larger).
     it('keeps no more of a long value than its start and hash', async () => {
       const triples = dataset(
         `ex:S a sh:NodeShape; sh:targetClass ex:T; sh:property [sh:path ex:p; sh:datatype xsd:integer]. ${targets(100)}`,
@@ -748,7 +749,10 @@ describe('the validation report contract (#129)', () => {
           datatype: 'http://www.w3.org/2001/XMLSchema#string',
         },
       }));
-      const result = await service().validate([...triples, ...values]);
+      const result = await service({ SHACL_WORKER_MAX_OLD_GENERATION_MB: '512' }).validate([
+        ...triples,
+        ...values,
+      ]);
       expect(result).toMatchObject({ valid: false });
       expect(result.errors).toHaveLength(100);
     }, 30_000);

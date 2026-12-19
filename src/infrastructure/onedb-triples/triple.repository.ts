@@ -118,12 +118,16 @@ export class TripleRepository {
     );
   }
 
-  async findBySubject(subjectValueListIdInput: string | number | bigint): Promise<TripleRecord[]> {
+  /** The triples of one subject, ascending by `Triple.id`: `page.limit` after `page.cursor`. */
+  async findBySubject(
+    subjectValueListIdInput: string | number | bigint,
+    page: TripleIdPage,
+  ): Promise<TripleRecord[]> {
     const subjectValueListId = normalizeOneDbId(subjectValueListIdInput, 'Triples.subjectId');
 
     return this.findMany(
-      'SELECT "id", "subjectId", "predicateId", "objectId" FROM "Triples" WHERE "subjectId" = $1 ORDER BY "id" ASC',
-      [subjectValueListId],
+      'SELECT "id", "subjectId", "predicateId", "objectId" FROM "Triples" WHERE "subjectId" = $1 AND "id" > $2 ORDER BY "id" ASC LIMIT $3',
+      [subjectValueListId, pageCursor(page), page.limit],
     );
   }
 
@@ -144,16 +148,18 @@ export class TripleRepository {
     );
   }
 
+  /** The triples of one subject and predicate, paged as `findBySubject`. */
   async findBySubjectAndPredicate(
     subjectValueListIdInput: string | number | bigint,
     predicateValueListIdInput: string | number | bigint,
+    page: TripleIdPage,
   ): Promise<TripleRecord[]> {
     const subjectValueListId = normalizeOneDbId(subjectValueListIdInput, 'Triples.subjectId');
     const predicateValueListId = normalizeOneDbId(predicateValueListIdInput, 'Triples.predicateId');
 
     return this.findMany(
-      'SELECT "id", "subjectId", "predicateId", "objectId" FROM "Triples" WHERE "subjectId" = $1 AND "predicateId" = $2 ORDER BY "id" ASC',
-      [subjectValueListId, predicateValueListId],
+      'SELECT "id", "subjectId", "predicateId", "objectId" FROM "Triples" WHERE "subjectId" = $1 AND "predicateId" = $2 AND "id" > $3 ORDER BY "id" ASC LIMIT $4',
+      [subjectValueListId, predicateValueListId, pageCursor(page), page.limit],
     );
   }
 
@@ -274,6 +280,17 @@ function appendCursorFilter(
 
   params.push(normalizeOneDbId(cursor, 'Triples.id'));
   whereClauses.push(`"id" > $${params.length}`);
+}
+
+/** A page of triples in ascending `Triple.id`: `limit` of them after `cursor`. */
+export interface TripleIdPage {
+  limit: number;
+  cursor?: string;
+}
+
+/** The cursor of a page; triple IDs start at 1, so `0` reads from the first. */
+function pageCursor(page: TripleIdPage): string {
+  return page.cursor ? normalizeOneDbId(page.cursor, 'Triples.id') : '0';
 }
 
 function appendOffsetFilter(params: unknown[], offset: number): string {

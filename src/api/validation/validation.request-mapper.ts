@@ -1,11 +1,31 @@
 import { BadRequestException } from '@nestjs/common';
 
 import { parseTripleBodyComponent } from '../triples/triple-rdf-term';
+import { assertAtMost } from '../triples/triples.request-mapper';
 import { integerFromDecimalDigits } from '../../validation/decimal-digits.transform';
 import type { ShapeDefinition } from '../../validation/shacl/shape-definition';
 import { ValidateSubjectAgainstShapeDto } from './validation.contracts';
 
-export function toShapeDefinition(dto: ValidateSubjectAgainstShapeDto['shape']): ShapeDefinition {
+/**
+ * The maxima of a JSON shape: its properties (`VALIDATION_SHAPE_MAX_PROPERTIES`), and the `in`
+ * values of one property (`VALIDATION_SHAPE_MAX_IN_VALUES`).
+ */
+export interface ShapeDefinitionLimits {
+  maxProperties: number;
+  maxInValues: number;
+}
+
+export function toShapeDefinition(
+  dto: ValidateSubjectAgainstShapeDto['shape'],
+  limits: ShapeDefinitionLimits,
+): ShapeDefinition {
+  assertAtMost(dto.properties, limits.maxProperties, 'shape.properties', 'properties');
+  dto.properties.forEach((property, index) => {
+    if (property.in) {
+      assertAtMost(property.in, limits.maxInValues, `shape.properties[${index}].in`, 'values');
+    }
+  });
+
   return {
     id: dto.id,
     targetClass: dto.targetClass,

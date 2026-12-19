@@ -58,6 +58,13 @@ export interface ExpandedTripleCollection {
   nextCursor?: string;
 }
 
+/** A page of the triples of one subject: `limit` after `cursor`, ascending by `Triple.id`. */
+export interface SubjectTriplePage {
+  includeMetadata: boolean;
+  limit: number;
+  cursor?: string;
+}
+
 export type TripleBatchMode = (typeof TRIPLE_BATCH_MODES)[number];
 
 /** The datatypes of the legacy `type` field of the API. */

@@ -572,14 +572,30 @@ describe('TripleService reads', () => {
     const { subjectValueListId, predicateValueListId } =
       await store.service.getExpandedTripleById('1');
 
+    const page = { includeMetadata: true, limit: 10 };
     expect(
-      (await store.service.getExpandedTriplesBySubject(subjectValueListId)).map(
+      (await store.service.getExpandedTriplesBySubject(subjectValueListId, page)).items.map(
         (triple) => triple.tripleId,
       ),
     ).toEqual(['1', '2', '4']);
-    const triples = await store.service.getExpandedTriplesBySubjectAndPredicate(
+    // #151: a page of two names the cursor of the next; the last page names none.
+    const first = await store.service.getExpandedTriplesBySubject(subjectValueListId, {
+      ...page,
+      limit: 2,
+    });
+    expect(first.items.map((triple) => triple.tripleId)).toEqual(['1', '2']);
+    expect(first.nextCursor).toBe('2');
+    const last = await store.service.getExpandedTriplesBySubject(subjectValueListId, {
+      ...page,
+      limit: 2,
+      cursor: '2',
+    });
+    expect(last.items.map((triple) => triple.tripleId)).toEqual(['4']);
+    expect(last).not.toHaveProperty('nextCursor');
+    const { items: triples } = await store.service.getExpandedTriplesBySubjectAndPredicate(
       subjectValueListId,
       predicateValueListId,
+      page,
     );
     expect(triples.map((triple) => triple.object)).toEqual([
       {

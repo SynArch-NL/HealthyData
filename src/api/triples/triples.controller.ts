@@ -22,6 +22,7 @@ import {
 import { RequireScopes } from '../../auth/require-scopes.decorator';
 import { APP_CONFIG } from '../../infrastructure/db/database.constants';
 import { TripleService } from '../../infrastructure/onedb-triples/triple.service';
+import type { ExpandedTripleCollection } from '../../infrastructure/onedb-triples/triple.types';
 import {
   CreateTripleBatchDto,
   CreateTripleDto,
@@ -39,6 +40,7 @@ import {
   toCreateTripleBatchInput,
   toCreateTripleInput,
   toSubjectGraphSearchInput,
+  toSubjectTriplePage,
   toTripleFilterInput,
 } from './triples.request-mapper';
 import type { AppConfig } from '../../validation/env.schema';
@@ -81,10 +83,15 @@ export class TriplesController {
   @ApiCreatedResponse({ type: TripleBatchResponseDto })
   @ApiBadRequestResponse({
     description:
-      'Invalid batch mode, empty items list, faulty triple input, a SHACL violation or an invalid shapes graph.',
+      'Invalid batch mode, an empty items list or one above its maximum, faulty triple input, a SHACL violation or an invalid shapes graph.',
   })
   async createTripleBatch(@Body() body: CreateTripleBatchDto): Promise<TripleBatchResponseDto> {
-    const result = await this.tripleService.createTripleBatch(toCreateTripleBatchInput(body));
+    const result = await this.tripleService.createTripleBatch(
+      toCreateTripleBatchInput(body, {
+        maxItems: this.config.TRIPLE_BATCH_MAX_ITEMS,
+        maxBestEffortItems: this.config.TRIPLE_BATCH_BEST_EFFORT_MAX_ITEMS,
+      }),
+    );
 
     return toTripleBatchResponseDto(result);
   }
@@ -143,25 +150,19 @@ export class TriplesController {
   @ApiOperation({
     summary: 'Read expanded triples for one subject',
     description:
-      'Reads all expanded triples for exactly one subject `valueList.id` generically. This is a retrieval pattern on top of the same generic triple storage and adds no domain-specific view logic.',
+      'Reads the expanded triples of exactly one subject `valueList.id` generically, in ascending Triple.id, in pages of at most TRIPLE_SUBJECT_PAGE_SIZE triples (default 10,000): nextCursor is set when more follow, and the next page is read with cursor. This is a retrieval pattern on top of the same generic triple storage and adds no domain-specific view logic.',
   })
   @ApiParam({ name: 'subjectValueListId', description: 'Exact valueList.id of the subject.' })
   @ApiOkResponse({ type: TripleCollectionResponseDto })
+  @ApiBadRequestResponse({ description: 'Invalid cursor.' })
   async getTriplesBySubject(
     @Param('subjectValueListId') subjectValueListId: string,
     @Query() query: ExpandedTripleRetrievalQueryDto,
   ): Promise<TripleCollectionResponseDto> {
-    const includeMetadata = resolveIncludeMetadata(query.includeMetadata);
-    const items = await this.tripleService.getExpandedTriplesBySubject(
-      subjectValueListId,
-      includeMetadata,
-    );
+    const page = toSubjectTriplePage(query, this.config.TRIPLE_SUBJECT_PAGE_SIZE);
+    const result = await this.tripleService.getExpandedTriplesBySubject(subjectValueListId, page);
 
-    return {
-      items: items.map((item) => toTripleResponseDto(item)),
-      limit: items.length,
-      offset: 0,
-    };
+    return toSubjectPageResponse(result, page.limit);
   }
 
   @Get('subjects/:subjectValueListId/predicates/:predicateValueListId')
@@ -169,28 +170,25 @@ export class TriplesController {
   @ApiOperation({
     summary: 'Read expanded triples for one subject and predicate',
     description:
-      'Reads expanded triples generically for exactly one combination of subject `valueList.id` and predicate `valueList.id`, without interpreting the triples substantively as datasets or screen models.',
+      'Reads expanded triples generically for exactly one combination of subject `valueList.id` and predicate `valueList.id`, without interpreting the triples substantively as datasets or screen models. Paged as GET /triples/subjects/{subjectValueListId}.',
   })
   @ApiParam({ name: 'subjectValueListId', description: 'Exact valueList.id of the subject.' })
   @ApiParam({ name: 'predicateValueListId', description: 'Exact valueList.id of the predicate.' })
   @ApiOkResponse({ type: TripleCollectionResponseDto })
+  @ApiBadRequestResponse({ description: 'Invalid cursor.' })
   async getTriplesBySubjectAndPredicate(
     @Param('subjectValueListId') subjectValueListId: string,
     @Param('predicateValueListId') predicateValueListId: string,
     @Query() query: ExpandedTripleRetrievalQueryDto,
   ): Promise<TripleCollectionResponseDto> {
-    const includeMetadata = resolveIncludeMetadata(query.includeMetadata);
-    const items = await this.tripleService.getExpandedTriplesBySubjectAndPredicate(
+    const page = toSubjectTriplePage(query, this.config.TRIPLE_SUBJECT_PAGE_SIZE);
+    const result = await this.tripleService.getExpandedTriplesBySubjectAndPredicate(
       subjectValueListId,
       predicateValueListId,
-      includeMetadata,
+      page,
     );
 
-    return {
-      items: items.map((item) => toTripleResponseDto(item)),
-      limit: items.length,
-      offset: 0,
-    };
+    return toSubjectPageResponse(result, page.limit);
   }
 
   @Get()
@@ -201,9 +199,12 @@ export class TriplesController {
       'Filters triples generically through Triple.id, valueList.id or exact semantic value pairs such as subjectType+subjectValue, without separate endpoint families per interpretation. With includeMetadata=false the collection response stays lighter because optional RDF metadata is not expanded.',
   })
   @ApiOkResponse({ type: TripleCollectionResponseDto })
-  @ApiBadRequestResponse({ description: 'Invalid filter combination or unparseable filter value.' })
+  @ApiBadRequestResponse({
+    description:
+      'Invalid filter combination, unparseable filter value, or an offset above TRIPLE_QUERY_MAX_OFFSET.',
+  })
   async findTriples(@Query() query: TripleQueryDto): Promise<TripleCollectionResponseDto> {
-    const filters = toTripleFilterInput(query);
+    const filters = toTripleFilterInput(query, { maxOffset: this.config.TRIPLE_QUERY_MAX_OFFSET });
     const collection = await this.tripleService.findExpandedTriples(filters);
 
     return {
@@ -215,14 +216,14 @@ export class TriplesController {
   }
 }
 
-function resolveIncludeMetadata(value: boolean | string | undefined): boolean {
-  if (value === undefined) {
-    return true;
-  }
-
-  if (typeof value === 'boolean') {
-    return value;
-  }
-
-  return value.trim().toLowerCase() !== 'false';
+function toSubjectPageResponse(
+  result: ExpandedTripleCollection,
+  limit: number,
+): TripleCollectionResponseDto {
+  return {
+    items: result.items.map((item) => toTripleResponseDto(item)),
+    limit,
+    offset: 0,
+    ...(result.nextCursor ? { nextCursor: result.nextCursor } : {}),
+  };
 }

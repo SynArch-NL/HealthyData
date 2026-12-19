@@ -1,7 +1,11 @@
 import { BadRequestException } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
 
-import { toShapeDefinition } from '../src/api/validation/validation.request-mapper';
+import { toShapeDefinition as toShapeDefinitionWithin } from '../src/api/validation/validation.request-mapper';
+
+/** The mapper with the default maxima of `VALIDATION_SHAPE_MAX_PROPERTIES` and `..._IN_VALUES`. */
+const toShapeDefinition = (shape: Parameters<typeof toShapeDefinitionWithin>[0]) =>
+  toShapeDefinitionWithin(shape, { maxProperties: 1000, maxInValues: 1000 });
 
 // vi.mock is hoisted above the imports. The parser fails with an error of HD's own, not with a refusal of the input (#174).
 vi.mock('../src/api/triples/triple-rdf-term-parser', () => ({

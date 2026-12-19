@@ -106,6 +106,30 @@ const envSchema = z
     // patterns.
     TRIPLE_SEARCH_MAX_PATTERNS: z.coerce.number().int().min(1).max(50).default(20),
     TRIPLE_SEARCH_MAX_OBJECTS: z.coerce.number().int().min(1).max(50000).default(10000),
+    // Maxima of the arrays of a write (#151): the items of POST /triples/batch, those of a
+    // best-effort batch, which validates each item on its own under the validation lock, and the
+    // inserts and deletions of POST /triples/transaction. A request above one answers 400. The
+    // defaults of the first and the last two are those of SHACL_MAX_DATA_TRIPLES: a client writes
+    // or replaces a whole dataset in one request.
+    TRIPLE_BATCH_MAX_ITEMS: z.coerce.number().int().min(1).max(1000000).default(250000),
+    TRIPLE_BATCH_BEST_EFFORT_MAX_ITEMS: z.coerce.number().int().min(1).max(10000).default(100),
+    TRIPLE_TRANSACTION_MAX_INSERTS: z.coerce.number().int().min(1).max(1000000).default(250000),
+    TRIPLE_TRANSACTION_MAX_DELETES: z.coerce.number().int().min(1).max(1000000).default(250000),
+    // The largest offset of GET /triples: PostgreSQL reads the rows it skips, so a deeper page
+    // follows nextCursor, which costs the same at any depth.
+    TRIPLE_QUERY_MAX_OFFSET: z.coerce
+      .number()
+      .int()
+      .min(0)
+      .max(Number.MAX_SAFE_INTEGER)
+      .default(100000),
+    // The page of GET /triples/subjects/:id and of its predicate route: at most this many triples,
+    // the rest by nextCursor.
+    TRIPLE_SUBJECT_PAGE_SIZE: z.coerce.number().int().min(1).max(100000).default(10000),
+    // The JSON shape of POST /validation/subjects/:id: at most this many properties, and this many
+    // sh:in values in one property.
+    VALIDATION_SHAPE_MAX_PROPERTIES: z.coerce.number().int().min(1).max(10000).default(1000),
+    VALIDATION_SHAPE_MAX_IN_VALUES: z.coerce.number().int().min(1).max(100000).default(1000),
     SHACL_MUTATION_TIMEOUT_MS: z.coerce.number().int().min(1).default(30000),
     SHACL_AUDIT_TIMEOUT_MS: z.coerce.number().int().min(1).default(300000),
     SHACL_MAX_DATA_TRIPLES: z.coerce.number().int().min(1).default(250000),
@@ -113,8 +137,9 @@ const envSchema = z
     // marked truncated, violations kept before warnings.
     SHACL_MAX_REPORT_RESULTS: z.coerce.number().int().min(1).max(100000).default(1000),
     // Heap of the SHACL validation worker. A full validation holds the whole dataset in memory, so
-    // a larger SHACL_MAX_DATA_TRIPLES needs a larger heap.
-    SHACL_WORKER_MAX_OLD_GENERATION_MB: z.coerce.number().int().min(64).max(65536).default(512),
+    // a larger SHACL_MAX_DATA_TRIPLES needs a larger heap (workerHeapHolds below). 1024 holds the
+    // default triple limit with a margin.
+    SHACL_WORKER_MAX_OLD_GENERATION_MB: z.coerce.number().int().min(64).max(65536).default(1024),
     // Validate a write against the focus nodes it can affect instead of the whole dataset
     // (src/validation/shacl/core-incremental.ts). Off by default.
     SHACL_INCREMENTAL_VALIDATION: booleanFlag,
@@ -226,6 +251,15 @@ export function parseEnv(env: NodeJS.ProcessEnv): AppConfig {
 }
 
 /** Settings that are allowed but deserve a line in the log at startup. */
+/**
+ * The triples a full validation can hold in a worker heap of `heapMb` MiB, with a margin of 25%.
+ * Measured on 2026-12-19 (#151, `docs/commits/2026-12-19-request-bounds.md`): a full validation
+ * takes about 58 MiB plus 3.1 KiB per triple, so about 330 triples per MiB above the base.
+ */
+export function workerHeapHolds(heapMb: number): number {
+  return Math.max(0, Math.floor((heapMb - 64) * 265));
+}
+
 export function configurationWarnings(config: AppConfig): string[] {
   const warnings: string[] = [];
 
@@ -282,6 +316,13 @@ export function configurationWarnings(config: AppConfig): string[] {
   if (config.DB_SSL_MODE === 'require') {
     warnings.push(
       "DB_SSL_MODE=require: the connection to PostgreSQL is encrypted, but HD does not verify the server's certificate. Refused in production; use verify-full with DB_SSL_CA.",
+    );
+  }
+  const holds = workerHeapHolds(config.SHACL_WORKER_MAX_OLD_GENERATION_MB);
+  if (config.SHACL_MAX_DATA_TRIPLES > holds) {
+    const needed = Math.ceil(config.SHACL_MAX_DATA_TRIPLES / 265) + 64;
+    warnings.push(
+      `SHACL_MAX_DATA_TRIPLES=${config.SHACL_MAX_DATA_TRIPLES} is more than a worker heap of ${config.SHACL_WORKER_MAX_OLD_GENERATION_MB} MiB holds with a margin (about ${holds} triples): a full validation of a store that size can run out of the heap. Set SHACL_WORKER_MAX_OLD_GENERATION_MB to at least ${needed}, or lower SHACL_MAX_DATA_TRIPLES.`,
     );
   }
   if (

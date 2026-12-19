@@ -144,7 +144,9 @@ describe('TripleRepository', () => {
     } as unknown as DatabaseService;
     const repository = new TripleRepository(databaseService);
 
-    await expect(repository.findBySubjectAndPredicate('11', '12')).resolves.toEqual([
+    await expect(
+      repository.findBySubjectAndPredicate('11', '12', { limit: 3, cursor: '1000' }),
+    ).resolves.toEqual([
       {
         id: '1001',
         subjectValueListId: '11',
@@ -160,8 +162,14 @@ describe('TripleRepository', () => {
     ]);
 
     expect(databaseService.query).toHaveBeenCalledWith(
-      'SELECT "id", "subjectId", "predicateId", "objectId" FROM "Triples" WHERE "subjectId" = $1 AND "predicateId" = $2 ORDER BY "id" ASC',
-      ['11', '12'],
+      'SELECT "id", "subjectId", "predicateId", "objectId" FROM "Triples" WHERE "subjectId" = $1 AND "predicateId" = $2 AND "id" > $3 ORDER BY "id" ASC LIMIT $4',
+      ['11', '12', '1000', 3],
+    );
+    // Without a cursor the page starts at the first triple.
+    await repository.findBySubject('11', { limit: 3 });
+    expect(databaseService.query).toHaveBeenLastCalledWith(
+      'SELECT "id", "subjectId", "predicateId", "objectId" FROM "Triples" WHERE "subjectId" = $1 AND "id" > $2 ORDER BY "id" ASC LIMIT $3',
+      ['11', '0', 3],
     );
   });
 

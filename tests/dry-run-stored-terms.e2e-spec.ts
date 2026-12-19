@@ -175,39 +175,6 @@ describe('A dry run of POST /triples/transaction', () => {
     expect(dryRun.json().message).toContain('subject.term must be well-formed Unicode');
   });
 
-  it('hashes a literal subject as stored, so a dry run that has gone stale answers 409', async () => {
-    const insert = [
-      {
-        subject: { type: 'decimal', value: '1.50' },
-        predicate: iri(`${EX}p`),
-        object: { term: '"a"' },
-      },
-    ];
-    const dryRun = await send({ deleteTripleIds: [], insert, dryRun: true });
-    expect(dryRun.statusCode, dryRun.body).toBe(200);
-    // Another write to the subject 1.5, which is the stored form of 1.50.
-    expect(
-      (
-        await app.inject({
-          method: 'POST',
-          url: '/triples',
-          payload: {
-            subject: { type: 'decimal', value: '1.5' },
-            predicate: iri(`${EX}q`),
-            object: { term: '"b"' },
-          },
-        })
-      ).statusCode,
-    ).toBe(201);
-    const commit = await send({
-      deleteTripleIds: [],
-      insert,
-      dryRun: false,
-      expectedStateHash: dryRun.json().expectedStateHash,
-    });
-    expect(commit.statusCode).toBe(409);
-  });
-
   // Every supported datatype in the term style, written in a form that storage changes where it can,
   // and floats that PostgreSQL writes back in another form (ties, boundaries, powers of two).
   it.each([
@@ -262,7 +229,7 @@ describe('A dry run of POST /triples/transaction', () => {
     },
   );
 
-  // The legacy and structured input styles, a literal subject and predicate included.
+  // The legacy and structured input styles.
   it.each([
     [
       'numeric',
@@ -290,14 +257,6 @@ describe('A dry run of POST /triples/transaction', () => {
         subject: iri(`${EX}s`),
         predicate: iri(`${EX}p`),
         object: { termType: 'literal', value: '1.50', datatype: 'xsd:decimal' },
-      },
-    ],
-    [
-      'a literal subject and predicate',
-      {
-        subject: { type: 'decimal', value: '1.50' },
-        predicate: { type: 'time', value: '13:45:00.10' },
-        object: { term: '"o"' },
       },
     ],
   ])('plans %s as it is read back after storing it', async (_case, body) => {

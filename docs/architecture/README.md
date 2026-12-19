@@ -14,6 +14,7 @@ The one entry point for the decisions of this repository. A new decision that to
 | [ADR 0006](adr-0006-deviations-from-shacl-core.md) | HD refuses where the engine's verdict on SHACL Core is wrong or costly, and lists the other deviations | accepted (2026-11-25; amended the same day for nested property paths, #116, and on 2026-12-17 for `sh:pattern` on a blank node, #221, for HD's own checks of `sh:in` and `sh:languageIn`, #220, and for the text by which the engine tells validations apart, #222) |
 | [ADR 0007](adr-0007-agpl-3-0-only.md) | HD is licensed under the AGPL, version 3 only | accepted (2026-12-14) |
 | [ADR 0008](adr-0008-values-are-erased-by-the-database-owner.md) | Values are erased by the database owner, and HD's role has only the privileges of its statements | accepted (2026-11-24; built 2026-12-18) |
+| [ADR 0009](adr-0009-subjects-and-predicates-are-iris.md) | Subjects and predicates are IRIs, and an IRI follows the IRI grammar; an `xsd:anyURI` literal may be relative | accepted (2026-11-24, completed 2026-12-18; built 2026-12-19) |
 | [ADR 0010](adr-0010-reference-production-image.md) | HD ships a reference production image, which its Docker stack runs: the build under `NODE_ENV=production`, as an unprivileged user, without the seed | accepted (2026-11-24; completed 2026-12-18; built 2026-12-19) |
 
 ## Other decisions and decision sections

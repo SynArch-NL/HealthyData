@@ -13,7 +13,7 @@ import {
   SHORT_MAX,
   SHORT_MIN,
 } from '../../domain/lexical/integer-ranges';
-import { normalizeAndValidateAbsoluteUri, looksLikeAbsoluteUri } from '../../domain/lexical/uri';
+import { isAbsoluteIri, normalizeAndValidateAbsoluteIri } from '../../domain/lexical/uri';
 import type { TripleRawDatatype } from '../../infrastructure/onedb-triples/triple.types';
 import {
   integerDigitCount,
@@ -63,7 +63,7 @@ export function parsePrimitiveValue(
         throw new BadRequestException(`${fieldName} must be a string for datatype uri`);
       }
 
-      return normalizeAndValidateAbsoluteUri(rawValue, fieldName);
+      return normalizeAndValidateAbsoluteIri(rawValue, fieldName);
   }
 }
 
@@ -104,7 +104,7 @@ export function looksLikeTimeLexicalForm(value: string): boolean {
   return /^\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?$/.test(value);
 }
 
-export { looksLikeAbsoluteUri, looksLikeDateTimeLexicalForm };
+export { isAbsoluteIri, looksLikeDateTimeLexicalForm };
 
 function parseBooleanValue(rawValue: boolean | number | string, fieldName: string): boolean {
   if (typeof rawValue === 'boolean') {

@@ -104,6 +104,7 @@ Key choices:
 - `integer` no longer routes to the smallest fitting integer table; explicit `short`, `int` and `long` now exist alongside `integer`.
 - `decimal` and legacy `numeric` both land in `dtDecimal`.
 - Each RDF term kind has its own table ([ADR 0002](./docs/architecture/adr-0002-one-table-per-rdf-term-kind.md)): an IRI is never confused with a string that looks like one, and `"x"`, `<x>` and `"x"^^xsd:anyURI` on one subject and predicate are three triples. `sql/OneDB Postgres.sql` refuses a database from before the split (2026-10-26) and names the version that still converts it, if there is one.
+- The subject and the predicate of a triple are IRIs, and an IRI follows the IRI grammar; an `xsd:anyURI` literal may be relative ([ADR 0009](./docs/architecture/adr-0009-subjects-and-predicates-are-iris.md), [docs/api/api-layer.md](./docs/api/api-layer.md#iris-and-where-a-literal-may-stand)). What an older HD stored outside these rules stays readable, and [docs/operations/terms-outside-the-iri-rules.md](./docs/operations/terms-outside-the-iri-rules.md) lists it.
 - `dateTime` is normalized to UTC before the value is stored in `dtDateTime`, to the millisecond; see [docs/api/api-layer.md](./docs/api/api-layer.md#dates-and-times) for the accepted forms.
 - `time` is stored without a time zone, matching `time` in PostgreSQL.
 

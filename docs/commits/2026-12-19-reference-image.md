@@ -43,3 +43,7 @@ Documents:
 
 - Consumers: the owner decided (2026-12-18) that a consumer whose stacks seed under `production` drops the seed in a pull request of its own before this one merges. A stack that also runs HD's former `Dockerfile` with the working copy mounted and builds it at every start stops working with this change whatever happens to the seed, because the image runs as `node`. Such a consumer either moves to the image in a pull request that merges right after this one, or first, before this one merges, drops the seed and runs that container as root explicitly (`user: root`), and moves to the image afterwards.
 - The stack no longer follows a change to the working copy until `docker compose up --build`; `npm run dev` stays the development runner outside it, with the TypeScript 6 alias (#111).
+
+## Merge of `main` after #236
+
+`main` was merged into this branch after #236 (#123, ADR 0009) was merged. One conflict: both branches add a row after ADR 0008 in the index of `docs/architecture/README.md`. Both rows stay, ADR 0009 before ADR 0010. Git merged `README.md` and `docs/api/api-layer.md`, which both branches change, without a conflict: they change other sections. No code of either side conflicts. After the merge, the full check ran again (below).

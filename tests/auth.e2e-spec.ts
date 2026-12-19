@@ -27,6 +27,7 @@ import {
   ensureOneDbTestSchema,
   resetOneDbTestData,
 } from './onedb-test-db';
+import { storeTripleBelowTheApi } from './stored-triples.helper';
 
 const iri = (value: string) => ({ term: '<' + value + '>' });
 const t = (s: string, p: string, o: string, literal = false) => ({
@@ -1201,7 +1202,8 @@ describe.each([
       ),
       'plantedList',
     );
-    // Triples with the literal subject "plantedList" are other triples: sending them adopts nothing.
+    // Triples with the literal subject "plantedList" would be other triples, and a write refuses a
+    // literal subject (ADR 0009).
     const literalCopies = [
       {
         subject: { type: 'string', value: ex + 'plantedList' },
@@ -1214,29 +1216,31 @@ describe.each([
         object: iri(RDF + 'nil'),
       },
     ];
-    takeover(
-      await batch(admin, [
-        t(ex + 'ObservationShape-status', SH + 'in', ex + 'plantedList'),
-        ...literalCopies,
-      ]),
-      'plantedList',
+    const copies = await batch(admin, [
+      t(ex + 'ObservationShape-status', SH + 'in', ex + 'plantedList'),
+      ...literalCopies,
+    ]);
+    expect(copies.statusCode).toBe(400);
+    expect(copies.json().message).toBe(
+      'subject must be an IRI; only the object of a triple can be a literal',
     );
   });
 
   it('accepts a shape write with its own list beside list triples of a literal subject with the same text', async () => {
-    const literal = [
-      {
-        subject: { type: 'string', value: ex + 'ownList' },
-        predicate: iri(RDF + 'first'),
-        object: { term: JSON.stringify('bogus') },
-      },
-      {
-        subject: { type: 'string', value: ex + 'ownList' },
-        predicate: iri(RDF + 'rest'),
-        object: iri(RDF + 'nil'),
-      },
-    ];
-    expect((await batch(writer, literal)).statusCode).toBe(201);
+    // A literal subject stored before ADR 0009.
+    const literal = { type: 'string', value: ex + 'ownList' } as const;
+    await storeTripleBelowTheApi(
+      app,
+      literal,
+      { type: 'uri', value: RDF + 'first' },
+      { type: 'string', value: 'bogus' },
+    );
+    await storeTripleBelowTheApi(
+      app,
+      literal,
+      { type: 'uri', value: RDF + 'rest' },
+      { type: 'uri', value: RDF + 'nil' },
+    );
     const withoutIn = shape.filter(
       (triple) =>
         triple.predicate.term !== `<${SH}in>` && !triple.subject.term.includes('status-in-'),

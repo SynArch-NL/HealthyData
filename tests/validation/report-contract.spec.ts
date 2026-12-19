@@ -992,7 +992,7 @@ describe('the validation report contract (#129)', () => {
       const engine = service();
       const running = engine.validate(dataset(choice));
       await new Promise((resolve) => setTimeout(resolve, 0));
-      await (engine as unknown as { worker: { terminate(): Promise<number> } }).worker.terminate();
+      (engine as unknown as { worker: { kill(signal: string): boolean } }).worker.kill('SIGTERM');
       await expect(running).rejects.toMatchObject({
         status: 503,
         response: { code: 'ValidationEngineFailure', retryable: true },

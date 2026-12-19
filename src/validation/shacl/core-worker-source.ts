@@ -5,9 +5,14 @@ import {
 } from './shacl-core-parameters';
 import { REPORT_CODES, REPORT_MAX_CHARACTERS } from './validation-errors';
 
-/** Plain JS keeps native ESM imports intact in the CommonJS build. No user code is executed. */
+/**
+ * Plain JS keeps native ESM imports intact in the CommonJS build. No user code is executed. It runs
+ * in a child process of HD (ADR 0012): it gets a validation over the IPC channel and sends the
+ * answer back. It ends when its channel to HD closes: at once when it is idle, and after its
+ * validation when it is busy, which does not end when HD ends abruptly (ADR 0012).
+ */
 export const coreWorkerSource = String.raw`
-const { parentPort } = require('node:worker_threads');
+process.on('disconnect', () => process.exit(0));
 const { createHash } = require('node:crypto');
 const sha256 = (text) => createHash('sha256').update(text).digest('hex');
 let cachedHash, cachedValidator, factory, parseRegex, toNT;
@@ -826,154 +831,162 @@ function refuseTakeover(triples, after, change) {
         ': delete them, or, if they belong to the shape, send them with it in one write',
     );
 }
-parentPort.on(
-  'message',
-  async ({ triples, explicitShapes, subject, inspect, focus, change, maxResults }) => {
-    try {
-      if (!factory) {
-        const [model, datasets, regex, ntriples] = await Promise.all([
-          import('@rdfjs/data-model'),
-          import('@rdfjs/dataset'),
-          import('ret'),
-          import('@rdfjs/to-ntriples'),
-        ]);
-        factory = Object.create(model.default);
-        factory.dataset = datasets.default.dataset.bind(datasets.default);
-        parseRegex = regex.default;
-        toNT = ntriples.default;
-        const { default: Context } = await import('shacl-engine/lib/Context.js');
-        Context.prototype.id = contextId;
-      }
-      const structuralNodes = shapeStructure([...triples, ...(explicitShapes || [])]);
-      if (change) refuseTakeover(triples, structuralNodes, change);
-      labels = new Map([...structuralNodes].map((iri) => [sha256(iri), field(iri)]));
-      function term(t) {
-        return t.type === 'iri'
-          ? structuralNodes.has(t.value)
-            ? factory.blankNode(sha256(t.value))
-            : factory.namedNode(t.value)
-          : t.language
-            ? factory.literal(t.value, t.language)
-            : factory.literal(
-                t.value,
-                factory.namedNode(t.datatype || 'http://www.w3.org/2001/XMLSchema#string'),
-              );
-      }
-      const data = factory.dataset(
-        triples.map((t) => factory.quad(term(t.subject), term(t.predicate), term(t.object))),
-      );
-      const source = explicitShapes
-        ? factory.dataset(
-            explicitShapes.map((t) =>
-              factory.quad(term(t.subject), term(t.predicate), term(t.object)),
-            ),
-          )
-        : data;
-      const shapes = checkShapes(source);
-      // A hash per triple first: the shapes as one text can be too long for the process.
-      const hash = sha256(
-        shapes.quads
-          .map((q) =>
-            sha256(
-              JSON.stringify([
-                q.subject.termType,
-                q.subject.value,
-                q.predicate.termType,
-                q.predicate.value,
-                q.object.value,
-                q.object.datatype?.value,
-                q.object.language,
-              ]),
-            ),
-          )
-          .sort()
-          .join(),
-      );
-      if (hash !== cachedHash) {
-        const { Validator } = await import('shacl-engine');
-        cachedValidator = new Validator(factory.dataset(shapes.quads), {
-          factory,
-          details: true,
-          validations: [
-            [factory.namedNode(SH + 'pattern'), compilePattern],
-            [factory.namedNode(SH + 'in'), compileIn],
-            [factory.namedNode(SH + 'languageIn'), compileLanguageIn],
-          ],
-        });
-        cachedHash = hash;
-      }
-      const { PathList } = await import('grapoi');
-      const targetContext = { focusNode: new PathList({ dataset: data, factory }) };
-      // With focus nodes (incremental validation), the data is a subgraph around them. Each shape
-      // validates only its targets among them, with everything that follows from them, such as the
-      // results of nested shapes, which name a value node as focus node. A focus node is a term: a
-      // literal target is validated when that literal is a focus node, not an IRI of its spelling.
-      const focusSet = focus ? new Set(focus.map((t) => keyOf(term(t)))) : undefined;
-      const counts = (t) =>
-        (!subject || nameOf(t) === subject) && (!focusSet || focusSet.has(keyOf(t)));
-      const appliedShapeIds = [];
-      const reportResults = [];
-      for (const shape of [...cachedValidator.shapes.values()]) {
-        const targets = (await shape.resolveTargets(targetContext)).terms.filter(counts);
-        if (shape.deactivated || targets.length === 0) continue;
-        appliedShapeIds.push(nameOf(shape.ptr.term));
-        if (focusSet)
-          reportResults.push(
-            ...(await cachedValidator.validate({ dataset: data, terms: targets }, [shape.ptr]))
-              .results,
-          );
-      }
-      if (!focusSet)
-        reportResults.push(...(await cachedValidator.validate({ dataset: data })).results);
-      // For one subject (the resolved route), the report and its verdicts are those of that
-      // subject.
-      const relevant = subject
-        ? reportResults.filter((r) => nameOf(r.focusNode.term) === subject)
-        : reportResults;
-      const violations = relevant.filter((r) => r.severity.value === SH + 'Violation');
-      // Violations first: the report keeps what blocks a write when it has to leave results out.
-      const budget = { left: maxResults, characters: MAX_CHARACTERS, truncated: false };
-      const keep = (list) => {
-        const kept = [];
-        for (const r of sortedResults(list)) {
-          const one = serialize(r, budget);
-          if (!one) break;
-          kept.push(one);
-        }
-        return kept;
-      };
-      const errors = keep(violations);
-      const warnings = keep(relevant.filter((r) => r.severity.value !== SH + 'Violation'));
-      const shapeSubjects = new Set(shapes.quads.map((q) => q.subject.value));
-      parentPort.postMessage({
-        result: {
-          valid: violations.length === 0,
-          conforms: relevant.length === 0,
-          errors,
-          warnings,
-          appliedShapeIds,
-          ...(budget.truncated ? { truncated: true } : {}),
-          ...(inspect
-            ? { shapeTriples: triples.filter((t) => shapeSubjects.has(term(t.subject).value)) }
-            : {}),
-        },
-      });
-    } catch (error) {
-      // Only the worker's own refusal passes its code; anything else, a Node error code included,
-      // is an engine failure.
-      parentPort.postMessage({
-        error: {
-          code:
-            error.code === 'InvalidShapesGraph' ? 'InvalidShapesGraph' : 'ValidationEngineFailure',
-          message: error.message,
-        },
-      });
-    } finally {
-      // The shapes stay for the next validation, and what is known of them refers to the data of
-      // this one.
-      facts = new WeakMap();
-      texts = new Map();
+const validate = async ({
+  triples,
+  explicitShapes,
+  subject,
+  inspect,
+  focus,
+  change,
+  maxResults,
+}) => {
+  try {
+    if (!factory) {
+      const [model, datasets, regex, ntriples] = await Promise.all([
+        import('@rdfjs/data-model'),
+        import('@rdfjs/dataset'),
+        import('ret'),
+        import('@rdfjs/to-ntriples'),
+      ]);
+      factory = Object.create(model.default);
+      factory.dataset = datasets.default.dataset.bind(datasets.default);
+      parseRegex = regex.default;
+      toNT = ntriples.default;
+      const { default: Context } = await import('shacl-engine/lib/Context.js');
+      Context.prototype.id = contextId;
     }
-  },
-);
+    const structuralNodes = shapeStructure([...triples, ...(explicitShapes || [])]);
+    if (change) refuseTakeover(triples, structuralNodes, change);
+    labels = new Map([...structuralNodes].map((iri) => [sha256(iri), field(iri)]));
+    function term(t) {
+      return t.type === 'iri'
+        ? structuralNodes.has(t.value)
+          ? factory.blankNode(sha256(t.value))
+          : factory.namedNode(t.value)
+        : t.language
+          ? factory.literal(t.value, t.language)
+          : factory.literal(
+              t.value,
+              factory.namedNode(t.datatype || 'http://www.w3.org/2001/XMLSchema#string'),
+            );
+    }
+    const data = factory.dataset(
+      triples.map((t) => factory.quad(term(t.subject), term(t.predicate), term(t.object))),
+    );
+    const source = explicitShapes
+      ? factory.dataset(
+          explicitShapes.map((t) =>
+            factory.quad(term(t.subject), term(t.predicate), term(t.object)),
+          ),
+        )
+      : data;
+    const shapes = checkShapes(source);
+    // A hash per triple first: the shapes as one text can be too long for the process.
+    const hash = sha256(
+      shapes.quads
+        .map((q) =>
+          sha256(
+            JSON.stringify([
+              q.subject.termType,
+              q.subject.value,
+              q.predicate.termType,
+              q.predicate.value,
+              q.object.value,
+              q.object.datatype?.value,
+              q.object.language,
+            ]),
+          ),
+        )
+        .sort()
+        .join(),
+    );
+    if (hash !== cachedHash) {
+      const { Validator } = await import('shacl-engine');
+      cachedValidator = new Validator(factory.dataset(shapes.quads), {
+        factory,
+        details: true,
+        validations: [
+          [factory.namedNode(SH + 'pattern'), compilePattern],
+          [factory.namedNode(SH + 'in'), compileIn],
+          [factory.namedNode(SH + 'languageIn'), compileLanguageIn],
+        ],
+      });
+      cachedHash = hash;
+    }
+    const { PathList } = await import('grapoi');
+    const targetContext = { focusNode: new PathList({ dataset: data, factory }) };
+    // With focus nodes (incremental validation), the data is a subgraph around them. Each shape
+    // validates only its targets among them, with everything that follows from them, such as the
+    // results of nested shapes, which name a value node as focus node. A focus node is a term: a
+    // literal target is validated when that literal is a focus node, not an IRI of its spelling.
+    const focusSet = focus ? new Set(focus.map((t) => keyOf(term(t)))) : undefined;
+    const counts = (t) =>
+      (!subject || nameOf(t) === subject) && (!focusSet || focusSet.has(keyOf(t)));
+    const appliedShapeIds = [];
+    const reportResults = [];
+    for (const shape of [...cachedValidator.shapes.values()]) {
+      const targets = (await shape.resolveTargets(targetContext)).terms.filter(counts);
+      if (shape.deactivated || targets.length === 0) continue;
+      appliedShapeIds.push(nameOf(shape.ptr.term));
+      if (focusSet)
+        reportResults.push(
+          ...(await cachedValidator.validate({ dataset: data, terms: targets }, [shape.ptr]))
+            .results,
+        );
+    }
+    if (!focusSet)
+      reportResults.push(...(await cachedValidator.validate({ dataset: data })).results);
+    // For one subject (the resolved route), the report and its verdicts are those of that
+    // subject.
+    const relevant = subject
+      ? reportResults.filter((r) => nameOf(r.focusNode.term) === subject)
+      : reportResults;
+    const violations = relevant.filter((r) => r.severity.value === SH + 'Violation');
+    // Violations first: the report keeps what blocks a write when it has to leave results out.
+    const budget = { left: maxResults, characters: MAX_CHARACTERS, truncated: false };
+    const keep = (list) => {
+      const kept = [];
+      for (const r of sortedResults(list)) {
+        const one = serialize(r, budget);
+        if (!one) break;
+        kept.push(one);
+      }
+      return kept;
+    };
+    const errors = keep(violations);
+    const warnings = keep(relevant.filter((r) => r.severity.value !== SH + 'Violation'));
+    const shapeSubjects = new Set(shapes.quads.map((q) => q.subject.value));
+    process.send({
+      result: {
+        valid: violations.length === 0,
+        conforms: relevant.length === 0,
+        errors,
+        warnings,
+        appliedShapeIds,
+        ...(budget.truncated ? { truncated: true } : {}),
+        ...(inspect
+          ? { shapeTriples: triples.filter((t) => shapeSubjects.has(term(t.subject).value)) }
+          : {}),
+      },
+    });
+  } catch (error) {
+    // Only the worker's own refusal passes its code; anything else, a Node error code included,
+    // is an engine failure.
+    process.send({
+      error: {
+        code:
+          error.code === 'InvalidShapesGraph' ? 'InvalidShapesGraph' : 'ValidationEngineFailure',
+        message: error.message,
+      },
+    });
+  } finally {
+    // The shapes stay for the next validation, and what is known of them refers to the data of
+    // this one.
+    facts = new WeakMap();
+    texts = new Map();
+  }
+};
+// One message per turn of the event loop, as a worker thread's port delivered them: an error that
+// ends the process ends it before the next message is read.
+process.on('message', (message) => setImmediate(() => validate(message)));
 `;

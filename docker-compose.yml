@@ -232,6 +232,10 @@ services:
         aliases: [healthydata.hd-dev.test]
     ports:
       - "127.0.0.1:${HD_PUBLISHED_PORT:-3000}:3000"
+    # No core dumps: a validation that runs out of its heap aborts its process (ADR 0012), and a core
+    # would hold the validated data.
+    ulimits:
+      core: 0
     healthcheck:
       test:
         [

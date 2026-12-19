@@ -219,8 +219,14 @@ never a bypass. The error response carries the code in `code` (`ValidationEngine
 `ValidationTimeout`, `ValidationResourceLimit`, the last also when the worker runs out of its heap) and
 `retryable`, which is `false` for all three: the same request against the same data and shapes takes
 the same time and memory, and fails in the engine again. Only a validation whose worker was stopped
-from outside, as at shutdown, is a retryable `ValidationEngineFailure`. An engine failure answers with a
+from outside by a signal, as at shutdown or by the system's out-of-memory killer, is a retryable
+`ValidationEngineFailure`; a crash of the worker is not. An engine failure answers with a
 fixed message; the engine's own goes to the log. The worker caches compiled shapes by content hash, never data.
+The worker is a child process of HD ([ADR 0012](docs/architecture/adr-0012-validation-in-a-child-process.md)),
+which gets none of HD's settings: a validation that runs out of its heap ends that process, not HD,
+and the next validation starts a new one. That process aborts, so the Docker stack keeps no core dumps
+of HD's container (`ulimits: core: 0`): a core would hold the validated data. An installation that keeps
+core dumps does the same.
 Defaults: 30 seconds of engine execution per mutation, 5 minutes for an audit,
 250,000 stored triples and a worker heap limit of 1,024 MiB.
 All four are configurable through the SHACL environment variables; the heap through
@@ -230,8 +236,8 @@ holds about 320,000 triples and 2,048 MiB about 660,000, so a higher `SHACL_MAX_
 needs a larger heap. HD warns at start when `SHACL_MAX_DATA_TRIPLES` is above
 (heap − 64) × 265, which keeps a margin of 25%; the defaults are within it. In the default mode the
 limit bounds the whole store: above it every validated write answers `503`
-`ValidationResourceLimit`. HD's process needs memory beyond the worker's heap as well: at
-250,000 triples and the default heap it peaked at about 1.3 GB.
+`ValidationResourceLimit`. Memory is needed beyond the worker's heap as well: at 250,000 triples
+and the default heap, the worker's process peaked at about 1,045 MiB and HD's own at about 360 MiB.
 `GET /validation/capabilities` reports all four under `limits`
 (`workerMaxOldGenerationMb` for the heap), and the report limit as `maxReportResults`.
 

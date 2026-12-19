@@ -6,6 +6,8 @@
 #   postgres + postgres-cert           PostgreSQL with TLS (net-db); the sidecar reloads it with SIGHUP
 #   api + api-cert + api-db-cert       HD on HTTPS (net-db to PostgreSQL, net-api to its callers);
 #                                      api-db-cert holds HD's client certificate for PostgreSQL
+#   tools                              HD's development tools in HD's host group (net-db): seeds
+#                                      the fixtures on every up, then exits
 #   client-cert                        the client certificate of hd-dev, the development client, as
 #                                      a caller's host group holds it; the operator copies it out
 #   schema + schema-cert               the migration step: applies sql/OneDB Postgres.sql as
@@ -165,6 +167,9 @@ services:
       retries: 30
       start_period: 10s
 
+  # HD's reference image as it is built (Dockerfile, ADR 0010): the build under NODE_ENV=production,
+  # as the user node, without development dependencies or sources. The development switches, the
+  # public secret of hd-dev included, are refused here as in a deployment.
   api:
     build:
       context: .
@@ -178,14 +183,14 @@ services:
         condition: service_healthy
       api-db-cert:
         condition: service_healthy
-    working_dir: /app
-    environment:
-      # HD is configured by this block alone. The repository, the developer's .env included, is
-      # mounted at /app, where HD and the seed script would load .env (dotenv) for every variable
-      # not set here: development switches such as AUTH_DISABLED, and the passwords of the CA and
-      # PostgreSQL. /dev/null gives dotenv nothing to load.
+      tools:
+        condition: service_completed_successfully
+    # Also the settings of tools, which runs HD's scripts with them.
+    environment: &hd-environment
+      # HD is configured by this block alone. The image holds no .env (.dockerignore), and
+      # /dev/null gives dotenv nothing to load if one were mounted: development switches such as
+      # AUTH_DISABLED, and the passwords of the CA and PostgreSQL, stay out of HD's process.
       DOTENV_PATH: /dev/null
-      NODE_ENV: development
       HOST: 0.0.0.0
       PORT: 3000
       LOG_LEVEL: log
@@ -209,20 +214,16 @@ services:
       TLS_CERT_FILE: /certs/tls.crt
       TLS_KEY_FILE: /certs/tls.key
       TLS_MIN_VERSION: TLSv1.2
-      # Client certificates of the stack's CA: under optional the certificate of client-cert
-      # authenticates hd-dev, and so does its bearer secret; HD_TLS_CLIENT_CERT=required in .env
-      # leaves the certificate as the only credential.
+      # Client certificates of the stack's CA: the certificate of client-cert authenticates hd-dev.
+      # Under optional a bearer secret does too, for a client that has one (HD_AUTH_CLIENTS);
+      # HD_TLS_CLIENT_CERT=required in .env leaves the certificate as the only credential.
       TLS_CLIENT_CERT: ${HD_TLS_CLIENT_CERT:-optional}
       TLS_CLIENT_CA_FILE: /certs/root_ca.crt
-      # The development client hd-dev with every scope, by its client certificate (CN hd-dev) or its
-      # secret. The secret is development-only and in the README; HD holds only the hash.
-      # HD_AUTH_CLIENTS in .env replaces the list.
-      AUTH_CLIENTS: ${HD_AUTH_CLIENTS:-[{"id":"hd-dev","scopes":["triples:read","triples:write","triples:transaction","shapes:write","validation:read","validation:audit"],"secretHashes":["7ee077444aca6255ac677b35e6250171295befd5e3b2e6fbee120667b6c19a6c"],"certificateSubject":"hd-dev"}]}
-    command: >
-      sh -lc "npm ci && npm run seed && npm run dev"
+      # The development client hd-dev with every scope, by its client certificate (CN hd-dev). It
+      # has no secret: the development secret is public, and production refuses its hash.
+      # HD_AUTH_CLIENTS in .env replaces the list, with the hash of a secret of your own.
+      AUTH_CLIENTS: ${HD_AUTH_CLIENTS:-[{"id":"hd-dev","scopes":["triples:read","triples:write","triples:transaction","shapes:write","validation:read","validation:audit"],"certificateSubject":"hd-dev"}]}
     volumes:
-      - .:/app
-      - api_node_modules:/app/node_modules
       # The server certificate of the HTTPS listener, the client certificate for PostgreSQL, and
       # the root HD trusts, for PostgreSQL's certificate and its own clients' certificates.
       - api_certs:/certs:ro
@@ -245,6 +246,31 @@ services:
       retries: 20
       start_period: 20s
 
+  # HD's development tools, in HD's host group with HD's settings and database certificate: the
+  # build stage of the image, with the sources and every dependency, under NODE_ENV=development, as
+  # the user node. On every `up` it seeds the generic fixtures as onedb_api and exits, before HD
+  # starts; `docker compose run --rm --no-deps tools <command>` runs another of HD's scripts, such
+  # as the database half of the TLS smoke test.
+  tools:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: build
+    user: node
+    depends_on:
+      schema:
+        condition: service_completed_successfully
+      api-db-cert:
+        condition: service_healthy
+    environment:
+      <<: *hd-environment
+      NODE_ENV: development
+    command: ["npm", "run", "seed"]
+    volumes:
+      - api_certs:/certs:ro
+    networks:
+      - net-db
+
   api-cert:
     image: smallstep/step-cli:0.31.0
     user: root
@@ -261,6 +287,8 @@ services:
       CERT_SUBJECT: healthydata.hd-dev.test
       # localhost is the name the operator on this machine uses through the published port.
       CERT_SANS: healthydata.hd-dev.test,api,localhost
+      # The user of HD's image (Dockerfile), which reads the key.
+      CERT_OWNER: "1000:1000"
       CERT_DURATION: ${CERT_DURATION:-}
     secrets:
       - ca_provisioner_password
@@ -297,6 +325,8 @@ services:
       CERT_SUBJECT: onedb_api
       CERT_SANS: onedb-api.hd-dev.test
       CERT_NAME: db-client
+      # The user of HD's image (Dockerfile), which reads the key.
+      CERT_OWNER: "1000:1000"
       CERT_DURATION: ${CERT_DURATION:-}
     secrets:
       - ca_provisioner_password
@@ -421,7 +451,7 @@ networks:
     ipam:
       config:
         - subnet: ${HD_NET_DB_SUBNET:-10.231.1.0/24}
-  # HD to its callers; also the way out for `npm ci` and the published port.
+  # HD to its callers, and the published port.
   net-api: {}
 
 secrets:
@@ -433,7 +463,6 @@ volumes:
   ca_fingerprint:
   postgres_data:
   postgres_certs:
-  api_node_modules:
   api_certs:
   client_certs:
   schema_certs:

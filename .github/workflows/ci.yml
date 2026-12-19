@@ -153,12 +153,12 @@ jobs:
     timeout-minutes: 20
 
     # A disposable copy of the development stack (CA with its certificate policy, PostgreSQL with TLS
-    # and client certificates, HD on HTTPS asking for client certificates) next to the other stacks
-    # on the runner's Docker: its own project name, a free published port and its own net-db subnet.
-    # Its CA lives only as long as the job, so its provisioner password is a fixed value; HD's
-    # development client (whose secret is public) authenticates with its secret and with the
-    # certificate of client-cert. The smoke test runs with TLS_CLIENT_CERT=optional, then again
-    # after HD is recreated with required.
+    # and client certificates, HD's reference image on HTTPS asking for client certificates) next to
+    # the other stacks on the runner's Docker: its own project name, a free published port and its
+    # own net-db subnet. Its CA lives only as long as the job, so its provisioner password is a fixed
+    # value. HD runs under production, which refuses the development client's public secret: hd-dev
+    # authenticates with the certificate of client-cert and with a secret of this job. The smoke test
+    # runs with TLS_CLIENT_CERT=optional, then again after HD is recreated with required.
     env:
       COMPOSE_PROJECT_NAME: hd-ci-${{ github.run_id }}-${{ github.run_attempt }}
       HD_NET_DB_SUBNET: 10.231.9.0/24
@@ -197,8 +197,47 @@ jobs:
       - name: Put development settings in .env
         run: printf 'AUTH_DISABLED=true\nTRIPLE_MUTATION_TOKEN=left-over-from-an-old-env\n' > .env
 
+      # The bearer paths of the smoke test need a secret, and production refuses the public one.
+      # docker-compose.yml takes the clients from HD_AUTH_CLIENTS, so every step of this job does.
+      - name: Give the development client a secret of this job
+        run: |
+          secret="$(openssl rand -hex 32)"
+          echo "::add-mask::$secret"
+          hash="$(printf '%s' "$secret" | sha256sum | cut -d ' ' -f 1)"
+          scopes='"triples:read","triples:write","triples:transaction","shapes:write","validation:read","validation:audit"'
+          echo "HD_SMOKE_CREDENTIAL=hd-dev.$secret" >> "$GITHUB_ENV"
+          echo "HD_AUTH_CLIENTS=[{\"id\":\"hd-dev\",\"scopes\":[$scopes],\"secretHashes\":[\"$hash\"],\"certificateSubject\":\"hd-dev\"}]" >> "$GITHUB_ENV"
+
       - name: Start the stack
         run: docker compose up -d --build --wait --wait-timeout 420
+
+      # What a deployment runs (ADR 0010): node as the container's first process, so that the stop
+      # signal reaches HD, under NODE_ENV=production, not as root, over files that belong to root,
+      # without the sources or the development dependencies.
+      - name: Check that the stack runs HD's reference image
+        run: |
+          not_root="$(docker compose exec -T api find /app ! -user root -print -quit)"
+          if [ -n "$not_root" ]; then
+            echo "::error::A file of the image does not belong to root: $not_root"
+            exit 1
+          fi
+          docker compose exec -T api node -e '
+            const { existsSync, readFileSync } = require("node:fs");
+            const hd = (file) => readFileSync(`/proc/1/${file}`, "utf8");
+            const facts = {
+              command: hd("cmdline").split("\0").filter(Boolean).join(" "),
+              uid: Number(/^Uid:\s+(\d+)/m.exec(hd("status"))[1]),
+              production: hd("environ").split("\0").includes("NODE_ENV=production"),
+              sources: existsSync("src"),
+              development: ["tsx", "vitest", "@typescript/native", "@biomejs/biome"].filter((name) =>
+                existsSync(`node_modules/${name}`),
+              ),
+            };
+            console.log(JSON.stringify(facts));
+            const image = facts.command === "node dist/src/main.js" && facts.uid === 1000 &&
+              facts.production && !facts.sources && facts.development.length === 0;
+            process.exitCode = image ? 0 : 1;
+          '
 
       - name: Export the root certificate and the development client's certificate
         run: |
@@ -219,7 +258,7 @@ jobs:
           HD_CLIENT_KEY_FILE: .pki/hd-dev.key
           HD_CLIENT_CERT_MODE: optional
           HD_RENEW_COMMAND: docker compose exec -T api-cert step ca renew --force /certs/tls.crt /certs/tls.key
-          HD_DB_CHECK_COMMAND: docker compose exec -T api npx tsx scripts/smoke-db-tls.ts
+          HD_DB_CHECK_COMMAND: docker compose run --rm --no-deps -T tools npx tsx scripts/smoke-db-tls.ts
           HD_DB_RENEW_COMMAND: docker compose exec -T api-db-cert step ca renew --force /certs/db-client.crt /certs/db-client.key
           # Names the CA's policy must refuse, one command per line: a CN outside the list with an
           # allowed SAN (step-ca checks the SANs first), and an allowed CN with a SAN outside the list.

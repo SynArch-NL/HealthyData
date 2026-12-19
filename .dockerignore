@@ -1,4 +1,10 @@
-# The Dockerfile copies nothing: the stack mounts the repository into the api container. So the
-# build context can be empty, and nothing of the working copy reaches the builder: not .env, and
-# not .pki/ with the development client's key or .env.local either.
+# Only what the Dockerfile builds from reaches the builder: nothing else of the working copy, so not
+# .env or .env.local, not .pki/ with the development client's key, not .git, node_modules or dist.
 *
+!package.json
+!package-lock.json
+!tsconfig.json
+!tsconfig.build.json
+!src/
+!scripts/
+!sql/

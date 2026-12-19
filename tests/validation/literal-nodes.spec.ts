@@ -90,6 +90,7 @@ describe('incremental validation with a node that cannot be looked up', () => {
       DB_NAME: 'test',
       DB_USER: 'test',
       DB_SSL_MODE: 'disable',
+      NODE_ENV: 'test',
       TLS_MODE: 'off',
       AUTH_DISABLED: 'true',
       SHACL_INCREMENTAL_VALIDATION: 'true',

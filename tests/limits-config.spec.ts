@@ -10,6 +10,7 @@ const base = {
   DB_NAME: 'onedb',
   DB_USER: 'onedb',
   DB_SSL_MODE: 'disable',
+  NODE_ENV: 'test',
   TLS_MODE: 'off',
   AUTH_DISABLED: 'true',
 };

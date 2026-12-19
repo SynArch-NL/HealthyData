@@ -214,6 +214,7 @@ async function start(
     DB_HOST: 'test',
     DB_NAME: 'test',
     DB_USER: 'test',
+    NODE_ENV: 'test',
     DB_SSL_MODE: 'disable',
     TLS_MODE: 'required',
     TLS_CERT_FILE: server.cert,

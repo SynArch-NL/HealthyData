@@ -22,9 +22,21 @@ const timeLimit = z.coerce
 /** An empty value, as in a copied `.env.example`, counts as unset. */
 const unsetWhenEmpty = (value: unknown) => (value === '' ? undefined : value);
 
+/**
+ * The end of a refusal of a development switch. HD runs as in production unless `NODE_ENV` says
+ * `development` or `test` (ADR 0011).
+ */
+const DEVELOPMENT_ONLY =
+  'needs NODE_ENV=development or test (without NODE_ENV HD runs as production)';
+
 const envSchema = z
   .object({
-    NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+    // Unset or empty is production (ADR 0011): the development switches below need an explicit
+    // development or test.
+    NODE_ENV: z.preprocess(
+      unsetWhenEmpty,
+      z.enum(['development', 'test', 'production']).default('production'),
+    ),
     HOST: z.string().trim().min(1).default('0.0.0.0'),
     PORT: z.coerce.number().int().min(1).max(65535).default(3000),
     LOG_LEVEL: z.enum(['error', 'warn', 'log', 'debug', 'verbose']).default('log'),
@@ -36,7 +48,7 @@ const envSchema = z
     // `scram-sha-256` it uses it. Both may be configured during the switch.
     DB_PASSWORD: z.string().default(''),
     // TLS to PostgreSQL (src/infrastructure/db/pg-ssl-options.ts): disable, require or verify-full
-    // (the default). disable and require are refused in production.
+    // (the default). disable and require need NODE_ENV=development or test.
     DB_SSL_MODE: z.preprocess(unsetWhenEmpty, z.enum(DB_SSL_MODES).default('verify-full')),
     // The root that verifies PostgreSQL's certificate: PEM content or a file path. Required for
     // verify-full.
@@ -69,7 +81,7 @@ const envSchema = z
     // requestTimeout.
     HTTP_REQUEST_TIMEOUT_MS: timeLimit.default(60000),
     // HTTPS listener (ADR 0001, decision 6). `off` is for `npm run dev` outside Docker and for the
-    // test suites only, and is refused in production.
+    // test suites only, and needs NODE_ENV=development or test.
     TLS_MODE: z.enum(['required', 'off']).default('required'),
     // PEM files of the server certificate (leaf first, then the intermediates) and its key; watched
     // and reloaded without a restart (src/infrastructure/tls/tls-context.service.ts).
@@ -84,8 +96,8 @@ const envSchema = z
     TLS_CLIENT_CERT: z.enum(['off', 'optional', 'required']).default('off'),
     // The clients of HD with their scopes and hashed secrets (src/auth/auth.config.ts).
     AUTH_CLIENTS: authClientsEnvSchema,
-    // Accepts requests without credentials as an anonymous client holding every scope. Refused in
-    // production; for local development and tests only.
+    // Accepts requests without credentials as an anonymous client holding every scope. Needs
+    // NODE_ENV=development or test; for local development and tests only.
     AUTH_DISABLED: booleanFlag,
     // Writes the audit line for read routes too, not only for writes.
     AUDIT_LOG_READS: booleanFlag,
@@ -124,14 +136,14 @@ const envSchema = z
     ) {
       refuse(
         'AUTH_CLIENTS',
-        'the secret of the development client is public and not allowed when NODE_ENV=production',
+        `the secret of the development client is public: it ${DEVELOPMENT_ONLY}`,
       );
     }
     if (env.AUTH_DISABLED && production) {
-      refuse('AUTH_DISABLED', 'AUTH_DISABLED=true is not allowed when NODE_ENV=production');
+      refuse('AUTH_DISABLED', `AUTH_DISABLED=true ${DEVELOPMENT_ONLY}`);
     }
     if (env.TLS_MODE === 'off' && production) {
-      refuse('TLS_MODE', 'TLS_MODE=off is not allowed when NODE_ENV=production');
+      refuse('TLS_MODE', `TLS_MODE=off ${DEVELOPMENT_ONLY}`);
     }
     if (env.TLS_MODE === 'required') {
       if (!env.TLS_CERT_FILE) refuse('TLS_CERT_FILE', 'required when TLS_MODE=required');
@@ -158,10 +170,7 @@ const envSchema = z
     }
 
     if (production && env.DB_SSL_MODE !== 'verify-full') {
-      refuse(
-        'DB_SSL_MODE',
-        `DB_SSL_MODE=${env.DB_SSL_MODE} is not allowed when NODE_ENV=production; use verify-full`,
-      );
+      refuse('DB_SSL_MODE', `DB_SSL_MODE=${env.DB_SSL_MODE} ${DEVELOPMENT_ONLY}; use verify-full`);
     }
     if (env.DB_SSL_MODE === 'verify-full' && !env.DB_SSL_CA) {
       refuse(

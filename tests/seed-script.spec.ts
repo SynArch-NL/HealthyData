@@ -1,5 +1,4 @@
 import { spawnSync } from 'node:child_process';
-import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
@@ -14,22 +13,27 @@ function pick(...names: string[]): Record<string, string> {
 }
 
 describe('scripts/seed.ts', () => {
-  it('refuses NODE_ENV=production before it connects to the database', () => {
+  // Without NODE_ENV, or with an empty one, HD runs as production (ADR 0011).
+  it.each([
+    ['NODE_ENV=production', { NODE_ENV: 'production' }],
+    ['no NODE_ENV', {}],
+    ['an empty NODE_ENV', { NODE_ENV: '' }],
+  ])('refuses %s before it connects to the database', (_name, mode: Record<string, string>) => {
     const result = spawnSync(
       process.execPath,
-      [join(process.cwd(), 'node_modules', 'tsx', 'dist', 'cli.mjs'), 'scripts/seed.ts'],
+      // As npm run seed runs it, but without --env-file-if-exists: a developer's .env stays out.
+      ['--import', 'tsx', 'scripts/seed.ts'],
       {
         encoding: 'utf8',
         timeout: 20_000,
-        // Only these variables: a developer's .env stays out (DOTENV_PATH), and so does the shell's,
-        // except what Node needs for its temporary folder on Windows. Production accepts the
-        // configuration; the files it names do not exist, so a seed that went on past the refusal
-        // would fail on the database's CA instead (ENOENT).
+        // Only these variables: the shell's stay out, except what Node needs for its temporary
+        // folder on Windows. Production accepts the configuration; the files it names do not
+        // exist, so a seed that went on past the refusal would fail on the database's CA instead
+        // (ENOENT).
         env: {
           PATH: process.env.PATH ?? '',
           ...pick('SystemRoot', 'TEMP', 'TMP'),
-          DOTENV_PATH: '/dev/null',
-          NODE_ENV: 'production',
+          ...mode,
           TLS_MODE: 'required',
           TLS_CERT_FILE: '/nonexistent/tls.crt',
           TLS_KEY_FILE: '/nonexistent/tls.key',
@@ -47,7 +51,7 @@ describe('scripts/seed.ts', () => {
     );
 
     expect(result.stderr).toContain(
-      'npm run seed refuses NODE_ENV=production: the generic fixtures are example data',
+      'npm run seed needs NODE_ENV=development or test (without NODE_ENV HD runs as production): the generic fixtures are example data',
     );
     expect(result.stderr).not.toContain('ENOENT');
     expect(result.status).toBe(1);

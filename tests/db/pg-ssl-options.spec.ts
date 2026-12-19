@@ -88,8 +88,9 @@ describe('DB_SSL_MODE', () => {
   });
 
   it('takes DB_SSL_MODE when set', () => {
-    expect(parseEnv(env({ DB_SSL_MODE: 'disable' })).DB_SSL_MODE).toBe('disable');
-    expect(parseEnv(env({ DB_SSL_MODE: 'require' })).DB_SSL_MODE).toBe('require');
+    const development = { NODE_ENV: 'development' };
+    expect(parseEnv(env({ ...development, DB_SSL_MODE: 'disable' })).DB_SSL_MODE).toBe('disable');
+    expect(parseEnv(env({ ...development, DB_SSL_MODE: 'require' })).DB_SSL_MODE).toBe('require');
     // An empty value, as in a copied .env.example, counts as unset.
     expect(parseEnv(env({ DB_SSL_MODE: '', DB_SSL_CA: root.cert })).DB_SSL_MODE).toBe(
       'verify-full',
@@ -97,13 +98,17 @@ describe('DB_SSL_MODE', () => {
     expect(() => parseEnv(env({ DB_SSL_MODE: 'prefer' }))).toThrow('DB_SSL_MODE');
   });
 
-  it('refuses disable and require in production', () => {
-    const production = { NODE_ENV: 'production' };
+  // Without NODE_ENV, or with an empty one, HD runs as production (ADR 0011).
+  it.each([
+    ['NODE_ENV=production', { NODE_ENV: 'production' }],
+    ['no NODE_ENV', {}],
+    ['an empty NODE_ENV', { NODE_ENV: '' }],
+  ])('refuses disable and require with %s', (_name, production: Record<string, string>) => {
     expect(() => parseEnv(env({ ...production, DB_SSL_MODE: 'disable' }))).toThrow(
-      'Invalid environment configuration: DB_SSL_MODE: DB_SSL_MODE=disable is not allowed when NODE_ENV=production; use verify-full',
+      'Invalid environment configuration: DB_SSL_MODE: DB_SSL_MODE=disable needs NODE_ENV=development or test (without NODE_ENV HD runs as production); use verify-full',
     );
     expect(() => parseEnv(env({ ...production, DB_SSL_MODE: 'require' }))).toThrow(
-      'DB_SSL_MODE: DB_SSL_MODE=require is not allowed when NODE_ENV=production',
+      'DB_SSL_MODE: DB_SSL_MODE=require needs NODE_ENV=development or test',
     );
     expect(parseEnv(env({ ...production, DB_SSL_CA: root.cert })).DB_SSL_MODE).toBe('verify-full');
   });
@@ -168,14 +173,23 @@ describe('DB_SSL_MODE', () => {
 
   it('warns about the modes without verification and a servername that has no effect', () => {
     expect(configurationWarnings(parseEnv(env({ DB_SSL_CA: root.cert })))).toEqual([]);
-    expect(configurationWarnings(parseEnv(env({ DB_SSL_MODE: 'require' })))).toEqual([
+    expect(
+      configurationWarnings(parseEnv(env({ NODE_ENV: 'development', DB_SSL_MODE: 'require' }))),
+    ).toEqual([
       expect.stringContaining(
         "DB_SSL_MODE=require: the connection to PostgreSQL is encrypted, but HD does not verify the server's certificate",
       ),
     ]);
     expect(
       configurationWarnings(
-        parseEnv(env({ DB_SSL_MODE: 'disable', DB_SSL_CERT: client.cert, DB_SSL_KEY: client.key })),
+        parseEnv(
+          env({
+            NODE_ENV: 'development',
+            DB_SSL_MODE: 'disable',
+            DB_SSL_CERT: client.cert,
+            DB_SSL_KEY: client.key,
+          }),
+        ),
       ),
     ).toEqual([
       expect.stringContaining('DB_SSL_MODE=disable: HD connects to PostgreSQL without TLS'),

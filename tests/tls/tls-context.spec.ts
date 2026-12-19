@@ -112,6 +112,7 @@ describe('TLS listener and certificate reload', () => {
     DB_HOST: 'test',
     DB_NAME: 'test',
     DB_USER: 'test',
+    NODE_ENV: 'test',
     DB_SSL_MODE: 'disable',
     AUTH_DISABLED: 'true',
     TLS_CERT_FILE: certFile,
@@ -260,6 +261,7 @@ describe('TLS listener and certificate reload', () => {
         DB_USER: 'test',
         DB_SSL_MODE: 'disable',
         AUTH_DISABLED: 'true',
+        NODE_ENV: 'test',
         TLS_MODE: 'off',
       }),
     );
@@ -348,6 +350,7 @@ describe('the minimum TLS version after a reload', () => {
       DB_HOST: 'test',
       DB_NAME: 'test',
       DB_USER: 'test',
+      NODE_ENV: 'test',
       DB_SSL_MODE: 'disable',
       AUTH_DISABLED: 'true',
       TLS_CERT_FILE: certPath,

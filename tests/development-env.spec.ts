@@ -1,16 +1,47 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { parseEnv } from 'node:util';
 
-import { parse } from 'dotenv';
 import { describe, expect, it } from 'vitest';
 
 const root = join(__dirname, '..');
 
 describe('The development configuration', () => {
   it('lets npm run dev with a copy of .env.example listen on loopback only', () => {
-    const example = parse(readFileSync(join(root, '.env.example')));
+    // Node's own parser, as `--env-file` reads the file.
+    const example = parseEnv(readFileSync(join(root, '.env.example'), 'utf8'));
     expect(example.TLS_MODE).toBe('off');
     expect(example.HOST).toBe('127.0.0.1');
+    // Without NODE_ENV HD runs as production and refuses TLS_MODE=off (ADR 0011).
+    expect(example.NODE_ENV).toBe('development');
+  });
+
+  it('loads .env only in npm run dev, which needs one, and npm run seed (ADR 0011)', () => {
+    const { scripts } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as {
+      scripts: Record<string, string>;
+    };
+    // Node 22's watch mode cannot watch an env file that is missing and crashes, so npm run dev
+    // needs its .env (`--env-file`, which names the missing file); the seed loads one if it exists.
+    expect(scripts.dev).toMatch(/^node --env-file=\.env --watch /);
+    expect(scripts.seed).toMatch(/^node --env-file-if-exists=\.env /);
+    const loading = Object.entries(scripts)
+      .filter(([, command]) => /--env-file|dotenv/.test(command))
+      .map(([name]) => name);
+    expect(loading.sort()).toEqual(['dev', 'seed']);
+    expect(scripts.start).toBe('node dist/src/main.js');
+  });
+
+  it('has no loader of an env file in src/ or scripts/ (ADR 0011)', () => {
+    // npm start, the reference image and HD's scripts read their environment only: neither dotenv
+    // nor Node's own loader, which needs no package.
+    const sources = (dir: string): string[] =>
+      readdirSync(join(root, dir), { recursive: true, encoding: 'utf8' })
+        .filter((name) => /\.m?ts$/.test(name))
+        .map((name) => join(dir, name));
+    const loading = [...sources('src'), ...sources('scripts')].filter((file) =>
+      /loadEnvFile|dotenv|--env-file/.test(readFileSync(join(root, file), 'utf8')),
+    );
+    expect(loading).toEqual([]);
   });
 
   it("keeps the developer's .env out of the stack's HD and its tools", () => {
@@ -24,7 +55,9 @@ describe('The development configuration', () => {
     // The api's environment block, which tools takes over.
     const environment =
       /\n {4}environment: &hd-environment\n([\s\S]*?)\n {4}[a-z_]+:/.exec(api)?.[1] ?? '';
-    expect(environment).toMatch(/^ {6}DOTENV_PATH: \/dev\/null$/m);
+    // HD loads no .env of its own (ADR 0011), so the block needs no setting to stop it.
+    expect(environment).not.toMatch(/DOTENV/);
+    expect(environment).not.toMatch(/NODE_ENV/);
     expect(tools).toMatch(/^ {4}environment:\n {6}<<: \*hd-environment$/m);
     for (const block of [api, tools]) {
       // The image holds no .env, and the repository is not mounted, so no .env reaches it that way:

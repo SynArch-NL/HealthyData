@@ -139,7 +139,8 @@ function errorCode(exception: unknown): string {
 }
 
 /** The status the filter answers for an exception; the audit line records the same. */
-export function resolveStatusCode(exception: unknown): number {
+export function resolveStatusCode(caught: unknown): number {
+  const exception = asHttpError(caught);
   if (exception instanceof HttpException) {
     return exception.getStatus();
   }

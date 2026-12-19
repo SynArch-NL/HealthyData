@@ -88,7 +88,8 @@ What it costs: in a store of a million triples, such a page takes tens of millis
 - the exception filter;
 - `toHttpErrorSummary`, for the items of a batch;
 - `DatabaseService.transaction()`, which otherwise answers an error that is not an `HttpException` with `500`;
-- the mapper of a JSON shape's `in` values.
+- the mapper of a JSON shape's `in` values;
+- the status of the audit line (`resolveStatusCode`), which records what the response has.
 
 Chosen in [#143](https://github.com/SynArch-NL/HealthyData/issues/143), which asked for a recorded choice on Nest's exceptions in the domain.
 

@@ -816,7 +816,7 @@ function toStoredValueInput(
     return { type: 'langString', value: String(input.value), language: input.language };
   }
 
-  // The API's parser gives each legacy datatype a value of its JavaScript type
+  // The domain's parser gives each legacy datatype a value of its JavaScript type
   // (`parsePrimitiveValue`). The storage mapping checks the lexical form again, but not of a
   // boolean or a string.
   return { type: input.type, value: input.value } as ValueStorageInput;

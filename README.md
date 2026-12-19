@@ -83,6 +83,8 @@ The typed-value layer always writes through:
 
 ### Mapping
 
+Each literal datatype has one row in the registry of `src/domain/datatypes/literal-datatypes.ts`, and its table in `src/infrastructure/onedb-values/one-db-value.tables.ts`; the lists of the API, its Swagger enums and the storage derive from them. `npm run check:documents` compares this table with both.
+
 | API/RDF input | `dataTypeId` | Table |
 | --- | ---: | --- |
 | `short` / `xsd:short` | `1` | `dtShort` |

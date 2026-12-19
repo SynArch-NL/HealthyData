@@ -149,26 +149,30 @@ describe('the validation worker after a failure', () => {
     await expectToValidateAgain(service, first);
   });
 
-  it('handles one message per turn, so that a crash ends it before the next validation runs', async () => {
-    vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
-    const service = engine(3000);
-    expect((await service.validate(conforming)).valid).toBe(true);
-    const first = workerOf(service)!;
+  // Windows has no SIGSTOP or SIGCONT to hold the process and let it go on.
+  it.skipIf(process.platform === 'win32')(
+    'handles one message per turn, so that a crash ends it before the next validation runs',
+    async () => {
+      vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      const service = engine(3000);
+      expect((await service.validate(conforming)).valid).toBe(true);
+      const first = workerOf(service)!;
 
-    // Both messages wait in the channel until the process goes on, and arrive in one read. Handled
-    // in the same turn, the endless validation would start before the crash of the first could end
-    // the process, and the answer would be the time limit.
-    first.kill('SIGSTOP');
-    first.send(null as never);
-    const next = service.validate(endless);
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    first.kill('SIGCONT');
-    await expect(next).rejects.toMatchObject({
-      status: 503,
-      response: { code: 'ValidationEngineFailure' },
-    });
-    await ended(first);
-  });
+      // Both messages wait in the channel until the process goes on, and arrive in one read. Handled
+      // in the same turn, the endless validation would start before the crash of the first could end
+      // the process, and the answer would be the time limit.
+      first.kill('SIGSTOP');
+      first.send(null as never);
+      const next = service.validate(endless);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      first.kill('SIGCONT');
+      await expect(next).rejects.toMatchObject({
+        status: 503,
+        response: { code: 'ValidationEngineFailure' },
+      });
+      await ended(first);
+    },
+  );
 });
 
 describe('the validation worker that ends between two validations', () => {

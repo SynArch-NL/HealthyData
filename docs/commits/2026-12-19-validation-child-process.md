@@ -28,7 +28,7 @@ When a worker thread reaches its heap limit, Node terminates it. If the allocati
   - the program uses `process.on('message')` and `process.send` instead of `parentPort`;
   - it ends when its channel closes, at once when it is idle and after its validation when it is busy;
   - it handles each message in its own turn of the event loop, as a worker thread's port delivered them. Without that, an error that ends the process could come after the next message had started.
-- `tests/validation/worker-recovery.spec.ts` and `tests/validation/report-contract.spec.ts`: the tests stop and crash the process instead of the thread. A crash is not retryable, and a stop is. A test stops the process while two messages wait, so that both arrive in one read: the crash of the first ends it before the second validation starts.
+- `tests/validation/worker-recovery.spec.ts` and `tests/validation/report-contract.spec.ts`: the tests stop and crash the process instead of the thread. A crash is not retryable, and a stop is. A test stops the process while two messages wait, so that both arrive in one read: the crash of the first ends it before the second validation starts. It does not run on Windows, which has no `SIGSTOP`.
 - `tests/validation/worker-process.spec.ts` (new):
   - a validation that runs out of a 64 MiB heap answers `503` `ValidationResourceLimit`, and the next one runs in a new process;
   - the process gets the heap, the stack and none of HD's environment;

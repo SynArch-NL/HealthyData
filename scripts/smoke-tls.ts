@@ -6,8 +6,9 @@
 // Environment:
 //   HD_URL              base URL of HD (default https://localhost:3000)
 //   HD_CA_FILE          the stack's root certificate (default .pki/root_ca.crt)
-//   HD_SMOKE_CREDENTIAL <clientId>.<secret> of a client with triples:read (default: the development
-//                       client of HD's own stack, whose secret is public)
+//   HD_SMOKE_CREDENTIAL <clientId>.<secret> of a client with triples:read; required. HD's stack gives
+//                       hd-dev a secret only through HD_AUTH_CLIENTS: its HD runs under production,
+//                       which refuses the public development secret
 //   HD_RENEW_COMMAND    optional shell command that renews HD's certificate now, for example
 //                       docker compose exec -T api-cert step ca renew --force /certs/tls.crt /certs/tls.key
 //   HD_RENEW_WAIT_MS    without HD_RENEW_COMMAND: wait this long for the sidecar's own renewal
@@ -16,7 +17,7 @@
 //   HD_DB_SSL_MODE      the DB_SSL_MODE /health must report (default verify-full, with both
 //                       certificates' expiry); empty skips the database part of /health
 //   HD_DB_CHECK_COMMAND optional shell command that runs scripts/smoke-db-tls.ts in HD's host group,
-//                       for example docker compose exec -T api npx tsx scripts/smoke-db-tls.ts
+//                       for example docker compose run --rm --no-deps -T tools npx tsx scripts/smoke-db-tls.ts
 //   HD_DB_RENEW_COMMAND optional shell command that renews HD's database client certificate now,
 //                       for example
 //                       docker compose exec -T api-db-cert step ca renew --force /certs/db-client.crt /certs/db-client.key
@@ -61,10 +62,15 @@ import { join } from 'node:path';
 import type { TLSSocket } from 'node:tls';
 import { promisify } from 'node:util';
 
-const DEVELOPMENT_CREDENTIAL = 'hd-dev.development-only-secret-of-the-hd-dev-stack';
 const url = new URL(process.env.HD_URL ?? 'https://localhost:3000');
 const ca = readFileSync(process.env.HD_CA_FILE ?? '.pki/root_ca.crt');
-const credential = process.env.HD_SMOKE_CREDENTIAL || DEVELOPMENT_CREDENTIAL;
+const credential = process.env.HD_SMOKE_CREDENTIAL ?? '';
+if (!credential) {
+  console.error(
+    'HD_SMOKE_CREDENTIAL is required: <clientId>.<secret> of a client with triples:read (README, "Local Docker workflow")',
+  );
+  process.exit(1);
+}
 const renewCommand = process.env.HD_RENEW_COMMAND ?? '';
 const renewWaitMs = Number(process.env.HD_RENEW_WAIT_MS ?? 0);
 const renewTimeoutMs = Number(process.env.HD_RENEW_TIMEOUT_MS ?? 60_000);

@@ -1,8 +1,9 @@
 // Database half of the TLS smoke test (phase 1b.1 of the authentication plan). It runs inside HD's
 // host group, the only place PostgreSQL can be reached from, with HD's own configuration and TLS
-// mapping (parseEnv, pgSslOptions):
+// mapping (parseEnv, pgSslOptions), in the stack's tools container, which has HD's settings and
+// database certificate (HD's image holds no scripts):
 //
-//   docker compose exec -T api npx tsx scripts/smoke-db-tls.ts
+//   docker compose run --rm --no-deps -T tools npx tsx scripts/smoke-db-tls.ts
 //
 // `npm run smoke:tls` runs it through HD_DB_CHECK_COMMAND. Checks against the stack's PostgreSQL:
 // HD's settings connect with verify-full and the client certificate, and PostgreSQL sees TLS and

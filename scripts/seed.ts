@@ -10,6 +10,13 @@ import { parseEnv } from '../src/validation/env.schema';
 
 async function main(): Promise<void> {
   const config = parseEnv(process.env);
+  // The fixtures are example data, for development and tests (ADR 0010); they are written straight
+  // into the tables, past SHACL validation.
+  if (config.NODE_ENV === 'production') {
+    throw new Error(
+      'npm run seed refuses NODE_ENV=production: the generic fixtures are example data for development and tests',
+    );
+  }
   const client = await connectWithRetry(config);
 
   try {

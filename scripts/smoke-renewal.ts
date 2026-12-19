@@ -166,14 +166,16 @@ const SIDECARS: Sidecar[] = [
   {
     service: 'api-cert',
     name: 'tls',
-    access: '0:0 644, 0:0 600',
+    // The user of HD's image (CERT_OWNER).
+    access: '1000:1000 644, 1000:1000 600',
     use: 'HD serves it to a new connection',
     inUse: async (certificate) => (await askHd()).fingerprint === certificate.fingerprint256,
   },
   {
     service: 'api-db-cert',
     name: 'db-client',
-    access: '0:0 644, 0:0 600',
+    // The user of HD's image (CERT_OWNER).
+    access: '1000:1000 644, 1000:1000 600',
     use: 'HD presents it on new database connections, says /health',
     inUse: async (certificate) =>
       (await askHd()).databaseClientNotAfter === new Date(certificate.validTo).toISOString(),

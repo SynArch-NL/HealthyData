@@ -24,6 +24,7 @@ Each rule names what enforces it. "Review only" means that no test or check does
 | In a request DTO, a nested field is required (`@IsDefined()`) or optional, an array has a maximum length, and an id or a cursor has `@IsDatabaseId()`. | `tests/dto-validation-metadata.spec.ts`, for every field that a body or a query has. Listed: the arrays without a maximum (#151). The ids of a path are not checked (#67). |
 | Every operation of the OpenAPI document has a schema for its success response. | `tests/auth/openapi-security.spec.ts`. Listed: three operations (#130). |
 | The development switches (`TLS_MODE=off`, `AUTH_DISABLED=true`, a `DB_SSL_MODE` other than `verify-full`, the development client's secret) are refused when `NODE_ENV=production`. | `tests/auth/auth-config.spec.ts`, `tests/db/pg-ssl-options.spec.ts`. Without `NODE_ENV` they are allowed (#131). |
+| The reference image (`Dockerfile`, ADR 0010) runs `node dist/src/main.js` as the container's first process, as uid `1000`, under `NODE_ENV=production`, without the sources or the development dependencies, and the Docker stack runs it; `npm run seed` refuses `NODE_ENV=production`. | The step "Check that the stack runs HD's reference image" of the `tls-smoke` job in CI; `tests/seed-script.spec.ts`. |
 | `package.json` declares the packages that `src/` imports under `dependencies`. | `tests/package-dependencies.spec.ts`. |
 | HD runs on the Node version of `engines` in `package.json`, and its production dependencies have no advisory of high or critical severity. | `tests/package-dependencies.spec.ts` compares `engines` with the Dockerfile and the workflow; `npm audit` in CI. |
 | A new production dependency has a licence compatible with `AGPL-3.0-only` (ADR 0007). | Review only. |
@@ -53,10 +54,10 @@ npm run check:format        # fails on a TypeScript or JavaScript file, or the p
 npm run check:documents     # links, anchors, named paths and scripts, and the lists in the documents; npm test checks them too
 npm run typecheck           # tsc --noEmit over src, scripts and tests
 npm test                    # vitest run: all of tests/**; needs a disposable PostgreSQL with a superuser, and openssl (see "Tests and the database")
-npm run seed                # apply sql/fixtures/*.sql (idempotent)
+npm run seed                # apply sql/fixtures/*.sql (idempotent); refused under NODE_ENV=production
 npm run smoke:tls           # HTTPS listener, 401/200, client certificates, /health, certificate renewal against a running stack (HD_URL, HD_CA_FILE, HD_CLIENT_CERT_FILE, HD_RENEW_COMMAND); HD_WRITE_CHECK=true also writes
 npm run smoke:renewal       # the certificate sidecars' own renewal, on this repository's stack started with CERT_DURATION=4m (docs/operations/pki.md, "Testing renewal")
-docker compose up --build   # CA, Postgres 16 with TLS, API on https://localhost:3000 (client hd-dev); needs CA_PROVISIONER_PASSWORD and POSTGRES_PASSWORD in .env; `docker compose down -v` resets
+docker compose up --build   # CA, Postgres 16 with TLS, HD's reference image on https://localhost:3000 (client hd-dev, by its certificate); needs CA_PROVISIONER_PASSWORD and POSTGRES_PASSWORD in .env; `docker compose down -v` resets
 ```
 
 The stack's certificate names `localhost` and not `127.0.0.1`, so a client that verifies it uses `https://localhost:<HD_PUBLISHED_PORT>`. To run one file or one test: `npx vitest run tests/validation/core-validation.spec.ts` or `npx vitest run -t "test name"`; `npx vitest` watches. Biome formats the TypeScript and JavaScript (`biome.json`): run `npm run format` before a commit, and CI fails on a file that is not in its form. It runs Biome twice, because Biome 2.6 gives some call chains their final form only in a second pass, and then checks the result; an editor that formats on save runs one pass. The program of the validation worker is JavaScript in a template, which Biome does not see, so `scripts/format-worker.mts` formats and checks it the same way until #141 makes it code of its own. There is no linter yet (#153), except ShellCheck on the shell scripts, in CI (README, "Continuous integration").

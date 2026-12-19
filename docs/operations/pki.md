@@ -26,9 +26,9 @@ The scripts are POSIX `sh` and run on the `smallstep/step-cli` and `postgres:*-a
 
 ## Compose stacks: as if on separate hosts
 
-A Compose stack is laid out like the hosts in production, so that it tests the production configuration (see "Stacks as if on separate hosts" in the plan):
+A Compose stack is laid out like the hosts in production, so that it tests the production configuration (see "Stacks as if on separate hosts" in the plan). HD's stack runs HD's reference image, as a deployment does ([ADR 0010](../architecture/adr-0010-reference-production-image.md)):
 
-- **Host groups.** A process and its certificate sidecar(s) form a host group. Its `*_certs` volume is mounted by nobody else. In HD's stack: `ca` (with the one-shot `ca-fingerprint`); `postgres` + `postgres-cert`; `api` + `api-cert` (its HTTPS certificate) + `api-db-cert` (its client certificate for PostgreSQL); `schema` + `schema-cert`, the migration step; `client-cert`, the client certificate of the development client `hd-dev`, standing for a caller's host group whose process is the operator on the machine.
+- **Host groups.** A process and its certificate sidecar(s) form a host group. Its `*_certs` volume is mounted by nobody else. In HD's stack: `ca` (with the one-shot `ca-fingerprint`); `postgres` + `postgres-cert`; `api` + `api-cert` (its HTTPS certificate) + `api-db-cert` (its client certificate for PostgreSQL), with `tools`, HD's development tools, which seed the example data and run the database half of the TLS smoke test with HD's settings and database certificate; `schema` + `schema-cert`, the migration step; `client-cert`, the client certificate of the development client `hd-dev`, standing for a caller's host group whose process is the operator on the machine.
 - **One network per hop.** `net-ca` (sidecars ↔ CA, `internal: true`), `net-db` (HD ↔ PostgreSQL, `internal: true`, fixed subnet), `net-api` (HD ↔ its callers). A process that has no business with PostgreSQL is not on `net-db` and cannot resolve or reach it.
 - **Names as in production.** Each host group has a domain-like network alias (`ca.hd-dev.test`, `postgres.hd-dev.test`, `healthydata.hd-dev.test`) next to its service name; certificates carry the aliases as SANs and callers use them.
 - **Published ports** only for what an operator on the machine needs: HD on `127.0.0.1`. PostgreSQL and the CA publish nothing; database administration is `docker compose exec postgres psql -U onedb -d onedb`, the equivalent of a shell on the database host.
@@ -129,7 +129,7 @@ The process mounts the same volume read-only (`api_certs:/certs:ro`) and depends
 | `CERT_SANS` | Comma-separated DNS names; empty for a client certificate |
 | `CERT_DIR`, `CERT_NAME` | Default `/certs` and `tls`: the files are `<CERT_NAME>.crt` (leaf and intermediate), `<CERT_NAME>.key` and `root_ca.crt`. Two sidecars of one host group (a server and a client certificate) use different names in the same volume, as `api-cert` (`tls`) and `api-db-cert` (`db-client`) do in HD's stack; both write the same `root_ca.crt`, and each cleans up only its own staging folder (`.issue.<CERT_NAME>.*`). |
 | `CERT_DURATION` | Optional lifetime such as `10m`, for a renewal test; default the provisioner's 24 hours. A renewal keeps the lifetime of the certificate it renews. |
-| `CERT_OWNER` | Optional `uid:gid` of the process that reads the files (`70:70` for `postgres:*-alpine`, whose server refuses a key that others can read) |
+| `CERT_OWNER` | Optional `uid:gid` of the process that reads the files: `70:70` for `postgres:*-alpine`, whose server refuses a key that others can read, and `1000:1000` for HD's reference image, which runs as the user `node` and cannot read a key of root's with mode `0600` |
 | `RELOAD_PROCESS` | Optional name of the process to send SIGHUP after each issue and renewal; see PostgreSQL below |
 
 What it does:
@@ -243,6 +243,7 @@ A volume from before the roles (27 October 2026) or from before client certifica
       CERT_SUBJECT: onedb_api               # the database role
       CERT_SANS: onedb-api.<stack>.test     # a DNS name the CA's policy allows
       CERT_NAME: db-client
+      CERT_OWNER: "1000:1000"               # the user of HD's reference image; api-cert sets it too
     volumes:
       - api_certs:/certs                    # HD's host group's volume
   ```

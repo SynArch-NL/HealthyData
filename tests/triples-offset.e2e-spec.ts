@@ -22,6 +22,8 @@ describe('The offset of GET /triples and the limit of the subject search', () =>
 
   beforeAll(async () => {
     configureOneDbTestEnv();
+    // The largest bound that TRIPLE_QUERY_MAX_OFFSET takes (its default: request-bounds tests).
+    process.env.TRIPLE_QUERY_MAX_OFFSET = String(Number.MAX_SAFE_INTEGER);
     await ensureOneDbTestDatabase();
     const module = await Test.createTestingModule({ imports: [AppModule] }).compile();
     app = module.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
@@ -37,6 +39,7 @@ describe('The offset of GET /triples and the limit of the subject search', () =>
   });
   afterAll(async () => {
     await app?.close();
+    delete process.env.TRIPLE_QUERY_MAX_OFFSET;
   });
 
   const list = (query: string) => app.inject({ method: 'GET', url: `/triples?${query}` });

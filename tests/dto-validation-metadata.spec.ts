@@ -72,17 +72,17 @@ describe('DTO validation metadata', () => {
     expectOnly(
       arrays.filter(({ rules }) => !rules.has('arrayMaxSize')).map(({ name }) => name),
       {
-        known: {
-          // Bounded by HTTP_BODY_LIMIT_BYTES alone. #151 gives them a maximum that is a setting; then they are accepted, as the two below.
-          '#151': [
-            'CreateTripleBatchDto.items',
-            'TripleTransactionDto.deleteTripleIds',
-            'TripleTransactionDto.insert',
-            'ShapeDefinitionDto.properties',
-            'ShapePropertyDefinitionDto.in',
-          ],
-        },
         accepted: {
+          'CreateTripleBatchDto.items':
+            'the limits are settings, TRIPLE_BATCH_MAX_ITEMS and TRIPLE_BATCH_BEST_EFFORT_MAX_ITEMS, which the batch checks',
+          'TripleTransactionDto.deleteTripleIds':
+            'the limit is a setting, TRIPLE_TRANSACTION_MAX_DELETES, which the transaction checks',
+          'TripleTransactionDto.insert':
+            'the limit is a setting, TRIPLE_TRANSACTION_MAX_INSERTS, which the transaction checks',
+          'ShapeDefinitionDto.properties':
+            'the limit is a setting, VALIDATION_SHAPE_MAX_PROPERTIES, which the shape mapper checks',
+          'ShapePropertyDefinitionDto.in':
+            'the limit is a setting over all properties, VALIDATION_SHAPE_MAX_IN_VALUES, which the shape mapper checks',
           'SubjectGraphSearchDto.patterns':
             'the limit is a setting, TRIPLE_SEARCH_MAX_PATTERNS, which the search checks',
           'SubjectGraphPatternDto.objects':

@@ -12,12 +12,19 @@ import {
   toCreateTripleBatchInput,
   toCreateTripleInput,
   toSubjectGraphSearchInput,
+  toSubjectTriplePage,
   toTripleFilterInput,
 } from '../src/api/triples/triples.request-mapper';
 import {
   TRIPLE_DEFAULT_LIMIT,
   TRIPLE_MAX_LIMIT,
 } from '../src/infrastructure/onedb-triples/triple.types';
+
+/** The mappers with the default maxima of `TRIPLE_QUERY_MAX_OFFSET` and of a batch. */
+const filterInput = (dto: Parameters<typeof toTripleFilterInput>[0]) =>
+  toTripleFilterInput(dto, { maxOffset: 100000 });
+const batchInput = (dto: Parameters<typeof toCreateTripleBatchInput>[0]) =>
+  toCreateTripleBatchInput(dto, { maxItems: 250000, maxBestEffortItems: 100 });
 
 /** The mapper with the default maxima of `TRIPLE_SEARCH_MAX_PATTERNS` and `TRIPLE_SEARCH_MAX_OBJECTS`. */
 const searchInput = (dto: Parameters<typeof toSubjectGraphSearchInput>[0]) =>
@@ -363,7 +370,7 @@ describe('triples request mapper', () => {
 
   it('prepares batch items so best-effort mode can keep mapper failures per item', () => {
     expect(
-      toCreateTripleBatchInput({
+      batchInput({
         mode: 'best-effort',
         items: [
           {
@@ -409,6 +416,52 @@ describe('triples request mapper', () => {
     });
   });
 
+  // #151: a batch takes at most TRIPLE_BATCH_MAX_ITEMS items, a best-effort batch at most
+  // TRIPLE_BATCH_BEST_EFFORT_MAX_ITEMS.
+  it('takes a batch up to its maximum and refuses one above it, naming the maximum', () => {
+    const item = {
+      subject: { type: 'uri' as const, value: 'https://example.org/Observation/batch-bound' },
+      predicate: { type: 'uri' as const, value: 'https://example.org/hasStatus' },
+      object: { type: 'string' as const, value: 'final' },
+    };
+    const limits = { maxItems: 3, maxBestEffortItems: 2 };
+    const items = (count: number) => Array.from({ length: count }, () => item);
+
+    expect(toCreateTripleBatchInput({ items: items(3) }, limits).items).toHaveLength(3);
+    expect(() => toCreateTripleBatchInput({ items: items(4) }, limits)).toThrow(
+      new BadRequestException('items must contain at most 3 items'),
+    );
+    expect(
+      toCreateTripleBatchInput({ mode: 'best-effort', items: items(2) }, limits).items,
+    ).toHaveLength(2);
+    expect(() =>
+      toCreateTripleBatchInput({ mode: 'best-effort', items: items(3) }, limits),
+    ).toThrow(
+      new BadRequestException(
+        'items must contain at most 2 items in a best-effort batch, which validates each item on its own',
+      ),
+    );
+    // The lower of the two bounds a best-effort batch.
+    expect(() =>
+      toCreateTripleBatchInput(
+        { mode: 'best-effort', items: items(4) },
+        { maxItems: 3, maxBestEffortItems: 5 },
+      ),
+    ).toThrow('items must contain at most 3 items');
+  });
+
+  it('pages a subject read by TRIPLE_SUBJECT_PAGE_SIZE after a valid cursor', () => {
+    expect(toSubjectTriplePage({}, 50)).toEqual({ includeMetadata: true, limit: 50 });
+    expect(toSubjectTriplePage({ cursor: '12', includeMetadata: false }, 50)).toEqual({
+      includeMetadata: false,
+      limit: 50,
+      cursor: '12',
+    });
+    expect(() => toSubjectTriplePage({ cursor: 'abc' }, 50)).toThrow(
+      'cursor must be a positive database id',
+    );
+  });
+
   it('defaults batch responses to expanded success items and accepts compact responses', () => {
     const item = {
       subject: { type: 'uri' as const, value: 'https://example.org/Observation/batch-compact' },
@@ -416,11 +469,11 @@ describe('triples request mapper', () => {
       object: { type: 'string' as const, value: 'final' },
     };
 
-    expect(toCreateTripleBatchInput({ items: [item] })).toMatchObject({
+    expect(batchInput({ items: [item] })).toMatchObject({
       mode: 'all-or-nothing',
       includeItems: true,
     });
-    expect(toCreateTripleBatchInput({ includeItems: false, items: [item] })).toMatchObject({
+    expect(batchInput({ includeItems: false, items: [item] })).toMatchObject({
       mode: 'all-or-nothing',
       includeItems: false,
     });
@@ -528,14 +581,14 @@ describe('triples request mapper', () => {
   });
 
   it('defaults includeMetadata to true and accepts explicit false query values', () => {
-    expect(toTripleFilterInput({})).toMatchObject({
+    expect(filterInput({})).toMatchObject({
       includeMetadata: true,
       limit: 50,
       offset: 0,
     });
 
     expect(
-      toTripleFilterInput({
+      filterInput({
         includeMetadata: 'false' as never,
       }),
     ).toMatchObject({
@@ -547,7 +600,7 @@ describe('triples request mapper', () => {
 
   it('maps cursor-based pagination without changing the default offset contract', () => {
     expect(
-      toTripleFilterInput({
+      filterInput({
         cursor: '701',
         limit: '10' as never,
       }),
@@ -561,7 +614,7 @@ describe('triples request mapper', () => {
 
   it('rejects combining cursor-based paging with offset-based paging in the request mapper', () => {
     expect(() =>
-      toTripleFilterInput({
+      filterInput({
         cursor: '701',
         offset: '2' as never,
       }),
@@ -570,13 +623,13 @@ describe('triples request mapper', () => {
 
   it('accepts pages of up to TRIPLE_MAX_LIMIT items and keeps the default page without a limit', () => {
     expect(TRIPLE_MAX_LIMIT).toBe(1000);
-    expect(toTripleFilterInput({})).toMatchObject({ limit: TRIPLE_DEFAULT_LIMIT });
-    expect(toTripleFilterInput({ limit: '101' as never })).toMatchObject({ limit: 101 });
-    expect(toTripleFilterInput({ limit: '1000' as never })).toMatchObject({ limit: 1000 });
-    expect(() => toTripleFilterInput({ limit: '1001' as never })).toThrow(
+    expect(filterInput({})).toMatchObject({ limit: TRIPLE_DEFAULT_LIMIT });
+    expect(filterInput({ limit: '101' as never })).toMatchObject({ limit: 101 });
+    expect(filterInput({ limit: '1000' as never })).toMatchObject({ limit: 1000 });
+    expect(() => filterInput({ limit: '1001' as never })).toThrow(
       'limit must be an integer between 1 and 1000',
     );
-    expect(() => toTripleFilterInput({ limit: '0' as never })).toThrow(BadRequestException);
+    expect(() => filterInput({ limit: '0' as never })).toThrow(BadRequestException);
 
     const patterns = [
       {
@@ -660,37 +713,50 @@ describe('triples request mapper', () => {
     it.each([
       ['a number above the largest safe integer', 1e21],
       ['a string above it', '9223372036854775808'],
-    ])('refuses an offset that is %s', (_case, offset) => {
-      expect(() => toTripleFilterInput({ offset } as never)).toThrow(
-        `offset must be an integer between 0 and ${Number.MAX_SAFE_INTEGER}`,
+    ])(
+      'refuses an offset that is %s, also when TRIPLE_QUERY_MAX_OFFSET is the largest',
+      (_case, offset) => {
+        expect(() =>
+          toTripleFilterInput({ offset } as never, { maxOffset: Number.MAX_SAFE_INTEGER }),
+        ).toThrow(`offset must be an integer between 0 and ${Number.MAX_SAFE_INTEGER}`);
+      },
+    );
+
+    // #151: PostgreSQL reads the rows an offset skips; a deeper page follows the cursor.
+    it('takes an offset up to TRIPLE_QUERY_MAX_OFFSET and refuses one above it', () => {
+      expect(filterInput({ offset: '100000' } as never)).toMatchObject({ offset: 100000 });
+      expect(() => filterInput({ offset: '100001' } as never)).toThrow(
+        'offset must be an integer between 0 and 100000; page deeper with cursor',
+      );
+      expect(toTripleFilterInput({ offset: 7 } as never, { maxOffset: 7 })).toMatchObject({
+        offset: 7,
+      });
+      expect(() => toTripleFilterInput({ offset: 8 } as never, { maxOffset: 7 })).toThrow(
+        BadRequestException,
       );
     });
 
     // Only decimal digits, as the DTO takes them (#187).
     it.each(['0x10', '1e3', ' 5 ', '+5', '1.5', ''])('refuses a limit or offset of %j', (value) => {
-      expect(() => toTripleFilterInput({ limit: value } as never)).toThrow(
-        'limit must be an integer',
-      );
-      expect(() => toTripleFilterInput({ offset: value } as never)).toThrow(
-        'offset must be an integer',
-      );
+      expect(() => filterInput({ limit: value } as never)).toThrow('limit must be an integer');
+      expect(() => filterInput({ offset: value } as never)).toThrow('offset must be an integer');
     });
 
     // PostgreSQL's driver would look for U+FFFD in place of the surrogate (#176).
     it.each(['a\uD800', '\uDC00a'])('refuses a filter value %j with a lone surrogate', (value) => {
-      expect(() =>
-        toTripleFilterInput({ subjectType: 'string', subjectValue: value } as never),
-      ).toThrow('subjectValue must be well-formed Unicode');
-      expect(() =>
-        toTripleFilterInput({ objectType: 'string', objectValue: value } as never),
-      ).toThrow('objectValue must be well-formed Unicode');
+      expect(() => filterInput({ subjectType: 'string', subjectValue: value } as never)).toThrow(
+        'subjectValue must be well-formed Unicode',
+      );
+      expect(() => filterInput({ objectType: 'string', objectValue: value } as never)).toThrow(
+        'objectValue must be well-formed Unicode',
+      );
     });
 
     it('answers a query id that is not a bigint with 400', () => {
-      expect(() => toTripleFilterInput({ subjectId: '9223372036854775808' } as never)).toThrow(
+      expect(() => filterInput({ subjectId: '9223372036854775808' } as never)).toThrow(
         'subjectId must be a positive database id',
       );
-      expect(() => toTripleFilterInput({ cursor: 'abc' } as never)).toThrow(
+      expect(() => filterInput({ cursor: 'abc' } as never)).toThrow(
         'cursor must be a positive database id',
       );
     });

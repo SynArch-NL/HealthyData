@@ -1,11 +1,36 @@
 import { BadRequestException } from '@nestjs/common';
 
 import { parseTripleBodyComponent } from '../triples/triple-rdf-term';
+import { assertAtMost } from '../triples/triples.request-mapper';
 import { integerFromDecimalDigits } from '../../validation/decimal-digits.transform';
 import type { ShapeDefinition } from '../../validation/shacl/shape-definition';
 import { ValidateSubjectAgainstShapeDto } from './validation.contracts';
 
-export function toShapeDefinition(dto: ValidateSubjectAgainstShapeDto['shape']): ShapeDefinition {
+/**
+ * The maxima of a JSON shape: its properties (`VALIDATION_SHAPE_MAX_PROPERTIES`), and the `in`
+ * values of all of them together (`VALIDATION_SHAPE_MAX_IN_VALUES`).
+ */
+export interface ShapeDefinitionLimits {
+  maxProperties: number;
+  maxInValues: number;
+}
+
+export function toShapeDefinition(
+  dto: ValidateSubjectAgainstShapeDto['shape'],
+  limits: ShapeDefinitionLimits,
+): ShapeDefinition {
+  assertAtMost(dto.properties, limits.maxProperties, 'shape.properties', 'properties');
+  // Every value counts as sent, repeated ones too, as the objects of the subject search.
+  const inValues = dto.properties.reduce(
+    (total, property) => total + (property.in?.length ?? 0),
+    0,
+  );
+  if (inValues > limits.maxInValues) {
+    throw new BadRequestException(
+      `shape.properties must contain at most ${limits.maxInValues} in values together`,
+    );
+  }
+
   return {
     id: dto.id,
     targetClass: dto.targetClass,

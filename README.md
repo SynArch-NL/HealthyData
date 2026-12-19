@@ -117,8 +117,8 @@ The core API deliberately exposes triples only through generic routes:
 - `POST /triples/transaction`: delete and insert exact triples atomically (see SHACL Core validation)
 - `GET /triples`: query by IDs or exact values, with `limit` (`1` to `1000`, default `50`) and `cursor` or `offset`, each in decimal digits
 - `GET /triples/:tripleId`
-- `GET /triples/subjects/:subjectValueListId`
-- `GET /triples/subjects/:subjectValueListId/predicates/:predicateValueListId`
+- `GET /triples/subjects/:subjectValueListId`: the triples of one subject, in pages of `TRIPLE_SUBJECT_PAGE_SIZE` (default `10000`) with `nextCursor`
+- `GET /triples/subjects/:subjectValueListId/predicates/:predicateValueListId`: paged the same way
 - `POST /triples/subjects/search`: subjects matching all given predicate/object patterns, each with its complete graph, paged by `cursor` and `limit` (`1` to `1000` subjects, default `50`, a JSON integer or a string of decimal digits); at most `TRIPLE_SEARCH_MAX_PATTERNS` patterns (default `20`, at most `50`) and `TRIPLE_SEARCH_MAX_OBJECTS` objects over all patterns (default `10000`), above which it answers `400`
 
 [docs/api/api-layer.md](./docs/api/api-layer.md) describes the input forms, filters and responses.
@@ -126,6 +126,21 @@ The core API deliberately exposes triples only through generic routes:
 Every route except `GET /health` and the OpenAPI document requires a client credential and a scope; see [Authentication, scopes and TLS](#authentication-scopes-and-tls).
 
 The HTTP request body limit is configurable through `HTTP_BODY_LIMIT_BYTES` (default `8388608`, i.e. 8 MiB; at most 64 MiB). It applies to all routes, including the transactional `POST /triples/batch`; a body above the configured limit returns `413` before any processing or storage starts. A JSON body may nest at most 32 levels of objects and arrays; a deeper one returns `400` before it is validated.
+
+The arrays of a request and the `offset` of `GET /triples` have maxima of their own, each a setting; a request above one returns `400` with the maximum before anything is read or written ([`docs/api/api-layer.md`](docs/api/api-layer.md#batch-behavior-of-post-triplesbatch)). The page size of the subject reads refuses nothing: it splits a read into pages.
+
+| Setting | Bounds | Default |
+| --- | --- | --- |
+| `TRIPLE_BATCH_MAX_ITEMS` | the `items` of `POST /triples/batch` | `250000` |
+| `TRIPLE_BATCH_BEST_EFFORT_MAX_ITEMS` | the `items` of a best-effort batch, which validates each item on its own under the validation lock | `100` |
+| `TRIPLE_TRANSACTION_MAX_INSERTS` | the `insert` of `POST /triples/transaction` | `250000` |
+| `TRIPLE_TRANSACTION_MAX_DELETES` | the `deleteTripleIds` of `POST /triples/transaction` | `250000` |
+| `TRIPLE_QUERY_MAX_OFFSET` | the `offset` of `GET /triples`; a deeper page follows `nextCursor` | `100000` |
+| `TRIPLE_SUBJECT_PAGE_SIZE` | the triples in one response of `GET /triples/subjects/:subjectValueListId` and its predicate route | `10000` |
+| `VALIDATION_SHAPE_MAX_PROPERTIES` | the `properties` of the JSON shape of `POST /validation/subjects/:subjectValueListId` | `1000` |
+| `VALIDATION_SHAPE_MAX_IN_VALUES` | the `in` values of all those properties together | `10000` |
+
+The defaults of the batch and the transaction are those of `SHACL_MAX_DATA_TRIPLES`: a client may write or replace a whole dataset in one request.
 
 All triple storage uses only:
 
@@ -207,11 +222,16 @@ the same time and memory, and fails in the engine again. Only a validation whose
 from outside, as at shutdown, is a retryable `ValidationEngineFailure`. An engine failure answers with a
 fixed message; the engine's own goes to the log. The worker caches compiled shapes by content hash, never data.
 Defaults: 30 seconds of engine execution per mutation, 5 minutes for an audit,
-250,000 stored triples and a worker heap limit of 512 MiB.
+250,000 stored triples and a worker heap limit of 1,024 MiB.
 All four are configurable through the SHACL environment variables; the heap through
-`SHACL_WORKER_MAX_OLD_GENERATION_MB`. A validation holds the whole dataset in the
-worker's memory. With 512 MiB it fills up at around 160,000 triples, so a
-higher `SHACL_MAX_DATA_TRIPLES` needs a larger heap.
+`SHACL_WORKER_MAX_OLD_GENERATION_MB`. A full validation holds the whole dataset in the
+worker's memory: about 58 MiB plus 3.1 KiB per triple, measured on synthetic data. 1,024 MiB
+holds about 320,000 triples and 2,048 MiB about 660,000, so a higher `SHACL_MAX_DATA_TRIPLES`
+needs a larger heap. HD warns at start when `SHACL_MAX_DATA_TRIPLES` is above
+(heap − 64) × 265, which keeps a margin of 25%; the defaults are within it. In the default mode the
+limit bounds the whole store: above it every validated write answers `503`
+`ValidationResourceLimit`. HD's process needs memory beyond the worker's heap as well: at
+250,000 triples and the default heap it peaked at about 1.3 GB.
 `GET /validation/capabilities` reports all four under `limits`
 (`workerMaxOldGenerationMb` for the heap), and the report limit as `maxReportResults`.
 

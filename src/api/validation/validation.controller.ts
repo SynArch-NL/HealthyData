@@ -34,6 +34,8 @@ import {
   ValidateSubjectAgainstShapeDto,
   toShapeValidationResponseDto,
 } from './validation.contracts';
+import { APP_CONFIG } from '../../infrastructure/db/database.constants';
+import type { AppConfig } from '../../validation/env.schema';
 import { toShapeDefinition } from './validation.request-mapper';
 import { CoreValidationService } from '../../validation/shacl/core-validation.service';
 
@@ -47,6 +49,7 @@ export class ValidationController {
     private readonly shapeResolutionService: ShapeResolutionService,
     @Inject(CoreValidationService) private readonly core: CoreValidationService,
     @Inject(CoreDatasetRepository) private readonly datasets: CoreDatasetRepository,
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {}
 
   @Get('capabilities')
@@ -99,7 +102,10 @@ export class ValidationController {
   ): Promise<ShapeValidationResponseDto> {
     const result = await this.subjectShapeValidationService.validateSubjectAgainstShape(
       subjectValueListId,
-      toShapeDefinition(body.shape),
+      toShapeDefinition(body.shape, {
+        maxProperties: this.config.VALIDATION_SHAPE_MAX_PROPERTIES,
+        maxInValues: this.config.VALIDATION_SHAPE_MAX_IN_VALUES,
+      }),
     );
 
     return toShapeValidationResponseDto(result);

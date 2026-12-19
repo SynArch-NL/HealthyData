@@ -54,6 +54,7 @@ import type {
   ExpandedTripleValue,
   TripleValueInput,
   TripleRecord,
+  SubjectTriplePage,
 } from './triple.types';
 
 @Injectable()
@@ -221,24 +222,41 @@ export class TripleService {
 
   async getExpandedTriplesBySubject(
     subjectValueListIdInput: string | number | bigint,
-    includeMetadata = true,
-  ): Promise<ExpandedTriple[]> {
-    const triples = await this.tripleRepository.findBySubject(subjectValueListIdInput);
+    page: SubjectTriplePage,
+  ): Promise<ExpandedTripleCollection> {
+    const triples = await this.tripleRepository.findBySubject(subjectValueListIdInput, {
+      limit: page.limit + 1,
+      ...(page.cursor ? { cursor: page.cursor } : {}),
+    });
 
-    return this.expandTriples(triples, includeMetadata);
+    return this.expandPage(triples, page);
   }
 
   async getExpandedTriplesBySubjectAndPredicate(
     subjectValueListIdInput: string | number | bigint,
     predicateValueListIdInput: string | number | bigint,
-    includeMetadata = true,
-  ): Promise<ExpandedTriple[]> {
+    page: SubjectTriplePage,
+  ): Promise<ExpandedTripleCollection> {
     const triples = await this.tripleRepository.findBySubjectAndPredicate(
       subjectValueListIdInput,
       predicateValueListIdInput,
+      { limit: page.limit + 1, ...(page.cursor ? { cursor: page.cursor } : {}) },
     );
 
-    return this.expandTriples(triples, includeMetadata);
+    return this.expandPage(triples, page);
+  }
+
+  /** The page of `limit` triples out of `limit + 1` read, with the cursor of the next one. */
+  private async expandPage(
+    triples: TripleRecord[],
+    page: SubjectTriplePage,
+  ): Promise<ExpandedTripleCollection> {
+    const pageTriples = triples.slice(0, page.limit);
+    const items = await this.expandTriples(pageTriples, page.includeMetadata);
+
+    return triples.length > page.limit
+      ? { items, nextCursor: pageTriples[pageTriples.length - 1]!.id }
+      : { items };
   }
 
   async getExpandedTripleById(tripleIdInput: string | number | bigint): Promise<ExpandedTriple> {

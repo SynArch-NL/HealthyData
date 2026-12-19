@@ -152,7 +152,12 @@ export class CreateTripleBatchDto {
   @IsBoolean()
   includeItems?: boolean;
 
-  @ApiProperty({ type: CreateTripleDto, isArray: true })
+  @ApiProperty({
+    type: CreateTripleDto,
+    isArray: true,
+    description:
+      'At most TRIPLE_BATCH_MAX_ITEMS items (default 250,000), and at most TRIPLE_BATCH_BEST_EFFORT_MAX_ITEMS (default 100) in a best-effort batch, which validates each item on its own.',
+  })
   @IsArray()
   @ArrayMinSize(1)
   @IsDefined()
@@ -313,7 +318,14 @@ export class TripleQueryDto {
   @Max(TRIPLE_MAX_LIMIT)
   limit?: number;
 
-  @ApiPropertyOptional({ type: 'integer', default: 0, minimum: 0, maximum: TRIPLE_MAX_OFFSET })
+  @ApiPropertyOptional({
+    type: 'integer',
+    default: 0,
+    minimum: 0,
+    maximum: TRIPLE_MAX_OFFSET,
+    description:
+      'At most TRIPLE_QUERY_MAX_OFFSET (default 100,000): PostgreSQL reads the rows an offset skips. A deeper page uses cursor.',
+  })
   @IsOptional()
   @Transform(decimalDigits)
   @IsInt()
@@ -533,6 +545,14 @@ export class ExpandedTripleRetrievalQueryDto {
   })
   @IsBoolean()
   includeMetadata?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      'The nextCursor of the previous page: the triples with a higher Triple.id. A page holds at most TRIPLE_SUBJECT_PAGE_SIZE triples (default 10,000); nextCursor is set when more follow.',
+  })
+  @IsOptional()
+  @IsDatabaseId()
+  cursor?: string;
 }
 
 export class TripleBatchItemErrorResponseDto {

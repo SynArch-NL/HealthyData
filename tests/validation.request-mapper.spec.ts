@@ -4,9 +4,38 @@ import { validateSync } from 'class-validator';
 import { describe, expect, it } from 'vitest';
 
 import { ShapePropertyDefinitionDto } from '../src/api/validation/validation.contracts';
-import { toShapeDefinition } from '../src/api/validation/validation.request-mapper';
+import { toShapeDefinition as toShapeDefinitionWithin } from '../src/api/validation/validation.request-mapper';
+
+/** The mapper with the default maxima of `VALIDATION_SHAPE_MAX_PROPERTIES` and `..._IN_VALUES`. */
+const toShapeDefinition = (shape: Parameters<typeof toShapeDefinitionWithin>[0]) =>
+  toShapeDefinitionWithin(shape, { maxProperties: 1000, maxInValues: 10000 });
 
 describe('validation request mapper', () => {
+  // #151: the arrays of a JSON shape are bounded by settings.
+  it('takes a shape up to its maxima and refuses one above them, naming the maximum', () => {
+    const property = (values: number) => ({
+      path: 'https://example.org/hasStatus',
+      in: Array.from({ length: values }, (_, index) => ({ term: `"v${index}"` })),
+    });
+    const shape = (properties: ReturnType<typeof property>[]) => ({
+      id: 'https://example.org/shapes/S',
+      targetClass: 'https://example.org/C',
+      properties,
+    });
+    const limits = { maxProperties: 2, maxInValues: 3 };
+
+    expect(
+      toShapeDefinitionWithin(shape([property(2), property(1)]), limits).properties,
+    ).toHaveLength(2);
+    expect(() =>
+      toShapeDefinitionWithin(shape([property(1), property(1), property(1)]), limits),
+    ).toThrow(new BadRequestException('shape.properties must contain at most 2 properties'));
+    // The in values count over all properties, as the objects of the subject search do.
+    expect(() => toShapeDefinitionWithin(shape([property(2), property(2)]), limits)).toThrow(
+      new BadRequestException('shape.properties must contain at most 3 in values together'),
+    );
+  });
+
   it('maps valid shape count ranges unchanged', () => {
     expect(
       toShapeDefinition({

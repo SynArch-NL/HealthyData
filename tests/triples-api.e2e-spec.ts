@@ -141,7 +141,7 @@ describe('Triples API', () => {
 
     expect(response.statusCode).toBe(200);
     expect(response.json()).toMatchObject({
-      limit: 2,
+      limit: 10000,
       offset: 0,
       items: [
         {
@@ -216,7 +216,7 @@ describe('Triples API', () => {
           },
         },
       ],
-      limit: 1,
+      limit: 10000,
       offset: 0,
     });
   });

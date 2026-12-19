@@ -2,6 +2,7 @@ import { BadRequestException } from '@nestjs/common';
 
 import { toHttpErrorSummary } from '../../common/errors/http-error.util';
 import type {
+  SubjectTriplePage,
   TripleBatchCreateRequest,
   TripleBatchItemError,
   TripleCreateInput,
@@ -26,6 +27,7 @@ import { DATABASE_ID_MAX, isDatabaseId } from '../../validation/database-id.vali
 import {
   CreateTripleBatchDto,
   CreateTripleDto,
+  ExpandedTripleRetrievalQueryDto,
   SubjectGraphSearchDto,
   TripleQueryDto,
 } from './triples.contracts';
@@ -38,7 +40,25 @@ export function toCreateTripleInput(dto: CreateTripleDto): TripleCreateInput {
   };
 }
 
-export function toTripleFilterInput(dto: TripleQueryDto): TripleFilterInput {
+/**
+ * Refuses an array of a request with more than `max` elements, naming the maximum; `what` names
+ * the elements. The maxima are settings, so the DTOs, which hold constants, cannot check them.
+ */
+export function assertAtMost(
+  values: readonly unknown[],
+  max: number,
+  field: string,
+  what: string,
+): void {
+  if (values.length > max) {
+    throw new BadRequestException(`${field} must contain at most ${max} ${what}`);
+  }
+}
+
+export function toTripleFilterInput(
+  dto: TripleQueryDto,
+  limits: { maxOffset: number },
+): TripleFilterInput {
   if (dto.cursor !== undefined && dto.offset !== undefined) {
     throw new BadRequestException(
       'cursor and offset cannot be used together; choose one pagination mode',
@@ -68,13 +88,54 @@ export function toTripleFilterInput(dto: TripleQueryDto): TripleFilterInput {
     ...(cursor ? { cursor } : {}),
     includeMetadata: resolveIncludeMetadata(dto.includeMetadata as boolean | string | undefined),
     limit: resolveLimit(dto.limit as number | string | undefined),
-    offset: resolveOffset(dto.offset as number | string | undefined),
+    offset: resolveOffset(dto.offset as number | string | undefined, limits.maxOffset),
   };
 }
 
-export function toCreateTripleBatchInput(dto: CreateTripleBatchDto): TripleBatchCreateRequest {
+/**
+ * A page of `GET /triples/subjects/:id` and of its predicate route: `pageSize` triples
+ * (`TRIPLE_SUBJECT_PAGE_SIZE`) after the cursor, in ascending `Triple.id`.
+ */
+export function toSubjectTriplePage(
+  dto: ExpandedTripleRetrievalQueryDto,
+  pageSize: number,
+): SubjectTriplePage {
+  const cursor = resolveCursor(dto.cursor);
+
   return {
-    mode: dto.mode ?? 'all-or-nothing',
+    includeMetadata: resolveIncludeMetadata(dto.includeMetadata as boolean | string | undefined),
+    limit: pageSize,
+    ...(cursor ? { cursor } : {}),
+  };
+}
+
+/**
+ * The maxima of a batch: its items (`TRIPLE_BATCH_MAX_ITEMS`), and those of a best-effort batch
+ * (`TRIPLE_BATCH_BEST_EFFORT_MAX_ITEMS`), which validates each item on its own.
+ */
+export interface TripleBatchLimits {
+  maxItems: number;
+  maxBestEffortItems: number;
+}
+
+export function toCreateTripleBatchInput(
+  dto: CreateTripleBatchDto,
+  limits: TripleBatchLimits,
+): TripleBatchCreateRequest {
+  const mode = dto.mode ?? 'all-or-nothing';
+  assertAtMost(dto.items, limits.maxItems, 'items', 'items');
+  // As TripleService: every mode but all-or-nothing writes each item on its own.
+  if (mode !== 'all-or-nothing') {
+    assertAtMost(
+      dto.items,
+      limits.maxBestEffortItems,
+      'items',
+      'items in a best-effort batch, which validates each item on its own',
+    );
+  }
+
+  return {
+    mode,
     includeItems: dto.includeItems ?? true,
     items: dto.items.map((item) => {
       try {
@@ -202,7 +263,7 @@ function resolveLimit(value: unknown): number {
   return parsedValue;
 }
 
-function resolveOffset(value: number | string | undefined): number {
+function resolveOffset(value: number | string | undefined, maxOffset: number): number {
   if (value === undefined) {
     return TRIPLE_DEFAULT_OFFSET;
   }
@@ -210,8 +271,10 @@ function resolveOffset(value: number | string | undefined): number {
   const parsedValue = parseQueryInteger(value, 'offset');
 
   // parseInt rounds a string above the bound, so the comparison also catches the rounded value.
-  if (parsedValue < 0 || parsedValue > TRIPLE_MAX_OFFSET) {
-    throw new BadRequestException(`offset must be an integer between 0 and ${TRIPLE_MAX_OFFSET}`);
+  if (parsedValue < 0 || parsedValue > Math.min(maxOffset, TRIPLE_MAX_OFFSET)) {
+    throw new BadRequestException(
+      `offset must be an integer between 0 and ${Math.min(maxOffset, TRIPLE_MAX_OFFSET)}; page deeper with cursor`,
+    );
   }
 
   return parsedValue;

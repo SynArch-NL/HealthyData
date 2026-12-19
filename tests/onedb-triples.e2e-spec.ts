@@ -180,11 +180,17 @@ describe('OneDB triples integration', () => {
       resourceObjectValueListId,
     );
 
-    const bySubject = await tripleService!.getExpandedTriplesBySubject(subjectValueListId);
-    const bySubjectAndPredicate = await tripleService!.getExpandedTriplesBySubjectAndPredicate(
+    const page = { includeMetadata: true, limit: 10 };
+    const { items: bySubject } = await tripleService!.getExpandedTriplesBySubject(
       subjectValueListId,
-      predicateValueListId,
+      page,
     );
+    const { items: bySubjectAndPredicate } =
+      await tripleService!.getExpandedTriplesBySubjectAndPredicate(
+        subjectValueListId,
+        predicateValueListId,
+        page,
+      );
 
     expect(bySubject).toHaveLength(2);
     expect(bySubjectAndPredicate).toEqual(bySubject);

@@ -17,21 +17,28 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { RequireScopes } from '../../auth/require-scopes.decorator';
+import { APP_CONFIG } from '../../infrastructure/db/database.constants';
 import { TripleService } from '../../infrastructure/onedb-triples/triple.service';
 import { IsDatabaseId } from '../../validation/database-id.validator';
 import { CreateTripleDto } from './triples.contracts';
-import { toCreateTripleInput } from './triples.request-mapper';
+import { assertAtMost, toCreateTripleInput } from './triples.request-mapper';
+import type { AppConfig } from '../../validation/env.schema';
 import { toShapeValidationResponseDto } from '../validation/validation.contracts';
 
 export class TripleTransactionDto {
   @ApiProperty({
     type: [String],
-    description: 'Exact existing triple IDs to delete; no pattern deletes.',
+    description:
+      'Exact existing triple IDs to delete; no pattern deletes. At most TRIPLE_TRANSACTION_MAX_DELETES (default 250,000).',
   })
   @IsArray()
   @IsDatabaseId({ each: true })
   deleteTripleIds!: string[];
-  @ApiProperty({ type: () => CreateTripleDto, isArray: true })
+  @ApiProperty({
+    type: () => CreateTripleDto,
+    isArray: true,
+    description: 'The triples to insert: at most TRIPLE_TRANSACTION_MAX_INSERTS (default 250,000).',
+  })
   @IsDefined()
   @IsArray()
   @IsObject({ each: true })
@@ -53,7 +60,10 @@ export class TripleTransactionDto {
 @ApiTags('triples')
 @Controller('triples')
 export class TripleTransactionController {
-  constructor(@Inject(TripleService) private readonly triples: TripleService) {}
+  constructor(
+    @Inject(TripleService) private readonly triples: TripleService,
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
+  ) {}
   @Post('transaction')
   @HttpCode(200)
   @RequireScopes('triples:transaction')
@@ -66,6 +76,13 @@ export class TripleTransactionController {
       'The transaction was validated and committed, or, with dryRun, validated only; the body reports the result and the state hash.',
   })
   async execute(@Body() body: TripleTransactionDto) {
+    assertAtMost(body.insert, this.config.TRIPLE_TRANSACTION_MAX_INSERTS, 'insert', 'triples');
+    assertAtMost(
+      body.deleteTripleIds,
+      this.config.TRIPLE_TRANSACTION_MAX_DELETES,
+      'deleteTripleIds',
+      'IDs',
+    );
     const result = await this.triples.mutateTriples({
       deleteTripleIds: body.deleteTripleIds,
       insert: body.insert.map(toCreateTripleInput),

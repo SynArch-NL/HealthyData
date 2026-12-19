@@ -93,15 +93,21 @@ export class InMemoryOneDb {
       },
       findTripleById: async (id) => record(String(id))[0] ?? null,
       findByIds: async (ids) => this.rows.filter((row) => ids.map(String).includes(row.id)),
-      findBySubject: async (subject) =>
-        this.rows.filter((row) => row.subjectValueListId === String(subject)),
+      findBySubject: async (subject, page) =>
+        pageOf(
+          this.rows.filter((row) => row.subjectValueListId === String(subject)),
+          page,
+        ),
       findBySubjects: async (subjects) =>
         this.rows.filter((row) => subjects.map(String).includes(row.subjectValueListId)),
-      findBySubjectAndPredicate: async (subject, predicate) =>
-        this.rows.filter(
-          (row) =>
-            row.subjectValueListId === String(subject) &&
-            row.predicateValueListId === String(predicate),
+      findBySubjectAndPredicate: async (subject, predicate, page) =>
+        pageOf(
+          this.rows.filter(
+            (row) =>
+              row.subjectValueListId === String(subject) &&
+              row.predicateValueListId === String(predicate),
+          ),
+          page,
         ),
       findByFilters: async (filters) => {
         const within = (ids: string[] | undefined, id: string) =>
@@ -310,4 +316,17 @@ export class InMemoryOneDb {
       )
       .map((value) => value.valueListId);
   }
+}
+
+/** A page of rows in ascending id, as the repository reads it: `limit` rows after `cursor`. */
+function pageOf<Row extends { id: string }>(
+  rows: Row[],
+  page: { limit: number; cursor?: string },
+): Row[] {
+  const after = BigInt(page.cursor ?? '0');
+
+  return rows
+    .filter((row) => BigInt(row.id) > after)
+    .sort((a, b) => (BigInt(a.id) < BigInt(b.id) ? -1 : 1))
+    .slice(0, page.limit);
 }

@@ -1,7 +1,22 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
-import { documentProblems, schemaTables, settings } from '../scripts/check-documents.mjs';
+import {
+  documentProblems,
+  schemaTables,
+  settings,
+  valueTables,
+} from '../scripts/check-documents.mjs';
+import {
+  IRI_TERMS,
+  LANG_STRING_LITERALS,
+  LITERAL_DATATYPES,
+} from '../src/domain/datatypes/literal-datatypes';
+import { ONE_DB_VALUE_MAPPINGS } from '../src/infrastructure/onedb-values/one-db-value.mapping';
+import {
+  LITERAL_TABLES,
+  TERM_KIND_TABLES,
+} from '../src/infrastructure/onedb-values/one-db-value.tables';
 
 // The documents agree with the repository (#154). CI runs the same check without the tests for a pull
 // request that changes only documentation (scripts/check-documents.mts).
@@ -29,6 +44,25 @@ describe('The documents', () => {
         'SHACL_MAX_DATA_TRIPLES',
         'TLS_MODE',
       ]),
+    );
+  });
+
+  // The check reads the registry and the storage mapping from their source (#140): it finds what the
+  // modules hold.
+  it('reads the typed value tables and the names of their values as the modules hold them', () => {
+    const names = (table: string) => [
+      ...LITERAL_DATATYPES.filter(
+        (row) => LITERAL_TABLES[row.prefixed].tableName === table,
+      ).flatMap((row) => [...row.legacyNames, row.prefixed]),
+      ...(table === TERM_KIND_TABLES.iri.tableName ? IRI_TERMS.legacyNames : []),
+      ...(table === TERM_KIND_TABLES.langString.tableName ? [LANG_STRING_LITERALS.prefixed] : []),
+    ];
+    expect(valueTables()).toEqual(
+      ONE_DB_VALUE_MAPPINGS.map((mapping) => ({
+        table: mapping.tableName,
+        id: String(mapping.dataTypeId),
+        names: names(mapping.tableName),
+      })),
     );
   });
 
@@ -207,6 +241,47 @@ describe('The documents', () => {
         edited('docs/operations/pki.md', '`schema` + `schema-cert`, the migration step; ', ''),
       ),
     ).toEqual([`${where} schema`, `${where} schema-cert`]);
+  });
+
+  it("the README's table of the typed values follows the registry and the storage mapping", () => {
+    const where = 'README.md: "Mapping"';
+    // A datatype added by a row and its storage entry, as tests/fictitious-datatype.spec.ts adds one.
+    expect(
+      problemsWith({
+        ...edited(
+          'src/domain/datatypes/literal-datatypes.ts',
+          "  xsd('hexBinary', {\n",
+          "  xsd('gYear', {\n    legacyNames: ['gYear'],\n  }),\n  xsd('hexBinary', {\n",
+        ),
+        ...edited(
+          'src/infrastructure/onedb-values/one-db-value.tables.ts',
+          "  'xsd:hexBinary': ",
+          "  'xsd:gYear': table(17, 'dtGYear', 'integer'),\n  'xsd:hexBinary': ",
+        ),
+      }),
+    ).toEqual([`${where} lacks the table dtGYear`]);
+    expect(
+      problemsWith(
+        edited(
+          'README.md',
+          '| `decimal`, `numeric`, `xsd:decimal` | `4` |',
+          '| `decimal`, `xsd:decimal`, `xsd:gYear` | `5` |',
+        ),
+      ),
+    ).toEqual([
+      `${where} gives dtDecimal the id 5, not 4`,
+      `${where} lacks numeric in dtDecimal`,
+      `${where} has xsd:gYear in dtDecimal, which it does not hold`,
+    ]);
+    expect(
+      problemsWith(
+        edited(
+          'README.md',
+          '| `time` / `xsd:time` | `9` | `dtTime` |\n',
+          '| `x` | `17` | `dtX` |\n',
+        ),
+      ),
+    ).toEqual([`${where} lacks the table dtTime`, `${where} has dtX, which is no table`]);
   });
 
   it('a list may say more about a name', () => {

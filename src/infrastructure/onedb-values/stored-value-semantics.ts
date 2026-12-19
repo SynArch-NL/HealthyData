@@ -1,55 +1,47 @@
+import { LANG_STRING_LITERALS } from '../../domain/datatypes/literal-datatypes';
 import { rdfDatatypeIriToPrefixed } from '../../domain/rdf/rdf-datatype-registry';
 import type { RdfTermSemantics } from '../../domain/rdf/rdf-term-semantics';
+import { LITERAL_TABLES, TERM_KIND_TABLES } from './one-db-value.tables';
 import type { ValueReadResult } from './one-db-value.types';
+
+/** The datatype of the literals of each table that holds those of one row of the registry. */
+const datatypesByTable = new Map<string, string>(
+  Object.entries(LITERAL_TABLES)
+    .filter(([, table]) => table !== TERM_KIND_TABLES.typedLiteral)
+    .map(([prefixed, table]) => [table.tableName, prefixed]),
+);
 
 /**
  * The RDF term that a stored value is: each typed value table holds one term kind (ADR 0002), so
- * the table decides, and `dtTypedLiteral` carries the datatype of its literal.
+ * the table decides (#140): `dtIri` holds IRIs, the table of a row of the registry its literals,
+ * `dtTypedLiteral` literals with the datatype IRI it stores beside them, and `dtLangString`
+ * language-tagged literals with their tag.
  */
 export function inferRdfSemanticsFromStoredValue(storedValue: ValueReadResult): RdfTermSemantics {
   switch (storedValue.dataType) {
-    case 'dtBoolean':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:boolean' };
-    case 'dtShort':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:short' };
-    case 'dtInt':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:int' };
-    case 'dtLong':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:long' };
-    case 'dtInteger':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:integer' };
-    case 'dtDecimal':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:decimal' };
-    case 'dtFloat':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:float' };
-    case 'dtDouble':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:double' };
-    case 'dtDate':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:date' };
-    case 'dtTime':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:time' };
-    case 'dtDateTime':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:dateTime' };
-    case 'dtBinary':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:hexBinary' };
-    case 'dtString':
-      return { rdfTermType: 'literal', rdfDatatype: 'xsd:string' };
-    case 'dtIri':
+    case TERM_KIND_TABLES.iri.tableName:
       return { rdfTermType: 'iri' };
-    case 'dtTypedLiteral':
-      // The API stores only the supported datatypes there, so the datatype is always known.
+    case TERM_KIND_TABLES.typedLiteral.tableName: {
+      // A datatype of the registry by its prefixed name, as the API names it; another one, which
+      // only SQL outside the API stores, by its IRI, as the validator names it (#140). A literal
+      // without a datatype is an xsd:string.
+      const datatype = storedValue.datatype;
       return {
         rdfTermType: 'literal',
         rdfDatatype:
-          (storedValue.datatype !== undefined
-            ? rdfDatatypeIriToPrefixed(storedValue.datatype)
-            : undefined) ?? 'xsd:string',
+          datatype === undefined ? 'xsd:string' : (rdfDatatypeIriToPrefixed(datatype) ?? datatype),
       };
-    case 'dtLangString':
+    }
+    case TERM_KIND_TABLES.langString.tableName:
       return {
         rdfTermType: 'literal',
-        rdfDatatype: 'rdf:langString',
+        rdfDatatype: LANG_STRING_LITERALS.prefixed,
         ...(storedValue.language !== undefined ? { language: storedValue.language } : {}),
       };
   }
+  const datatype = datatypesByTable.get(storedValue.dataType);
+  if (datatype === undefined) {
+    throw new Error(`${storedValue.dataType} is no typed value table of HD`);
+  }
+  return { rdfTermType: 'literal', rdfDatatype: datatype };
 }

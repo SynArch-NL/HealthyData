@@ -7,6 +7,7 @@ import { configureHttpApp } from '../src/app.setup';
 import { createHttpAdapter } from '../src/http-adapter';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
 import { authenticateAsTestClient } from './auth/test-client.helper';
+import { storeTripleBelowTheApi } from './stored-triples.helper';
 import {
   configureOneDbTestEnv,
   ensureOneDbTestDatabase,
@@ -880,6 +881,67 @@ describe('Triples API', () => {
     );
     expect(typed.rows.map((row) => row.datatype)).toEqual([
       'http://www.w3.org/2001/XMLSchema#anyURI',
+    ]);
+  });
+
+  // #140: the API stores typed literals of xsd:anyURI only; SQL outside the API can store one of
+  // another datatype. Its reads name that datatype by its IRI, as the validator does, not xsd:string.
+  it('names the datatype of a typed literal that SQL outside the API stored by its IRI', async () => {
+    const subject = { type: 'uri', value: 'https://example.org/Measurement/1' } as const;
+    const tripleIds = [];
+    for (const [predicate, datatype] of [
+      ['https://example.org/weight', 'https://example.org/units#kg'],
+      ['https://example.org/length', 'urn:example:unit cm>'],
+    ] as const)
+      tripleIds.push(
+        await storeTripleBelowTheApi(
+          app,
+          subject,
+          { type: 'uri', value: predicate },
+          { type: 'typedLiteral', value: '5', datatype },
+        ),
+      );
+
+    const read = (await app.inject({ method: 'GET', url: `/triples/${tripleIds[0]}` })).json();
+    expect(read.object).toMatchObject({
+      dataType: 'dtTypedLiteral',
+      rawValue: '5',
+      rdfTermType: 'literal',
+      rdfDatatype: 'https://example.org/units#kg',
+      rdfTerm: '"5"^^<https://example.org/units#kg>',
+    });
+    // A datatype IRI outside the IRI grammar is one term in rdfTerm, percent-encoded as an IRI is.
+    const outside = (await app.inject({ method: 'GET', url: `/triples/${tripleIds[1]}` })).json();
+    expect(outside.object).toMatchObject({
+      rdfDatatype: 'urn:example:unit cm>',
+      rdfTerm: '"5"^^<urn:example:unit%20cm%3E>',
+    });
+
+    // The subject search, with the RDF term fields.
+    const typed = { type: 'uri', value: 'https://example.org/Type/Measurement' };
+    const type = { type: 'uri', value: 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type' };
+    expect(
+      (
+        await app.inject({
+          method: 'POST',
+          url: '/triples',
+          payload: { subject, predicate: type, object: typed },
+        })
+      ).statusCode,
+    ).toBe(201);
+    const search = await app.inject({
+      method: 'POST',
+      url: '/triples/subjects/search',
+      payload: { patterns: [{ predicate: type, objects: [typed] }], includeMetadata: true },
+    });
+    expect(search.statusCode).toBe(200);
+    const [found] = search.json().items as {
+      triples: { object: { rdfDatatype?: string; rdfTerm?: string } }[];
+    }[];
+    expect(found!.triples.map((triple) => triple.object.rdfDatatype)).toEqual([
+      'https://example.org/units#kg',
+      'urn:example:unit cm>',
+      undefined,
     ]);
   });
 

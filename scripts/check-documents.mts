@@ -155,6 +155,92 @@ export function schemaTables(read: Read = readFile): string[] {
 export function settings(read: Read = readFile): string[] {
   return all(read('src/config/env.schema.ts') ?? '', /^ {4}([A-Z][A-Z0-9_]*):/gm);
 }
+/** A typed value table: its id in the `dataTypes` catalog, and the names that the API gives its values. */
+export interface ValueTable {
+  table: string;
+  id: string;
+  names: string[];
+}
+/**
+ * The typed value tables of the storage mapping (`one-db-value.tables.ts`), each with the legacy and
+ * prefixed names of the rows of the registry (`literal-datatypes.ts`) that it holds, and of the term kind
+ * it holds: `uri` for the IRIs, `rdf:langString` for the language-tagged literals. Read from the source,
+ * as this file imports nothing of `src/`; tests/documents.spec.ts compares it with the modules.
+ */
+export function valueTables(read: Read = readFile): ValueTable[] {
+  const rows = read('src/domain/datatypes/literal-datatypes.ts') ?? '';
+  const storage = read('src/infrastructure/onedb-values/one-db-value.tables.ts') ?? '';
+  const legacyNames = new Map(
+    [...rows.matchAll(/^ {2}xsd\('(\w+)', \{\s*legacyNames: \[([^\]]*)\]/gm)].map((match) => [
+      `xsd:${match[1]}`,
+      all(match[2]!, /'(\w+)'/g),
+    ]),
+  );
+  const kinds = new Map(
+    [...storage.matchAll(/^ {2}(\w+): (?:\{\s*\.{3})?table\((\d+), '(\w+)'/gm)].map((match) => [
+      match[1]!,
+      { id: match[2]!, table: match[3]! },
+    ]),
+  );
+  const tables = new Map<string, ValueTable>();
+  const add = (entry: { id: string; table: string } | undefined, names: string[]): void => {
+    if (!entry) return;
+    const known = tables.get(entry.table) ?? { ...entry, names: [] };
+    tables.set(entry.table, { ...known, names: [...known.names, ...names] });
+  };
+  for (const kind of kinds.values()) add(kind, []);
+  for (const [, prefixed, id, table, kind] of storage.matchAll(
+    /^ {2}'(\w+:\w+)': (?:table\((\d+), '(\w+)'|TERM_KIND_TABLES\.(\w+))/gm,
+  ))
+    add(kind ? kinds.get(kind) : { id: id!, table: table! }, [
+      ...(legacyNames.get(prefixed!) ?? []),
+      prefixed!,
+    ]);
+  add(
+    kinds.get('iri'),
+    all(rows, /^export const IRI_TERMS = \{\s*legacyNames: \[([^\]]*)\]/gm).flatMap((names) =>
+      all(names, /'(\w+)'/g),
+    ),
+  );
+  add(
+    kinds.get('langString'),
+    all(rows, /^export const LANG_STRING_LITERALS = \{\s*prefixed: '([^']+)'/gm),
+  );
+  return [...tables.values()].sort((left, right) => Number(left.id) - Number(right.id));
+}
+/** What the README's table of the typed values says that `valueTables` does not, or the other way round. */
+function wrongValueTables(read: Read): string[] {
+  const where = 'README.md: "Mapping"';
+  const defined = valueTables(read);
+  if (defined.length === 0) return [`${where}: nothing found that defines its tables`];
+  const name = /^\w+(:\w+)?$/;
+  const listed = [
+    ...section(read('README.md') ?? '', '### Mapping').matchAll(/^\|(.*?)\| `(\d+)` \| `(\w+)`/gm),
+  ].map(([, names, id, table]) => ({
+    table: table!,
+    id: id!,
+    names: codes(names!).filter((code) => name.test(code)),
+  }));
+  return [
+    ...defined.flatMap(({ table, id, names }) => {
+      const line = listed.find((entry) => entry.table === table);
+      if (!line) return [`${where} lacks the table ${table}`];
+      return [
+        ...(line.id === id ? [] : [`${where} gives ${table} the id ${line.id}, not ${id}`]),
+        ...names
+          .filter((known) => !line.names.includes(known))
+          .map((known) => `${where} lacks ${known} in ${table}`),
+      ];
+    }),
+    ...listed.flatMap(({ table, names }) => {
+      const known = defined.find((entry) => entry.table === table);
+      if (!known) return [`${where} has ${table}, which is no table`];
+      return names
+        .filter((listedName) => !known.names.includes(listedName))
+        .map((listedName) => `${where} has ${listedName} in ${table}, which it does not hold`);
+    }),
+  ];
+}
 function services(read: Read): string[] {
   return all(
     (read('docker-compose.yml') ?? '').match(
@@ -197,6 +283,7 @@ function wrongLists(read: Read): string[] {
     compose = read('docker-compose.yml') ?? '';
   const known = settings(read);
   return [
+    ...wrongValueTables(read),
     ...lists.flatMap(([file, heading, lines, kind, defined]) => {
       const where = `${file}: "${heading.replace(/^#+ /, '')}"`;
       if (defined.length === 0) return [`${where}: nothing found that defines its ${kind}s`];

@@ -12,12 +12,7 @@ import {
   SHORT_MIN,
 } from '../lexical/integer-ranges';
 import { normalizeAndValidateAbsoluteIri, normalizeAndValidateIriReference } from '../lexical/uri';
-import {
-  RDF_LANG_STRING_IRI,
-  XSD_NAMESPACE,
-  type SupportedRdfLiteralDatatype,
-} from '../rdf/rdf-datatype-registry';
-import type { TripleRawDatatype, TripleStoredDatatype } from '../triples/triple-values';
+import { RDF_NAMESPACE, XSD_NAMESPACE } from '../rdf/rdf-namespaces';
 import { LEXICAL_PATTERNS, trimXsdWhitespace } from './lexical-patterns';
 
 /** The value of a literal as HD writes it: what the parse of its datatype gives. */
@@ -25,16 +20,23 @@ export type LiteralValue = boolean | number | string;
 
 /**
  * A literal datatype of HD: one definition for every input style, the query filters, the legacy
- * JSON shapes and the lookups of the validator (#140).
+ * JSON shapes and the lookups of the validator (#140). The lists, unions and lookups of the
+ * datatypes derive from the rows of {@link LITERAL_DATATYPES}, so the parameters keep each row's
+ * own names and value: `Prefixed` its prefixed name, `Legacy` its legacy names, `Value` what its
+ * parse gives.
  */
-export interface LiteralDatatype {
+export interface LiteralDatatype<
+  Prefixed extends string = string,
+  Legacy extends string = string,
+  Value extends LiteralValue = LiteralValue,
+> {
   /** The prefixed name, as the API takes and returns it. */
-  readonly prefixed: SupportedRdfLiteralDatatype;
+  readonly prefixed: Prefixed;
   readonly iri: string;
   /** The names of the legacy `type` field; a typed literal has none. */
-  readonly legacyNames: readonly TripleRawDatatype[];
+  readonly legacyNames: readonly Legacy[];
   /** The `type` of a parsed value: the first legacy name, or `typedLiteral`. */
-  readonly storedAs: TripleStoredDatatype;
+  readonly storedAs: Legacy | 'typedLiteral';
   /**
    * The value of a lexical form, in its canonical form, as HD writes it; an `InvalidValueError`
    * whose message names `field` when the datatype has no such form or HD does not store it. Every
@@ -42,14 +44,14 @@ export interface LiteralDatatype {
    * ({@link trimXsdWhitespace}), which gives the verdict of XSD's whitespace collapse. `xsd:anyURI`
    * trims as an IRI does, with JavaScript's `trim()`, which removes any whitespace (ADR 0009).
    */
-  parse(lexicalForm: string, field: string): LiteralValue;
+  parse(lexicalForm: string, field: string): Value;
   /** The value of a JSON number or boolean in the legacy `value` field, as `parse` gives it. */
-  parseJson(value: number | boolean, field: string): LiteralValue;
+  parseJson(value: number | boolean, field: string): Value;
   /**
    * The canonical lexical form of a parsed value, which `parse` takes back to the same value. HD
    * returns it, except for `xsd:float`, which reads back as PostgreSQL writes its 32-bit value.
    */
-  canonical(value: LiteralValue): string;
+  canonical(value: Value): string;
 }
 
 const BOOLEAN_FORMS = 'true, false, 1 or 0';
@@ -113,7 +115,10 @@ function numberOrDigits(digits: string): number | string {
 }
 
 /** An integer datatype: `parse` and `parseJson` from its digits. */
-function integerParses(datatype: string, value: (digits: string, field: string) => LiteralValue) {
+function integerParses<Value extends LiteralValue>(
+  datatype: string,
+  value: (digits: string, field: string) => Value,
+) {
   return {
     parse: (lexicalForm: string, field: string) =>
       value(integerDigits(lexicalForm, field, datatype), field),
@@ -276,13 +281,17 @@ const stringOnly =
   };
 
 /** A datatype of the XSD namespace, by its local name; `canonical` is `String` unless given. */
-function xsd(
-  name: string,
-  definition: Omit<LiteralDatatype, 'prefixed' | 'iri' | 'storedAs' | 'canonical'> &
-    Partial<Pick<LiteralDatatype, 'storedAs' | 'canonical'>>,
-): LiteralDatatype {
+function xsd<const Name extends string, const Legacy extends string, Value extends LiteralValue>(
+  name: Name,
+  definition: {
+    legacyNames: readonly Legacy[];
+    parse(lexicalForm: string, field: string): Value;
+    parseJson(value: number | boolean, field: string): Value;
+    canonical?(value: Value): string;
+  },
+): LiteralDatatype<`xsd:${Name}`, Legacy, Value> {
   return {
-    prefixed: `xsd:${name}` as SupportedRdfLiteralDatatype,
+    prefixed: `xsd:${name}`,
     iri: `${XSD_NAMESPACE}${name}`,
     storedAs: definition.legacyNames[0] ?? 'typedLiteral',
     canonical: String,
@@ -291,11 +300,20 @@ function xsd(
 }
 
 /**
- * The literal datatypes that HD stores in a table of their own: one row each (#140). Every path
- * that takes a literal of one of them parses it with its row ({@link parseLiteralValue}), and the
- * storage mapping writes what the parse gives without checking it again.
+ * The literal datatypes that the API takes, one row each (#140). Every path that takes a literal of
+ * one of them parses it with its row ({@link parseLiteralValue}), and the storage mapping writes
+ * what the parse gives without checking it again. A row without a legacy name, `xsd:anyURI`, is a
+ * typed literal: the storage mapping keeps it in the table of typed literals, with its IRI.
+ *
+ * The lists, unions and lookups of the datatypes derive from these rows, in their order, which is
+ * the order of the Swagger enums: `SUPPORTED_RDF_LITERAL_DATATYPES` and the lookups by prefixed
+ * name and IRI (`src/domain/rdf/rdf-datatype-registry.ts`), `TRIPLE_RAW_DATATYPES` and the lookup
+ * by legacy name (`src/domain/triples/triple-values.ts`). The storage mapping gives each row its
+ * table (`src/infrastructure/onedb-values/one-db-value.tables.ts`), keyed by its prefixed name, so
+ * a row without one does not compile. Adding a datatype is adding a row here, an entry there, and
+ * its table and catalog row in `sql/OneDB Postgres.sql` (AGENTS.md, "Layers").
  */
-export const LITERAL_DATATYPES: readonly LiteralDatatype[] = [
+export const LITERAL_DATATYPES = [
   xsd('string', {
     legacyNames: ['string'],
     // XSD preserves the whitespace of a string.
@@ -358,6 +376,12 @@ export const LITERAL_DATATYPES: readonly LiteralDatatype[] = [
     parse: parseTime,
     parseJson: stringOnly('must be a string lexical form for datatype time'),
   }),
+  // A typed literal, which may be relative and empty, as XSD allows (ADR 0009).
+  xsd('anyURI', {
+    legacyNames: [],
+    parse: normalizeAndValidateIriReference,
+    parseJson: stringOnly('must be a string lexical form for datatype anyURI'),
+  }),
   xsd('dateTime', {
     legacyNames: ['dateTime'],
     parse: (lexicalForm, field) =>
@@ -369,23 +393,14 @@ export const LITERAL_DATATYPES: readonly LiteralDatatype[] = [
     parse: parseHexBinary,
     parseJson: stringOnly('must be a string lexical form for datatype hexBinary'),
   }),
-];
+] as const;
 
-/**
- * The typed literal datatypes that the API takes: `xsd:anyURI`, which may be relative and empty, as
- * XSD allows (ADR 0009).
- */
-export const TYPED_LITERAL_DATATYPES: readonly LiteralDatatype[] = [
-  xsd('anyURI', {
-    legacyNames: [],
-    parse: normalizeAndValidateIriReference,
-    parseJson: stringOnly('must be a string lexical form for datatype anyURI'),
-  }),
-];
+/** A row of the registry, with its own names and the value its parse gives. */
+export type LiteralRow = (typeof LITERAL_DATATYPES)[number];
 
 /** IRIs, the legacy `uri`: absolute, and following the IRI grammar (ADR 0009). */
 export const IRI_TERMS = {
-  legacyNames: ['uri'] as readonly TripleRawDatatype[],
+  legacyNames: ['uri'] as const,
   parse(value: LiteralValue, field: string): string {
     if (typeof value !== 'string') {
       throw new InvalidValueError(`${field} must be a string for datatype uri`);
@@ -396,33 +411,9 @@ export const IRI_TERMS = {
 
 /** Language-tagged literals, with their tag in lower case; only the term styles take them. */
 export const LANG_STRING_LITERALS = {
-  prefixed: 'rdf:langString' as SupportedRdfLiteralDatatype,
-  iri: RDF_LANG_STRING_IRI,
+  prefixed: 'rdf:langString',
+  iri: `${RDF_NAMESPACE}langString`,
 } as const;
-
-const byLegacyName = new Map(
-  LITERAL_DATATYPES.flatMap((datatype) => datatype.legacyNames.map((name) => [name, datatype])),
-);
-const all = [...LITERAL_DATATYPES, ...TYPED_LITERAL_DATATYPES];
-const byPrefixed = new Map(all.map((datatype) => [datatype.prefixed, datatype]));
-const byIri = new Map(all.map((datatype) => [datatype.iri, datatype]));
-
-/** The literal datatype of a legacy `type`; `undefined` for `uri`, an IRI. */
-export function literalDatatypeOfLegacyName(name: TripleRawDatatype): LiteralDatatype | undefined {
-  return byLegacyName.get(name);
-}
-
-/** The literal datatype of a prefixed name; `undefined` for `rdf:langString`. */
-export function literalDatatypeOfPrefixed(
-  prefixed: SupportedRdfLiteralDatatype,
-): LiteralDatatype | undefined {
-  return byPrefixed.get(prefixed);
-}
-
-/** The literal datatype of an IRI; `undefined` for any other datatype. */
-export function literalDatatypeOfIri(iri: string): LiteralDatatype | undefined {
-  return byIri.get(iri);
-}
 
 /**
  * The value of a literal of `datatype` as HD writes it: a lexical form, or in the legacy style a

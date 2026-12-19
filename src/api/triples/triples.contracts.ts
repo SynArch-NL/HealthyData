@@ -31,6 +31,7 @@ import {
   TRIPLE_MAX_OFFSET,
 } from '../../infrastructure/onedb-triples/triple.types';
 import { TRIPLE_RAW_DATATYPES } from '../../domain/triples/triple-values';
+import { ONE_DB_VALUE_MAPPINGS } from '../../infrastructure/onedb-values/one-db-value.mapping';
 import type {
   OneDbDataTypeName,
   SupportedPrimitiveValue,
@@ -402,24 +403,7 @@ export class TripleValueResponseDto {
   dataTypeId!: number;
 
   @ApiProperty({
-    enum: [
-      'dtShort',
-      'dtInt',
-      'dtLong',
-      'dtDecimal',
-      'dtInteger',
-      'dtFloat',
-      'dtDouble',
-      'dtDate',
-      'dtTime',
-      'dtDateTime',
-      'dtString',
-      'dtBoolean',
-      'dtBinary',
-      'dtIri',
-      'dtTypedLiteral',
-      'dtLangString',
-    ],
+    enum: ONE_DB_VALUE_MAPPINGS.map((mapping) => mapping.dataType),
     description:
       'The typed value table that holds the value. Each table holds one RDF term kind: IRIs in dtIri, xsd:string literals in dtString, literals of another datatype without a table of their own (such as xsd:anyURI) in dtTypedLiteral, language-tagged literals in dtLangString.',
   })

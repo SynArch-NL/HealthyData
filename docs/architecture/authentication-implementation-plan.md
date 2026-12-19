@@ -489,7 +489,7 @@ The plan treats this as the normal case. Three hosts (application API, HD, Postg
 
 ## Coordination with consumers
 
-Every application that uses HD is affected by phase 0, 1, 1b and 2, and the consumers follow HD's `main` closely: their CI clones it, and their Docker stacks build it from `main` or from a local working copy. A change that enforces TLS or authentication therefore reaches them on their next build, not on a release they pick. The consumers keep their own impact analysis and plan in their own repositories; HD records only the rules of the game.
+Every application that uses HD is affected by phase 0, 1, 1b and 2, and the consumers follow HD's `main` closely: their CI clones it, and their Docker stacks build it from `main` or from a local working copy. A change that enforces TLS or authentication therefore reaches them on their next build, not on a release they pick. The consumers keep their own impact analysis and plan in their own repositories; HD records only the rules of the game. The known consumers, and per change their confirmation, are listed in the pinned issue [#241](https://github.com/SynArch-NL/HealthyData/issues/241); the documents name no consumer.
 
 Rules that HD commits to:
 

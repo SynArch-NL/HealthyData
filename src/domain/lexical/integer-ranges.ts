@@ -1,7 +1,7 @@
 /**
  * The ranges of the bounded XSD integer types, which are also those of PostgreSQL's `smallint`,
- * `integer` and `bigint`, the columns that store them. The XSD parsers and the storage mapping both
- * check them.
+ * `integer` and `bigint`, the columns that store them. The parses of the datatype registry check
+ * them (`datatypes/literal-datatypes.ts`); the storage mapping trusts what they give (#140).
  */
 export const SHORT_MIN = -32768n;
 export const SHORT_MAX = 32767n;

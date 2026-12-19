@@ -100,6 +100,39 @@ describe('validation request mapper', () => {
     ]);
   });
 
+  // #140: an sh:in value is parsed as the object of a triple is, so it has the canonical form of
+  // the value that a write stores, and a form that a write refuses is refused here too.
+  it('gives an sh:in value the canonical form of its datatype, and refuses what a write refuses', () => {
+    const inValues = (...values: object[]) =>
+      toShapeDefinition({
+        id: 'https://example.org/shapes/S',
+        targetClass: 'https://example.org/C',
+        properties: [{ path: 'https://example.org/p', in: values }],
+      }).properties[0]?.in;
+
+    expect(
+      inValues(
+        { term: '"1.50"^^xsd:decimal' },
+        { type: 'decimal', value: '+01.50' },
+        { type: 'time', value: '13:45:00.100' },
+        { type: 'boolean', value: '1' },
+      ),
+    ).toEqual([
+      { rdfTermType: 'literal', rawValue: '1.5', rdfDatatype: 'xsd:decimal' },
+      { rdfTermType: 'literal', rawValue: '1.5', rdfDatatype: 'xsd:decimal' },
+      { rdfTermType: 'literal', rawValue: '13:45:00.1', rdfDatatype: 'xsd:time' },
+      { rdfTermType: 'literal', rawValue: true, rdfDatatype: 'xsd:boolean' },
+    ]);
+    for (const [value, message] of [
+      [{ type: 'boolean', value: 'TRUE' }, 'shape property in-value must be a valid xsd:boolean'],
+      [{ term: '"0x1F"^^xsd:double' }, 'shape property in-value.value must be a finite double'],
+      [{ type: 'decimal', value: 0.0000001 }, 'shape property in-value must be a JSON number that'],
+    ] as const) {
+      expect(() => inValues(value), JSON.stringify(value)).toThrow(BadRequestException);
+      expect(() => inValues(value), JSON.stringify(value)).toThrow(message);
+    }
+  });
+
   it('rejects shapes where minCount exceeds maxCount', () => {
     expect(() =>
       toShapeDefinition({

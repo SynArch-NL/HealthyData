@@ -8,7 +8,7 @@ import {
   type LiteralDatatype,
   type LiteralValue,
 } from '../../domain/datatypes/literal-datatypes';
-import { LEXICAL_PATTERNS } from '../../domain/datatypes/lexical-patterns';
+import { LEXICAL_PATTERNS, trimXsdWhitespace } from '../../domain/datatypes/lexical-patterns';
 import { normalizeRdfDatatype } from '../../domain/rdf/rdf-datatype-registry';
 import { normalizeLanguageTag } from '../../domain/rdf/rdf-language-tag';
 import type {
@@ -202,24 +202,19 @@ function parseTurtleLikeTerm(
     return parseQuotedLiteralTerm(normalizedTerm, fieldName);
   }
 
-  // Turtle's bare literals: `true` and `false` are booleans, digits an integer.
-  if (normalizedTerm === 'true' || normalizedTerm === 'false') {
-    return literalInput(
-      literalDatatypeOfPrefixed('xsd:boolean')!,
-      normalizedTerm,
-      `${fieldName}.term`,
-    );
+  // Turtle's bare literals: `true` and `false` are booleans, digits an integer. They are lexical
+  // forms, so only XSD's whitespace goes, as in the other styles: `trim()` also removes a no-break
+  // space, which makes no such form in any style (#140).
+  const token = trimXsdWhitespace(term);
+  if (token === 'true' || token === 'false') {
+    return literalInput(literalDatatypeOfPrefixed('xsd:boolean')!, token, `${fieldName}.term`);
   }
 
-  if (LEXICAL_PATTERNS.integer.test(normalizedTerm)) {
-    return literalInput(
-      literalDatatypeOfPrefixed('xsd:integer')!,
-      normalizedTerm,
-      `${fieldName}.term`,
-    );
+  if (LEXICAL_PATTERNS.integer.test(token)) {
+    return literalInput(literalDatatypeOfPrefixed('xsd:integer')!, token, `${fieldName}.term`);
   }
 
-  if (LEXICAL_PATTERNS.floatingPoint.test(normalizedTerm)) {
+  if (LEXICAL_PATTERNS.floatingPoint.test(token)) {
     throw new BadRequestException(
       `${fieldName}.term uses a non-integer numeric Turtle literal; use an explicit datatype such as xsd:decimal, xsd:float or xsd:double if that is intended`,
     );

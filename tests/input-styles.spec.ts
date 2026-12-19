@@ -80,6 +80,20 @@ const CASES: Record<string, Case> = {
   'the boolean "TRUE"': typed('boolean', 'TRUE', 400),
   'the boolean "True"': typed('boolean', 'True', 400),
   'the boolean "yes"': typed('boolean', 'yes', 400),
+  // XSD's whitespace is tab, line feed, carriage return and space: no style takes a lexical form
+  // with a no-break space or a byte order mark at an end, a bare term token included.
+  'the integer "\\u00A042\\u00A0"': {
+    legacy: { type: 'integer', value: '\u00A042\u00A0' },
+    term: '\u00A042\u00A0',
+    structured: literal('\u00A042\u00A0', 'xsd:integer'),
+    stored: 400,
+  },
+  'the boolean "true\\uFEFF"': {
+    legacy: { type: 'boolean', value: 'true\uFEFF' },
+    term: 'true\uFEFF',
+    structured: literal('true\uFEFF', 'xsd:boolean'),
+    stored: 400,
+  },
   // Decision 3: numbers follow their XSD lexical forms; Number() no longer decides.
   'the double "0x1F"': typed('double', '0x1F', 400),
   'the float "0x1F"': typed('float', '0x1F', 400),

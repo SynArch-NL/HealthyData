@@ -286,7 +286,9 @@ export function literals(source: Source, pattern: RegExp): string[] {
 /**
  * Each regular expression, string or template of src/ outside `home` that holds the text of one of
  * `patterns` without its anchors (`^`, `$`): a copy of a lexical form that its declaration in
- * `home` should give. One line per copy: the file and the name of the pattern.
+ * `home` should give. A template is read as it is cooked, where an ordinary template's `\\d` is
+ * `\d`, and as it is written, as a `String.raw` template gives it. One line per copy: the file and
+ * the name of the pattern.
  */
 export function patternCopies(
   source: Source,
@@ -298,13 +300,16 @@ export function patternCopies(
   );
   return collect(source, (node, path) => {
     if (path === home) return undefined;
-    let text: string;
-    if (ts.isRegularExpressionLiteral(node)) text = node.text.slice(1, node.text.lastIndexOf('/'));
-    else if (ts.isStringLiteral(node)) text = node.text;
+    let texts: string[];
+    if (ts.isRegularExpressionLiteral(node))
+      texts = [node.text.slice(1, node.text.lastIndexOf('/'))];
+    else if (ts.isStringLiteral(node)) texts = [node.text];
     else if (ts.isNoSubstitutionTemplateLiteral(node) || ts.isTemplateLiteralToken(node))
-      text = node.rawText ?? node.text;
+      texts = [node.text, node.rawText ?? node.text];
     else return undefined;
-    return bodies.filter(([, body]) => text.includes(body)).map(([name]) => `${path}: ${name}`);
+    return bodies
+      .filter(([, body]) => texts.some((text) => text.includes(body)))
+      .map(([name]) => `${path}: ${name}`);
   });
 }
 

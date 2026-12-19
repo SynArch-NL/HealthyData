@@ -94,8 +94,8 @@ export class TripleService {
           deletedTriples.length !== deleted.size
         )
           throw new ConflictException('Deleted triples are missing or duplicated');
-        // The terms as the commit stores and reads them back, so the dry run judges the same forms,
-        // refuses what storage refuses, and hashes the subjects as stored.
+        // The terms as the commit stores and reads them back, so the dry run judges the same forms
+        // and hashes the subjects as stored. The API's parse refused what storage cannot hold.
         const inserts = await this.planInserts(request.insert, executor);
         // HD's reserved namespace is not for the API to delete from either.
         if (

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  collapseWhitespace,
   LEXICAL_PATTERNS,
+  trimXsdWhitespace,
 } from '../../../src/domain/datatypes/lexical-patterns';
 import {
   IRI_TERMS,
@@ -13,14 +13,12 @@ import {
   literalDatatypeOfPrefixed,
   parseLiteralValue,
   TYPED_LITERAL_DATATYPES,
-  TYPED_LITERAL_STORAGE,
   type LiteralDatatype,
   type LiteralValue,
 } from '../../../src/domain/datatypes/literal-datatypes';
 import { InvalidValueError } from '../../../src/domain/invalid-value.error';
 import { TRIPLE_RAW_DATATYPES } from '../../../src/domain/triples/triple-values';
 import { SUPPORTED_RDF_LITERAL_DATATYPES } from '../../../src/domain/rdf/rdf-datatype-registry';
-import { ONE_DB_VALUE_MAPPINGS } from '../../../src/infrastructure/onedb-values/one-db-value.mapping';
 
 const XSD = 'http://www.w3.org/2001/XMLSchema#';
 const datatype = (prefixed: string): LiteralDatatype =>
@@ -75,18 +73,6 @@ describe('the registry of literal datatypes (#140)', () => {
     expect(literalDatatypeOfPrefixed(LANG_STRING_LITERALS.prefixed)).toBeUndefined();
   });
 
-  it('names the tables of the storage mapping, until part 2 of #140 derives them from it', () => {
-    const tables = new Map(ONE_DB_VALUE_MAPPINGS.map((m) => [m.dataTypeId, m.tableName]));
-    const storages = [
-      ...LITERAL_DATATYPES.map((row) => row.storage),
-      TYPED_LITERAL_STORAGE,
-      IRI_TERMS.storage,
-      LANG_STRING_LITERALS.storage,
-    ];
-    for (const storage of storages) expect(tables.get(storage.dataTypeId)).toBe(storage.table);
-    expect(new Set(storages.map((storage) => storage.dataTypeId)).size).toBe(tables.size);
-  });
-
   // The canonical form is what HD reads back, and the validator looks a stored literal up by it.
   it.each([
     ['xsd:string', ' a  b ', ' a  b '],
@@ -106,6 +92,9 @@ describe('the registry of literal datatypes (#140)', () => {
     ['xsd:float', '-.5', '-0.5'],
     ['xsd:date', '2026-04-15', '2026-04-15'],
     ['xsd:time', '13:45:00.100', '13:45:00.1'],
+    ['xsd:time', '13:45:00.100000', '13:45:00.1'],
+    // Only the trailing zeros go, not a zero inside the fraction (#122).
+    ['xsd:time', '13:45:00.120300', '13:45:00.1203'],
     ['xsd:time', '13:45:00.000', '13:45:00'],
     ['xsd:dateTime', '2026-04-15T15:45:00+02:00', '2026-04-15T13:45:00.000Z'],
     ['xsd:hexBinary', '0aFf', '0AFF'],
@@ -120,8 +109,10 @@ describe('the registry of literal datatypes (#140)', () => {
     },
   );
 
-  it('collapses whitespace as XSD does, for every datatype but xsd:string', () => {
-    expect(collapseWhitespace('\t a \r\n  b \n')).toBe('a b');
+  it('removes XSD whitespace at both ends, for every datatype but xsd:string', () => {
+    expect(trimXsdWhitespace('\t a \r\n  b \n')).toBe('a \r\n  b');
+    expect(trimXsdWhitespace(' \n')).toBe('');
+    expect(trimXsdWhitespace('\u00a0a\ufeff')).toBe('\u00a0a\ufeff');
     expect(parse('xsd:integer', '\n 42\t')).toBe(42);
     expect(parse('xsd:date', ' 2026-04-15\r\n')).toBe('2026-04-15');
     expect(parse('xsd:string', '\n 42\t')).toBe('\n 42\t');
@@ -129,7 +120,30 @@ describe('the registry of literal datatypes (#140)', () => {
     expect(refusal('xsd:boolean', '\u00a0true')).toBe(
       'object.value must be a valid xsd:boolean lexical form: true, false, 1 or 0',
     );
+    // No lexical form but a string's holds whitespace inside, so XSD's collapse gives the same verdict.
     expect(refusal('xsd:integer', '4 2')).toBe('object.value must be a whole-number string');
+    expect(refusal('xsd:boolean', ' tr\tue ')).toBe(
+      'object.value must be a valid xsd:boolean lexical form: true, false, 1 or 0',
+    );
+  });
+
+  // Replacing every run of whitespace took about half a second on 8 MiB of " a"; an end-anchored
+  // regex such as /[\t\n\r ]+$/ would take seconds on a long run of spaces (#140).
+  it('removes the whitespace at the ends in linear time, also of a value of many runs or one long run', () => {
+    const size = 8 * 1024 * 1024;
+    const started = performance.now();
+    expect(refusal('xsd:integer', ' a'.repeat(size / 2))).toBe(
+      'object.value must be a whole-number string',
+    );
+    expect(refusal('xsd:double', `${' '.repeat(size)}1 a`)).toBe(
+      'object.value must be a finite double lexical form',
+    );
+    expect(parse('xsd:integer', `${' '.repeat(size)}1${'\t'.repeat(size)}`)).toBe(1);
+    // A run inside, which an end-anchored regex tries from each of its positions: seconds for this one.
+    expect(refusal('xsd:integer', `1${' '.repeat(64 * 1024)}a`)).toBe(
+      'object.value must be a whole-number string',
+    );
+    expect(performance.now() - started).toBeLessThan(250);
   });
 
   // The owner's decision 2 of #140: XSD's four forms, case-sensitive; a JSON boolean in the legacy style.
@@ -149,25 +163,24 @@ describe('the registry of literal datatypes (#140)', () => {
     expect(refusal('xsd:boolean', 1)).toBe('object.value must be a boolean-compatible value');
   });
 
-  // The owner's decision 3 of #140: the lexical form decides, not JavaScript's Number().
-  it.each([
-    '0x1F',
-    '0b11',
-    '0o7',
-    'Infinity',
-    '-Infinity',
-    'INF',
-    '-INF',
-    'NaN',
-    '1_000',
-    '1e',
-    'e3',
-    '.',
-    '1,5',
-  ])('refuses the double and the float %j, which Number() reads otherwise', (form) => {
-    expect(refusal('xsd:double', form)).toBe('object.value must be a finite double lexical form');
-    expect(refusal('xsd:float', form)).toBe('object.value must be a finite float lexical form');
-  });
+  // The owner's decision 3 of #140: the lexical form decides, not JavaScript's Number(), which reads
+  // these as finite numbers (0x1F is 31): HD stored them before.
+  it.each(['0x1F', '0b11', '0o7', ' 0X1f '])(
+    'refuses the double and the float %j, which Number() reads as a number',
+    (form) => {
+      expect(refusal('xsd:double', form)).toBe('object.value must be a finite double lexical form');
+      expect(refusal('xsd:float', form)).toBe('object.value must be a finite float lexical form');
+    },
+  );
+
+  // Number() gives these NaN or an infinity, which HD refused before as well (#182).
+  it.each(['Infinity', '-Infinity', 'INF', '-INF', 'NaN', '1_000', '1e', 'e3', '.', '1,5'])(
+    'refuses the double and the float %j, which is no finite XSD form',
+    (form) => {
+      expect(refusal('xsd:double', form)).toBe('object.value must be a finite double lexical form');
+      expect(refusal('xsd:float', form)).toBe('object.value must be a finite float lexical form');
+    },
+  );
 
   it.each(['0x1F', '1e3', '1.5', '', 'one', '١٢'])(
     'refuses the integers %j of no XSD integer form',
@@ -223,6 +236,18 @@ describe('the registry of literal datatypes (#140)', () => {
     expect(refusal('xsd:decimal', value)).toBe(
       `object.value must be a JSON number that JavaScript writes without an exponent, not ${String(value)}; send such a decimal as a string lexical form`,
     );
+  });
+
+  // JavaScript holds an integer above 2^53 - 1 rounded: 12345678901234567890 reads as
+  // 12345678901234567000, which HD stored as a decimal. The integer types refused it already.
+  it('refuses a JSON number as a decimal beyond the safe integers, as the integer types do', () => {
+    for (const value of [12345678901234567890, -9007199254740992, 2 ** 60])
+      expect(refusal('xsd:decimal', value), String(value)).toBe(
+        'object.value must use a string lexical form for xsd:decimal values outside the safe integer range',
+      );
+    expect(parse('xsd:decimal', Number.MAX_SAFE_INTEGER)).toBe('9007199254740991');
+    expect(parse('xsd:decimal', -4503599627370495.5)).toBe('-4503599627370495.5');
+    expect(parse('xsd:decimal', '12345678901234567890')).toBe('12345678901234567890');
   });
 
   it('refuses each datatype outside its range or calendar, naming the field', () => {

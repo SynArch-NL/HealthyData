@@ -38,8 +38,8 @@ export function isCalendarDate(year: number, month: number, day: number): boolea
 /**
  * Validates an `xsd:dateTime` against its lexical form, with a time zone (`Z` or `±hh:mm`) and a
  * year from 0001 to 9999, and returns the instant in UTC in its canonical form, to the millisecond:
- * `YYYY-MM-DDThh:mm:ss.fffZ`. `24:00:00` is the start of the next day, as XSD defines. `value` has
- * had XSD's whitespace collapse: the registry's parse of `xsd:dateTime` calls this.
+ * `YYYY-MM-DDThh:mm:ss.fffZ`. `24:00:00` is the start of the next day, as XSD defines. `value` is
+ * without XSD's whitespace at its ends: the registry's parse of `xsd:dateTime` calls this.
  */
 export function normalizeAndValidateDateTimeLiteral(value: string, fieldName: string): string {
   if (value.length === 0) {

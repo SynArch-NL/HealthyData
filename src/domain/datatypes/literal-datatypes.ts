@@ -18,20 +18,10 @@ import {
   type SupportedRdfLiteralDatatype,
 } from '../rdf/rdf-datatype-registry';
 import type { TripleRawDatatype, TripleStoredDatatype } from '../triples/triple-values';
-import { collapseWhitespace, LEXICAL_PATTERNS } from './lexical-patterns';
+import { LEXICAL_PATTERNS, trimXsdWhitespace } from './lexical-patterns';
 
 /** The value of a literal as HD writes it: what the parse of its datatype gives. */
 export type LiteralValue = boolean | number | string;
-
-/**
- * Where the values of a datatype are stored: their row of `dataTypes`, their typed value table and
- * the type of its `value` column.
- */
-export interface ValueStorage {
-  readonly dataTypeId: number;
-  readonly table: string;
-  readonly columnType: string;
-}
 
 /**
  * A literal datatype of HD: one definition for every input style, the query filters, the legacy
@@ -45,11 +35,12 @@ export interface LiteralDatatype {
   readonly legacyNames: readonly TripleRawDatatype[];
   /** The `type` of a parsed value: the first legacy name, or `typedLiteral`. */
   readonly storedAs: TripleStoredDatatype;
-  readonly storage: ValueStorage;
   /**
    * The value of a lexical form, in its canonical form, as HD writes it; an `InvalidValueError`
    * whose message names `field` when the datatype has no such form or HD does not store it. Every
-   * datatype but `xsd:string` collapses whitespace first, as XSD does.
+   * datatype but `xsd:string` and `xsd:anyURI` first removes XSD's whitespace at both ends
+   * ({@link trimXsdWhitespace}), which gives the verdict of XSD's whitespace collapse. `xsd:anyURI`
+   * trims as an IRI does, with JavaScript's `trim()`, which removes any whitespace (ADR 0009).
    */
   parse(lexicalForm: string, field: string): LiteralValue;
   /** The value of a JSON number or boolean in the legacy `value` field, as `parse` gives it. */
@@ -64,7 +55,7 @@ export interface LiteralDatatype {
 const BOOLEAN_FORMS = 'true, false, 1 or 0';
 
 function parseBoolean(lexicalForm: string, field: string): boolean {
-  const form = collapseWhitespace(lexicalForm);
+  const form = trimXsdWhitespace(lexicalForm);
   if (!LEXICAL_PATTERNS.boolean.test(form)) {
     throw new InvalidValueError(
       `${field} must be a valid xsd:boolean lexical form: ${BOOLEAN_FORMS}`,
@@ -75,7 +66,7 @@ function parseBoolean(lexicalForm: string, field: string): boolean {
 
 /** The canonical digits of an integer lexical form: no `+`, no leading zeros, no `-0`. */
 function integerDigits(lexicalForm: string, field: string, datatype: string): string {
-  const form = collapseWhitespace(lexicalForm);
+  const form = trimXsdWhitespace(lexicalForm);
   if (!LEXICAL_PATTERNS.integer.test(form)) {
     throw new InvalidValueError(`${field} must be a whole-number string`);
   }
@@ -132,7 +123,7 @@ function integerParses(datatype: string, value: (digits: string, field: string) 
 }
 
 function parseDecimal(lexicalForm: string, field: string): string {
-  const form = collapseWhitespace(lexicalForm);
+  const form = trimXsdWhitespace(lexicalForm);
   if (!LEXICAL_PATTERNS.decimal.test(form)) {
     throw new InvalidValueError(`${field} must be a valid xsd:decimal lexical form`);
   }
@@ -152,7 +143,12 @@ function parseDecimal(lexicalForm: string, field: string): string {
   return canonical;
 }
 
-/** A JSON number as a decimal: JavaScript's own form of it, when that has no exponent. */
+/**
+ * A JSON number as a decimal: JavaScript's own form of it, when that has no exponent and its
+ * magnitude is a safe integer at most. Above that JavaScript holds the integer part rounded, so
+ * `12345678901234567890` would be stored as `12345678901234567000`; the integer types refuse such a
+ * JSON number too.
+ */
 function parseJsonDecimal(value: number | boolean, field: string): string {
   if (typeof value !== 'number') {
     throw new InvalidValueError(`${field} must be a decimal-compatible value`);
@@ -164,6 +160,11 @@ function parseJsonDecimal(value: number | boolean, field: string): string {
   if (!LEXICAL_PATTERNS.decimal.test(text)) {
     throw new InvalidValueError(
       `${field} must be a JSON number that JavaScript writes without an exponent, not ${text}; send such a decimal as a string lexical form`,
+    );
+  }
+  if (Math.abs(value) > Number.MAX_SAFE_INTEGER) {
+    throw new InvalidValueError(
+      `${field} must use a string lexical form for xsd:decimal values outside the safe integer range`,
     );
   }
   return parseDecimal(text, field);
@@ -211,7 +212,7 @@ function finiteAs(value: number, datatype: 'double' | 'float'): boolean {
 function floatingPointParses(datatype: 'double' | 'float') {
   return {
     parse: (lexicalForm: string, field: string): number => {
-      const form = collapseWhitespace(lexicalForm);
+      const form = trimXsdWhitespace(lexicalForm);
       if (form.length === 0) throw new InvalidValueError(`${field} must not be empty`);
       const value = LEXICAL_PATTERNS.floatingPoint.test(form) ? Number(form) : Number.NaN;
       if (!finiteAs(value, datatype)) {
@@ -232,7 +233,7 @@ function floatingPointParses(datatype: 'double' | 'float') {
 }
 
 function parseDate(lexicalForm: string, field: string): string {
-  const form = collapseWhitespace(lexicalForm);
+  const form = trimXsdWhitespace(lexicalForm);
   if (!LEXICAL_PATTERNS.date.test(form)) {
     throw new InvalidValueError(`${field} must use the lexical form YYYY-MM-DD`);
   }
@@ -244,7 +245,7 @@ function parseDate(lexicalForm: string, field: string): string {
 }
 
 function parseTime(lexicalForm: string, field: string): string {
-  const form = collapseWhitespace(lexicalForm);
+  const form = trimXsdWhitespace(lexicalForm);
   if (!LEXICAL_PATTERNS.time.test(form)) {
     throw new InvalidValueError(`${field} must use the lexical form HH:MM:SS or HH:MM:SS.ssssss`);
   }
@@ -258,7 +259,7 @@ function parseTime(lexicalForm: string, field: string): string {
 }
 
 function parseHexBinary(lexicalForm: string, field: string): string {
-  const form = collapseWhitespace(lexicalForm);
+  const form = trimXsdWhitespace(lexicalForm);
   if (!LEXICAL_PATTERNS.hexBinary.test(form)) {
     throw new InvalidValueError(
       `${field} must contain an even number of hexadecimal digits for datatype hexBinary`,
@@ -273,12 +274,6 @@ const stringOnly =
   (_value: number | boolean, field: string): never => {
     throw new InvalidValueError(`${field} ${message}`);
   };
-
-const storage = (dataTypeId: number, table: string, columnType: string): ValueStorage => ({
-  dataTypeId,
-  table,
-  columnType,
-});
 
 /** A datatype of the XSD namespace, by its local name; `canonical` is `String` unless given. */
 function xsd(
@@ -303,14 +298,12 @@ function xsd(
 export const LITERAL_DATATYPES: readonly LiteralDatatype[] = [
   xsd('string', {
     legacyNames: ['string'],
-    storage: storage(11, 'dtString', 'text'),
     // XSD preserves the whitespace of a string.
     parse: (lexicalForm) => lexicalForm,
     parseJson: stringOnly('must be a string for datatype string'),
   }),
   xsd('boolean', {
     legacyNames: ['boolean'],
-    storage: storage(12, 'dtBoolean', 'boolean'),
     parse: parseBoolean,
     parseJson: (value, field) => {
       if (typeof value !== 'boolean') {
@@ -322,75 +315,61 @@ export const LITERAL_DATATYPES: readonly LiteralDatatype[] = [
   }),
   xsd('short', {
     legacyNames: ['short'],
-    storage: storage(1, 'dtShort', 'smallint'),
     ...integerParses('xsd:short', (digits, field) =>
       Number(inRange(digits, field, 'xsd:short', SHORT_MIN, SHORT_MAX)),
     ),
   }),
   xsd('int', {
     legacyNames: ['int'],
-    storage: storage(2, 'dtInt', 'integer'),
     ...integerParses('xsd:int', (digits, field) =>
       Number(inRange(digits, field, 'xsd:int', INT_MIN, INT_MAX)),
     ),
   }),
   xsd('long', {
     legacyNames: ['long'],
-    storage: storage(3, 'dtLong', 'bigint'),
     ...integerParses('xsd:long', (digits, field) =>
       numberOrDigits(String(inRange(digits, field, 'xsd:long', LONG_MIN, LONG_MAX))),
     ),
   }),
   xsd('integer', {
     legacyNames: ['integer'],
-    storage: storage(5, 'dtInteger', 'numeric'),
     ...integerParses('xsd:integer', numberOrDigits),
   }),
   xsd('decimal', {
     legacyNames: ['decimal', 'numeric'],
-    storage: storage(4, 'dtDecimal', 'numeric'),
     parse: parseDecimal,
     parseJson: parseJsonDecimal,
   }),
   xsd('double', {
     legacyNames: ['double'],
-    storage: storage(7, 'dtDouble', 'double precision'),
     ...floatingPointParses('double'),
   }),
   xsd('float', {
     legacyNames: ['float'],
-    storage: storage(6, 'dtFloat', 'real'),
     ...floatingPointParses('float'),
   }),
   xsd('date', {
     legacyNames: ['date'],
-    storage: storage(8, 'dtDate', 'date'),
     parse: parseDate,
     parseJson: stringOnly('must be a string lexical form for datatype date'),
   }),
   xsd('time', {
     legacyNames: ['time'],
-    storage: storage(9, 'dtTime', 'time'),
     parse: parseTime,
     parseJson: stringOnly('must be a string lexical form for datatype time'),
   }),
   xsd('dateTime', {
     legacyNames: ['dateTime'],
-    storage: storage(10, 'dtDateTime', 'timestamp'),
     parse: (lexicalForm, field) =>
-      normalizeAndValidateDateTimeLiteral(collapseWhitespace(lexicalForm), field),
+      normalizeAndValidateDateTimeLiteral(trimXsdWhitespace(lexicalForm), field),
     parseJson: stringOnly('must be a string lexical form for datatype dateTime'),
   }),
   xsd('hexBinary', {
     legacyNames: ['hexBinary'],
-    storage: storage(13, 'dtBinary', 'bytea'),
     parse: parseHexBinary,
     parseJson: stringOnly('must be a string lexical form for datatype hexBinary'),
   }),
 ];
-
-/** Literals of a datatype without a table of its own, with their datatype IRI (ADR 0002). */
-export const TYPED_LITERAL_STORAGE = storage(15, 'dtTypedLiteral', 'text');
 
 /**
  * The typed literal datatypes that the API takes: `xsd:anyURI`, which may be relative and empty, as
@@ -399,7 +378,6 @@ export const TYPED_LITERAL_STORAGE = storage(15, 'dtTypedLiteral', 'text');
 export const TYPED_LITERAL_DATATYPES: readonly LiteralDatatype[] = [
   xsd('anyURI', {
     legacyNames: [],
-    storage: TYPED_LITERAL_STORAGE,
     parse: normalizeAndValidateIriReference,
     parseJson: stringOnly('must be a string lexical form for datatype anyURI'),
   }),
@@ -408,7 +386,6 @@ export const TYPED_LITERAL_DATATYPES: readonly LiteralDatatype[] = [
 /** IRIs, the legacy `uri`: absolute, and following the IRI grammar (ADR 0009). */
 export const IRI_TERMS = {
   legacyNames: ['uri'] as readonly TripleRawDatatype[],
-  storage: storage(14, 'dtIri', 'text'),
   parse(value: LiteralValue, field: string): string {
     if (typeof value !== 'string') {
       throw new InvalidValueError(`${field} must be a string for datatype uri`);
@@ -421,7 +398,6 @@ export const IRI_TERMS = {
 export const LANG_STRING_LITERALS = {
   prefixed: 'rdf:langString' as SupportedRdfLiteralDatatype,
   iri: RDF_LANG_STRING_IRI,
-  storage: storage(16, 'dtLangString', 'text'),
 } as const;
 
 const byLegacyName = new Map(

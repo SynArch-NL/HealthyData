@@ -36,7 +36,7 @@ export async function storeTripleBelowTheApi(
 }
 
 /**
- * Stores an IRI as SQL outside the API can, past the storage mapping and its IRI grammar (ADR 0009),
+ * Stores an IRI as SQL outside the API can, past the API's parse and its IRI grammar (ADR 0009),
  * and returns its `valueList` row.
  */
 export async function storeIriBelowTheMapping(

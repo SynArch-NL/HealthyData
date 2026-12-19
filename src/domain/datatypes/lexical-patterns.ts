@@ -5,7 +5,7 @@ const DECIMAL = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/;
  * The lexical forms of the literal datatypes that HD stores in a table of their own, each declared
  * once (#140): the parses of `literal-datatypes.ts` take them, and so does any other code that
  * reads such a form. `tests/source-rules.spec.ts` fails on a copy elsewhere in `src/`. Each is
- * matched after XSD's whitespace collapse ({@link collapseWhitespace}).
+ * matched after XSD's whitespace at both ends is removed ({@link trimXsdWhitespace}).
  */
 export const LEXICAL_PATTERNS = {
   /** `xsd:boolean`, case-sensitive. */
@@ -31,10 +31,23 @@ export const LEXICAL_PATTERNS = {
 } as const;
 
 /**
- * XSD's whitespace collapse, which every datatype of the registry but `xsd:string` applies before
- * its lexical form is checked: a tab, line feed or carriage return becomes a space, a run of spaces
- * one space, and the spaces at both ends go.
+ * The value without XSD's whitespace (tab, line feed, carriage return and space) at both ends, as
+ * the parse of each datatype of the registry takes it, except `xsd:string`, which keeps its
+ * whitespace, and `xsd:anyURI`, which trims as an IRI does (ADR 0009). It gives the verdict of
+ * XSD's whitespace collapse: no lexical form here holds whitespace inside, so a value with
+ * whitespace inside is refused with or without the collapse. Other whitespace, such as a no-break
+ * space, stays. A scan, not a regular expression: `/[\t\n\r ]+$/` tries every position of a long
+ * run of spaces inside a value, and replacing every run takes long on a value of many short runs.
  */
-export function collapseWhitespace(value: string): string {
-  return value.replace(/[\t\n\r ]+/g, ' ').replace(/^ | $/g, '');
+export function trimXsdWhitespace(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && isXsdWhitespace(value.charCodeAt(start))) start++;
+  while (end > start && isXsdWhitespace(value.charCodeAt(end - 1))) end--;
+  return start === 0 && end === value.length ? value : value.slice(start, end);
+}
+
+/** Tab, line feed, carriage return or space. */
+function isXsdWhitespace(code: number): boolean {
+  return code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0d;
 }

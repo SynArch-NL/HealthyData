@@ -347,7 +347,8 @@ describe('The rules for the code of src/', () => {
         export const b = new RegExp('^(?:true|false|1|0)$', 'i');
         export const c = String.raw\`\\d{4}-\\d{2}-\\d{2}T\\d{2}\`;
         export const d = /^\\d+$/;
-        export const e = '[+-]?(?:\\\\d+(?:\\\\.\\\\d*)?|\\\\.\\\\d+)';`,
+        export const e = '[+-]?(?:\\\\d+(?:\\\\.\\\\d*)?|\\\\.\\\\d+)';
+        export const f = new RegExp(\`^\\\\d{2}:\\\\d{2}:\\\\d{2}(?:\\\\.\\\\d{1,6})?$\`);`,
       'src/api/logs.sample.ts': `
         import { ConsoleLogger, Logger } from '@nestjs/common';
         import { boundedText, escapeLogText, stackForLog } from '../common/log-text';
@@ -470,7 +471,7 @@ describe('The rules for the code of src/', () => {
       [
         'lexical forms',
         lexicalCopies,
-        ['boolean', 'date', 'decimal', 'integer'].map(
+        ['boolean', 'date', 'decimal', 'integer', 'time'].map(
           (name) => `src/api/patterns.sample.ts: ${name}`,
         ),
       ],

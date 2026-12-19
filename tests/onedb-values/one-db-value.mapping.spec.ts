@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  IRI_TERMS,
   LITERAL_DATATYPES,
   parseLiteralValue,
+  TYPED_LITERAL_DATATYPES,
 } from '../../src/domain/datatypes/literal-datatypes';
 import type { ValueStorageInput } from '../../src/infrastructure/onedb-values/one-db-value.types';
 import {
@@ -27,6 +27,28 @@ const SAMPLES: Record<string, string> = {
   'xsd:time': '13:45:00.10',
   'xsd:dateTime': '2026-04-15T15:45:00+02:00',
   'xsd:hexBinary': '0a',
+  'xsd:anyURI': '../a',
+};
+
+/**
+ * The table of each row of the registry. The storage mapping decides it, not the registry: storage
+ * stays out of `src/domain` (#140, #143).
+ */
+const TABLES: Record<string, string> = {
+  'xsd:string': 'dtString',
+  'xsd:boolean': 'dtBoolean',
+  'xsd:short': 'dtShort',
+  'xsd:int': 'dtInt',
+  'xsd:long': 'dtLong',
+  'xsd:integer': 'dtInteger',
+  'xsd:decimal': 'dtDecimal',
+  'xsd:double': 'dtDouble',
+  'xsd:float': 'dtFloat',
+  'xsd:date': 'dtDate',
+  'xsd:time': 'dtTime',
+  'xsd:dateTime': 'dtDateTime',
+  'xsd:hexBinary': 'dtBinary',
+  'xsd:anyURI': 'dtTypedLiteral',
 };
 
 describe('OneDB value mapping', () => {
@@ -178,22 +200,29 @@ describe('OneDB value mapping', () => {
   });
 
   // #140: the parse of the datatype checks a value once; the mapping writes what it gives.
-  it('writes the value that the parse of its datatype gave, for each legacy type', () => {
-    for (const datatype of LITERAL_DATATYPES) {
-      for (const type of datatype.legacyNames) {
-        const lexicalForm = SAMPLES[datatype.prefixed]!;
-        const resolved = resolveOneDbWriteMapping({
+  it('maps every row of the registry, by each name of its type, to its table of the mapping', () => {
+    const rows = [...LITERAL_DATATYPES, ...TYPED_LITERAL_DATATYPES];
+    expect(Object.keys(TABLES)).toEqual(rows.map((datatype) => datatype.prefixed));
+    for (const datatype of rows) {
+      const value = parseLiteralValue(datatype, SAMPLES[datatype.prefixed]!, 'object');
+      for (const type of new Set([datatype.storedAs, ...datatype.legacyNames])) {
+        const { mapping } = resolveOneDbWriteMapping({
           type,
-          value: parseLiteralValue(datatype, lexicalForm, 'object'),
+          value,
+          ...(type === 'typedLiteral' ? { datatype: datatype.iri } : {}),
         } as ValueStorageInput);
-        expect(resolved.mapping, type).toMatchObject({
-          dataTypeId: datatype.storage.dataTypeId,
-          tableName: datatype.storage.table,
-        });
+        expect(ONE_DB_VALUE_MAPPINGS, `${datatype.prefixed} as ${type}`).toContain(mapping);
+        expect(mapping.tableName, `${datatype.prefixed} as ${type}`).toBe(
+          TABLES[datatype.prefixed],
+        );
       }
     }
-    expect(resolveOneDbWriteMapping({ type: 'uri', value: 'urn:x' }).mapping.dataTypeId).toBe(
-      IRI_TERMS.storage.dataTypeId,
+    // With IRIs and language-tagged literals beside the rows, every table of the mapping is used.
+    const iri = resolveOneDbWriteMapping({ type: 'uri', value: 'urn:x' }).mapping.tableName;
+    const langString = resolveOneDbWriteMapping({ type: 'langString', value: 'a', language: 'en' })
+      .mapping.tableName;
+    expect(new Set([...Object.values(TABLES), iri, langString])).toEqual(
+      new Set(ONE_DB_VALUE_MAPPINGS.map((mapping) => mapping.tableName)),
     );
   });
 

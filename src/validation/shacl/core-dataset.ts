@@ -3,6 +3,7 @@ import { Injectable, Inject } from '@nestjs/common';
 import { DatabaseService, type QueryExecutor } from '../../infrastructure/db/database.service';
 import { ValueReadService } from '../../infrastructure/onedb-values/value-read.service';
 import { ValueLookupService } from '../../infrastructure/onedb-values/value-lookup.service';
+import { resolveOneDbWriteMapping } from '../../infrastructure/onedb-values/one-db-value.mapping';
 import type { ValueStorageInput } from '../../infrastructure/onedb-values/one-db-value.types';
 import {
   IRI_TERMS,
@@ -189,7 +190,10 @@ export function shapeNodes(structure: readonly CoreTriple[]): Set<string> {
 @Injectable()
 export class CoreDatasetRepository {
   /** The valueList data type of the IRI table. */
-  private readonly iriDataTypeId = IRI_TERMS.storage.dataTypeId;
+  private readonly iriDataTypeId = resolveOneDbWriteMapping({
+    type: 'uri',
+    value: 'urn:healthydata:iri',
+  }).mapping.dataTypeId;
 
   constructor(
     @Inject(DatabaseService) private readonly database: DatabaseService,

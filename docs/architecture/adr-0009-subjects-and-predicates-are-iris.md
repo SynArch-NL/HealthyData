@@ -1,6 +1,6 @@
 # ADR 0009: Subjects and predicates are IRIs, and an IRI follows the IRI grammar
 
-- Status: accepted (2026-11-24; completed 2026-12-18; built 2026-12-19; amended 2026-12-19 for literals without a datatype, [#140](https://github.com/SynArch-NL/HealthyData/issues/140))
+- Status: accepted (2026-11-24; completed 2026-12-18; built 2026-12-19; amended 2026-12-19, [#140](https://github.com/SynArch-NL/HealthyData/issues/140): in the consequences for literals without a datatype, and in decision 2 for the storage mapping, which no longer checks the IRI grammar a second time)
 - Date: 2026-12-19
 - Related: [ADR 0002](adr-0002-one-table-per-rdf-term-kind.md) (the table of a value decides its term kind), [`docs/operations/terms-outside-the-iri-rules.md`](../operations/terms-outside-the-iri-rules.md), `src/domain/lexical/uri.ts`, [#123](https://github.com/SynArch-NL/HealthyData/issues/123), [#124](https://github.com/SynArch-NL/HealthyData/issues/124)
 

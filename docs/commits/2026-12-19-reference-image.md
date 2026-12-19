@@ -41,7 +41,7 @@ Documents:
 
 ## Remarks
 
-- Consumers: the owner decided (2026-12-18) that a consumer whose stacks seed under `production` drops the seed in a pull request of its own before this one merges. A stack that also runs HD's former `Dockerfile` with the working copy mounted and builds it at every start stops working with this change whatever happens to the seed, because the image runs as `node`. Such a consumer either moves to the image in a pull request that merges right after this one, or first, before this one merges, drops the seed and runs that container as root explicitly (`user: root`), and moves to the image afterwards.
+- Consumers: the owner decided (2026-12-18) that a consumer whose stacks seed under `production` drops the seed in a pull request of its own before this one merges. A stack that also runs HD's former `Dockerfile` with the working copy mounted and builds it at every start stops working with this change whatever happens to the seed, because the image runs as `node`. Such a consumer either moves to the image in a pull request that merges right after this one, or first, before this one merges, drops the seed and runs that container as root explicitly (`user: root`), and moves to the image afterwards. The owner chose the first on 2026-12-19: the consumer's pull request, which drops the seed with the move, merges right after this one. A consumer that builds HD with a Dockerfile of its own keeps working, and moves when it is ready.
 - The stack no longer follows a change to the working copy until `docker compose up --build`; `npm run dev` stays the development runner outside it, with the TypeScript 6 alias (#111).
 
 ## Merge of `main` after #236

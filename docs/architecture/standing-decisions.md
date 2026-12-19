@@ -1,0 +1,63 @@
+# Standing decisions
+
+Decisions that are in force but were taken without a record of their own: in passing, in a commit, or with the first version of a file. Each section states what holds and why, as far as a commit note, an ADR, an issue or the history of the repository records a reason; where none does, the section says so rather than supply one. The [decision index](README.md) links to every section.
+
+## One validation lock for every validated write
+
+Every validated write through the API, every dry run, every audit (`POST /validation/dataset`) and every legacy subject validation takes one PostgreSQL advisory lock, `pg_advisory_xact_lock(184702, 1)` (`validationLock` in `src/validation/shacl/core-dataset.ts`), before it writes and before the reads its validation relies on, and holds it until its transaction ends. SQL outside the API that writes must take the same lock (README, ["SHACL Core validation"](../../README.md#shacl-core-validation); [Erasing a stored value](../operations/erasing-values.md#4-erase-the-value)). The lock came with the first SHACL Core validation, on 2026-10-05.
+
+Why: a write is validated against the dataset it leaves behind. Two writes that each conform alone can violate a shape together, and without the lock both could commit ([commit note](../commits/2026-11-25-validation-lock-guard.md), [#133](https://github.com/SynArch-NL/HealthyData/issues/133)).
+
+What it costs: there is one lock per database, so the validated writes of every HD instance on that database run one at a time, each holding the lock for its whole transaction, its validation included, and an audit holds them back for its whole validation (README, ["Limits on waiting"](../../README.md#limits-on-waiting)). No record weighs this cost against another way to keep concurrent writes from violating the shapes together.
+
+## Exact versions of the validation worker's packages
+
+`package.json` pins the packages of the validation worker to one exact version each, not to a range: `shacl-engine`, `grapoi`, `@rdfjs/data-model`, `@rdfjs/dataset`, `@rdfjs/to-ntriples` and `ret`, which the worker imports, and `lodash` and `rdf-validation`, which `shacl-engine` loads. `n3` and `@types/n3`, with which the tests parse Turtle, are pinned the same way among the development dependencies. `shacl-engine`, the first two RDF/JS packages, `lodash`, `n3` and `@types/n3` have been exact since the first SHACL Core validation (2026-10-05), and each later change kept them so ([shacl-engine 1.1.3](../commits/2026-11-15-shacl-engine-1.1.3.md), [declared packages](../commits/2026-11-15-declared-packages.md), [`n3` 2](../commits/2026-11-18-zod-4-dotenv-18-n3-2.md)).
+
+Why: recorded for four of them. `lodash` and `rdf-validation` pin the versions that `shacl-engine` resolves (AGENTS.md, ["Conventions"](../../AGENTS.md#conventions)), and `grapoi` is pinned at the version `shacl-engine` resolves so that both use one copy; `tests/package-dependencies.spec.ts` checks that `shacl-engine` resolves the root copies of the three. `@rdfjs/to-ntriples` is the version `shacl-engine` installs and writes the terms of its messages with, so that the messages keep their form ([commit note](../commits/2026-12-17-values-in-messages.md)). For the others the reason was not recorded.
+
+## HD is built as CommonJS
+
+`package.json` has no `"type": "module"`, and `tsc` compiles `src/` to CommonJS modules (`module` `node20` in `tsconfig.json`), as it has since the first version on 2026-04-13 (then with `module` `commonjs`). With `node20` a CommonJS module may import an ESM-only package, which Node 22 loads through `require` ([commit note](../commits/2026-11-18-typescript-7.md)). The code of the validation worker is an inline string so that its own imports stay native ESM imports (AGENTS.md, ["SHACL validation"](../../AGENTS.md#shacl-validation-srcvalidationshacl)). NestJS 12 is published as ESM only, and moving there is a larger step for this build ([commit note](../commits/2026-11-18-nestjs-11-fastify-5.md)); [#156](https://github.com/SynArch-NL/HealthyData/issues/156) decides between that move and a recorded reason to stay on NestJS 11.
+
+Why HD is built as CommonJS was not recorded.
+
+## Node 22 and PostgreSQL 16
+
+HD runs on Node 22. `engines` in `package.json` is `^22.18.0`, the reference image builds and runs on `node:22-bookworm-slim`, and CI sets up Node 22; `tests/package-dependencies.spec.ts` checks that the three name the same major version. From 22.18.0 Node runs a TypeScript file as it is, which the check of the documents in CI relies on ([commit note](../commits/2026-12-17-documents-lists-and-mutations.md)). A deployment runs the version of `engines` (README, ["Running HD outside the development stack"](../../README.md#running-hd-outside-the-development-stack)). Node 22 has been the version of the `Dockerfile` since it was added on 2026-04-21.
+
+PostgreSQL 16 (`postgres:16-alpine`) is the database of the Docker stack, since 2026-04-21, and of the tests in CI and the development commands in the README, since 2026-10-11. No other version is tested, and no document names a lowest or highest version of PostgreSQL that HD supports.
+
+Why Node 22 and PostgreSQL 16 were chosen was not recorded.
+
+## The SPARQL engine under `shacl-engine`
+
+`shacl-engine` depends on a SPARQL engine, `@comunica/query-sparql-rdfjs-lite` with `@comunica/utils-bindings-factory`, for its SPARQL extension. HD does not use that extension: the worker refuses SPARQL constraints and loads no Comunica module ([commit note](../commits/2026-11-14-patch-updates.md)). npm installs the engine with HD's production dependencies all the same, so the reference image ships it and `npm audit --omit=dev` in CI covers it. On 2026-12-19, 372 of the 519 production packages in `package-lock.json` were there for these two dependencies only.
+
+HD accepts them as installed; the reason was not recorded.
+
+## Client secrets are hashed with SHA-256, without key stretching
+
+`AUTH_CLIENTS` holds the lowercase hex SHA-256 of each client secret ([API layer, "Authentication, scopes and TLS"](../api/api-layer.md#authentication-scopes-and-tls)). HD hashes a presented secret the same way and compares it with each of the client's hashes in constant time, also for an unknown client ([commit note](../commits/2026-10-20-auth-phase-1-clients-scopes-tls.md)). No key-stretching function is applied. A generated secret is 32 random bytes (`scripts/hash-client-secret.ts`). The authentication plan named SHA-256 on 2026-10-18, and phase 1 built it on 2026-10-20; bearer secrets are the first phase of [ADR 0001](adr-0001-authentication-and-authorization.md), before client certificates.
+
+Why the hash is not stretched was not recorded.
+
+## The legacy triple input form stays
+
+The triple routes take two input forms side by side: the legacy form, `type` with `value`, and the RDF term form, `term`, or `termType` with `datatype` or `language`. The API layer maps both to one internal `TripleCreateInput`, so the services do not see which form a client used ([API layer, "Triple input"](../api/api-layer.md#triple-input)). The legacy form is the one the triples API started with, on 2026-04-15; the RDF term form was added next to it the same day.
+
+The OpenAPI description of the legacy `type` field calls it the field "for the existing API form" and says that for new clients the RDF term input is preferred (`src/api/triples/triples.contracts.ts`). No further reason why the legacy form stays was recorded. The legacy JSON shape routes are another matter: they stay for existing clients (README, ["Legacy JSON shape adapters"](../../README.md#legacy-json-shape-adapters)).
+
+## No limit on failed authentication
+
+HD answers every failed authentication with the same `401` and counts no failures: it neither slows down nor locks out a client id or an address after failed attempts. The authentication plan leaves rate limiting per client out of scope: it is worth adding when HD gets a client outside the trusted network, and it needs a design of its own, because the pre-parsing hook refuses unauthenticated requests before a per-client limit could count them ([Authentication plan, "Out of scope"](authentication-implementation-plan.md#out-of-scope); moved out of phase 3 on 2026-10-28). For a limit on failed attempts or a lockout, no reason was recorded.
+
+## HD listens on every interface by default
+
+`HOST`, the address HD listens on, defaults to `0.0.0.0`, every IPv4 interface (`src/validation/env.schema.ts`); the development settings in `.env.example` set `127.0.0.1`. The owner decided on 2026-12-18 that this default stays ([#149](https://github.com/SynArch-NL/HealthyData/issues/149)): a container needs it, and TLS and authentication are on by default. `TLS_MODE` defaults to `required`, and HD does not start without a client in `AUTH_CLIENTS` unless `AUTH_DISABLED=true`; in production HD refuses `TLS_MODE=off` and `AUTH_DISABLED=true`.
+
+## Versions of GitHub Actions and container images
+
+The workflow (`.github/workflows/ci.yml`) names its actions by major tag, `actions/checkout@v7` and `actions/setup-node@v7`, which moves with each release of that major; it pins none by commit. The images of Node (`node:22-bookworm-slim`, in the `Dockerfile`) and PostgreSQL (`postgres:16-alpine`, in `docker-compose.yml` and the workflow) are named by major version, and so follow the updates within that major. The images of the certificate authority and its sidecars (`smallstep/step-ca:0.30.2`, `smallstep/step-cli:0.31.0`) and of ShellCheck (`koalaman/shellcheck:v0.11.0`, in the workflow) are named by exact version. No image is pinned by digest. Each has been named this way since it was added.
+
+For ShellCheck the workflow records the reason: a pinned image is the same on every runner. For the others the reason was not recorded.

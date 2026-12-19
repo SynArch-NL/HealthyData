@@ -81,3 +81,18 @@ Why: the measurement on [#250](https://github.com/SynArch-NL/HealthyData/issues/
 - **The known consumers** read subjects of at most about 1,800 triples. That is one page, and it takes a few milliseconds with any of the three sets.
 
 What it costs: in a store of a million triples, such a page takes tens of milliseconds, because PostgreSQL scans the primary key and filters out the other subjects. Take it up again when a consumer reads subjects of more than one page (`TRIPLE_SUBJECT_PAGE_SIZE`), or when these reads show in its response times.
+
+## The domain refuses a value with its own error
+
+`src/domain` refuses a value that the RDF or XSD rules do not allow with `InvalidValueError` (`src/domain/invalid-value.error.ts`), a plain `Error`, and not with Nest's `BadRequestException`. `asHttpError` (`src/common/errors/http-error.util.ts`) turns it into the `400` with the same message and payload. Every place that tells the caller's errors from HD's by `HttpException` asks it first:
+- the exception filter;
+- `toHttpErrorSummary`, for the items of a batch;
+- `DatabaseService.transaction()`, which otherwise answers an error that is not an `HttpException` with `500`;
+- the mapper of a JSON shape's `in` values.
+
+Chosen in [#143](https://github.com/SynArch-NL/HealthyData/issues/143), which asked for a recorded choice on Nest's exceptions in the domain.
+
+Why:
+- A domain free of Nest can be used where Nest is not loaded, such as the validation worker, which #141 makes typed code.
+- The rule of the layers can refuse an import of `@nestjs/` from `src/domain` without listing exceptions.
+- Keeping `BadRequestException` would have been the smaller change. It would also have kept the HTTP layer's status codes in the domain.

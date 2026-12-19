@@ -1,23 +1,11 @@
 import type { SupportedRdfLiteralDatatype } from '../../domain/rdf/rdf-datatype-registry';
-import type { ValueReadResult, ValueStorageInput } from '../onedb-values/one-db-value.types';
+import type {
+  RdfTermType,
+  TripleCreateInput,
+  TripleValueInput,
+} from '../../domain/triples/triple-values';
+import type { ValueReadResult } from '../onedb-values/one-db-value.types';
 
-export const TRIPLE_RAW_DATATYPES = [
-  'boolean',
-  'short',
-  'int',
-  'long',
-  'integer',
-  'decimal',
-  'numeric',
-  'double',
-  'float',
-  'date',
-  'time',
-  'dateTime',
-  'hexBinary',
-  'string',
-  'uri',
-] as const;
 export const TRIPLE_DEFAULT_LIMIT = 50;
 // The largest page a client may ask for; without a limit, a page holds TRIPLE_DEFAULT_LIMIT items.
 export const TRIPLE_MAX_LIMIT = 1000;
@@ -25,7 +13,6 @@ export const TRIPLE_DEFAULT_OFFSET = 0;
 // The largest offset: above it JavaScript rounds an integer, writes it in exponent notation from
 // 1e21 on, and PostgreSQL's bigint ends at 2^63 - 1.
 export const TRIPLE_MAX_OFFSET = Number.MAX_SAFE_INTEGER;
-export const RDF_TERM_TYPES = ['iri', 'literal'] as const;
 export const TRIPLE_BATCH_MODES = ['all-or-nothing', 'best-effort'] as const;
 
 export interface TripleRecord {
@@ -34,8 +21,6 @@ export interface TripleRecord {
   predicateValueListId: string;
   objectValueListId: string;
 }
-
-export type RdfTermType = (typeof RDF_TERM_TYPES)[number];
 
 export interface ExpandedTripleValue extends ValueReadResult {
   rdfTermType?: RdfTermType;
@@ -66,33 +51,6 @@ export interface SubjectTriplePage {
 }
 
 export type TripleBatchMode = (typeof TRIPLE_BATCH_MODES)[number];
-
-/** The datatypes of the legacy `type` field of the API. */
-export type TripleRawDatatype = (typeof TRIPLE_RAW_DATATYPES)[number];
-
-/**
- * How a parsed component is stored: a legacy datatype, or a typed literal of a datatype without a
- * table of its own.
- */
-export type TripleStoredDatatype =
-  TripleRawDatatype | Exclude<ValueStorageInput['type'], TripleRawDatatype>;
-
-export type TripleRawValue = boolean | number | bigint | string;
-
-export interface TripleValueInput {
-  type: TripleStoredDatatype;
-  value: TripleRawValue;
-  rdfTermType: RdfTermType;
-  rdfDatatype?: SupportedRdfLiteralDatatype;
-  /** The tag of an `rdf:langString` literal (`type` `langString`), in lower case. */
-  language?: string;
-}
-
-export interface TripleCreateInput {
-  subject: TripleValueInput;
-  predicate: TripleValueInput;
-  object: TripleValueInput;
-}
 
 export interface TripleBatchItemError {
   statusCode: number;

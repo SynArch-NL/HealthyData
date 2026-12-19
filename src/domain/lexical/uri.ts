@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { InvalidValueError } from '../invalid-value.error';
 
 /**
  * What HD takes as an IRI (ADR 0009). An IRI reference holds no whitespace or other control
@@ -39,11 +39,11 @@ export function normalizeAndValidateAbsoluteIri(value: string, fieldName: string
   const normalizedValue = value.trim();
 
   if (normalizedValue.length === 0) {
-    throw new BadRequestException(`${fieldName} must not be empty`);
+    throw new InvalidValueError(`${fieldName} must not be empty`);
   }
 
   if (!isAbsoluteIri(normalizedValue)) {
-    throw new BadRequestException(
+    throw new InvalidValueError(
       `${fieldName} must be an absolute IRI: a scheme such as https:, then ${IRI_CHARACTERS}`,
     );
   }
@@ -59,7 +59,7 @@ export function normalizeAndValidateIriReference(value: string, fieldName: strin
   const normalizedValue = value.trim();
 
   if (!isIriReference(normalizedValue)) {
-    throw new BadRequestException(`${fieldName} must be an IRI reference: ${IRI_CHARACTERS}`);
+    throw new InvalidValueError(`${fieldName} must be an IRI reference: ${IRI_CHARACTERS}`);
   }
 
   return normalizedValue;

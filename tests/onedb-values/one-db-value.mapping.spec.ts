@@ -1,7 +1,9 @@
 import { BadRequestException } from '@nestjs/common';
+
+import { InvalidValueError } from '../../src/domain/invalid-value.error';
 import { describe, expect, it } from 'vitest';
 
-import { parsePrimitiveValue } from '../../src/api/triples/triple-rdf-lexical-parsers';
+import { parsePrimitiveValue } from '../../src/domain/lexical/xsd-lexical-parsers';
 import {
   getOneDbValueMappingByDataTypeId,
   ONE_DB_VALUE_MAPPINGS,
@@ -89,7 +91,7 @@ describe('OneDB value mapping', () => {
     });
     expect(() =>
       resolveOneDbWriteMapping({ type: 'typedLiteral', value: 'x', datatype: 'not-an-iri' }),
-    ).toThrow(BadRequestException);
+    ).toThrow(InvalidValueError);
     expect(
       resolveOneDbWriteMapping({ type: 'uri', value: '  https://example.org/patient/trimmed  ' })
         .rawValue,
@@ -222,7 +224,7 @@ describe('OneDB value mapping', () => {
 
   it('rejects invalid uri and numeric values', () => {
     expect(() => resolveOneDbWriteMapping({ type: 'uri', value: 'relative/path' })).toThrow(
-      BadRequestException,
+      InvalidValueError,
     );
     expect(() => resolveOneDbWriteMapping({ type: 'short', value: 40000 })).toThrow(
       BadRequestException,
@@ -250,7 +252,7 @@ describe('OneDB value mapping', () => {
     );
     expect(() =>
       resolveOneDbWriteMapping({ type: 'dateTime', value: '2026-04-15T13:45:00' }),
-    ).toThrow(BadRequestException);
+    ).toThrow(InvalidValueError);
     expect(() => resolveOneDbWriteMapping({ type: 'hexBinary', value: 'ABC' })).toThrow(
       BadRequestException,
     );

@@ -11,10 +11,9 @@ import {
 } from '../../src/common/request-context';
 import type {
   TripleBatchPreparedItem,
-  TripleCreateInput,
   TripleFilterInput,
-  TripleValueInput,
 } from '../../src/infrastructure/onedb-triples/triple.types';
+import type { TripleCreateInput, TripleValueInput } from '../../src/domain/triples/triple-values';
 import { ValidationFailedException } from '../../src/validation/shacl/validation.exception';
 import { InMemoryOneDb } from './in-memory-onedb.helper';
 

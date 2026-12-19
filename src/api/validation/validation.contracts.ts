@@ -20,7 +20,7 @@ import {
   TRIPLE_RAW_DATATYPES,
   type RdfTermType,
   type TripleRawDatatype,
-} from '../../infrastructure/onedb-triples/triple.types';
+} from '../../domain/triples/triple-values';
 import { decimalDigits } from '../../validation/decimal-digits.transform';
 import type { ShapeDefinition } from '../../validation/shacl/shape-definition';
 import { SUPPORTED_SHACL_NODE_KINDS } from '../../validation/shacl/shacl-node-kind';

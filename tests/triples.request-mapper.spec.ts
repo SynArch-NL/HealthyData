@@ -1,4 +1,8 @@
 import { BadRequestException } from '@nestjs/common';
+
+import { InvalidValueError } from '../src/domain/invalid-value.error';
+import { asHttpError } from '../src/common/errors/http-error.util';
+
 import { plainToInstance } from 'class-transformer';
 import { validateSync } from 'class-validator';
 import { describe, expect, it } from 'vitest';
@@ -19,6 +23,16 @@ import {
   TRIPLE_DEFAULT_LIMIT,
   TRIPLE_MAX_LIMIT,
 } from '../src/infrastructure/onedb-triples/triple.types';
+
+/** What a caller gets for a refused input: the domain's refusal answers 400, as the API's own does. */
+function refusal(call: () => unknown): unknown {
+  try {
+    call();
+  } catch (error) {
+    return asHttpError(error);
+  }
+  return undefined;
+}
 
 /** The mappers with the default maxima of `TRIPLE_QUERY_MAX_OFFSET` and of a batch. */
 const filterInput = (dto: Parameters<typeof toTripleFilterInput>[0]) =>
@@ -364,7 +378,7 @@ describe('triples request mapper', () => {
       object: { type, value },
     } as const;
 
-    expect(() => toCreateTripleInput(request)).toThrow(BadRequestException);
+    expect(() => toCreateTripleInput(request)).toThrow(InvalidValueError);
     expect(() => toCreateTripleInput(request)).toThrow(message);
   });
 
@@ -549,7 +563,7 @@ describe('triples request mapper', () => {
         predicate: { type: 'uri', value: 'https://example.org/openEHR/value' },
         object: { type: 'string', value: 'ok' },
       }),
-    ).toThrow(BadRequestException);
+    ).toThrow(InvalidValueError);
 
     expect(
       toCreateTripleInput({
@@ -571,13 +585,15 @@ describe('triples request mapper', () => {
       { term: '"a b"^^xsd:anyURI' },
       { termType: 'literal' as const, datatype: 'xsd:anyURI', value: 'https://example.org/a>' },
     ])
-      expect(() =>
-        toCreateTripleInput({
-          subject: { term: '<https://example.org/Observation/77>' },
-          predicate: { term: '<https://example.org/openEHR/value>' },
-          object,
-        }),
-      ).toThrow(BadRequestException);
+      expect(
+        refusal(() =>
+          toCreateTripleInput({
+            subject: { term: '<https://example.org/Observation/77>' },
+            predicate: { term: '<https://example.org/openEHR/value>' },
+            object,
+          }),
+        ),
+      ).toBeInstanceOf(BadRequestException);
   });
 
   it('defaults includeMetadata to true and accepts explicit false query values', () => {

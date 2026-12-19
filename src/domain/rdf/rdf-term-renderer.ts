@@ -1,4 +1,4 @@
-import type { RdfTermType, TripleRawValue } from '../../infrastructure/onedb-triples/triple.types';
+import type { RdfTermType, TripleRawValue } from '../triples/triple-values';
 import { percentEncodeRefused } from '../lexical/uri';
 import type { SupportedRdfLiteralDatatype } from './rdf-datatype-registry';
 

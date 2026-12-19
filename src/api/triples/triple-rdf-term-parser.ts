@@ -8,7 +8,7 @@ import type {
   RdfTermType,
   TripleRawDatatype,
   TripleValueInput,
-} from '../../infrastructure/onedb-triples/triple.types';
+} from '../../domain/triples/triple-values';
 import {
   isAbsoluteIri,
   looksLikeBooleanToken,
@@ -19,7 +19,7 @@ import {
   looksLikeTimeLexicalForm,
   parseBooleanLexicalForm,
   parsePrimitiveValue,
-} from './triple-rdf-lexical-parsers';
+} from '../../domain/lexical/xsd-lexical-parsers';
 
 interface TripleBodyComponentInput {
   type?: TripleRawDatatype;

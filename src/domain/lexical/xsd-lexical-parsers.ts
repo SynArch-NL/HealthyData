@@ -1,24 +1,22 @@
-import { BadRequestException } from '@nestjs/common';
+import { InvalidValueError } from '../invalid-value.error';
 
 import {
   isCalendarDate,
   normalizeAndValidateDateTimeLiteral,
   looksLikeDateTimeLexicalForm,
-} from '../../domain/lexical/date-time';
+} from './date-time';
 import {
   INT_MAX,
   INT_MIN,
+  integerDigitCount,
   LONG_MAX,
   LONG_MIN,
+  NUMERIC_MAX_INTEGER_DIGITS,
   SHORT_MAX,
   SHORT_MIN,
-} from '../../domain/lexical/integer-ranges';
-import { isAbsoluteIri, normalizeAndValidateAbsoluteIri } from '../../domain/lexical/uri';
-import type { TripleRawDatatype } from '../../infrastructure/onedb-triples/triple.types';
-import {
-  integerDigitCount,
-  NUMERIC_MAX_INTEGER_DIGITS,
-} from '../../infrastructure/onedb-values/one-db-value.mapping';
+} from './integer-ranges';
+import { isAbsoluteIri, normalizeAndValidateAbsoluteIri } from './uri';
+import type { TripleRawDatatype } from '../triples/triple-values';
 
 export function parsePrimitiveValue(
   type: TripleRawDatatype,
@@ -54,13 +52,13 @@ export function parsePrimitiveValue(
       return parseHexBinaryValue(rawValue, fieldName);
     case 'string':
       if (typeof rawValue !== 'string') {
-        throw new BadRequestException(`${fieldName} must be a string for datatype string`);
+        throw new InvalidValueError(`${fieldName} must be a string for datatype string`);
       }
 
       return rawValue;
     case 'uri':
       if (typeof rawValue !== 'string') {
-        throw new BadRequestException(`${fieldName} must be a string for datatype uri`);
+        throw new InvalidValueError(`${fieldName} must be a string for datatype uri`);
       }
 
       return normalizeAndValidateAbsoluteIri(rawValue, fieldName);
@@ -78,7 +76,7 @@ export function parseBooleanLexicalForm(value: string, fieldName: string): boole
     return false;
   }
 
-  throw new BadRequestException(`${fieldName}.value must be a valid xsd:boolean lexical form`);
+  throw new InvalidValueError(`${fieldName}.value must be a valid xsd:boolean lexical form`);
 }
 
 export function looksLikeBooleanToken(value: string): boolean {
@@ -123,7 +121,7 @@ function parseBooleanValue(rawValue: boolean | number | string, fieldName: strin
     }
   }
 
-  throw new BadRequestException(`${fieldName} must be a boolean-compatible value`);
+  throw new InvalidValueError(`${fieldName} must be a boolean-compatible value`);
 }
 
 function parseShortValue(rawValue: boolean | number | string, fieldName: string): number {
@@ -139,7 +137,7 @@ function parseLongValue(rawValue: boolean | number | string, fieldName: string):
   const asBigInt = BigInt(normalized);
 
   if (asBigInt < LONG_MIN || asBigInt > LONG_MAX) {
-    throw new BadRequestException(`${fieldName} must fit the xsd:long lexical range`);
+    throw new InvalidValueError(`${fieldName} must fit the xsd:long lexical range`);
   }
 
   const asNumber = Number(normalized);
@@ -187,13 +185,13 @@ function parseCanonicalIntegerString(
 ): string {
   if (typeof rawValue === 'number') {
     if (!Number.isInteger(rawValue)) {
-      throw new BadRequestException(
+      throw new InvalidValueError(
         `${fieldName} must be an integer number for datatype ${datatype}`,
       );
     }
 
     if (!Number.isSafeInteger(rawValue)) {
-      throw new BadRequestException(
+      throw new InvalidValueError(
         `${fieldName} must use a string lexical form for ${datatype} values outside the safe integer range`,
       );
     }
@@ -202,19 +200,19 @@ function parseCanonicalIntegerString(
   }
 
   if (typeof rawValue !== 'string') {
-    throw new BadRequestException(`${fieldName} must be an integer-compatible value`);
+    throw new InvalidValueError(`${fieldName} must be an integer-compatible value`);
   }
 
   const normalized = rawValue.trim();
 
   if (!looksLikeIntegerToken(normalized)) {
-    throw new BadRequestException(`${fieldName} must be a whole-number string`);
+    throw new InvalidValueError(`${fieldName} must be a whole-number string`);
   }
 
   // No integer type holds more digits than PostgreSQL's numeric, and `BigInt` takes seconds to
   // parse a token of the body's size, so a longer one is refused first (#178).
   if (integerDigitCount(normalized) > NUMERIC_MAX_INTEGER_DIGITS) {
-    throw new BadRequestException(
+    throw new InvalidValueError(
       datatype === 'xsd:integer'
         ? `${datatype} values must have at most ${NUMERIC_MAX_INTEGER_DIGITS} digits, as PostgreSQL's numeric holds`
         : `${fieldName} must fit the ${datatype} lexical range`,
@@ -234,7 +232,7 @@ function parseBoundedIntegerAsNumber(
   const normalized = BigInt(parseCanonicalIntegerString(rawValue, fieldName, datatype));
 
   if (normalized < min || normalized > max) {
-    throw new BadRequestException(`${fieldName} must fit the ${datatype} lexical range`);
+    throw new InvalidValueError(`${fieldName} must fit the ${datatype} lexical range`);
   }
 
   return Number(normalized);
@@ -246,20 +244,20 @@ function parseDecimalValue(
 ): string | number {
   if (typeof rawValue === 'number') {
     if (!Number.isFinite(rawValue)) {
-      throw new BadRequestException(`${fieldName} must be a finite number`);
+      throw new InvalidValueError(`${fieldName} must be a finite number`);
     }
 
     return rawValue;
   }
 
   if (typeof rawValue !== 'string') {
-    throw new BadRequestException(`${fieldName} must be a decimal-compatible value`);
+    throw new InvalidValueError(`${fieldName} must be a decimal-compatible value`);
   }
 
   const normalized = rawValue.trim();
 
   if (!/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(normalized)) {
-    throw new BadRequestException(`${fieldName} must be a valid xsd:decimal lexical form`);
+    throw new InvalidValueError(`${fieldName} must be a valid xsd:decimal lexical form`);
   }
 
   return normalized;
@@ -284,26 +282,26 @@ function parseFiniteNumberValue(
 
   if (typeof rawValue === 'number') {
     if (!finite(rawValue)) {
-      throw new BadRequestException(`${fieldName} must be a finite ${datatype} value`);
+      throw new InvalidValueError(`${fieldName} must be a finite ${datatype} value`);
     }
 
     return rawValue;
   }
 
   if (typeof rawValue !== 'string') {
-    throw new BadRequestException(`${fieldName} must be a ${datatype}-compatible value`);
+    throw new InvalidValueError(`${fieldName} must be a ${datatype}-compatible value`);
   }
 
   const normalized = rawValue.trim();
 
   if (normalized.length === 0) {
-    throw new BadRequestException(`${fieldName} must not be empty`);
+    throw new InvalidValueError(`${fieldName} must not be empty`);
   }
 
   const parsed = Number(normalized);
 
   if (!finite(parsed)) {
-    throw new BadRequestException(`${fieldName} must be a finite ${datatype} lexical form`);
+    throw new InvalidValueError(`${fieldName} must be a finite ${datatype} lexical form`);
   }
 
   return parsed;
@@ -311,13 +309,13 @@ function parseFiniteNumberValue(
 
 function parseDateValue(rawValue: boolean | number | string, fieldName: string): string {
   if (typeof rawValue !== 'string') {
-    throw new BadRequestException(`${fieldName} must be a string lexical form for datatype date`);
+    throw new InvalidValueError(`${fieldName} must be a string lexical form for datatype date`);
   }
 
   const normalizedValue = rawValue.trim();
 
   if (!/^\d{4}-\d{2}-\d{2}$/.test(normalizedValue)) {
-    throw new BadRequestException(`${fieldName} must use the lexical form YYYY-MM-DD`);
+    throw new InvalidValueError(`${fieldName} must use the lexical form YYYY-MM-DD`);
   }
 
   const [yearToken, monthToken, dayToken] = normalizedValue.split('-');
@@ -325,7 +323,7 @@ function parseDateValue(rawValue: boolean | number | string, fieldName: string):
   const month = Number.parseInt(monthToken ?? '', 10);
   const day = Number.parseInt(dayToken ?? '', 10);
   if (!isCalendarDate(year, month, day)) {
-    throw new BadRequestException(`${fieldName} must be a valid xsd:date lexical form`);
+    throw new InvalidValueError(`${fieldName} must be a valid xsd:date lexical form`);
   }
 
   return normalizedValue;
@@ -333,13 +331,13 @@ function parseDateValue(rawValue: boolean | number | string, fieldName: string):
 
 function parseTimeValue(rawValue: boolean | number | string, fieldName: string): string {
   if (typeof rawValue !== 'string') {
-    throw new BadRequestException(`${fieldName} must be a string lexical form for datatype time`);
+    throw new InvalidValueError(`${fieldName} must be a string lexical form for datatype time`);
   }
 
   const normalizedValue = rawValue.trim();
 
   if (!looksLikeTimeLexicalForm(normalizedValue)) {
-    throw new BadRequestException(
+    throw new InvalidValueError(
       `${fieldName} must use the lexical form HH:MM:SS or HH:MM:SS.ssssss`,
     );
   }
@@ -351,7 +349,7 @@ function parseTimeValue(rawValue: boolean | number | string, fieldName: string):
   const seconds = Number.parseInt(secondsPart ?? '', 10);
 
   if (hours > 23 || minutes > 59 || seconds > 59) {
-    throw new BadRequestException(`${fieldName} must be a valid xsd:time lexical form`);
+    throw new InvalidValueError(`${fieldName} must be a valid xsd:time lexical form`);
   }
 
   return normalizedValue;
@@ -359,9 +357,7 @@ function parseTimeValue(rawValue: boolean | number | string, fieldName: string):
 
 function parseDateTimeValue(rawValue: boolean | number | string, fieldName: string): string {
   if (typeof rawValue !== 'string') {
-    throw new BadRequestException(
-      `${fieldName} must be a string lexical form for datatype dateTime`,
-    );
+    throw new InvalidValueError(`${fieldName} must be a string lexical form for datatype dateTime`);
   }
 
   return normalizeAndValidateDateTimeLiteral(rawValue, fieldName);
@@ -369,7 +365,7 @@ function parseDateTimeValue(rawValue: boolean | number | string, fieldName: stri
 
 function parseHexBinaryValue(rawValue: boolean | number | string, fieldName: string): string {
   if (typeof rawValue !== 'string') {
-    throw new BadRequestException(
+    throw new InvalidValueError(
       `${fieldName} must be a string lexical form for datatype hexBinary`,
     );
   }
@@ -377,7 +373,7 @@ function parseHexBinaryValue(rawValue: boolean | number | string, fieldName: str
   const normalizedValue = rawValue.trim();
 
   if (!/^(?:[0-9A-Fa-f]{2})*$/.test(normalizedValue)) {
-    throw new BadRequestException(
+    throw new InvalidValueError(
       `${fieldName} must contain an even number of hexadecimal digits for datatype hexBinary`,
     );
   }

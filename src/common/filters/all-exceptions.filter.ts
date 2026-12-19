@@ -8,7 +8,11 @@ import {
 } from '@nestjs/common';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 
-import { resolveErrorDetails, resolveHttpExceptionMessage } from '../errors/http-error.util';
+import {
+  asHttpError,
+  resolveErrorDetails,
+  resolveHttpExceptionMessage,
+} from '../errors/http-error.util';
 import { boundedText, escapeLogText, routeForLog, stackForLog } from '../log-text';
 
 interface ErrorPayload {
@@ -28,7 +32,8 @@ interface ErrorPayload {
 export class AllExceptionsFilter implements ExceptionFilter {
   private readonly logger = new Logger(AllExceptionsFilter.name);
 
-  catch(exception: unknown, host: ArgumentsHost): void {
+  catch(caught: unknown, host: ArgumentsHost): void {
+    const exception = asHttpError(caught);
     const http = host.switchToHttp();
     const response = http.getResponse<FastifyReply>();
     const request = http.getRequest<FastifyRequest>();

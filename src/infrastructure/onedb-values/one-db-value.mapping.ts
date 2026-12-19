@@ -4,8 +4,11 @@ import { isCalendarDate, normalizeDateTimeForOneDbStorage } from '../../domain/l
 import {
   INT_MAX,
   INT_MIN,
+  integerDigitCount,
   LONG_MAX,
   LONG_MIN,
+  NUMERIC_MAX_FRACTION_DIGITS,
+  NUMERIC_MAX_INTEGER_DIGITS,
   SHORT_MAX,
   SHORT_MIN,
 } from '../../domain/lexical/integer-ranges';
@@ -220,25 +223,6 @@ function requireMapping(dataTypeId: number): OneDbValueMapping {
   }
 
   return mapping;
-}
-
-/**
- * The digits that PostgreSQL's unconstrained `numeric` holds before the decimal point and after it.
- * The canonical value is checked, so leading and trailing zeros do not count; a value beyond the
- * limits would fail in PostgreSQL (SQLSTATE 22003), after a dry run had accepted it (#178).
- */
-export const NUMERIC_MAX_INTEGER_DIGITS = 131072;
-const NUMERIC_MAX_FRACTION_DIGITS = 16383;
-
-/**
- * The digits of a whole-number token without its sign and leading zeros. Counted before `BigInt`,
- * whose parse of a token of the body's size takes seconds, so a value beyond the limit costs no
- * more than its length (#178).
- */
-export function integerDigitCount(token: string): number {
-  let start = token.startsWith('+') || token.startsWith('-') ? 1 : 0;
-  while (start < token.length - 1 && token.charCodeAt(start) === 48) start++;
-  return token.length - start;
 }
 
 function normalizeCanonicalIntegerValue(value: string | number | bigint, datatype: string): string {

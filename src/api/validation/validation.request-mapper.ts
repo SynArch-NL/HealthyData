@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 
+import { asHttpError } from '../../common/errors/http-error.util';
 import { parseTripleBodyComponent } from '../triples/triple-rdf-term';
 import { assertAtMost } from '../triples/triples.request-mapper';
 import { integerFromDecimalDigits } from '../../validation/decimal-digits.transform';
@@ -110,9 +111,10 @@ function toAllowedValueDefinition(
       ...(parsed.rdfDatatype ? { rdfDatatype: parsed.rdfDatatype } : {}),
       ...(parsed.language !== undefined ? { language: parsed.language } : {}),
     };
-  } catch (error: unknown) {
+  } catch (caught: unknown) {
     // Only the parser's refusal of the input is the client's error; anything else is HD's, and the
     // exception filter answers it with 500 and without its text (#174).
+    const error = asHttpError(caught);
     if (error instanceof BadRequestException) {
       throw new BadRequestException(error.message.replaceAll('object', 'shape property in-value'));
     }

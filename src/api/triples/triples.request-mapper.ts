@@ -5,12 +5,14 @@ import type {
   SubjectTriplePage,
   TripleBatchCreateRequest,
   TripleBatchItemError,
-  TripleCreateInput,
   TripleFilterInput,
-  TripleRawDatatype,
   TripleSubjectGraphSearchInput,
-  TripleValueInput,
 } from '../../infrastructure/onedb-triples/triple.types';
+import type {
+  TripleCreateInput,
+  TripleRawDatatype,
+  TripleValueInput,
+} from '../../domain/triples/triple-values';
 import {
   TRIPLE_DEFAULT_LIMIT,
   TRIPLE_DEFAULT_OFFSET,

@@ -8,10 +8,8 @@ import {
   rdfDatatypeToIri,
 } from '../../../src/domain/rdf/rdf-datatype-registry';
 import { buildRdfTerm } from '../../../src/domain/rdf/rdf-term-renderer';
-import {
-  defaultRdfSemanticsForDatatype,
-  inferRdfSemanticsFromStoredValue,
-} from '../../../src/domain/rdf/rdf-term-semantics';
+import { defaultRdfSemanticsForDatatype } from '../../../src/domain/rdf/rdf-term-semantics';
+import { inferRdfSemanticsFromStoredValue } from '../../../src/infrastructure/onedb-values/stored-value-semantics';
 
 describe('shared RDF helpers', () => {
   it('keeps the supported RDF datatype registry stable', () => {

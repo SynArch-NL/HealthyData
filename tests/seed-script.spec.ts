@@ -21,7 +21,7 @@ describe('scripts/seed.ts', () => {
   ])('refuses %s before it connects to the database', (_name, mode: Record<string, string>) => {
     const result = spawnSync(
       process.execPath,
-      // As npm run seed runs it, without --env-file-if-exists: a developer's .env stays out.
+      // As npm run seed runs it, but without --env-file-if-exists: a developer's .env stays out.
       ['--import', 'tsx', 'scripts/seed.ts'],
       {
         encoding: 'utf8',

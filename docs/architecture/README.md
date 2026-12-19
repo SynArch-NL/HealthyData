@@ -15,7 +15,7 @@ The one entry point for the decisions of this repository. A new decision that to
 | [ADR 0007](adr-0007-agpl-3-0-only.md) | HD is licensed under the AGPL, version 3 only | accepted (2026-12-14) |
 | [ADR 0008](adr-0008-values-are-erased-by-the-database-owner.md) | Values are erased by the database owner, and HD's role has only the privileges of its statements | accepted (2026-11-24; built 2026-12-18) |
 | [ADR 0009](adr-0009-subjects-and-predicates-are-iris.md) | Subjects and predicates are IRIs, and an IRI follows the IRI grammar; an `xsd:anyURI` literal may be relative | accepted (2026-11-24, completed 2026-12-18; built 2026-12-19) |
-| [ADR 0010](adr-0010-reference-production-image.md) | HD ships a reference production image, which its Docker stack runs: the build under `NODE_ENV=production`, as an unprivileged user, without the seed | accepted (2026-11-24; completed 2026-12-18; built 2026-12-19) |
+| [ADR 0010](adr-0010-reference-production-image.md) | HD ships a reference production image, which its Docker stack runs: the build under `NODE_ENV=production`, as an unprivileged user, without the seed | accepted (2026-11-24; completed 2026-12-18; built 2026-12-19; decision 3 amended 2026-12-19) |
 | [ADR 0011](adr-0011-fail-closed-without-node-env.md) | HD runs as production unless `NODE_ENV` is `development` or `test`, and loads `.env` only in `npm run dev` and `npm run seed` | accepted (2026-11-24; completed 2026-12-18; built 2026-12-19) |
 
 ## Other decisions and decision sections

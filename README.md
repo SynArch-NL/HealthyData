@@ -476,7 +476,7 @@ npx tsx scripts/hash-client-secret.ts < /dev/null              # new secret (lin
 printf '%s' "$SECRET" | npx tsx scripts/hash-client-secret.ts  # the hash of an existing secret (at least 32 characters)
 ```
 
-The secret goes to the client only, the hash into `AUTH_CLIENTS`. The ids `anonymous`, `triple-mutation-token` (the removed token's, in older audit lines) and `system` are HD's own and cannot be configured. The namespace `urn:healthydata:onedb:meta:` is reserved for HD; writes into it answer `400`. Without any client HD does not start, unless `AUTH_DISABLED=true`, which accepts requests without credentials as an anonymous client holding every scope; it is refused when `NODE_ENV=production`.
+The secret goes to the client only, the hash into `AUTH_CLIENTS`. The ids `anonymous`, `triple-mutation-token` (the removed token's, in older audit lines) and `system` are HD's own and cannot be configured. The namespace `urn:healthydata:onedb:meta:` is reserved for HD; writes into it answer `400`. Without any client HD does not start, unless `AUTH_DISABLED=true`, which accepts requests without credentials as an anonymous client holding every scope; it is refused unless `NODE_ENV` is `development` or `test`.
 
 TLS:
 
@@ -522,7 +522,7 @@ npm run seed
 
 Here HD connects as the container's bootstrap superuser, not as `onedb_api` as in the Docker stack. `docker stop hd-devdb` and `docker start hd-devdb` keep the data; `docker rm -f hd-devdb` removes it. After a pull, apply the schema file again: it is an idempotent migration.
 
-Development server (`.env` from `.env.example`, which `npm run dev` and `npm run seed` load with Node's `--env-file-if-exists`, and nothing else does: `NODE_ENV=development`, without which HD runs as production and refuses the settings that follow ([ADR 0011](docs/architecture/adr-0011-fail-closed-without-node-env.md)); plain HTTP on `127.0.0.1` only with `TLS_MODE=off`, a database connection without TLS with `DB_SSL_MODE=disable`, and the development client `hd-dev` with every scope and the secret `development-only-secret-of-the-hd-dev-stack`, which is public and refused unless `NODE_ENV` is `development` or `test`; the warnings about `TLS_MODE=off` and `DB_SSL_MODE=disable` in the log are expected). HD listens on the address `HOST` (default `0.0.0.0`) and the port `PORT` (default `3000`):
+Development server (`.env` from `.env.example`, which `npm run dev` needs and loads with Node's `--env-file`, `npm run seed` loads when it exists, and nothing else loads: `NODE_ENV=development`, without which HD runs as production and refuses the settings that follow ([ADR 0011](docs/architecture/adr-0011-fail-closed-without-node-env.md)); plain HTTP on `127.0.0.1` only with `TLS_MODE=off`, a database connection without TLS with `DB_SSL_MODE=disable`, and the development client `hd-dev` with every scope and the secret `development-only-secret-of-the-hd-dev-stack`, which is public and refused unless `NODE_ENV` is `development` or `test`; the warnings about `TLS_MODE=off` and `DB_SSL_MODE=disable` in the log are expected). HD listens on the address `HOST` (default `0.0.0.0`) and the port `PORT` (default `3000`):
 
 ```bash
 npm run dev

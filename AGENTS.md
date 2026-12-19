@@ -24,7 +24,7 @@ Each rule names what enforces it. "Review only" means that no test or check does
 | In a request DTO, a nested field is required (`@IsDefined()`) or optional, an array has a maximum length, and an id or a cursor has `@IsDatabaseId()`. | `tests/dto-validation-metadata.spec.ts`, for every field that a body or a query has. Listed: the arrays without a maximum (#151). The ids of a path are not checked (#67). |
 | Every operation of the OpenAPI document has a schema for its success response. | `tests/auth/openapi-security.spec.ts`. Listed: three operations (#130). |
 | The development switches (`TLS_MODE=off`, `AUTH_DISABLED=true`, a `DB_SSL_MODE` other than `verify-full`, the development client's secret) are refused unless `NODE_ENV` is `development` or `test`: without `NODE_ENV` HD runs as production (ADR 0011). | `tests/auth/auth-config.spec.ts`, `tests/db/pg-ssl-options.spec.ts`, with `NODE_ENV=production`, without it and with an empty one. |
-| HD loads no `.env` of its own: only `npm run dev` and `npm run seed` load one, with Node's `--env-file-if-exists` (ADR 0011). | `tests/development-env.spec.ts`; `tests/package-dependencies.spec.ts` fails on an import of a package that is not declared, such as `dotenv`. |
+| HD loads no `.env` of its own: only `npm run dev` (`--env-file=.env`, which needs one) and `npm run seed` (`--env-file-if-exists=.env`) load one (ADR 0011). | `tests/development-env.spec.ts`, for the scripts of `package.json` and for a loader (`loadEnvFile`, `dotenv`, `--env-file`) in `src/` and `scripts/`. |
 | The reference image (`Dockerfile`, ADR 0010) runs `node dist/src/main.js` as the container's first process, as uid `1000`, under `NODE_ENV=production`, without the sources or the development dependencies, and the Docker stack runs it; `npm run seed` needs `NODE_ENV=development` or `test`. | The step "Check that the stack runs HD's reference image" of the `tls-smoke` job in CI; `tests/seed-script.spec.ts`. |
 | `package.json` declares the packages that `src/` imports under `dependencies`. | `tests/package-dependencies.spec.ts`. |
 | HD runs on the Node version of `engines` in `package.json`, and its production dependencies have no advisory of high or critical severity. | `tests/package-dependencies.spec.ts` compares `engines` with the Dockerfile and the workflow; `npm audit` in CI. |
@@ -46,7 +46,7 @@ Each rule names what enforces it. "Review only" means that no test or check does
 ## Commands
 
 ```bash
-npm run dev                 # node --env-file-if-exists=.env --watch -r @swc-node/register src/main.ts; needs a PostgreSQL and DB_* (see .env.example)
+npm run dev                 # node --env-file=.env --watch -r @swc-node/register src/main.ts; needs a .env, a PostgreSQL and DB_* (see .env.example)
 npm run build               # tsc -p tsconfig.build.json -> dist/src/main.js (src and the script of check:build)
 npm run check:build         # after a build: its DTO parameters carry the decorator metadata the ValidationPipe needs
 npm start                   # node dist/src/main.js: the build

@@ -300,7 +300,7 @@ The routes under `/validation/subjects/:subjectValueListId` are legacy adapters 
 
 HD authenticates services and enforces coarse scopes; the application on top of it authenticates its end users and decides what they may do ([ADR 0001](../architecture/adr-0001-authentication-and-authorization.md)). HD is never exposed to browsers, and an application must not proxy HD routes to its clients unchanged.
 
-**Transport.** HD terminates TLS itself (`TLS_MODE=required`, the default; TLS 1.2 or higher, `TLS_MIN_VERSION`) with a certificate of its environment's CA. Callers trust that CA's `root_ca.crt` (`NODE_EXTRA_CA_CERTS` or an explicit `ca` option) and verify the certificate; health checks too. HD reloads a renewed certificate without a restart: open connections keep their session, new ones get the new certificate. `TLS_MODE=off` (plain HTTP) exists for local development and the tests and is refused when `NODE_ENV=production`.
+**Transport.** HD terminates TLS itself (`TLS_MODE=required`, the default; TLS 1.2 or higher, `TLS_MIN_VERSION`) with a certificate of its environment's CA. Callers trust that CA's `root_ca.crt` (`NODE_EXTRA_CA_CERTS` or an explicit `ca` option) and verify the certificate; health checks too. HD reloads a renewed certificate without a restart: open connections keep their session, new ones get the new certificate. `TLS_MODE=off` (plain HTTP) exists for local development and the tests and is refused unless `NODE_ENV` is `development` or `test`.
 
 **Credential.** Every route except `GET /health`, `GET /docs` and `GET /docs/openapi.json` requires
 

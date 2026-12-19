@@ -73,12 +73,12 @@ New variables in `src/validation/env.schema.ts` and `.env.example`:
 
 | Variable | Meaning |
 | --- | --- |
-| `TLS_MODE` | `required` (default) or `off`. `off` is refused when `NODE_ENV=production` and logs a warning otherwise; it exists for `npm run dev` outside Docker and for the unit and e2e suites, which use `app.inject()` and never open a socket. |
+| `TLS_MODE` | `required` (default) or `off`. `off` is refused unless `NODE_ENV` is `development` or `test` ([ADR 0011](adr-0011-fail-closed-without-node-env.md)) and logs a warning otherwise; it exists for `npm run dev` outside Docker and for the unit and e2e suites, which use `app.inject()` and never open a socket. |
 | `TLS_CERT_FILE`, `TLS_KEY_FILE` | PEM files of the server certificate and key; required when `TLS_MODE=required`. Watched for changes. |
 | `TLS_MIN_VERSION` | `TLSv1.2` (default) or `TLSv1.3`. |
 | `TLS_CLIENT_CA_FILE`, `TLS_CLIENT_CERT` | Phase 1b; parsed now so the schema is complete. `TLS_CLIENT_CERT` is `off` (default), `optional` or `required`; a value other than `off` needs `TLS_MODE=required` and `TLS_CLIENT_CA_FILE`. Until 1b.2 such a value logged a warning at startup and `/health` reported `clientCertificates: off`, because nothing was requested or checked; since 1b.2 (2026-10-24) they are enforced as described there. |
 | `AUTH_CLIENTS` | JSON array of clients, see below. Default `[]`. |
-| `AUTH_DISABLED` | `true` lets an empty `AUTH_CLIENTS` pass with every request treated as an anonymous client holding all scopes. Refused when `NODE_ENV=production`. Default `false`. A request that does present a bearer credential is still authenticated with it (401 when wrong), so a consumer can test its credentials against such an HD. |
+| `AUTH_DISABLED` | `true` lets an empty `AUTH_CLIENTS` pass with every request treated as an anonymous client holding all scopes. Refused unless `NODE_ENV` is `development` or `test` ([ADR 0011](adr-0011-fail-closed-without-node-env.md)). Default `false`. A request that does present a bearer credential is still authenticated with it (401 when wrong), so a consumer can test its credentials against such an HD. |
 | `AUDIT_LOG_READS` | `true` logs read routes in the audit line as well. Default `false`. |
 | `TRIPLE_MUTATION_TOKEN` | **Removed on 2026-10-22** (coordination rule 4). Phase 1 kept it as a deprecation: when set, the `x-triple-mutation-token` header still granted `triples:transaction` and `shapes:write` on `POST /triples/transaction`, alone as the client `triple-mutation-token` or added to a valid bearer client's scopes, and the API logged a deprecation warning at startup. Since the removal the header grants nothing, and a non-empty value is refused at startup in every environment through the `Invalid environment configuration` path of `parseEnv`, so a forgotten value cannot silently stop granting; an empty value is ignored. |
 
@@ -190,7 +190,7 @@ Steps 1 to 3 ship together; 4 to 6 may be separate commits in the same pull requ
 
 ### Acceptance criteria
 
-- Without `AUTH_CLIENTS` and without `AUTH_DISABLED`, the process exits at startup with a configuration error; with `NODE_ENV=production` and `TLS_MODE=off` likewise.
+- Without `AUTH_CLIENTS` and without `AUTH_DISABLED`, the process exits at startup with a configuration error; with `TLS_MODE=off` and a `NODE_ENV` other than `development` or `test`, an unset one included ([ADR 0011](adr-0011-fail-closed-without-node-env.md)), likewise.
 - With the development stack: `curl --cacert root_ca.crt https://localhost:3000/triples` answers `401`; with a bearer of a read client `200`; a write with that client `403`; a shape insert with a write-only client `403` and no row written; the audit line and `pg_stat_activity.application_name` name the client.
 - Certificate renewal (phase 0 test) leaves an open `curl --keepalive` session and new connections working.
 - `npm run typecheck`, `npm test`, `tests/validation/incremental-equivalence.spec.ts` unchanged and green.
@@ -207,7 +207,7 @@ Configuration (replaces `DB_SSL`):
 
 | Variable | Meaning |
 | --- | --- |
-| `DB_SSL_MODE` | `disable`, `require`, `verify-full`. Default `verify-full`; `disable` and `require` are refused when `NODE_ENV=production`. `DB_SSL` stayed as a deprecated alias (`true` → `require`) until the consumers confirmed; **removed on 2026-10-23** (coordination rule 4), and a non-empty value is refused at startup since. |
+| `DB_SSL_MODE` | `disable`, `require`, `verify-full`. Default `verify-full`; `disable` and `require` are refused unless `NODE_ENV` is `development` or `test` ([ADR 0011](adr-0011-fail-closed-without-node-env.md)). `DB_SSL` stayed as a deprecated alias (`true` → `require`) until the consumers confirmed; **removed on 2026-10-23** (coordination rule 4), and a non-empty value is refused at startup since. |
 | `DB_SSL_CA` | PEM content or file path of `root_ca.crt`; required for `verify-full`. |
 | `DB_SSL_CERT`, `DB_SSL_KEY` | HD's client certificate (CN `onedb_api`) and key; when set, `DB_PASSWORD` may be empty. Watched for changes. |
 | `DB_SSL_SERVERNAME` | Optional override of the name verified against the server certificate, for a connection by IP; default `DB_HOST`. node-postgres sets the name to verify from `DB_HOST` itself when that is a DNS name, so the override takes effect only for an IP address (observed in the phase 0 stack). |

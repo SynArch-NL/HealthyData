@@ -482,7 +482,7 @@ TLS:
 
 | Variable | Meaning |
 | --- | --- |
-| `TLS_MODE` | `required` (default): HTTPS only. `off`: plain HTTP for `npm run dev` outside Docker and the tests; refused when `NODE_ENV=production`. |
+| `TLS_MODE` | `required` (default): HTTPS only. `off`: plain HTTP for `npm run dev` outside Docker and the tests; refused unless `NODE_ENV` is `development` or `test`. |
 | `TLS_CERT_FILE`, `TLS_KEY_FILE` | The server certificate (leaf, then intermediates) and its key, PEM. HD watches them and serves a renewed certificate without a restart; a replacement it cannot load keeps the current certificate and is logged as an error. |
 | `TLS_MIN_VERSION` | `TLSv1.2` (default) or `TLSv1.3`. |
 | `TLS_CLIENT_CERT` | Client certificates (mutual TLS), with `TLS_MODE=required`. `off` (default): none asked for. `optional`: a certificate that chains to `TLS_CLIENT_CA_FILE` authenticates the client whose `certificateSubject` is its CN; a CN that names no client answers `401` (no fallback to the bearer credential), a certificate that does not verify is ignored for authentication but reported (Audit warning `certificate-ignored`), and without a certificate the bearer credential applies. `required`: every request outside `/health` and `/docs` needs such a certificate, whatever bearer credential it carries. `AUTH_DISABLED=true` cannot be combined with `required`. |
@@ -492,7 +492,7 @@ Database connection (TLS to PostgreSQL, phase 1b.1):
 
 | Variable | Meaning |
 | --- | --- |
-| `DB_SSL_MODE` | `verify-full` (default): TLS, and PostgreSQL's certificate must chain to `DB_SSL_CA` and name `DB_HOST`. `require`: TLS without verifying the server. `disable`: no TLS, for a local PostgreSQL and the tests. `disable` and `require` are refused when `NODE_ENV=production`. |
+| `DB_SSL_MODE` | `verify-full` (default): TLS, and PostgreSQL's certificate must chain to `DB_SSL_CA` and name `DB_HOST`. `require`: TLS without verifying the server. `disable`: no TLS, for a local PostgreSQL and the tests. `disable` and `require` are refused unless `NODE_ENV` is `development` or `test`. |
 | `DB_SSL_CA` | The root that verifies PostgreSQL's certificate: PEM content or a file path. Required for `verify-full`. |
 | `DB_SSL_CERT`, `DB_SSL_KEY` | File paths of HD's client certificate and key; when set, HD presents the certificate (with `require` and `verify-full`). Its CN is the database role (`DB_USER`, `onedb_api` in HD's stack), which PostgreSQL's `pg_hba` method `cert` compares; `DB_PASSWORD` may then be empty, and is still used with `scram-sha-256`. HD watches the files: after a renewal, new work goes to a new connection pool and the previous pool ends when its running work is done. |
 | `DB_SSL_SERVERNAME` | Optional name verified against PostgreSQL's certificate instead of `DB_HOST`. Takes effect only when `DB_HOST` is an IP address: node-postgres verifies a DNS name in `DB_HOST` itself. |
@@ -522,7 +522,7 @@ npm run seed
 
 Here HD connects as the container's bootstrap superuser, not as `onedb_api` as in the Docker stack. `docker stop hd-devdb` and `docker start hd-devdb` keep the data; `docker rm -f hd-devdb` removes it. After a pull, apply the schema file again: it is an idempotent migration.
 
-Development server (`.env` from `.env.example`: plain HTTP on `127.0.0.1` only with `TLS_MODE=off`, a database connection without TLS with `DB_SSL_MODE=disable`, and the development client `hd-dev` with every scope and the secret `development-only-secret-of-the-hd-dev-stack`, which is public and refused when `NODE_ENV=production`; the warnings about `TLS_MODE=off` and `DB_SSL_MODE=disable` in the log are expected). HD listens on the address `HOST` (default `0.0.0.0`) and the port `PORT` (default `3000`):
+Development server (`.env` from `.env.example`, which `npm run dev` and `npm run seed` load with Node's `--env-file-if-exists`, and nothing else does: `NODE_ENV=development`, without which HD runs as production and refuses the settings that follow ([ADR 0011](docs/architecture/adr-0011-fail-closed-without-node-env.md)); plain HTTP on `127.0.0.1` only with `TLS_MODE=off`, a database connection without TLS with `DB_SSL_MODE=disable`, and the development client `hd-dev` with every scope and the secret `development-only-secret-of-the-hd-dev-stack`, which is public and refused unless `NODE_ENV` is `development` or `test`; the warnings about `TLS_MODE=off` and `DB_SSL_MODE=disable` in the log are expected). HD listens on the address `HOST` (default `0.0.0.0`) and the port `PORT` (default `3000`):
 
 ```bash
 npm run dev
@@ -598,7 +598,7 @@ Swagger:
 | `sql/OneDB Postgres.sql` | The schema: on an empty data volume, by the stack's `schema` service on every start, by the migration step of a deployment, by the bootstrap of the tests, and by hand on a development database ([Development](#development)) |
 | `sql/OneDB Owner Role.sql`, `sql/OneDB API Role.sql` | The two database roles: on an empty data volume after the schema, by the bootstrap of the tests, and by hand on the database host of a deployment or on an existing volume ([docs/operations/pki.md](docs/operations/pki.md), "Database roles") |
 | `sql/fixtures/*.sql` | The generic fixtures, by `npm run seed` (see [Generic fixtures](#generic-fixtures)) |
-| `scripts/seed.ts` | `npm run seed`, which the stack's `tools` also runs on every start; refuses `NODE_ENV=production` |
+| `scripts/seed.ts` | `npm run seed`, which the stack's `tools` also runs on every start; needs `NODE_ENV=development` or `test` |
 | `scripts/check-build-metadata.ts` | `npm run check:build`; with the next file the only scripts that are part of the build |
 | `scripts/dto-validation-metadata.ts` | The check itself, for `check-build-metadata.ts` and `tests/dto-validation-metadata.spec.ts` |
 | `scripts/smoke-tls.ts` | `npm run smoke:tls` |
@@ -613,11 +613,12 @@ A deployment runs the build, not the development runner ([ADR 0010](docs/archite
 
 - **Build:** `npm ci`, `npm run build` and `npm run check:build` in a build stage, then `npm prune --omit=dev`. The image holds the production dependencies and `dist/src`: no sources, scripts, fixtures, `.env` or development dependencies (`.dockerignore` lets only what the build needs reach the builder).
 - **Start:** `node dist/src/main.js` (`npm start` runs the same), from the directory that holds `node_modules`. In the image Node is the container's first process, so Docker's stop signal reaches HD, which closes its listener and its connection pools and exits.
-- **`NODE_ENV=production`:** set by the image; a deployment must not override it (an `environment:` entry or `docker run -e`), because only `production` refuses the development switches. It refuses the development switches: `TLS_MODE=off`, `AUTH_DISABLED=true`, a `DB_SSL_MODE` other than `verify-full`, and the development client's public secret.
+- **`NODE_ENV=production`:** set by the image, and HD runs as production without `NODE_ENV` too ([ADR 0011](docs/architecture/adr-0011-fail-closed-without-node-env.md)). A deployment must not set `development` or `test` (an `environment:` entry or `docker run -e`): they allow the development switches, which production refuses: `TLS_MODE=off`, `AUTH_DISABLED=true`, a `DB_SSL_MODE` other than `verify-full`, and the development client's public secret.
+- **Settings:** from the environment only. HD loads no `.env`; only `npm run dev` and `npm run seed` do.
 - **User:** `node`, uid:gid `1000:1000`, not root; the files of the image belong to root, so HD cannot change them. HD must be able to read the key files of its certificates (`TLS_KEY_FILE`, `DB_SSL_KEY`): the stack's certificate sidecars hand them to it with `CERT_OWNER=1000:1000` ([docs/operations/pki.md](docs/operations/pki.md)). The image runs under another user too, since its files are readable by all and HD writes nothing to disk: on a host where uid `1000` is someone's account, give HD a dedicated account with `docker run --user <uid>:<gid>` (Compose: `user:`), and hand the keys to that account.
 - **Node version:** the one of `engines` in `package.json`, which is the image's.
 - **Schema:** HD does not apply it. A migration step applies `sql/OneDB Postgres.sql` as the owner role before HD starts, on every update, as the stack's `schema` service does.
-- **Seed:** none. `npm run seed` refuses `NODE_ENV=production`: the generic fixtures are example data, written straight into the tables past SHACL validation. A development stack that wants them runs the seed under `development`, as the stack's `tools` service does.
+- **Seed:** none. `npm run seed` needs `NODE_ENV=development` or `test`: the generic fixtures are example data, written straight into the tables past SHACL validation. A development stack that wants them runs the seed under `development`, as the stack's `tools` service does.
 - **After a crash:** HD exits on an error it cannot handle ([Reliability and consistency](#reliability-and-consistency)) and on a configuration it refuses at startup. A supervisor starts it again: a container restart policy (`restart: unless-stopped`) or systemd.
 - **Health:** `GET /health` is public and answers `200` while PostgreSQL answers, `503` otherwise; the stack's health check calls it over HTTPS with the stack's root.
 
@@ -625,7 +626,7 @@ A deployment runs the build, not the development runner ([ADR 0010](docs/archite
 
 For a reproducible development start from a clean environment:
 
-1. Set `CA_PROVISIONER_PASSWORD` and `POSTGRES_PASSWORD` in `.env` (see `.env.example`); Compose reads them from there and refuses to start without them. The stack's HD is configured by `docker-compose.yml` alone: it runs the reference image, which holds no `.env`, so the settings for `npm run dev`, such as `AUTH_DISABLED`, and the passwords stay out of HD's process (`DOTENV_PATH=/dev/null` keeps it so if one were mounted). Generate a value for each with:
+1. Set `CA_PROVISIONER_PASSWORD` and `POSTGRES_PASSWORD` in `.env` (see `.env.example`); Compose reads them from there and refuses to start without them. The stack's HD is configured by `docker-compose.yml` alone: it runs the reference image, which holds no `.env`, so the settings for `npm run dev`, such as `AUTH_DISABLED`, and the passwords stay out of HD's process; HD loads no `.env` in any case ([ADR 0011](docs/architecture/adr-0011-fail-closed-without-node-env.md)). Generate a value for each with:
 
 ```bash
 openssl rand -hex 32

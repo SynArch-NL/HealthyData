@@ -146,35 +146,63 @@ describe('startup refusals', () => {
     expect(() => parseEnv({ ...database, ...tls })).toThrow(
       'AUTH_CLIENTS: at least one client is required',
     );
-    expect(parseEnv(env({ AUTH_CLIENTS: '[]', AUTH_DISABLED: 'true' })).AUTH_DISABLED).toBe(true);
-  });
-
-  it('refuses AUTH_DISABLED=true and TLS_MODE=off in production', () => {
-    expect(() => parseEnv(env({ NODE_ENV: 'production', AUTH_DISABLED: 'true' }))).toThrow(
-      'Invalid environment configuration: AUTH_DISABLED: AUTH_DISABLED=true is not allowed when NODE_ENV=production',
-    );
-    expect(() => parseEnv(env({ NODE_ENV: 'production', TLS_MODE: 'off' }))).toThrow(
-      'Invalid environment configuration: TLS_MODE: TLS_MODE=off is not allowed when NODE_ENV=production',
-    );
-    expect(parseEnv(env({ NODE_ENV: 'production' })).TLS_MODE).toBe('required');
     expect(
-      parseEnv(env({ NODE_ENV: 'development', TLS_MODE: 'off', AUTH_DISABLED: 'true' })),
-    ).toMatchObject({ TLS_MODE: 'off', AUTH_DISABLED: true });
+      parseEnv(env({ NODE_ENV: 'development', AUTH_CLIENTS: '[]', AUTH_DISABLED: 'true' }))
+        .AUTH_DISABLED,
+    ).toBe(true);
   });
 
-  it('refuses the public secret of the development client in production', () => {
-    const development = JSON.stringify([
-      {
-        id: 'hd-dev',
-        scopes: ['triples:read'],
-        secretHashes: [HASH, hashSecret('development-only-secret-of-the-hd-dev-stack')],
-      },
-    ]);
-    expect(parseEnv(env({ AUTH_CLIENTS: development })).AUTH_CLIENTS).toHaveLength(1);
-    expect(() => parseEnv(env({ NODE_ENV: 'production', AUTH_CLIENTS: development }))).toThrow(
-      'Invalid environment configuration: AUTH_CLIENTS: the secret of the development client is public and not allowed when NODE_ENV=production',
-    );
+  // Without NODE_ENV, or with an empty one, HD runs as production (ADR 0011).
+  const production: [string, Record<string, string>][] = [
+    ['NODE_ENV=production', { NODE_ENV: 'production' }],
+    ['no NODE_ENV', {}],
+    ['an empty NODE_ENV', { NODE_ENV: '' }],
+  ];
+
+  it('runs as production without NODE_ENV or with an empty one', () => {
+    expect(parseEnv(env()).NODE_ENV).toBe('production');
+    expect(parseEnv(env({ NODE_ENV: '' })).NODE_ENV).toBe('production');
+    expect(() => parseEnv(env({ NODE_ENV: 'staging' }))).toThrow('NODE_ENV');
   });
+
+  it.each(production)('refuses AUTH_DISABLED=true and TLS_MODE=off with %s', (_name, mode) => {
+    expect(() => parseEnv(env({ ...mode, AUTH_DISABLED: 'true' }))).toThrow(
+      'Invalid environment configuration: AUTH_DISABLED: AUTH_DISABLED=true needs NODE_ENV=development or test (without NODE_ENV HD runs as production)',
+    );
+    expect(() => parseEnv(env({ ...mode, TLS_MODE: 'off' }))).toThrow(
+      'Invalid environment configuration: TLS_MODE: TLS_MODE=off needs NODE_ENV=development or test (without NODE_ENV HD runs as production)',
+    );
+    expect(parseEnv(env(mode)).TLS_MODE).toBe('required');
+  });
+
+  it.each(['development', 'test'])(
+    'allows the development switches with NODE_ENV=%s',
+    (NODE_ENV) => {
+      expect(parseEnv(env({ NODE_ENV, TLS_MODE: 'off', AUTH_DISABLED: 'true' }))).toMatchObject({
+        TLS_MODE: 'off',
+        AUTH_DISABLED: true,
+      });
+    },
+  );
+
+  it.each(production)(
+    'refuses the public secret of the development client with %s',
+    (_name, mode) => {
+      const development = JSON.stringify([
+        {
+          id: 'hd-dev',
+          scopes: ['triples:read'],
+          secretHashes: [HASH, hashSecret('development-only-secret-of-the-hd-dev-stack')],
+        },
+      ]);
+      expect(
+        parseEnv(env({ NODE_ENV: 'development', AUTH_CLIENTS: development })).AUTH_CLIENTS,
+      ).toHaveLength(1);
+      expect(() => parseEnv(env({ ...mode, AUTH_CLIENTS: development }))).toThrow(
+        'Invalid environment configuration: AUTH_CLIENTS: the secret of the development client is public: it needs NODE_ENV=development or test (without NODE_ENV HD runs as production)',
+      );
+    },
+  );
 
   it('requires the certificate files when TLS is required, the default', () => {
     expect(() => parseEnv({ ...database, AUTH_CLIENTS: JSON.stringify([client]) })).toThrow(
@@ -204,6 +232,7 @@ describe('startup refusals', () => {
     expect(() =>
       parseEnv(
         env({
+          NODE_ENV: 'development',
           TLS_MODE: 'off',
           AUTH_DISABLED: 'true',
           TLS_CLIENT_CERT: 'optional',
@@ -222,12 +251,22 @@ describe('startup refusals', () => {
     // Without a certificate there is nothing for the anonymous client of AUTH_DISABLED to stand in for.
     expect(() =>
       parseEnv(
-        env({ AUTH_DISABLED: 'true', TLS_CLIENT_CERT: 'required', TLS_CLIENT_CA_FILE: '/ca' }),
+        env({
+          NODE_ENV: 'development',
+          AUTH_DISABLED: 'true',
+          TLS_CLIENT_CERT: 'required',
+          TLS_CLIENT_CA_FILE: '/ca',
+        }),
       ),
     ).toThrow('AUTH_DISABLED: AUTH_DISABLED=true cannot be combined with TLS_CLIENT_CERT=required');
     expect(
       parseEnv(
-        env({ AUTH_DISABLED: 'true', TLS_CLIENT_CERT: 'optional', TLS_CLIENT_CA_FILE: '/ca' }),
+        env({
+          NODE_ENV: 'development',
+          AUTH_DISABLED: 'true',
+          TLS_CLIENT_CERT: 'optional',
+          TLS_CLIENT_CA_FILE: '/ca',
+        }),
       ),
     ).toMatchObject({ AUTH_DISABLED: true, TLS_CLIENT_CERT: 'optional' });
   });
@@ -262,6 +301,7 @@ describe('configuration warnings', () => {
     const warnings = configurationWarnings(
       parseEnv(
         env({
+          NODE_ENV: 'development',
           TLS_MODE: 'off',
           AUTH_DISABLED: 'true',
         }),
@@ -278,9 +318,9 @@ describe('configuration warnings', () => {
         secretHashes: [hashSecret('development-only-secret-of-the-hd-dev-stack')],
       },
     ]);
-    expect(configurationWarnings(parseEnv(env({ AUTH_CLIENTS: development })))).toEqual([
-      expect.stringContaining("the development client's secret, which is public"),
-    ]);
+    expect(
+      configurationWarnings(parseEnv(env({ NODE_ENV: 'development', AUTH_CLIENTS: development }))),
+    ).toEqual([expect.stringContaining("the development client's secret, which is public")]);
     // Under required no secret authenticates, the public one included.
     const developmentWithCertificate = JSON.stringify([
       { ...JSON.parse(development)[0], certificateSubject: 'hd-dev' },
@@ -289,6 +329,7 @@ describe('configuration warnings', () => {
       configurationWarnings(
         parseEnv(
           env({
+            NODE_ENV: 'development',
             AUTH_CLIENTS: developmentWithCertificate,
             TLS_CLIENT_CERT: 'required',
             TLS_CLIENT_CA_FILE: '/ca',

@@ -187,10 +187,9 @@ services:
         condition: service_completed_successfully
     # Also the settings of tools, which runs HD's scripts with them.
     environment: &hd-environment
-      # HD is configured by this block alone. The image holds no .env (.dockerignore), and
-      # /dev/null gives dotenv nothing to load if one were mounted: development switches such as
-      # AUTH_DISABLED, and the passwords of the CA and PostgreSQL, stay out of HD's process.
-      DOTENV_PATH: /dev/null
+      # HD is configured by this block alone. The image holds no .env (.dockerignore), and HD
+      # loads none (ADR 0011): development switches such as AUTH_DISABLED, and the passwords of
+      # the CA and PostgreSQL, stay out of HD's process.
       HOST: 0.0.0.0
       PORT: 3000
       LOG_LEVEL: log

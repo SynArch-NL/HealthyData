@@ -1,5 +1,3 @@
-import 'dotenv/config';
-
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -11,10 +9,10 @@ import { parseEnv } from '../src/validation/env.schema';
 async function main(): Promise<void> {
   const config = parseEnv(process.env);
   // The fixtures are example data, for development and tests (ADR 0010); they are written straight
-  // into the tables, past SHACL validation.
+  // into the tables, past SHACL validation. Without NODE_ENV HD runs as production (ADR 0011).
   if (config.NODE_ENV === 'production') {
     throw new Error(
-      'npm run seed refuses NODE_ENV=production: the generic fixtures are example data for development and tests',
+      'npm run seed needs NODE_ENV=development or test (without NODE_ENV HD runs as production): the generic fixtures are example data for development and tests',
     );
   }
   const client = await connectWithRetry(config);

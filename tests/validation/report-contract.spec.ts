@@ -42,6 +42,7 @@ function service(env: Record<string, string> = {}, stored: CoreTriple[] = []) {
     DB_NAME: 'test',
     DB_USER: 'test',
     DB_SSL_MODE: 'disable',
+    NODE_ENV: 'test',
     TLS_MODE: 'off',
     AUTH_DISABLED: 'true',
     ...env,

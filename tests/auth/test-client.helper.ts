@@ -1,6 +1,6 @@
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 
-import { ALL_SCOPES, type Scope } from '../../src/auth/auth.config';
+import { ALL_SCOPES, type Scope } from '../../src/config/auth.config';
 import { generateSecret, hashSecret } from '../../src/auth/client-credentials';
 
 /** The client of the test suites, with a secret generated for each test file. */

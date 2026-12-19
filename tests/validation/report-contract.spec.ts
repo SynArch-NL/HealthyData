@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DatabaseService } from '../../src/infrastructure/db/database.service';
 import type { CoreDatasetRepository, CoreTriple } from '../../src/validation/shacl/core-dataset';
 import { CoreValidationService } from '../../src/validation/shacl/core-validation.service';
-import { parseEnv } from '../../src/validation/env.schema';
+import { parseEnv } from '../../src/config/env.schema';
 import { validationUnavailable } from '../../src/validation/shacl/validation-errors';
 import { Parser, type Term } from 'n3';
 

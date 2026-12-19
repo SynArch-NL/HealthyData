@@ -24,7 +24,7 @@ describe('Triples API SHACL validation', () => {
     await ensureOneDbTestDatabase();
 
     const testingModule = await Test.createTestingModule({
-      imports: [AppModule],
+      imports: [AppModule.forRoot()],
     }).compile();
 
     app = testingModule.createNestApplication<NestFastifyApplication>(new FastifyAdapter());

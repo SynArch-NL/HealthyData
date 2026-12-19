@@ -35,7 +35,7 @@ describe('Numbers beyond the limits of PostgreSQL numeric', () => {
   beforeAll(async () => {
     configureOneDbTestEnv();
     await ensureOneDbTestDatabase();
-    const module = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    const module = await Test.createTestingModule({ imports: [AppModule.forRoot()] }).compile();
     app = module.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
     configureHttpApp(app, { enableSwagger: false });
     authenticateAsTestClient(app);

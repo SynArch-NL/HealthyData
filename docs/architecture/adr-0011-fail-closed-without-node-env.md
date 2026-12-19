@@ -2,7 +2,7 @@
 
 - Status: accepted (2026-11-24; completed 2026-12-18; built 2026-12-19)
 - Date: 2026-12-19
-- Related: [README, "Running HD outside the development stack"](../../README.md#running-hd-outside-the-development-stack), `src/validation/env.schema.ts`, `.env.example`, [ADR 0010](adr-0010-reference-production-image.md), [authentication plan, "Coordination with consumers"](authentication-implementation-plan.md#coordination-with-consumers), [#131](https://github.com/SynArch-NL/HealthyData/issues/131), [#132](https://github.com/SynArch-NL/HealthyData/issues/132)
+- Related: [README, "Running HD outside the development stack"](../../README.md#running-hd-outside-the-development-stack), `src/config/env.schema.ts`, `.env.example`, [ADR 0010](adr-0010-reference-production-image.md), [authentication plan, "Coordination with consumers"](authentication-implementation-plan.md#coordination-with-consumers), [#131](https://github.com/SynArch-NL/HealthyData/issues/131), [#132](https://github.com/SynArch-NL/HealthyData/issues/132)
 
 ## Context
 

@@ -2,7 +2,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { Parser, type Term } from 'n3';
 
 import type { DatabaseService } from '../../src/infrastructure/db/database.service';
-import { parseEnv } from '../../src/validation/env.schema';
+import { parseEnv } from '../../src/config/env.schema';
 import type { CoreDatasetRepository, CoreTriple } from '../../src/validation/shacl/core-dataset';
 import { CoreValidationService } from '../../src/validation/shacl/core-validation.service';
 import type {

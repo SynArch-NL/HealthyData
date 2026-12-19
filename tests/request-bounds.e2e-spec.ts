@@ -44,7 +44,9 @@ describe('request bounds', () => {
     Object.assign(process.env, BOUNDS);
     await ensureOneDbTestDatabase();
 
-    const testingModule = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    const testingModule = await Test.createTestingModule({
+      imports: [AppModule.forRoot()],
+    }).compile();
     app = testingModule.createNestApplication<NestFastifyApplication>(
       createHttpAdapter({ HTTP_BODY_LIMIT_BYTES: 8 * 1024 * 1024 }),
     );

@@ -30,7 +30,7 @@ describe('Incremental validation keeps the triple limit', () => {
     await ensureOneDbTestDatabase();
     process.env.SHACL_INCREMENTAL_VALIDATION = 'true';
     process.env.SHACL_MAX_DATA_TRIPLES = '12';
-    const module = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    const module = await Test.createTestingModule({ imports: [AppModule.forRoot()] }).compile();
     app = module.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
     configureHttpApp(app, { enableSwagger: false });
     authenticateAsTestClient(app);

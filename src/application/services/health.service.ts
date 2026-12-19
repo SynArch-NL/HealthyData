@@ -1,10 +1,10 @@
 import { Inject, Injectable } from '@nestjs/common';
 
 import { HealthStatus } from '../../domain/health/health-status';
-import { APP_CONFIG } from '../../infrastructure/db/database.constants';
+import { APP_CONFIG } from '../../config/config.constants';
 import { DatabaseService } from '../../infrastructure/db/database.service';
 import { TlsContextService } from '../../infrastructure/tls/tls-context.service';
-import type { AppConfig } from '../../validation/env.schema';
+import type { AppConfig } from '../../config/env.schema';
 
 const SERVICE_NAME = 'onedb-epd-api';
 

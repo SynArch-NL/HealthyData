@@ -8,8 +8,8 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 
-import { scopeRequiredMessage } from '../../auth/auth.config';
-import { currentRequestClient, markCommitted } from '../../auth/request-context';
+import { scopeRequiredMessage } from '../../config/auth.config';
+import { currentRequestClient, markCommitted } from '../../common/request-context';
 import { buildRdfTerm } from '../../domain/rdf/rdf-term-renderer';
 import {
   toHttpErrorSummary,

@@ -1,18 +1,11 @@
 import { Global, Module } from '@nestjs/common';
 
-import { parseEnv } from '../../validation/env.schema';
-import { APP_CONFIG } from './database.constants';
 import { DatabaseService } from './database.service';
 
+/** The connection pool to PostgreSQL. Its configuration comes from the global `ConfigModule`. */
 @Global()
 @Module({
-  providers: [
-    {
-      provide: APP_CONFIG,
-      useFactory: () => parseEnv(process.env),
-    },
-    DatabaseService,
-  ],
-  exports: [APP_CONFIG, DatabaseService],
+  providers: [DatabaseService],
+  exports: [DatabaseService],
 })
 export class DatabaseModule {}

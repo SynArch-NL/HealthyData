@@ -18,13 +18,13 @@ import { ClientAuthenticator } from '../../src/auth/client-authenticator';
 import { generateSecret, hashSecret } from '../../src/auth/client-credentials';
 import { PreParsingAuthentication } from '../../src/auth/pre-parsing-authentication';
 import { Public } from '../../src/auth/public.decorator';
-import { currentRequestClient, RequestContextInterceptor } from '../../src/auth/request-context';
+import { currentRequestClient, RequestContextInterceptor } from '../../src/common/request-context';
 import { RequireScopes } from '../../src/auth/require-scopes.decorator';
 import { AllExceptionsFilter } from '../../src/common/filters/all-exceptions.filter';
 import { createHttpAdapter } from '../../src/http-adapter';
-import { APP_CONFIG } from '../../src/infrastructure/db/database.constants';
+import { APP_CONFIG } from '../../src/config/config.constants';
 import { TlsContextService } from '../../src/infrastructure/tls/tls-context.service';
-import { parseEnv } from '../../src/validation/env.schema';
+import { parseEnv } from '../../src/config/env.schema';
 
 // Phase 1b.2: client certificates on HD's HTTPS listener, with a CA made by openssl for the test.
 const dir = mkdtempSync(join(tmpdir(), 'hd-mtls-'));

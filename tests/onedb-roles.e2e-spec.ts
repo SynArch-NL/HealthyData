@@ -5,7 +5,7 @@ import { Client } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { pgSslOptions } from '../src/infrastructure/db/pg-ssl-options';
-import { parseEnv } from '../src/validation/env.schema';
+import { parseEnv } from '../src/config/env.schema';
 import {
   assertDisposableTestConnection,
   configureOneDbTestEnv,

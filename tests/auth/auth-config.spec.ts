@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
-import { authClientsSchema } from '../../src/auth/auth.config';
+import { authClientsSchema } from '../../src/config/auth.config';
 import { hashSecret } from '../../src/auth/client-credentials';
-import { configurationWarnings, parseEnv } from '../../src/validation/env.schema';
+import { configurationWarnings, parseEnv } from '../../src/config/env.schema';
 
 const HASH = 'a'.repeat(64);
 const OTHER_HASH = 'b'.repeat(64);

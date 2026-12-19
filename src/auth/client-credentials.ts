@@ -1,6 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 
-import { CLIENT_ID_PATTERN } from './auth.config';
+import { CLIENT_ID_PATTERN } from '../config/auth.config';
 
 export interface BearerCredential {
   clientId: string;

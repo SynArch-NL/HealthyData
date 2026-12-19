@@ -5,7 +5,7 @@ import { Client, type QueryResult } from 'pg';
 import { schemaTables } from '../scripts/check-documents.mjs';
 import type { DatabaseService } from '../src/infrastructure/db/database.service';
 import { pgSslOptions } from '../src/infrastructure/db/pg-ssl-options';
-import { parseEnv } from '../src/validation/env.schema';
+import { parseEnv } from '../src/config/env.schema';
 import { configureTestAuthEnv } from './auth/test-client.helper';
 
 let schemaCheckPromise: Promise<void> | null = null;

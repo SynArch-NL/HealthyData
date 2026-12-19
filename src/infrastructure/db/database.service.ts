@@ -11,14 +11,13 @@ import type { TLSSocket } from 'node:tls';
 import type { PoolClient, QueryResult, QueryResultRow } from 'pg';
 import { Pool, types } from 'pg';
 
-import { currentRequestClient, type RequestClient } from '../../auth/request-context';
+import { currentRequestClient, type RequestClient } from '../../common/request-context';
 import { stackForLog } from '../../common/log-text';
-import type { AppConfig } from '../../validation/env.schema';
+import type { AppConfig, DbSslMode } from '../../config/env.schema';
 import { type FileWatch, watchFiles } from '../files/watch-files';
-import { APP_CONFIG } from './database.constants';
+import { APP_CONFIG } from '../../config/config.constants';
 import { ExclusiveQueue } from './exclusive-queue';
 import {
-  type DbSslMode,
   loadPgSslMaterial,
   type PgSslMaterial,
   pgSslDigest,

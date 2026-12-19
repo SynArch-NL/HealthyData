@@ -3,7 +3,7 @@ import { connect } from 'node:net';
 import { describe, expect, it } from 'vitest';
 
 import { createHttpAdapter } from '../src/http-adapter';
-import { parseEnv } from '../src/validation/env.schema';
+import { parseEnv } from '../src/config/env.schema';
 
 const base = {
   DB_HOST: 'localhost',

@@ -30,7 +30,7 @@ describe('Incremental validation of writes', () => {
     configureOneDbTestEnv();
     await ensureOneDbTestDatabase();
     process.env.SHACL_INCREMENTAL_VALIDATION = 'true';
-    const module = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    const module = await Test.createTestingModule({ imports: [AppModule.forRoot()] }).compile();
     app = module.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
     configureHttpApp(app, { enableSwagger: false });
     authenticateAsTestClient(app);

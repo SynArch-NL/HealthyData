@@ -32,7 +32,7 @@ describe('OpenAPI document', () => {
     process.env.DB_NAME = process.env.DB_NAME ?? 'onedb';
     process.env.DB_USER = process.env.DB_USER ?? 'onedb';
     configureTestAuthEnv();
-    const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule.forRoot()] })
       .overrideProvider(DatabaseService)
       .useValue({ ping: async () => ({ status: 'ok', latencyMs: 0 }) })
       .compile();

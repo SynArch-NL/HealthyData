@@ -93,6 +93,9 @@ function moduleOf(node: ts.Node): string | undefined {
 /** Imports that a layer may not have: the layer, and what it may not import, with a slash at its end. */
 const FORBIDDEN_IMPORTS: ReadonlyArray<readonly [layer: RegExp, imported: RegExp]> = [
   [/^src\/domain\//, /^src\/(?!domain\/)|^@nestjs\/|^pg\//],
+  // The configuration and the shared helpers are below every other layer but the domain.
+  [/^src\/config\//, /^src\/(?!config\/|domain\/)/],
+  [/^src\/common\//, /^src\/(?!common\/|config\/|domain\/)/],
   [/^src\/infrastructure\//, /^src\/api\//],
   [/^src\/auth\//, /^src\/infrastructure\/db\//],
   [/^src\/infrastructure\/db\//, /^src\/auth\//],

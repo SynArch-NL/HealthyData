@@ -54,7 +54,7 @@ HD answers every failed authentication with the same `401` and counts no failure
 
 ## HD listens on every interface by default
 
-`HOST`, the address HD listens on, defaults to `0.0.0.0`, every IPv4 interface (`src/validation/env.schema.ts`); the development settings in `.env.example` set `127.0.0.1`. The owner decided on 2026-12-18 that this default stays ([#149](https://github.com/SynArch-NL/HealthyData/issues/149)): a container needs it, and TLS and authentication are on by default. `TLS_MODE` defaults to `required`, and HD does not start without a client in `AUTH_CLIENTS` unless `AUTH_DISABLED=true`; in production HD refuses `TLS_MODE=off` and `AUTH_DISABLED=true`.
+`HOST`, the address HD listens on, defaults to `0.0.0.0`, every IPv4 interface (`src/config/env.schema.ts`); the development settings in `.env.example` set `127.0.0.1`. The owner decided on 2026-12-18 that this default stays ([#149](https://github.com/SynArch-NL/HealthyData/issues/149)): a container needs it, and TLS and authentication are on by default. `TLS_MODE` defaults to `required`, and HD does not start without a client in `AUTH_CLIENTS` unless `AUTH_DISABLED=true`; in production HD refuses `TLS_MODE=off` and `AUTH_DISABLED=true`.
 
 ## Versions of GitHub Actions and container images
 

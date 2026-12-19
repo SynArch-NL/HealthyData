@@ -2,13 +2,13 @@ import { BadRequestException, Inject, Injectable } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
 import type { IncomingHttpHeaders } from 'node:http';
 
-import { APP_CONFIG } from '../infrastructure/db/database.constants';
-import type { AppConfig } from '../validation/env.schema';
+import { APP_CONFIG } from '../config/config.constants';
+import type { AppConfig } from '../config/env.schema';
 import { auditJson, auditLog, auditPeer, auditRoute, boundedText } from './audit-line';
-import { ALL_SCOPES, ANONYMOUS_CLIENT_ID, type AuthClient } from './auth.config';
+import { ALL_SCOPES, ANONYMOUS_CLIENT_ID, type AuthClient } from '../config/auth.config';
 import { isCurrent, type PresentedCertificate, presentedCertificate } from './client-certificate';
 import { matchSecret, parseBearer } from './client-credentials';
-import { markAudited, type RequestClient } from './request-context';
+import { markAudited, type RequestClient } from '../common/request-context';
 
 /**
  * The body of every 401, whatever the reason, so a caller cannot tell an unknown id from a wrong

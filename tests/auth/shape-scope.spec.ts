@@ -2,12 +2,12 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { ResolvedValueWrite } from '../../src/infrastructure/onedb-values/one-db-value.mapping';
 import { plannedReadValue } from '../../src/infrastructure/onedb-values/value-read.service';
-import { ALL_SCOPES, type Scope } from '../../src/auth/auth.config';
+import { ALL_SCOPES, type Scope } from '../../src/config/auth.config';
 import {
   type RequestClient,
   runAsSystem,
   runWithRequestClient,
-} from '../../src/auth/request-context';
+} from '../../src/common/request-context';
 import type { DatabaseService, QueryExecutor } from '../../src/infrastructure/db/database.service';
 import { TripleService } from '../../src/infrastructure/onedb-triples/triple.service';
 import type { TripleCreateInput } from '../../src/infrastructure/onedb-triples/triple.types';

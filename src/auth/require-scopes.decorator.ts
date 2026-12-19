@@ -8,7 +8,7 @@ import {
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
 
-import type { Scope } from './auth.config';
+import type { Scope } from '../config/auth.config';
 
 export const REQUIRED_SCOPES = 'healthydata:auth:scopes';
 /**

@@ -14,7 +14,7 @@ import {
   httpsServerOptions,
   TlsContextService,
 } from '../../src/infrastructure/tls/tls-context.service';
-import { parseEnv } from '../../src/validation/env.schema';
+import { parseEnv } from '../../src/config/env.schema';
 
 const dir = mkdtempSync(join(tmpdir(), 'hd-tls-'));
 const certFile = join(dir, 'tls.crt');

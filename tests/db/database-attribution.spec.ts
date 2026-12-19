@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import { ALL_SCOPES } from '../../src/auth/auth.config';
-import { type RequestClient, runWithRequestClient } from '../../src/auth/request-context';
+import { ALL_SCOPES } from '../../src/config/auth.config';
+import { type RequestClient, runWithRequestClient } from '../../src/common/request-context';
 import {
   attributionParameters,
   DatabaseService,
 } from '../../src/infrastructure/db/database.service';
-import { parseEnv } from '../../src/validation/env.schema';
+import { parseEnv } from '../../src/config/env.schema';
 
 function setup() {
   const queries: { sql: string; params?: unknown[] }[] = [];

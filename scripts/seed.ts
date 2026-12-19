@@ -4,7 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { Client } from 'pg';
 
 import { pgSslOptions } from '../src/infrastructure/db/pg-ssl-options';
-import { parseEnv } from '../src/validation/env.schema';
+import { parseEnv } from '../src/config/env.schema';
 
 async function main(): Promise<void> {
   const config = parseEnv(process.env);

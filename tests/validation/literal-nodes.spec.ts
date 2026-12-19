@@ -9,7 +9,7 @@ import {
 } from '../../src/validation/shacl/core-dataset';
 import { UnreadableNode } from '../../src/validation/shacl/core-incremental';
 import { CoreValidationService } from '../../src/validation/shacl/core-validation.service';
-import { parseEnv } from '../../src/validation/env.schema';
+import { parseEnv } from '../../src/config/env.schema';
 
 const XSD = 'http://www.w3.org/2001/XMLSchema#';
 const SH = 'http://www.w3.org/ns/shacl#';

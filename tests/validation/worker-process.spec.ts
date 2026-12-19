@@ -10,7 +10,7 @@ import {
   stoppedFromOutside,
   workerEnvironment,
 } from '../../src/validation/shacl/core-validation.service';
-import { parseEnv } from '../../src/validation/env.schema';
+import { parseEnv } from '../../src/config/env.schema';
 
 // The validation runs in a child process of HD (ADR 0012), so that running out of its heap ends that
 // process and not HD (#248).

@@ -26,12 +26,12 @@ export interface DtoParameter {
 
 /**
  * Every whole `@Body()` and `@Query()` parameter of the controllers of a module and its imports. It
- * follows imports that are module classes and a controller's own methods, as HD's modules and
- * controllers are written: a dynamic module, a `forwardRef` import or a handler inherited from a
- * base controller is not seen.
+ * follows module classes, dynamic modules and a controller's own methods, as HD's modules and
+ * controllers are written: a `forwardRef` import or a handler inherited from a base controller is
+ * not seen.
  */
-export function dtoParameters(moduleClass: Constructor): DtoParameter[] {
-  return collectControllers(moduleClass).flatMap(describeDtoParameters);
+export function dtoParameters(module: ModuleReference): DtoParameter[] {
+  return collectControllers(module).flatMap(describeDtoParameters);
 }
 
 /** Whether the pipe validates a parameter of this type: a class with class-validator rules. */
@@ -43,23 +43,45 @@ export function hasValidationRules(type: unknown): boolean {
   );
 }
 
-function collectControllers(
-  moduleClass: Constructor,
+/** A module class, or a dynamic module such as `AppModule.forRoot()`. */
+export type ModuleReference =
+  Constructor | { module: Constructor; imports?: unknown[]; controllers?: Constructor[] };
+
+/**
+ * The controllers of a module and of the modules it imports: a module class's own metadata, and the
+ * controllers and imports of a dynamic module besides. A `forwardRef` or a promised import is not
+ * followed.
+ */
+export function collectControllers(
+  reference: ModuleReference,
   visited = new Set<Constructor>(),
 ): Constructor[] {
+  const moduleClass = typeof reference === 'function' ? reference : reference.module;
+  const dynamicImports = typeof reference === 'function' ? [] : (reference.imports ?? []);
+  const dynamicControllers = typeof reference === 'function' ? [] : (reference.controllers ?? []);
   if (visited.has(moduleClass)) {
     return [];
   }
 
   visited.add(moduleClass);
 
-  const controllers = (Reflect.getMetadata(MODULE_METADATA.CONTROLLERS, moduleClass) ??
-    []) as Constructor[];
-  const imports = (Reflect.getMetadata(MODULE_METADATA.IMPORTS, moduleClass) ??
-    []) as Constructor[];
+  const controllers = [
+    ...((Reflect.getMetadata(MODULE_METADATA.CONTROLLERS, moduleClass) ?? []) as Constructor[]),
+    ...dynamicControllers,
+  ];
+  const imports = [
+    ...((Reflect.getMetadata(MODULE_METADATA.IMPORTS, moduleClass) ?? []) as unknown[]),
+    ...dynamicImports,
+  ].filter(isModuleReference);
 
   return [...controllers, ...imports.flatMap((imported) => collectControllers(imported, visited))];
 }
+
+const isModuleReference = (value: unknown): value is ModuleReference =>
+  typeof value === 'function' ||
+  (typeof value === 'object' &&
+    value !== null &&
+    typeof Reflect.get(value, 'module') === 'function');
 
 function describeDtoParameters(controller: Constructor): DtoParameter[] {
   return Object.getOwnPropertyNames(controller.prototype)

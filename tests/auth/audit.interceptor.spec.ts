@@ -18,12 +18,12 @@ import { auditLog } from '../../src/auth/audit-line';
 import { AuditInterceptor, auditCounts } from '../../src/auth/audit.interceptor';
 import { ClientAuthGuard } from '../../src/auth/client-auth.guard';
 import { ClientAuthenticator, writeRefusalLine } from '../../src/auth/client-authenticator';
-import { markCommitted, RequestContextInterceptor } from '../../src/auth/request-context';
+import { markCommitted, RequestContextInterceptor } from '../../src/common/request-context';
 import { RequireScopes } from '../../src/auth/require-scopes.decorator';
 import { AllExceptionsFilter } from '../../src/common/filters/all-exceptions.filter';
-import { APP_CONFIG } from '../../src/infrastructure/db/database.constants';
+import { APP_CONFIG } from '../../src/config/config.constants';
 import { createLogLevels } from '../../src/common/logging/log-levels';
-import { parseEnv } from '../../src/validation/env.schema';
+import { parseEnv } from '../../src/config/env.schema';
 import { authClientsJson, bearer, TEST_CLIENT } from './test-client.helper';
 
 @Controller('probe')

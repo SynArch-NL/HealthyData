@@ -4,7 +4,7 @@ import { BadRequestException, Logger, ServiceUnavailableException } from '@nestj
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { DatabaseService } from '../../src/infrastructure/db/database.service';
-import { parseEnv } from '../../src/validation/env.schema';
+import { parseEnv } from '../../src/config/env.schema';
 
 function setup() {
   const service = new DatabaseService(

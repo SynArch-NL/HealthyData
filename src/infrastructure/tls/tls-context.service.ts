@@ -5,8 +5,8 @@ import type { ServerOptions } from 'node:https';
 import { dirname } from 'node:path';
 import { createSecureContext, type SecureContextOptions } from 'node:tls';
 
-import type { AppConfig } from '../../validation/env.schema';
-import { APP_CONFIG } from '../db/database.constants';
+import type { AppConfig } from '../../config/env.schema';
+import { APP_CONFIG } from '../../config/config.constants';
 
 export type TlsSettings = Pick<
   AppConfig,

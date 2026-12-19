@@ -9,13 +9,14 @@ import { configureHttpApp } from './app.setup';
 import { createLogLevels } from './common/logging/log-levels';
 import { createHttpAdapter } from './http-adapter';
 import { TlsContextService } from './infrastructure/tls/tls-context.service';
-import { configurationWarnings, parseEnv } from './validation/env.schema';
+import { configurationWarnings, parseEnv } from './config/env.schema';
 
 async function bootstrap(): Promise<void> {
   const config = parseEnv(process.env);
 
+  // The application takes this configuration, so that HD parses its environment once.
   const app = await NestFactory.create<NestFastifyApplication>(
-    AppModule,
+    AppModule.forRoot(config),
     createHttpAdapter(config),
     { bufferLogs: true },
   );

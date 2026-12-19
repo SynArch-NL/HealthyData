@@ -20,7 +20,7 @@ import {
 } from '@nestjs/swagger';
 
 import { RequireScopes } from '../../auth/require-scopes.decorator';
-import { APP_CONFIG } from '../../infrastructure/db/database.constants';
+import { APP_CONFIG } from '../../config/config.constants';
 import { TripleService } from '../../infrastructure/onedb-triples/triple.service';
 import type { ExpandedTripleCollection } from '../../infrastructure/onedb-triples/triple.types';
 import {
@@ -43,7 +43,7 @@ import {
   toSubjectTriplePage,
   toTripleFilterInput,
 } from './triples.request-mapper';
-import type { AppConfig } from '../../validation/env.schema';
+import type { AppConfig } from '../../config/env.schema';
 
 @ApiTags('triples')
 @Controller('triples')

@@ -58,7 +58,7 @@ describe.each(['full', 'incremental'] as const)(
       configureOneDbTestEnv();
       await ensureOneDbTestDatabase();
       process.env.SHACL_INCREMENTAL_VALIDATION = String(mode === 'incremental');
-      const module = await Test.createTestingModule({ imports: [AppModule] }).compile();
+      const module = await Test.createTestingModule({ imports: [AppModule.forRoot()] }).compile();
       app = module.createNestApplication<NestFastifyApplication>(
         createHttpAdapter({ HTTP_BODY_LIMIT_BYTES: bodyLimit }),
       );

@@ -153,7 +153,7 @@ export function schemaTables(read: Read = readFile): string[] {
 }
 /** The settings of HD that `.env.example` and the README describe. */
 export function settings(read: Read = readFile): string[] {
-  return all(read('src/validation/env.schema.ts') ?? '', /^ {4}([A-Z][A-Z0-9_]*):/gm);
+  return all(read('src/config/env.schema.ts') ?? '', /^ {4}([A-Z][A-Z0-9_]*):/gm);
 }
 function services(read: Read): string[] {
   return all(

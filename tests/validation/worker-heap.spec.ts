@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { DatabaseService } from '../../src/infrastructure/db/database.service';
 import type { CoreDatasetRepository } from '../../src/validation/shacl/core-dataset';
 import { CoreValidationService } from '../../src/validation/shacl/core-validation.service';
-import { configurationWarnings, parseEnv, workerHeapHolds } from '../../src/validation/env.schema';
+import { configurationWarnings, parseEnv, workerHeapHolds } from '../../src/config/env.schema';
 
 const base = {
   DB_HOST: 'localhost',

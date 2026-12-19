@@ -20,9 +20,9 @@ import {
 } from '@nestjs/swagger';
 
 import { clientFields } from '../../auth/audit.interceptor';
-import { scopeRequiredMessage } from '../../auth/auth.config';
+import { scopeRequiredMessage } from '../../config/auth.config';
 import { writeRefusalLine } from '../../auth/client-authenticator';
-import { currentRequestClient } from '../../auth/request-context';
+import { currentRequestClient } from '../../common/request-context';
 import { RequireScopes } from '../../auth/require-scopes.decorator';
 import { CoreDatasetRepository } from '../../validation/shacl/core-dataset';
 import { ShapeResolutionService } from '../../validation/shacl/shape-resolution.service';
@@ -34,8 +34,8 @@ import {
   ValidateSubjectAgainstShapeDto,
   toShapeValidationResponseDto,
 } from './validation.contracts';
-import { APP_CONFIG } from '../../infrastructure/db/database.constants';
-import type { AppConfig } from '../../validation/env.schema';
+import { APP_CONFIG } from '../../config/config.constants';
+import type { AppConfig } from '../../config/env.schema';
 import { toShapeDefinition } from './validation.request-mapper';
 import { CoreValidationService } from '../../validation/shacl/core-validation.service';
 

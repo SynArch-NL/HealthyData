@@ -108,7 +108,7 @@ describe.each([false, true])('the validation lock, incremental validation %s', (
       return assertWritten.apply(this, args);
     });
     for (let instance = 0; instance < 2; instance += 1) {
-      const module = await Test.createTestingModule({ imports: [AppModule] }).compile();
+      const module = await Test.createTestingModule({ imports: [AppModule.forRoot()] }).compile();
       const app = module.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
       configureHttpApp(app, { enableSwagger: false });
       authenticateAsTestClient(app);

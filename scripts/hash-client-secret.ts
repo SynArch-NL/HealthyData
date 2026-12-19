@@ -7,7 +7,7 @@
 // bytes as base64url without padding (43 characters). A trailing line break on stdin is ignored; a
 // secret shorter than 32 characters is refused.
 // The secret belongs to the client only; HD's configuration holds the hash.
-import { MIN_SECRET_LENGTH } from '../src/auth/auth.config';
+import { MIN_SECRET_LENGTH } from '../src/config/auth.config';
 import { generateSecret, hashSecret, isUsableSecret } from '../src/auth/client-credentials';
 
 async function readStdin(): Promise<string> {

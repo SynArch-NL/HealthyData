@@ -39,7 +39,7 @@ describe('The triple limit of a full read of the dataset', () => {
     configureOneDbTestEnv();
     process.env.SHACL_MAX_DATA_TRIPLES = String(LIMIT);
     await ensureOneDbTestDatabase();
-    const module = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    const module = await Test.createTestingModule({ imports: [AppModule.forRoot()] }).compile();
     app = module.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
     configureHttpApp(app, { enableSwagger: false });
     authenticateAsTestClient(app);

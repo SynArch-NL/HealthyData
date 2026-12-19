@@ -2,13 +2,13 @@ import { HttpException } from '@nestjs/common';
 import { Parser, type Term } from 'n3';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 
-import { ALL_SCOPES, type Scope } from '../../src/auth/auth.config';
+import { ALL_SCOPES, type Scope } from '../../src/config/auth.config';
 import {
   type RequestClient,
   runAsSystem,
   runWithRequestClient,
   wasCommitted,
-} from '../../src/auth/request-context';
+} from '../../src/common/request-context';
 import type {
   TripleBatchPreparedItem,
   TripleCreateInput,

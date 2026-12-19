@@ -63,8 +63,12 @@ The domain still knows the formats of the storage that its checks share: those d
 
   Each new test fails when its fix is undone.
 
+## Merge of `main` after #255
+
+`main` was merged into this branch after #255 (the configuration module, the first part of #143) was merged, with #254 (ADR 0012) before it. This branch was made from the first commit of #255, so the merge brings the review commit of #255 and #254 into it for the first time. One conflict: two adjacent bullets of "Layers" in `AGENTS.md`. The review of #255 adds the depth limit of JSON bodies, the log levels and `ValidationController` to the bullet of `src/common`, and this branch adds the `400` for `InvalidValueError` to the bullet of `DatabaseService`. The resolution keeps both. The code and tests of #254 use nothing that this branch moves or changes: no type, parser or exception of `src/domain`, and no stored-value semantics. Git merged the other files that both branches change without a conflict: `README.md`, `docs/architecture/README.md` and `tests/source-rules.spec.ts`. After the merge, the full check ran again: `npm run check:format`, `npm run typecheck`, `npm run build`, `npm run check:build`, `npm run check:documents`, `npm test` (1,701 tests in 106 files) and `npm run check:mutations` (14 of 14 mutations rejected). A review of the merge redid the three-way merge of the four files that both branches change and compared every other file with its side: nothing of either side was lost or doubled. A refused value still answers `400` and an error of the child process `400` or `503`, and the lists of `tests/source-rules.spec.ts` match the merged source. It corrected two sentences of this note.
+
 ## Remarks
 
-- This builds on the first part (#255) and shows its commits until that is merged.
+- This builds on the first part (#255), which is merged.
 - The last part of #143 follows: the `DELETE` and the lock in the repository, a commit that reads the dataset once, and `TripleTransactionDto` in a contracts file.
 - [#140](https://github.com/SynArch-NL/HealthyData/issues/140) gives each datatype one definition. It will build on `triple-values.ts` and the parsers that are now in the domain.

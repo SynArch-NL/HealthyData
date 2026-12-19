@@ -273,6 +273,18 @@ describe('The rules for the code of src/', () => {
         import '..';
         // import { g } from '../api/health/health.module';`,
       'src/domain/rdf/sample.ts': "import '..';",
+      'src/config/sample.ts': `
+        import type { A } from '../auth/client-auth.guard';
+        export type B = import('../common/log-text').Escaped;
+        const c = require('../infrastructure/db/database.service');
+        import { d } from '../domain/rdf/rdf-language-tag';
+        import { e } from './env.schema';`,
+      'src/common/sample.ts': `
+        import { a } from '../auth/auth.module';
+        import type { B } from '../infrastructure/db/database.service';
+        import { c } from '../config/env.schema';
+        import { d } from '../domain/rdf/rdf-language-tag';
+        import { e } from './log-text';`,
       'src/infrastructure/sample.ts': `
         import { a } from '../api';
         import { b } from '../auth/request-context';
@@ -394,6 +406,11 @@ describe('The rules for the code of src/', () => {
         forbiddenImports,
         [
           'src/auth/sample.ts imports src/infrastructure/db/sql-state.util',
+          'src/common/sample.ts imports src/auth/auth.module',
+          'src/common/sample.ts imports src/infrastructure/db/database.service',
+          'src/config/sample.ts imports src/auth/client-auth.guard',
+          'src/config/sample.ts imports src/common/log-text',
+          'src/config/sample.ts imports src/infrastructure/db/database.service',
           'src/domain/sample.ts imports @nestjs/common',
           'src/domain/sample.ts imports pg',
           'src/domain/sample.ts imports src',

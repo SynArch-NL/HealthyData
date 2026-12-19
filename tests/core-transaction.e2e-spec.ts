@@ -1,9 +1,12 @@
 import { Test } from '@nestjs/testing';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
-import { beforeAll, afterAll, beforeEach, describe, it, expect } from 'vitest';
+import { beforeAll, afterAll, beforeEach, describe, it, expect, vi } from 'vitest';
 import { AppModule } from '../src/app.module';
 import { configureHttpApp } from '../src/app.setup';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
+import { CoreDatasetRepository } from '../src/validation/shacl/core-dataset';
+import { APP_CONFIG } from '../src/config/config.constants';
+import type { AppConfig } from '../src/config/env.schema';
 import { authenticateAsTestClient } from './auth/test-client.helper';
 import {
   configureOneDbTestEnv,
@@ -22,7 +25,7 @@ const base = 'https://transaction.test/',
   SH = 'http://www.w3.org/ns/shacl#',
   RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
 describe('Core validation and atomic triple transactions', () => {
-  let app: NestFastifyApplication, db: DatabaseService;
+  let app: NestFastifyApplication, db: DatabaseService, config: AppConfig;
   beforeAll(async () => {
     configureOneDbTestEnv();
     await ensureOneDbTestDatabase();
@@ -33,6 +36,7 @@ describe('Core validation and atomic triple transactions', () => {
     await app.init();
     await app.getHttpAdapter().getInstance().ready();
     db = module.get(DatabaseService);
+    config = module.get(APP_CONFIG);
     await ensureOneDbTestSchema(db);
   });
   beforeEach(async () => {
@@ -104,6 +108,53 @@ describe('Core validation and atomic triple transactions', () => {
         })
       ).statusCode,
     ).toBe(409);
+  });
+  // Full validation, the default, reads the whole dataset to validate, and incremental validation
+  // does not read it; the transaction itself reads only the deleted triples and the touched
+  // subjects' graphs (#143).
+  it('reads the whole dataset once for a dry run and once for a commit, in full validation', async () => {
+    const reads = config.SHACL_INCREMENTAL_VALIDATION ? 0 : 1;
+    await maxOne();
+    const old = (await batch([t(base + 'a', base + 'value', 'old', true)])).json().items[0].triple
+      .tripleId;
+    const request = {
+      deleteTripleIds: [old],
+      insert: [t(base + 'a', base + 'value', 'new', true)],
+    };
+    const read = vi.spyOn(CoreDatasetRepository.prototype, 'read');
+    try {
+      const preview = await mutate({ ...request, dryRun: true });
+      expect(preview.statusCode).toBe(200);
+      expect(read).toHaveBeenCalledTimes(reads);
+      read.mockClear();
+      const commit = await mutate({
+        ...request,
+        dryRun: false,
+        expectedStateHash: preview.json().expectedStateHash,
+      });
+      expect(commit.statusCode).toBe(200);
+      expect(read).toHaveBeenCalledTimes(reads);
+    } finally {
+      read.mockRestore();
+    }
+  });
+  it('writes a triple that a commit sends twice once', async () => {
+    const twice = [
+      t(base + 'b', base + 'value', 'x', true),
+      t(base + 'b', base + 'value', 'x', true),
+    ];
+    const preview = await mutate({ deleteTripleIds: [], insert: twice, dryRun: true });
+    expect(preview.statusCode).toBe(200);
+    const commit = await mutate({
+      deleteTripleIds: [],
+      insert: twice,
+      dryRun: false,
+      expectedStateHash: preview.json().expectedStateHash,
+    });
+    expect(commit.statusCode).toBe(200);
+    expect(commit.json()).toMatchObject({ insertedCount: 2, validation: { valid: true } });
+    const stored = await db.query('SELECT count(*)::int AS "count" FROM "Triples"');
+    expect(stored.rows).toEqual([{ count: 1 }]);
   });
   it('rejects invalid candidates and rolls back all-or-nothing writes', async () => {
     await maxOne();

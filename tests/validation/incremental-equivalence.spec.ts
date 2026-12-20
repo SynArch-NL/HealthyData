@@ -2,7 +2,11 @@ import { afterAll, describe, expect, it, vi } from 'vitest';
 import { Parser, type Term } from 'n3';
 
 import type { DatabaseService, QueryExecutor } from '../../src/infrastructure/db/database.service';
-import type { CoreDatasetRepository, CoreTriple } from '../../src/validation/shacl/core-dataset';
+import {
+  type CoreDatasetRepository,
+  type CoreTriple,
+  SHAPE_FINGERPRINT_TERMS,
+} from '../../src/validation/shacl/core-dataset';
 import {
   affectedFocusNodes,
   focusSubgraph,
@@ -29,13 +33,6 @@ const RDF_TYPE = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type';
 const XSD = 'http://www.w3.org/2001/XMLSchema#';
 const RDF_LANG_STRING = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#langString';
 const SH = 'http://www.w3.org/ns/shacl#';
-/** The structure predicates of the shapes besides the SHACL terms, as `CoreDatasetRepository` counts them. */
-const STRUCTURE = [
-  'http://www.w3.org/1999/02/22-rdf-syntax-ns#first',
-  'http://www.w3.org/1999/02/22-rdf-syntax-ns#rest',
-  'http://www.w3.org/2000/01/rdf-schema#subClassOf',
-  'http://www.w3.org/2002/07/owl#imports',
-];
 
 /** Shapes as Turtle; blank nodes become IRIs, as HealthyData stores them. */
 function parse(turtle: string, firstId: number): CoreTriple[] {
@@ -141,7 +138,7 @@ function memoryReader(triples: readonly CoreTriple[]): GraphReader {
  * The dataset repository that `CoreValidationService` uses, over triples in memory: the whole dataset,
  * its size, a reader by term, and the shape fingerprint, computed as
  * `CoreDatasetRepository.shapeFingerprint` computes it: the count and the highest ID of the triples with
- * a SHACL or structure IRI as predicate or object.
+ * one of `SHAPE_FINGERPRINT_TERMS` as predicate or object.
  */
 class MemoryDataset {
   triples: CoreTriple[] = [];
@@ -160,7 +157,7 @@ class MemoryDataset {
   }
   async shapeFingerprint(): Promise<string> {
     const shapeTerm = (term: CoreTriple['object']) =>
-      term.type === 'iri' && (term.value.startsWith(SH) || STRUCTURE.includes(term.value));
+      term.type === 'iri' && SHAPE_FINGERPRINT_TERMS.includes(term.value);
     const shaped = this.triples.filter((t) => shapeTerm(t.predicate) || shapeTerm(t.object));
     return `${shaped.length}:${shaped.reduce((max, t) => Math.max(max, Number(t.id)), 0)}`;
   }

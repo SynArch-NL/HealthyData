@@ -18,12 +18,12 @@ import type { ValueStorageService } from '../../src/infrastructure/onedb-values/
 import {
   type CoreDatasetRepository,
   type CoreTriple,
+  SHAPE_FINGERPRINT_TERMS,
   shapeNodes,
   storedTerm,
   validationLock,
 } from '../../src/validation/shacl/core-dataset';
 import { termKey } from '../../src/validation/shacl/core-incremental';
-import { SHACL_NAMESPACE } from '../../src/validation/shacl/shacl.constants';
 import { CoreValidationService } from '../../src/validation/shacl/core-validation.service';
 import { testConfig } from '../test-config.helper';
 
@@ -31,14 +31,6 @@ type Triple = Pick<
   TripleRecord,
   'subjectValueListId' | 'predicateValueListId' | 'objectValueListId'
 >;
-
-/** The predicates of `CoreDatasetRepository.shapeFingerprint` besides the SHACL terms. */
-const SHAPE_PREDICATES = [
-  'http://www.w3.org/1999/02/22-rdf-syntax-ns#first',
-  'http://www.w3.org/1999/02/22-rdf-syntax-ns#rest',
-  'http://www.w3.org/2000/01/rdf-schema#subClassOf',
-  'http://www.w3.org/2002/07/owl#imports',
-];
 
 /**
  * A collaborator with some methods of the real class, which the type checker compares with that class. A
@@ -193,8 +185,7 @@ export class InMemoryOneDb {
       }),
       shapeFingerprint: async () => {
         const ofShapes = (term: CoreTriple['object']) =>
-          term.type === 'iri' &&
-          (term.value.startsWith(SHACL_NAMESPACE) || SHAPE_PREDICATES.includes(term.value));
+          term.type === 'iri' && SHAPE_FINGERPRINT_TERMS.includes(term.value);
         const shapes = this.dataset().filter(
           (triple) => ofShapes(triple.predicate) || ofShapes(triple.object),
         );

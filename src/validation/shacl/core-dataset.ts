@@ -70,6 +70,20 @@ const SHAPE_CLASSES = [SH_NODE_SHAPE_URI, SH_PROPERTY_SHAPE_URI];
  * Declarations the worker refuses wherever they are stored; their triples are returned as they are.
  */
 const REFUSED_CLASSES = SHACL_REFUSED_CLASSES.map((name) => SH + name);
+/**
+ * The terms of the triples that make up shapes and their ontology, which the fingerprint of the
+ * stored shapes counts: the predicates that make their subject a shape for the worker, the two
+ * shape classes, the classes the worker refuses, and the list, subclass and import predicates.
+ * Another IRI of the SHACL namespace decides no shape: the worker refuses a shape with another
+ * `sh:` predicate (worker/shapes.ts), and anywhere else such a triple is data, or an annotation of
+ * a node of the shapes, as a triple with any other predicate is.
+ */
+export const SHAPE_FINGERPRINT_TERMS: readonly string[] = [
+  ...SHAPE_PARAMETERS,
+  ...SHAPE_CLASSES,
+  ...REFUSED_CLASSES,
+  ...SHAPE_PREDICATES,
+];
 
 /** What a node is to the shapes; a node can be several of these at once, and is walked as each. */
 type Role = 'shape' | 'path' | 'list' | 'shape list' | 'path list';
@@ -288,18 +302,29 @@ export class CoreDatasetRepository {
   }
 
   /**
-   * A fingerprint of the triples that make up shapes and their ontology: SHACL terms as predicate
-   * or object, RDF lists, `rdfs:subClassOf` and `owl:imports`. Stored triples are never changed in
-   * place and new ones get higher IDs, so any change to them changes the count or the highest ID.
+   * A fingerprint of the triples that make up shapes and their ontology: the count and the highest
+   * ID of the triples with one of `SHAPE_FINGERPRINT_TERMS` as predicate or object. Stored triples
+   * are never changed in place and new ones get higher IDs, so any change to them changes the count
+   * or the highest ID. It looks the terms up by their IRIs, through the index on the values of
+   * `dtIri`, and then the triples through the indexes on `"predicateId"` and `"objectId"`, with the
+   * IDs of the terms as values, so that the planner sees how many triples each one has; without an
+   * executor, both in one read-only snapshot.
    */
-  async shapeFingerprint(executor: QueryExecutor = this.database): Promise<string> {
+  async shapeFingerprint(executor?: QueryExecutor): Promise<string> {
+    // Two statements, so one snapshot: a shape write that commits in between must not mix two
+    // states.
+    if (!executor)
+      return this.database.transaction((snapshot) => this.shapeFingerprint(snapshot), {
+        readOnlySnapshot: true,
+      });
+    const terms = (await this.storedIris(executor, SHAPE_FINGERPRINT_TERMS)).map((iri) => iri.id);
+    if (terms.length === 0) return '0:0';
     const { rows } = await executor.query<{ count: string; max: string }>(
-      `WITH "terms" AS (
-         SELECT "v"."id" FROM "valueList" AS "v" INNER JOIN "dtIri" AS "s" ON "s"."id" = "v"."valueId"
-         WHERE "v"."dataTypeId" = $1 AND ("s"."value" LIKE $2 OR "s"."value" = ANY($3::text[])))
-       SELECT count(*)::text AS "count", coalesce(max("t"."id"), 0)::text AS "max" FROM "Triples" AS "t"
-       WHERE "t"."predicateId" IN (SELECT "id" FROM "terms") OR "t"."objectId" IN (SELECT "id" FROM "terms")`,
-      [this.iriDataTypeId, SH + '%', SHAPE_PREDICATES],
+      `SELECT count(*)::text AS "count", coalesce(max("id"), 0)::text AS "max" FROM (
+         SELECT "id" FROM "Triples" WHERE "predicateId" = ANY($1::bigint[])
+         UNION
+         SELECT "id" FROM "Triples" WHERE "objectId" = ANY($1::bigint[])) AS "shape"`,
+      [terms],
     );
     return `${rows[0]?.count ?? '0'}:${rows[0]?.max ?? '0'}`;
   }

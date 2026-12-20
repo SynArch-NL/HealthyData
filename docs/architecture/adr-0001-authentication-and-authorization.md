@@ -1,6 +1,6 @@
 # ADR 0001: Authentication, authorization and transport security
 
-- Status: accepted (2026-10-19, with phase 0; decision 4 amended 2026-11-24; context amended 2026-12-20; the context, decisions 4, 5 and 7 and a consequence marked where they no longer hold, 2026-12-20)
+- Status: accepted (2026-10-19, with phase 0; decisions 2 and 4 amended 2026-11-24; context amended 2026-12-20; the context, decisions 4, 5 and 7 and a consequence marked where they no longer hold, 2026-12-20)
 - Date: 2026-10-18
 - Amended by: [the removal of `x-triple-mutation-token`](../commits/2026-10-22-remove-mutation-token.md) (2026-10-22, a consequence); [#125](https://github.com/SynArch-NL/HealthyData/issues/125) (2026-11-24, decision 2, `includeGraph`); [#128](https://github.com/SynArch-NL/HealthyData/issues/128) (2026-11-24, decision 4, the audit lines); [ADR 0008](adr-0008-values-are-erased-by-the-database-owner.md) (2026-12-18, decision 5, the privileges of the runtime role); [#145](https://github.com/SynArch-NL/HealthyData/issues/145) (2026-12-20, context, several processes on one database); [#147](https://github.com/SynArch-NL/HealthyData/issues/147) (2026-12-20, the context, decisions 4, 5 and 7 and a consequence, marked where they no longer hold)
 - Related: `core-api-boundaries.md`, `authentication-implementation-plan.md`
@@ -12,7 +12,7 @@ HealthyData (HD) is a generic triple store API. The data models of the applicati
 
 Today only `POST /triples/transaction` is protected, by the static `x-triple-mutation-token` header. All other reads and writes are open to anyone who can reach the port, over plain HTTP. The API connects to PostgreSQL with one role that owns the schema and can run DDL, with a password, over an optional TLS connection that does not verify the server certificate. In production HD, PostgreSQL and the application API may run on different hosts, so the network between them cannot be assumed private.
 
-*Amended 2026-12-20:* the paragraph above is the state of 2026-10-18; the phases of the [implementation plan](authentication-implementation-plan.md) have replaced all of it.
+*Amended 2026-12-20:* the paragraph above is the state of 2026-10-18; the phases of the [implementation plan](authentication-implementation-plan.md) have replaced the state it describes. Its last sentence still holds.
 
 Two constraints shape the decision:
 

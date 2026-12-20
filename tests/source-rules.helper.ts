@@ -114,6 +114,85 @@ export function forbiddenImports(source: Source): string[] {
   });
 }
 
+/**
+ * What a module of src/ loads when it runs, directly and through what it loads: the files of the
+ * repository, as paths from its root, and the packages, as their specifiers. An import that is only
+ * of types is left out, as the compilers leave it out: `import type`, `export type … from`, an
+ * import type node, and an import or re-export whose bindings are all types, by a `type` of their
+ * own or because what they name is no value. A value that a module imports and uses only as a type
+ * counts as loaded, though the compilers leave that import out too: write `import type` for it.
+ */
+export function loadedModules(source: Source, entry: string): string[] {
+  const { checker, program } = source;
+  const isType = (binding: ts.ImportSpecifier | ts.ExportSpecifier | ts.ImportClause): boolean => {
+    if (binding.isTypeOnly) return true;
+    const symbol = binding.name && checker.getSymbolAtLocation(binding.name);
+    const target =
+      symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+    return target !== undefined && (target.flags & ts.SymbolFlags.Value) === 0;
+  };
+  const onlyTypes = (node: ts.Node): boolean => {
+    if (ts.isImportTypeNode(node)) return true;
+    if (ts.isExternalModuleReference(node))
+      return ts.isImportEqualsDeclaration(node.parent) && node.parent.isTypeOnly;
+    if (ts.isExportDeclaration(node))
+      return (
+        node.isTypeOnly ||
+        (node.exportClause !== undefined &&
+          ts.isNamedExports(node.exportClause) &&
+          node.exportClause.elements.every(isType))
+      );
+    if (!ts.isImportDeclaration(node) || !node.importClause) return false;
+    const clause = node.importClause;
+    if (clause.isTypeOnly) return true;
+    const bindings = clause.namedBindings;
+    return (
+      (!clause.name || isType(clause)) &&
+      (!bindings || (ts.isNamedImports(bindings) && bindings.elements.every(isType)))
+    );
+  };
+  /** The file a relative module names: as the program resolved it, or, for a `require`, as Node would. */
+  const fileOf = (node: ts.Node, module: string, from: ts.SourceFile): string | undefined => {
+    const specifier =
+      ts.isImportDeclaration(node) || ts.isExportDeclaration(node)
+        ? node.moduleSpecifier
+        : ts.isExternalModuleReference(node)
+          ? node.expression
+          : ts.isCallExpression(node)
+            ? node.arguments[0]
+            : undefined;
+    const declaration = specifier && checker.getSymbolAtLocation(specifier)?.declarations?.[0];
+    const resolved =
+      declaration && ts.isSourceFile(declaration)
+        ? declaration.fileName
+        : ts.resolveModuleName(module, from.fileName, program.getCompilerOptions(), ts.sys)
+            .resolvedModule?.resolvedFileName;
+    return resolved && pathOf(resolved);
+  };
+
+  const loaded = new Set<string>([entry]);
+  const work = [entry];
+  for (let path = work.pop(); path !== undefined; path = work.pop()) {
+    const file = program.getSourceFile(join(ROOT, path));
+    if (!file) throw new Error(`${path} is not in the program`);
+    walk(file, (node) => {
+      const module = moduleOf(node);
+      if (module === undefined || onlyTypes(node)) return;
+      if (!module.startsWith('.')) {
+        loaded.add(module);
+        return;
+      }
+      const target = fileOf(node, module, file);
+      if (target === undefined) loaded.add(`${module} (not found from ${path})`);
+      else if (!loaded.has(target)) {
+        loaded.add(target);
+        work.push(target);
+      }
+    });
+  }
+  return [...loaded].sort();
+}
+
 // ------------------------------------------------------------------------------------------- SQL
 
 /** The repositories, and the adapters that hold SQL without being called a repository. */

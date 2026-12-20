@@ -167,6 +167,8 @@ describe('the callers of the walk', () => {
         : factory.literal(c.value, factory.namedNode(c.datatype!));
     return factory.quad(term(t.subject), term(t.predicate), term(t.object));
   };
+  /** The nodes a caller returns, every one of them, by their local names. */
+  const names = (found: Set<string>) => [...found].map((node) => local({ value: node })).sort();
   const refusal = (list: readonly CoreTriple[]) => {
     try {
       checkShapes(factory.dataset(list.map(toQuad)));
@@ -204,13 +206,8 @@ describe('the callers of the walk', () => {
   ])('%s', (_, list, nodes, message) => {
     const all = triples(`${SHAPE} ${list}`);
     expect(refusal(all)).toBe(message);
-    const listNodes = (found: Set<string>) =>
-      [...found]
-        .filter((node) => /^l\d$/.test(local({ value: node })))
-        .map((node) => local({ value: node }))
-        .sort();
-    expect(listNodes(shapeStructure(all))).toEqual(nodes);
-    expect(listNodes(shapeNodes(all))).toEqual(nodes);
+    expect(names(shapeStructure(all))).toEqual(['o1', ...nodes].sort());
+    expect(names(shapeNodes(all))).toEqual(['A', 'S', 'o1', ...nodes].sort());
     // The analysis walks the lists of the logical shapes and paths, not that of sh:in; with this list
     // as that of sh:or, it gives up.
     expect(analyzeShapes(all)).toMatchObject({ incremental: true });
@@ -219,5 +216,32 @@ describe('the callers of the walk', () => {
       incremental: false,
       reason: message === 'Cyclic RDF list' ? 'cyclic RDF list' : 'malformed RDF list',
     });
+  });
+
+  // A node with two rdf:first, or with a literal rdf:rest before an IRI one: a caller that took every
+  // rdf:first as a member, or followed the first rdf:rest that is an IRI, would reach nodes that the
+  // others do not. As the list of sh:or, its members are shapes; as a sequence path, they are paths,
+  // whose lists the worker's structure walks too. (The shape check of a path runs on the blank nodes
+  // that the structure gives, so it is not asked here.)
+  it.each([
+    [
+      'two rdf:first, the second with a list of its own',
+      'ex:l1 rdf:first ex:a, ex:b; rdf:rest rdf:nil. ex:b rdf:first ex:c; rdf:rest rdf:nil.',
+    ],
+    [
+      'a literal rdf:rest before ex:l2',
+      'ex:l1 rdf:first ex:a; rdf:rest "x". ex:l1 rdf:rest ex:l2. ex:l2 rdf:first ex:b; rdf:rest rdf:nil.',
+    ],
+  ])('%s', (_, list) => {
+    const or = triples(`ex:S sh:targetNode ex:x; sh:or ex:l1. ${list}`);
+    expect(refusal(or)).toBe(`Malformed RDF list at ${EX}l1`);
+    expect(names(shapeStructure(or))).toEqual(['l1']);
+    expect(names(shapeNodes(or))).toEqual(['S', 'a', 'l1']);
+    expect(analyzeShapes(or)).toMatchObject({ incremental: false, reason: 'malformed RDF list' });
+
+    const path = triples(`ex:S sh:targetNode ex:x; sh:path ex:l1. ${list}`);
+    expect(names(shapeStructure(path))).toEqual(['l1']);
+    expect(names(shapeNodes(path))).toEqual(['S', 'l1']);
+    expect(analyzeShapes(path)).toMatchObject({ incremental: false, reason: 'malformed RDF list' });
   });
 });

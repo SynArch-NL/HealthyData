@@ -747,6 +747,19 @@ describe('incremental validation is equivalent to full validation', () => {
     expect(model).toMatchObject({ incremental: false, reason: 'sh:qualifiedValueShapesDisjoint' });
   });
 
+  // The analysis knows what each SHACL predicate reads from the description of the constructs
+  // (shacl-constructs.ts). One that the description lacks could read anything, so such shapes
+  // validate in full; the worker refuses them before that. Metadata such as sh:name is described.
+  it('validates shapes with an unknown SHACL construct in full', () => {
+    const shapes = (parameter: string) =>
+      analyzeShapes(parse(`${owner}[sh:path ex:p; ${parameter}; sh:minCount 1].`, 1));
+    expect(shapes('sh:unknownConstruct ex:B')).toMatchObject({
+      incremental: false,
+      reason: 'an unknown SHACL construct',
+    });
+    expect(shapes('sh:name "p"')).toMatchObject({ incremental: true });
+  });
+
   // Collecting a qualified value shape twice per level doubled the work at every level of nesting.
   it('analyses nested qualified value shapes without doubling the work per level', () => {
     let chain = '[sh:class ex:B]';

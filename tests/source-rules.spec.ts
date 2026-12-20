@@ -7,6 +7,7 @@ import { expectOnly } from './known-violations.helper';
 import {
   forbiddenImports,
   literals,
+  loadedModules,
   loadSource,
   longLines,
   optionalInjections,
@@ -21,6 +22,7 @@ import {
 // that src/ has today are listed, each under the issue that removes it (known-violations.helper.ts).
 
 const SHACL = 'src/validation/shacl';
+const WORKER = `${SHACL}/worker/main.ts`;
 const DB = 'src/infrastructure/db/database.service.ts';
 const TLS = 'src/infrastructure/tls/tls-context.service.ts';
 
@@ -60,6 +62,32 @@ describe('The rules for the code of src/', () => {
 
   it('SQL is in repositories and adapters', () => {
     expect(sqlOutsideAdapters(source)).toEqual([]);
+  });
+
+  // The validation process runs its program and none of HD around it. A value import of Nest, pg or
+  // the database code would load them into the process, whose memory counts against its heap limit
+  // (SHACL_WORKER_MAX_OLD_GENERATION_MB). A module that it newly loads is added here.
+  it('the validation process loads only its program, the files it shares and the packages of the engine', () => {
+    expect(loadedModules(source, WORKER)).toEqual([
+      '@rdfjs/data-model',
+      '@rdfjs/dataset',
+      '@rdfjs/to-ntriples',
+      'grapoi',
+      'node:crypto',
+      'ret',
+      'shacl-engine',
+      'shacl-engine/lib/Context.js',
+      'src/domain/invalid-value.error.ts',
+      'src/domain/rdf/rdf-datatype-registry.ts',
+      `${SHACL}/rdf-list.ts`,
+      `${SHACL}/shacl-constructs.ts`,
+      `${SHACL}/shacl.constants.ts`,
+      `${SHACL}/worker/engine.ts`,
+      WORKER,
+      `${SHACL}/worker/report.ts`,
+      `${SHACL}/worker/shapes.ts`,
+      `${SHACL}/worker/validate.ts`,
+    ]);
   });
 
   it('a constructor parameter of an injectable is optional only with @Optional()', () => {
@@ -466,6 +494,52 @@ describe('The rules for the code of src/', () => {
     ])('%s', (_rule, find, expected) => {
       expect(inSamples(find).sort()).toEqual([...expected].sort());
     });
+
+    it('modules that the validation process loads', () => {
+      const worker = `${SHACL}/worker`;
+      const withWorker = loadSource(
+        {
+          [WORKER]: `${readFileSync(WORKER, 'utf8')}
+            import type { A } from './types.sample';
+            import { type B } from './types.sample';
+            import { C } from './types.sample';
+            import type T = require('./types.sample');
+            export type { A as D } from './types.sample';
+            export { type B as E, C as F } from './types.sample';
+            export type G = import('./types.sample').A;
+            import { v } from './values.sample';
+            import { type M, m } from './mixed.sample';
+            import './effects.sample';
+            export * from './reexported.sample';
+            import q = require('./required.sample');
+            const p = require('pg');
+            export const z = () => import('zod');
+            export const used: [A, B, C, M, T.A] | undefined = undefined;
+            void [v, m, p, q];`,
+          [`${worker}/types.sample.ts`]:
+            'export interface A {} export type B = string; export interface C {} export const unused = 1;',
+          [`${worker}/values.sample.ts`]: "import { d } from './deep.sample'; export const v = d;",
+          [`${worker}/deep.sample.ts`]: 'export const d = 1;',
+          [`${worker}/mixed.sample.ts`]: 'export interface M {} export const m = 1;',
+          [`${worker}/effects.sample.ts`]: 'export {};',
+          [`${worker}/reexported.sample.ts`]: 'export const r = 1;',
+          [`${worker}/required.sample.ts`]: 'export const q = 1;',
+        },
+        source,
+      );
+      const before = loadedModules(source, WORKER);
+      expect(
+        loadedModules(withWorker, WORKER).filter((module) => !before.includes(module)),
+      ).toEqual(
+        [
+          'pg',
+          'zod',
+          ...['deep', 'effects', 'mixed', 'reexported', 'required', 'values'].map(
+            (name) => `${worker}/${name}.sample.ts`,
+          ),
+        ].sort(),
+      );
+    }, 60_000);
 
     it('line width', () => {
       expect(longLines(withSamples, 100).filter((found) => found.includes('width.sample'))).toEqual(

@@ -58,6 +58,7 @@ As the owner decided on the issue, HD now evaluates `sh:zeroOrMorePath` and `sh:
   - `engine-fields.spec.ts` fails for `end` deleted from the engine's steps, `extend` taken from a path, and `ptrs` taken from a pointer; `source-rules.spec.ts` fails without `worker/paths.ts` in its list; and `engine.ts` fails at load when it looks for a method that grapoi's `PathList` does not have.
 - The full check passes: `npm run check:format`, `npm run typecheck`, `npm run build`, `npm run check:build` and `npm run check:documents`; `npm test` with 116 files and 2,007 tests; `npm run check:mutations` rejects 16 of 16 mutations.
 - Own review on the pull request (three reviewers and a refuter): one P2 and seven P3s, all fixed; one finding refuted in part (the set `followed` is needed).
+- The external review found that the mark of a repetition step repeated the full text of every term on every path of the pointer, so a long predicate on an edge that many paths share made a text of hundreds of megabytes. The mark now hashes each term once and combines the digests. A time case with 3,000 branches behind an edge of a predicate of 200,000 characters validates in 0.4 s, and fails with the old mark (`ValidationEngineFailure`).
 
 ## Remarks
 

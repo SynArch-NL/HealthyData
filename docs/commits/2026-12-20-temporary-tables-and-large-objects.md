@@ -27,3 +27,12 @@ PostgreSQL gives `PUBLIC`, and so `onedb_api`, `TEMPORARY` on a new database and
 
 - A stack's start applies `TEMPORARY` to an existing volume, through the `schema` step. It does not take back the large-object functions of a database created before the change, a stack's volume or one on a database host: the superuser applies the role files once more, as `docs/operations/pki.md` says, and a query there checks it. Large objects that `onedb_api` created before stay; another query there counts them.
 - Decision 4 holds for large objects only where a superuser applies the role file: as another role its `REVOKE` only warns and the file succeeds, so `onedb_api` keeps the functions.
+
+## Merge of `main`
+
+`main` brought the trimmed authentication documents (#147), which conflicted in `docs/operations/pki.md`:
+
+- **Below the commands for an existing volume:** `main` replaced the paragraph on volumes from before the roles with a pointer to the appendix. This change had added a paragraph above it, on applying the role files once more. The resolution keeps both: this change's paragraph, then the pointer of `main`.
+- **"Database roles on the database host":** `main` dropped "(phase 2)" from the label, and this change had added the database created before decision 4. The resolution takes the line of `main` and adds that clause.
+
+`main` renamed the heading "Database roles (phase 2)" to "Database roles". So the links of this change, in ADR 0008 and in `pki.md`, now point to `#database-roles`. After the merge, the full check ran again; see the pull request for the counts.

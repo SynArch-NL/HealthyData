@@ -18,7 +18,7 @@ With `SHACL_INCREMENTAL_VALIDATION=true`, every incremental write reads the fing
 
 ## Verification
 
-- The full check: `npm run check:format`, `npm run typecheck`, `npm run build`, `npm run check:build` and `npm run check:documents` pass; `npm test` against a disposable PostgreSQL 16: 2,000 tests passed, 116 files; `npm run check:mutations`: 16 of 16 mutations rejected.
+- The full check: `npm run check:format`, `npm run typecheck`, `npm run build`, `npm run check:build` and `npm run check:documents` pass; `npm test` against a disposable PostgreSQL 16: 1,999 tests passed, 116 files; `npm run check:mutations`: 16 of 16 mutations rejected.
 - **The tests fail without the change.** Each change was undone on a copy of its file, the file restored afterwards:
 
   | Undone | Fails |

@@ -56,7 +56,7 @@ As the owner decided on the issue, HD now evaluates `sh:zeroOrMorePath` and `sh:
   - without the mark, with a mark without the quantifier, or with a mark without the paths of the pointer, the comparison of reports fails on a result that HD's report lacks and SHACL Core's has. The last needed the shape `ex:S14` in the corpus;
   - with grapoi's own pointer instead of the one that works out its dataset once, the two chains fail their time;
   - `engine-fields.spec.ts` fails for `end` deleted from the engine's steps, `extend` taken from a path, and `ptrs` taken from a pointer; `source-rules.spec.ts` fails without `worker/paths.ts` in its list; and `engine.ts` fails at load when it looks for a method that grapoi's `PathList` does not have.
-- The full check passes: `npm run check:format`, `npm run typecheck`, `npm run build`, `npm run check:build` and `npm run check:documents`; `npm test` with 116 files and 2,006 tests; `npm run check:mutations` rejects 16 of 16 mutations.
+- The full check passes: `npm run check:format`, `npm run typecheck`, `npm run build`, `npm run check:build` and `npm run check:documents`; `npm test` with 116 files and 2,007 tests; `npm run check:mutations` rejects 16 of 16 mutations.
 - Own review on the pull request (three reviewers and a refuter): one P2 and seven P3s, all fixed; one finding refuted in part (the set `followed` is needed).
 
 ## Remarks

@@ -4,7 +4,11 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { DatabaseService } from '../../src/infrastructure/db/database.service';
-import type { CoreDatasetRepository, CoreTriple } from '../../src/validation/shacl/core-dataset';
+import type {
+  CoreDatasetRepository,
+  CoreTerm,
+  CoreTriple,
+} from '../../src/validation/shacl/core-dataset';
 import { CoreValidationService } from '../../src/validation/shacl/core-validation.service';
 import { validationUnavailable } from '../../src/validation/shacl/validation-errors';
 import { Parser, type Term } from 'n3';
@@ -183,6 +187,51 @@ describe('the validation report contract (#129)', () => {
       const result = await service().validate(
         dataset(
           `ex:S a sh:NodeShape; sh:targetNode ex:x; sh:property [sh:path ${path}; sh:maxCount 0]. ex:x ex:p ex:y; ex:q ex:y. ex:y ex:p ex:x; ex:q ex:x.`,
+        ),
+      );
+      expect(result.errors).toEqual([
+        expect.objectContaining({ code: 'MaxCountViolation', path: text }),
+      ]);
+    });
+
+    // An HD from before ADR 0009 can have stored a path IRI with a character that the IRI grammar
+    // refuses. Each is percent-encoded, as in the rdfTerm of an IRI, so that the IRI cannot end its
+    // term or the path (#237); a / and a ) are IRI characters, and stay. An IRI that the API takes
+    // keeps its text, its percent-encodings included.
+    const OUTSIDE = `${EX}a> b|c/d^e)f`;
+    const ENCODED = `${EX}a%3E%20b%7Cc/d%5Ee)f`;
+    const TAKEN = `${EX}a(b)/c*d+e?f%3E`;
+    /** The dataset with `ex:odd` renamed to `iri`, which Turtle cannot write. */
+    const withOdd = (turtle: string, iri: string) => {
+      const rename = (term: CoreTerm) =>
+        term.type === 'iri' && term.value === `${EX}odd` ? { ...term, value: iri } : term;
+      return dataset(turtle).map((triple) => ({
+        ...triple,
+        subject: rename(triple.subject),
+        predicate: rename(triple.predicate),
+        object: rename(triple.object),
+      }));
+    };
+    it.each([
+      ['a predicate', 'ex:odd', OUTSIDE, ENCODED],
+      ['an inverse path', '[sh:inversePath ex:odd]', OUTSIDE, `^<${ENCODED}>`],
+      ['a zero-or-more path', '[sh:zeroOrMorePath ex:odd]', OUTSIDE, `<${ENCODED}>*`],
+      ['a one-or-more path', '[sh:oneOrMorePath ex:odd]', OUTSIDE, `<${ENCODED}>+`],
+      ['a zero-or-one path', '[sh:zeroOrOnePath ex:odd]', OUTSIDE, `<${ENCODED}>?`],
+      [
+        'an alternative path',
+        '[sh:alternativePath (ex:q ex:odd)]',
+        OUTSIDE,
+        `(<${EX}q>|<${ENCODED}>)`,
+      ],
+      ['a sequence', '(ex:odd [sh:inversePath ex:q])', OUTSIDE, `<${ENCODED}>/^<${EX}q>`],
+      ['a predicate the API takes', 'ex:odd', TAKEN, TAKEN],
+      ['a sequence the API takes', '(ex:odd [sh:inversePath ex:q])', TAKEN, `<${TAKEN}>/^<${EX}q>`],
+    ])('percent-encodes what the IRI grammar refuses in %s', async (_name, path, iri, text) => {
+      const result = await service().validate(
+        withOdd(
+          `ex:S a sh:NodeShape; sh:targetNode ex:x; sh:property [sh:path ${path}; sh:maxCount 0]. ex:x ex:odd ex:y; ex:q ex:y. ex:y ex:odd ex:x; ex:q ex:x.`,
+          iri,
         ),
       );
       expect(result.errors).toEqual([

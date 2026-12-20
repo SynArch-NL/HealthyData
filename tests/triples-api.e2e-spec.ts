@@ -917,6 +917,18 @@ describe('Triples API', () => {
       rdfTerm: '"5"^^<urn:example:unit%20cm%3E>',
     });
 
+    // The subject's triples, GET /triples/subjects/:id.
+    const graph = await app.inject({
+      method: 'GET',
+      url: `/triples/subjects/${read.subjectValueListId}`,
+    });
+    expect(graph.statusCode).toBe(200);
+    expect(
+      (graph.json().items as { object: { rdfTerm?: string } }[]).map(
+        (triple) => triple.object.rdfTerm,
+      ),
+    ).toEqual(['"5"^^<https://example.org/units#kg>', '"5"^^<urn:example:unit%20cm%3E>']);
+
     // The subject search, with the RDF term fields.
     const typed = { type: 'uri', value: 'https://example.org/Type/Measurement' };
     const type = { type: 'uri', value: 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type' };

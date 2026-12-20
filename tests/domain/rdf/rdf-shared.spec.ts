@@ -140,6 +140,29 @@ describe('shared RDF helpers', () => {
     );
   });
 
+  // A name of the registry always means its own datatype. A datatype IRI spelled like one (the
+  // absolute IRI `xsd:boolean`, with the scheme `xsd`) is not that datatype, so it reads as an
+  // xsd:string, as before #140, and its term stays a quoted string. Another IRI keeps its own.
+  it.each([
+    ['xsd:boolean', 'false', 'xsd:string', '"false"'],
+    ['xsd:integer', 'abc def', 'xsd:string', '"abc def"'],
+    ['xsd:short', '5', 'xsd:string', '"5"'],
+    ['urn:example:unit:kg', '5', 'urn:example:unit:kg', '"5"^^<urn:example:unit:kg>'],
+  ])(
+    'reads a typed literal of the datatype IRI %j, %j, as a literal of %j',
+    (datatype, rawValue, rdfDatatype, term) => {
+      const semantics = inferRdfSemanticsFromStoredValue({
+        valueListId: '15',
+        dataTypeId: 15,
+        dataType: 'dtTypedLiteral',
+        rawValue,
+        datatype,
+      });
+      expect(semantics).toEqual({ rdfTermType: 'literal', rdfDatatype });
+      expect(buildRdfTerm(rawValue, semantics.rdfTermType, semantics.rdfDatatype)).toBe(term);
+    },
+  );
+
   it('renders RDF terms consistently from shared semantics', () => {
     expect(buildRdfTerm('https://example.org/resource/1', 'iri')).toBe(
       '<https://example.org/resource/1>',

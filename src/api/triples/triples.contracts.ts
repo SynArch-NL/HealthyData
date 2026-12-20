@@ -422,7 +422,7 @@ export class TripleValueResponseDto {
   rdfTermType?: RdfTermType;
 
   @ApiPropertyOptional({
-    description: `RDF datatype of a literal, which follows from the table that holds the value. Supported values: ${SUPPORTED_RDF_LITERAL_DATATYPES.join(', ')}.`,
+    description: `RDF datatype of a literal, which follows from the table that holds the value. Supported values: ${SUPPORTED_RDF_LITERAL_DATATYPES.join(', ')}. A value of a datatype that the API does not take, which only SQL outside the API stores, gets the absolute IRI of its datatype.`,
   })
   rdfDatatype?: string;
 

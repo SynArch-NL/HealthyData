@@ -223,12 +223,15 @@ function wrongValueTables(read: Read): string[] {
   }));
   return [
     ...defined.flatMap(({ table, id, names }) => {
-      const line = listed.find((entry) => entry.table === table);
-      if (!line) return [`${where} lacks the table ${table}`];
+      // Every row that names the table, not the first one only.
+      const lines = listed.filter((entry) => entry.table === table);
+      if (lines.length === 0) return [`${where} lacks the table ${table}`];
       return [
-        ...(line.id === id ? [] : [`${where} gives ${table} the id ${line.id}, not ${id}`]),
+        ...lines
+          .filter((line) => line.id !== id)
+          .map((line) => `${where} gives ${table} the id ${line.id}, not ${id}`),
         ...names
-          .filter((known) => !line.names.includes(known))
+          .filter((known) => !lines.some((line) => line.names.includes(known)))
           .map((known) => `${where} lacks ${known} in ${table}`),
       ];
     }),
@@ -240,6 +243,42 @@ function wrongValueTables(read: Read): string[] {
         .map((listedName) => `${where} has ${listedName} in ${table}, which it does not hold`);
     }),
   ];
+}
+/**
+ * The prefixed names of the literal datatypes that the API takes: the rows of the registry
+ * (`literal-datatypes.ts`) in their order, then `rdf:langString`, as
+ * `SUPPORTED_RDF_LITERAL_DATATYPES` lists them. Read from the source; tests/documents.spec.ts
+ * compares it with the module.
+ */
+export function literalDatatypes(read: Read = readFile): string[] {
+  const rows = read('src/domain/datatypes/literal-datatypes.ts') ?? '';
+  return [
+    ...all(rows, /^ {2}xsd\('(\w+)', \{/gm).map((name) => `xsd:${name}`),
+    ...all(rows, /^export const LANG_STRING_LITERALS = \{\s*prefixed: '([^']+)'/gm),
+  ];
+}
+/**
+ * What the README's list of the literal datatypes says that `literalDatatypes` does not, or the
+ * other way round, or another order.
+ */
+function wrongLiteralDatatypes(read: Read): string[] {
+  const where = 'README.md: "Supported RDF literal datatypes"';
+  const defined = literalDatatypes(read);
+  if (defined.length === 0) return [`${where}: nothing found that defines its datatypes`];
+  const list =
+    section(read('README.md') ?? '', '### RDF semantics').match(
+      /^Supported RDF literal datatypes:\n\n((?:- .*\n?)*)/m,
+    )?.[1] ?? '';
+  const listed = all(list, /^- `([^`]+)`/gm);
+  const problems = [
+    ...defined.filter((name) => !listed.includes(name)).map((name) => `${where} lacks ${name}`),
+    ...listed
+      .filter((name) => !defined.includes(name))
+      .map((name) => `${where} has ${name}, which the API does not take`),
+  ];
+  return problems.length > 0 || listed.join() === defined.join()
+    ? problems
+    : [`${where} is not in the order of the registry: ${defined.join(', ')}`];
 }
 function services(read: Read): string[] {
   return all(
@@ -284,6 +323,7 @@ function wrongLists(read: Read): string[] {
   const known = settings(read);
   return [
     ...wrongValueTables(read),
+    ...wrongLiteralDatatypes(read),
     ...lists.flatMap(([file, heading, lines, kind, defined]) => {
       const where = `${file}: "${heading.replace(/^#+ /, '')}"`;
       if (defined.length === 0) return [`${where}: nothing found that defines its ${kind}s`];

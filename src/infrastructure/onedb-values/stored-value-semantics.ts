@@ -1,5 +1,8 @@
 import { LANG_STRING_LITERALS } from '../../domain/datatypes/literal-datatypes';
-import { rdfDatatypeIriToPrefixed } from '../../domain/rdf/rdf-datatype-registry';
+import {
+  isSupportedRdfLiteralDatatype,
+  rdfDatatypeIriToPrefixed,
+} from '../../domain/rdf/rdf-datatype-registry';
 import type { RdfTermSemantics } from '../../domain/rdf/rdf-term-semantics';
 import { LITERAL_TABLES, TERM_KIND_TABLES } from './one-db-value.tables';
 import type { ValueReadResult } from './one-db-value.types';
@@ -24,12 +27,18 @@ export function inferRdfSemanticsFromStoredValue(storedValue: ValueReadResult): 
     case TERM_KIND_TABLES.typedLiteral.tableName: {
       // A datatype of the registry by its prefixed name, as the API names it; another one, which
       // only SQL outside the API stores, by its IRI, as the validator names it (#140). A literal
-      // without a datatype is an xsd:string.
+      // without a datatype is an xsd:string, and so is one whose datatype IRI is spelled like a
+      // prefixed name of the registry (the absolute IRI `xsd:boolean`): a name of the registry
+      // always means its own datatype, which that IRI is not.
       const datatype = storedValue.datatype;
+      const compacted = datatype === undefined ? undefined : rdfDatatypeIriToPrefixed(datatype);
       return {
         rdfTermType: 'literal',
         rdfDatatype:
-          datatype === undefined ? 'xsd:string' : (rdfDatatypeIriToPrefixed(datatype) ?? datatype),
+          compacted ??
+          (datatype === undefined || isSupportedRdfLiteralDatatype(datatype)
+            ? 'xsd:string'
+            : datatype),
       };
     }
     case TERM_KIND_TABLES.langString.tableName:

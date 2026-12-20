@@ -212,7 +212,7 @@ The triple responses use an expanded form. Besides IDs, the subject, predicate a
 - `rawValue`: the lexical form
 - `language` for a language-tagged literal: its lower-case tag. It is part of the stored value, so it is present with `includeMetadata=false` too; clients that never write a language-tagged literal never see it
 - optionally `rdfTermType`
-- optionally `rdfDatatype`: the prefixed name of a datatype that the API takes (`rdf:langString` for a language-tagged literal). A `dtTypedLiteral` value of another datatype, which only SQL outside the API stores, gets the absolute IRI of its datatype, as the validator judges it, and `rdfTerm` writes that IRI as an IRI term (`"5"^^<https://example.org/units#kg>`)
+- optionally `rdfDatatype`: the prefixed name of a datatype that the API takes (`rdf:langString` for a language-tagged literal). A `dtTypedLiteral` value of another datatype, which only SQL outside the API stores, gets the absolute IRI of its datatype, as the validator judges it, and `rdfTerm` writes that IRI as an IRI term (`"5"^^<https://example.org/units#kg>`). The exception is a datatype IRI spelled like one of those prefixed names, such as the absolute IRI `xsd:boolean` with the scheme `xsd`: a prefixed name always means its own datatype, so such a value reads as an `xsd:string`, with its text quoted in `rdfTerm`
 - optionally `rdfTerm`, for example `"Bloeddruk"@nl`
 
 This form matters for higher-level projects, because:

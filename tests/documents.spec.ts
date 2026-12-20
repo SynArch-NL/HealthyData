@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   documentProblems,
+  literalDatatypes,
   schemaTables,
   settings,
   valueTables,
@@ -12,6 +13,7 @@ import {
   LANG_STRING_LITERALS,
   LITERAL_DATATYPES,
 } from '../src/domain/datatypes/literal-datatypes';
+import { SUPPORTED_RDF_LITERAL_DATATYPES } from '../src/domain/rdf/rdf-datatype-registry';
 import { ONE_DB_VALUE_MAPPINGS } from '../src/infrastructure/onedb-values/one-db-value.mapping';
 import {
   LITERAL_TABLES,
@@ -64,6 +66,7 @@ describe('The documents', () => {
         names: names(mapping.tableName),
       })),
     );
+    expect(literalDatatypes()).toEqual(SUPPORTED_RDF_LITERAL_DATATYPES);
   });
 
   // Each sample replaces one file, or adds it, and gives exactly the problems named, next to those of today.
@@ -259,7 +262,10 @@ describe('The documents', () => {
           "  'xsd:gYear': table(17, 'dtGYear', 'integer'),\n  'xsd:hexBinary': ",
         ),
       }),
-    ).toEqual([`${where} lacks the table dtGYear`]);
+    ).toEqual([
+      `${where} lacks the table dtGYear`,
+      'README.md: "Supported RDF literal datatypes" lacks xsd:gYear',
+    ]);
     expect(
       problemsWith(
         edited(
@@ -282,6 +288,45 @@ describe('The documents', () => {
         ),
       ),
     ).toEqual([`${where} lacks the table dtTime`, `${where} has dtX, which is no table`]);
+    // Every row of a table counts, not the first one only.
+    expect(
+      problemsWith(
+        edited(
+          'README.md',
+          '| `int` / `xsd:int` | `2` | `dtInt` |\n',
+          '| `int` / `xsd:int` | `2` | `dtInt` |\n| `int` | `7` | `dtInt` |\n',
+        ),
+      ),
+    ).toEqual([`${where} gives dtInt the id 7, not 2`]);
+  });
+
+  it("the README's list of the literal datatypes is the registry's, in its order", () => {
+    const where = 'README.md: "Supported RDF literal datatypes"';
+    const order = `${where} is not in the order of the registry: ${SUPPORTED_RDF_LITERAL_DATATYPES.join(', ')}`;
+    expect(problemsWith(edited('README.md', '- `xsd:float`\n', ''))).toEqual([
+      `${where} lacks xsd:float`,
+    ]);
+    expect(
+      problemsWith(edited('README.md', '- `xsd:float`\n', '- `xsd:float`\n- `xsd:gYear`\n')),
+    ).toEqual([`${where} has xsd:gYear, which the API does not take`]);
+    expect(
+      problemsWith(
+        edited('README.md', '- `xsd:double`\n- `xsd:float`\n', '- `xsd:float`\n- `xsd:double`\n'),
+      ),
+    ).toEqual([order]);
+    expect(
+      problemsWith(edited('README.md', '- `xsd:float`\n', '- `xsd:float`\n- `xsd:float`\n')),
+    ).toEqual([order]);
+    // A row added to the registry, as tests/fictitious-datatype.spec.ts adds one.
+    expect(
+      problemsWith(
+        edited(
+          'src/domain/datatypes/literal-datatypes.ts',
+          "  xsd('hexBinary', {\n",
+          "  xsd('gYear', {\n    legacyNames: [],\n  }),\n  xsd('hexBinary', {\n",
+        ),
+      ),
+    ).toEqual([`${where} lacks xsd:gYear`]);
   });
 
   it('a list may say more about a name', () => {

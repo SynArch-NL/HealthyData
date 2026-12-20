@@ -10,9 +10,7 @@ import {
   Query,
 } from '@nestjs/common';
 import {
-  ApiBadRequestResponse,
   ApiCreatedResponse,
-  ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
   ApiParam,
@@ -44,6 +42,13 @@ import {
   toTripleFilterInput,
 } from './triples.request-mapper';
 import type { AppConfig } from '../../config/env.schema';
+import {
+  ApiErrorResponses,
+  BODY_REFUSALS,
+  DATABASE_UNAVAILABLE,
+  INVALID_ON_BEHALF_OF,
+  VALIDATION_UNAVAILABLE,
+} from '../error-responses';
 
 @ApiTags('triples')
 @Controller('triples')
@@ -63,9 +68,10 @@ export class TriplesController {
       'Stores a triple generically through Triples, valueList and the existing dt* tables. The core API deliberately uses no separate /specification, /mapping or /data routes, because those interpretations belong on top of the same triples. Before the commit the write is validated with SHACL Core against the stored shapes; a violation returns 400 and stores nothing.',
   })
   @ApiCreatedResponse({ type: TripleResponseDto })
-  @ApiBadRequestResponse({
-    description:
-      'Invalid datatype, invalid value, disallowed extra fields, a SHACL violation or an invalid shapes graph.',
+  @ApiErrorResponses({
+    400: `Invalid datatype, invalid value, disallowed extra fields, a SHACL violation (errors, appliedShapeIds, truncated), an invalid shapes graph (code InvalidShapesGraph) or ${INVALID_ON_BEHALF_OF}.`,
+    ...BODY_REFUSALS,
+    503: VALIDATION_UNAVAILABLE,
   })
   async createTriple(@Body() body: CreateTripleDto): Promise<TripleResponseDto> {
     const createdTriple = await this.tripleService.createTriple(toCreateTripleInput(body));
@@ -81,9 +87,10 @@ export class TriplesController {
       'Processes multiple generic triples on top of the same OneDB schema. all-or-nothing writes the whole batch in one transaction and validates the result once with SHACL Core before the commit; best-effort writes and validates each item in its own transaction and reports errors per item.',
   })
   @ApiCreatedResponse({ type: TripleBatchResponseDto })
-  @ApiBadRequestResponse({
-    description:
-      'Invalid batch mode, an empty items list or one above its maximum, faulty triple input, a SHACL violation or an invalid shapes graph.',
+  @ApiErrorResponses({
+    400: `Invalid batch mode, an empty items list or one above its maximum, faulty triple input, a SHACL violation (errors, appliedShapeIds, truncated), an invalid shapes graph (code InvalidShapesGraph) or ${INVALID_ON_BEHALF_OF}. In all-or-nothing mode an item that fails before anything is written refuses the batch with its message and its index.`,
+    ...BODY_REFUSALS,
+    503: VALIDATION_UNAVAILABLE,
   })
   async createTripleBatch(@Body() body: CreateTripleBatchDto): Promise<TripleBatchResponseDto> {
     const result = await this.tripleService.createTripleBatch(
@@ -105,9 +112,10 @@ export class TriplesController {
   })
   @HttpCode(HttpStatus.OK)
   @ApiOkResponse({ type: SubjectGraphCollectionResponseDto })
-  @ApiBadRequestResponse({
-    description:
-      'Invalid pattern, empty object set, too many patterns or objects, or invalid limit.',
+  @ApiErrorResponses({
+    400: `Invalid pattern, empty object set, too many patterns or objects, an invalid limit, cursor or includeMetadata, or ${INVALID_ON_BEHALF_OF}.`,
+    ...BODY_REFUSALS,
+    503: DATABASE_UNAVAILABLE,
   })
   async findSubjectGraphs(
     @Body() body: SubjectGraphSearchDto,
@@ -138,7 +146,11 @@ export class TriplesController {
   })
   @ApiParam({ name: 'tripleId', description: 'Exact Triple.id record.' })
   @ApiOkResponse({ type: TripleResponseDto })
-  @ApiNotFoundResponse({ description: 'Triple not found.' })
+  @ApiErrorResponses({
+    400: `The request has ${INVALID_ON_BEHALF_OF}.`,
+    404: 'Triple not found (message `Triple <id> was not found`).',
+    503: DATABASE_UNAVAILABLE,
+  })
   async getTripleById(@Param('tripleId') tripleId: string): Promise<TripleResponseDto> {
     const triple = await this.tripleService.getExpandedTripleById(tripleId);
 
@@ -154,7 +166,10 @@ export class TriplesController {
   })
   @ApiParam({ name: 'subjectValueListId', description: 'Exact valueList.id of the subject.' })
   @ApiOkResponse({ type: TripleCollectionResponseDto })
-  @ApiBadRequestResponse({ description: 'Invalid cursor.' })
+  @ApiErrorResponses({
+    400: `An invalid cursor or includeMetadata, an unknown query field, or ${INVALID_ON_BEHALF_OF}.`,
+    503: DATABASE_UNAVAILABLE,
+  })
   async getTriplesBySubject(
     @Param('subjectValueListId') subjectValueListId: string,
     @Query() query: ExpandedTripleRetrievalQueryDto,
@@ -175,7 +190,10 @@ export class TriplesController {
   @ApiParam({ name: 'subjectValueListId', description: 'Exact valueList.id of the subject.' })
   @ApiParam({ name: 'predicateValueListId', description: 'Exact valueList.id of the predicate.' })
   @ApiOkResponse({ type: TripleCollectionResponseDto })
-  @ApiBadRequestResponse({ description: 'Invalid cursor.' })
+  @ApiErrorResponses({
+    400: `An invalid cursor or includeMetadata, an unknown query field, or ${INVALID_ON_BEHALF_OF}.`,
+    503: DATABASE_UNAVAILABLE,
+  })
   async getTriplesBySubjectAndPredicate(
     @Param('subjectValueListId') subjectValueListId: string,
     @Param('predicateValueListId') predicateValueListId: string,
@@ -199,9 +217,9 @@ export class TriplesController {
       'Filters triples generically through Triple.id, valueList.id or exact semantic value pairs such as subjectType+subjectValue, without separate endpoint families per interpretation. With includeMetadata=false the collection response stays lighter because optional RDF metadata is not expanded.',
   })
   @ApiOkResponse({ type: TripleCollectionResponseDto })
-  @ApiBadRequestResponse({
-    description:
-      'Invalid filter combination, unparseable filter value, or an offset above TRIPLE_QUERY_MAX_OFFSET.',
+  @ApiErrorResponses({
+    400: `Invalid filter combination, unparseable filter value, an invalid limit, cursor or includeMetadata, an offset above TRIPLE_QUERY_MAX_OFFSET, an unknown query field, or ${INVALID_ON_BEHALF_OF}.`,
+    503: DATABASE_UNAVAILABLE,
   })
   async findTriples(@Query() query: TripleQueryDto): Promise<TripleCollectionResponseDto> {
     const filters = toTripleFilterInput(query, { maxOffset: this.config.TRIPLE_QUERY_MAX_OFFSET });

@@ -233,13 +233,24 @@ describe.each([false, true])('Literals as nodes, with incremental validation %s'
     );
     const read = await app.inject({ method: 'GET', url: `/triples/${asSubject}` });
     expect(read.statusCode, read.body).toBe(200);
-    expect(read.json().subject).toMatchObject({
+    expect(read.json().subject).toEqual({
+      valueListId: read.json().subjectValueListId,
+      dataTypeId: 14,
+      dataType: 'dtIri',
       rawValue: stored,
       rdfTermType: 'iri',
       rdfTerm: '<http://a/%3E%20%3Chttp://p%3E%20?o%20.%20?s%20?q%20?r%20%7D%20#>',
     });
     const predicate = await app.inject({ method: 'GET', url: `/triples/${literalPredicate}` });
-    expect(predicate.json().predicate).toMatchObject({ rawValue: '5', rdfTerm: '5' });
+    expect(predicate.json().predicate).toEqual({
+      valueListId: predicate.json().predicateValueListId,
+      dataTypeId: 5,
+      dataType: 'dtInteger',
+      rawValue: '5',
+      rdfTermType: 'literal',
+      rdfDatatype: 'xsd:integer',
+      rdfTerm: '5',
+    });
     expect(await audit()).toMatchObject({ valid: true });
     const deletion = { deleteTripleIds: [asSubject, asObject, literalPredicate], insert: [] };
     const dryRun = await transaction({ ...deletion, dryRun: true });

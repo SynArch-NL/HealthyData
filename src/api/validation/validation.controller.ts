@@ -11,13 +11,7 @@ import {
   Req,
 } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
-import {
-  ApiBadRequestResponse,
-  ApiOkResponse,
-  ApiOperation,
-  ApiParam,
-  ApiTags,
-} from '@nestjs/swagger';
+import { ApiOkResponse, ApiOperation, ApiParam, ApiTags } from '@nestjs/swagger';
 
 import { clientFields } from '../../auth/audit.interceptor';
 import { scopeRequiredMessage } from '../../config/auth.config';
@@ -32,12 +26,24 @@ import {
   ResolvedShapeQueryDto,
   ShapeValidationResponseDto,
   ValidateSubjectAgainstShapeDto,
+  ValidationCapabilitiesResponseDto,
   toShapeValidationResponseDto,
 } from './validation.contracts';
+import {
+  ApiErrorResponses,
+  BODY_REFUSALS,
+  DATABASE_UNAVAILABLE,
+  INVALID_ON_BEHALF_OF,
+  VALIDATION_UNAVAILABLE,
+} from '../error-responses';
 import { APP_CONFIG } from '../../config/config.constants';
 import type { AppConfig } from '../../config/env.schema';
 import { toShapeDefinition } from './validation.request-mapper';
 import { CoreValidationService } from '../../validation/shacl/core-validation.service';
+
+/** The `404` of the subject routes. */
+const SUBJECT_NOT_FOUND =
+  'No valueList record has this id (message `valueList record <id> was not found`).';
 
 @ApiTags('validation')
 @Controller('validation')
@@ -60,10 +66,15 @@ export class ValidationController {
       'Returns the engine and its version, the supported profile, the unsupported features, whether incremental validation is on (incrementalValidation), the runtime limits (mutationTimeoutMs, auditTimeoutMs, maxDataTriples, maxReportResults, workerMaxOldGenerationMb), and whether the stored shapes let a write validate incrementally, as this instance last read them (storedShapes: validation is incremental, full or unknown, with a reason when it is not incremental).',
   })
   @ApiOkResponse({
+    type: ValidationCapabilitiesResponseDto,
     description:
       'The validation engine, profile, unsupported features, limits and the state of the stored shapes.',
   })
-  async capabilities() {
+  @ApiErrorResponses({
+    400: `The request has ${INVALID_ON_BEHALF_OF}.`,
+    503: `With SHACL_INCREMENTAL_VALIDATION=true the route reads the fingerprint of the stored shapes. ${DATABASE_UNAVAILABLE}`,
+  })
+  async capabilities(): Promise<ValidationCapabilitiesResponseDto> {
     return { ...this.core.capabilities(), storedShapes: await this.core.storedShapes() };
   }
 
@@ -79,6 +90,11 @@ export class ValidationController {
     type: ShapeValidationResponseDto,
     description: 'The validation report of the complete stored dataset.',
   })
+  @ApiErrorResponses({
+    400: `The stored shapes are malformed or use a refused construct (code InvalidShapesGraph), the request body is not valid JSON, or the request has ${INVALID_ON_BEHALF_OF}.`,
+    ...BODY_REFUSALS,
+    503: VALIDATION_UNAVAILABLE,
+  })
   async audit(): Promise<ShapeValidationResponseDto> {
     return toShapeValidationResponseDto(await this.core.audit());
   }
@@ -93,9 +109,11 @@ export class ValidationController {
   })
   @ApiParam({ name: 'subjectValueListId', description: 'Exact valueList.id of the subject.' })
   @ApiOkResponse({ type: ShapeValidationResponseDto })
-  @ApiBadRequestResponse({
-    description:
-      'Invalid shape definition, or input that the legacy JSON shape format does not support.',
+  @ApiErrorResponses({
+    400: `Invalid shape definition, input that the legacy JSON shape format does not support, or ${INVALID_ON_BEHALF_OF}.`,
+    404: SUBJECT_NOT_FOUND,
+    ...BODY_REFUSALS,
+    503: VALIDATION_UNAVAILABLE,
   })
   async validateSubjectAgainstShape(
     @Param('subjectValueListId') subjectValueListId: string,
@@ -122,6 +140,12 @@ export class ValidationController {
   })
   @ApiParam({ name: 'subjectValueListId', description: 'Exact valueList.id of the subject.' })
   @ApiOkResponse({ type: ShapeValidationResponseDto })
+  @ApiErrorResponses({
+    400: `The stored shapes are malformed or use a refused construct (code InvalidShapesGraph), the request body is not valid JSON, or the request has ${INVALID_ON_BEHALF_OF}.`,
+    404: SUBJECT_NOT_FOUND,
+    ...BODY_REFUSALS,
+    503: VALIDATION_UNAVAILABLE,
+  })
   async validateSubjectAgainstResolvedShapes(
     @Param('subjectValueListId') subjectValueListId: string,
   ): Promise<ShapeValidationResponseDto> {
@@ -142,6 +166,11 @@ export class ValidationController {
   })
   @ApiParam({ name: 'subjectValueListId', description: 'Exact valueList.id of the subject.' })
   @ApiOkResponse({ type: ResolvedShapeCollectionResponseDto })
+  @ApiErrorResponses({
+    400: `An invalid includeGraph, an unknown query field, or ${INVALID_ON_BEHALF_OF}.`,
+    404: SUBJECT_NOT_FOUND,
+    503: `With includeGraph=true, more shape triples are stored than SHACL_MAX_DATA_TRIPLES (code ValidationResourceLimit, retryable false). ${DATABASE_UNAVAILABLE}`,
+  })
   async getResolvedShapesForSubject(
     @Param('subjectValueListId') subjectValueListId: string,
     @Query() query: ResolvedShapeQueryDto,

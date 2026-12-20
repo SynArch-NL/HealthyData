@@ -79,9 +79,34 @@ describe('triples request mapper', () => {
         },
       ],
       cursor: '200',
-      includeMetadata: false,
+      includeMetadata: true,
       limit: 20,
     });
+  });
+
+  // One default and one parser on every route that reads triples (#130).
+  it('defaults includeMetadata to true on every route, and parses it the same way', () => {
+    const patterns = [{ predicate: { term: '<https://example.org/p>' }, objects: [{ term: '1' }] }];
+    const reads = {
+      'GET /triples': (includeMetadata?: unknown) =>
+        filterInput({ includeMetadata } as TripleQueryDto).includeMetadata,
+      'GET /triples/subjects/:id': (includeMetadata?: unknown) =>
+        toSubjectTriplePage({ includeMetadata } as never, 50).includeMetadata,
+      'POST /triples/subjects/search': (includeMetadata?: unknown) =>
+        searchInput({ patterns, includeMetadata } as SubjectGraphSearchDto).includeMetadata,
+    };
+    for (const [route, read] of Object.entries(reads)) {
+      expect([read(), read(null), read(true), read(false)], route).toEqual([
+        true,
+        true,
+        true,
+        false,
+      ]);
+      // The text of a query, as the DTOs of the GET routes take it; the pipe refuses it in a body.
+      expect([read('false'), read(' TRUE ')], route).toEqual([false, true]);
+      expect(() => read('no'), route).toThrow('includeMetadata must be a boolean value');
+      expect(() => read(0), route).toThrow(BadRequestException);
+    }
   });
 
   it('parses Turtle-like RDF terms in the create payload', () => {

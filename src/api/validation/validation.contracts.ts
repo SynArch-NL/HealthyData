@@ -432,3 +432,93 @@ export function toShapeValidationResponseDto(
     ...(result.truncated ? { truncated: true as const } : {}),
   };
 }
+
+/** The runtime limits of `GET /validation/capabilities`, from the settings of the same names. */
+export class ValidationLimitsResponseDto {
+  @ApiProperty({
+    type: 'integer',
+    description:
+      "SHACL_MUTATION_TIMEOUT_MS: how long the engine may run for a write's validation, in milliseconds.",
+  })
+  mutationTimeoutMs!: number;
+
+  @ApiProperty({
+    type: 'integer',
+    description:
+      'SHACL_AUDIT_TIMEOUT_MS: how long the engine may run for POST /validation/dataset and the subject routes, in milliseconds.',
+  })
+  auditTimeoutMs!: number;
+
+  @ApiProperty({
+    type: 'integer',
+    description:
+      'SHACL_MAX_DATA_TRIPLES: the most triples a validation reads; above it, 503 ValidationResourceLimit.',
+  })
+  maxDataTriples!: number;
+
+  @ApiProperty({
+    type: 'integer',
+    description: 'SHACL_MAX_REPORT_RESULTS: the most results a report holds before it is cut.',
+  })
+  maxReportResults!: number;
+
+  @ApiProperty({
+    type: 'integer',
+    description:
+      'SHACL_WORKER_MAX_OLD_GENERATION_MB: the heap limit of the validation process, in MiB.',
+  })
+  workerMaxOldGenerationMb!: number;
+}
+
+/** `storedShapes` of `GET /validation/capabilities` (#145). */
+export class StoredShapesResponseDto {
+  @ApiProperty({
+    enum: ['incremental', 'full', 'unknown'],
+    description:
+      'As this instance last read the stored shapes. incremental: a write that does not touch the shapes validates only what it can affect. full: every write validates in full. unknown: this instance has not read the shapes since it started or since they last changed.',
+  })
+  validation!: 'incremental' | 'full' | 'unknown';
+
+  @ApiPropertyOptional({
+    description:
+      'Present unless validation is incremental: why not, such as `incremental validation is off`. A text for people; its wording may change.',
+  })
+  reason?: string;
+}
+
+/** The answer of `GET /validation/capabilities`; fields may be added to it. */
+export class ValidationCapabilitiesResponseDto {
+  @ApiProperty({ description: 'The SHACL engine.', example: 'shacl-engine' })
+  engine!: string;
+
+  @ApiProperty({ description: 'The version of the engine.', example: '1.1.3' })
+  engineVersion!: string;
+
+  @ApiProperty({ description: 'The supported profile.', example: 'SHACL Core 1.0' })
+  profile!: string;
+
+  @ApiProperty({ description: 'Where data and shapes are stored.', example: 'OneDB triples' })
+  storage!: string;
+
+  @ApiProperty({
+    type: [String],
+    description:
+      'What the validator refuses: SHACL extensions, recursive shapes, and the SHACL Core parameters or uses of them that it does not support.',
+  })
+  unsupported!: string[];
+
+  @ApiProperty({
+    description: 'SHACL_INCREMENTAL_VALIDATION: whether incremental validation is on.',
+  })
+  incrementalValidation!: boolean;
+
+  @ApiProperty({ type: ValidationLimitsResponseDto })
+  limits!: ValidationLimitsResponseDto;
+
+  @ApiProperty({
+    type: StoredShapesResponseDto,
+    description:
+      'Whether the stored shapes let a write validate incrementally, as this instance last read them.',
+  })
+  storedShapes!: StoredShapesResponseDto;
+}

@@ -8,6 +8,7 @@ import {
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
 
+import { ErrorResponseDto } from '../common/errors/error-response.dto';
 import type { Scope } from '../config/auth.config';
 
 export const REQUIRED_SCOPES = 'healthydata:auth:scopes';
@@ -37,9 +38,14 @@ export function RequireScopes(...scopes: [Scope, ...Scope[]]): MethodDecorator &
       description:
         'Optional opaque identifier of the end user the client acts for, at most 256 printable characters (else 400). Logged in the audit line and set as hd.on_behalf_of in PostgreSQL; HD does not interpret it.',
     }),
-    ApiUnauthorizedResponse({ description: 'Missing, unknown or wrong client credentials.' }),
+    ApiUnauthorizedResponse({
+      description:
+        'Missing, unknown or wrong client credentials (message `Authentication required`, with WWW-Authenticate: Bearer).',
+      type: ErrorResponseDto,
+    }),
     ApiForbiddenResponse({
       description: 'The client lacks a required scope; the message names it.',
+      type: ErrorResponseDto,
     }),
   );
 }

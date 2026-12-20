@@ -14,6 +14,7 @@ import type {
   TripleValueInput,
 } from '../../domain/triples/triple-values';
 import {
+  TRIPLE_DEFAULT_INCLUDE_METADATA,
   TRIPLE_DEFAULT_LIMIT,
   TRIPLE_DEFAULT_OFFSET,
   TRIPLE_MAX_LIMIT,
@@ -22,6 +23,7 @@ import {
 import { parseLegacyComponent, parseTripleBodyComponent } from './triple-rdf-term';
 import { assertStorableText } from './triple-rdf-term-parser';
 import { DATABASE_ID_MAX, isDatabaseId } from '../../validation/database-id.validator';
+import { booleanFromQueryText } from '../../validation/query-boolean.transform';
 import {
   CreateTripleBatchDto,
   CreateTripleDto,
@@ -84,7 +86,7 @@ export function toTripleFilterInput(
     ...(predicate ? { predicate } : {}),
     ...(object ? { object } : {}),
     ...(cursor ? { cursor } : {}),
-    includeMetadata: resolveIncludeMetadata(dto.includeMetadata as boolean | string | undefined),
+    includeMetadata: resolveIncludeMetadata(dto.includeMetadata),
     limit: resolveLimit(dto.limit as number | string | undefined),
     offset: resolveOffset(dto.offset as number | string | undefined, limits.maxOffset),
   };
@@ -101,7 +103,7 @@ export function toSubjectTriplePage(
   const cursor = resolveCursor(dto.cursor);
 
   return {
-    includeMetadata: resolveIncludeMetadata(dto.includeMetadata as boolean | string | undefined),
+    includeMetadata: resolveIncludeMetadata(dto.includeMetadata),
     limit: pageSize,
     ...(cursor ? { cursor } : {}),
   };
@@ -178,7 +180,7 @@ export function toSubjectGraphSearchInput(
       objects: pattern.objects.map((object) => parseTripleBodyComponent(object, 'object')),
     })),
     ...(cursor ? { cursor } : {}),
-    includeMetadata: dto.includeMetadata ?? false,
+    includeMetadata: resolveIncludeMetadata(dto.includeMetadata),
     // The ValidationPipe checks the DTO limit first; this check stays for null, which @IsOptional()
     // lets through, and for a caller without the pipe. A JSON body may carry any value, so the
     // limit is passed on unnarrowed.
@@ -200,26 +202,22 @@ function resolveCursor(value: string | undefined): string | undefined {
   return value;
 }
 
-function resolveIncludeMetadata(value: boolean | string | undefined): boolean {
-  if (value === undefined) {
-    return true;
+/**
+ * `includeMetadata` of every route that reads triples, with one default (#130). The DTOs refuse any
+ * other value first; this check stays for null, which `@IsOptional()` lets through and which gives
+ * the default, and for a caller without the pipe.
+ */
+function resolveIncludeMetadata(value: unknown): boolean {
+  if (value === undefined || value === null) {
+    return TRIPLE_DEFAULT_INCLUDE_METADATA;
   }
 
-  if (typeof value === 'boolean') {
-    return value;
+  const parsedValue = booleanFromQueryText(value);
+  if (typeof parsedValue !== 'boolean') {
+    throw new BadRequestException('includeMetadata must be a boolean value');
   }
 
-  const normalizedValue = value.trim().toLowerCase();
-
-  if (normalizedValue === 'false') {
-    return false;
-  }
-
-  if (normalizedValue === 'true') {
-    return true;
-  }
-
-  return true;
+  return parsedValue;
 }
 
 function toOptionalQueryValueInput(

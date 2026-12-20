@@ -27,6 +27,7 @@ import {
   inputTriple,
   stateHash,
   storedTerm,
+  type CoreTerm,
   type CoreTriple,
 } from '../../validation/shacl/core-dataset';
 import { UnreadableNode, uniqueTerms } from '../../validation/shacl/core-incremental';
@@ -51,6 +52,7 @@ import type {
   ExpandedTripleCollection,
   ExpandedTripleValue,
   TripleRecord,
+  TripleTransactionResult,
   SubjectTriplePage,
 } from './triple.types';
 import type { TripleCreateInput, TripleValueInput } from '../../domain/triples/triple-values';
@@ -77,7 +79,7 @@ export class TripleService {
     insert: TripleCreateInput[];
     expectedStateHash?: string;
     dryRun: boolean;
-  }) {
+  }): Promise<TripleTransactionResult> {
     const core = this.core;
     assertWritable(request.insert);
     const result = await core.underValidationLock(async (executor) => {
@@ -103,31 +105,23 @@ export class TripleService {
         ...deletedTriples.map((t) => t.subject),
         ...inserts.map((t) => t.subject),
       ]);
-      // The graphs of the touched subjects, read by term. A literal subject that cannot be looked
-      // up by its value (UnreadableNode) is found in the whole dataset, as full validation reads
-      // it; a dry run validates with that read instead of a second one.
-      let whole: CoreTriple[] | undefined;
-      const graphs = await core.datasets
-        .reader(executor)
-        .triplesOfSubjects(subjects)
-        .catch(async (error: unknown) => {
-          if (!(error instanceof UnreadableNode)) throw error;
-          whole = await core.datasets.read(executor, core.config.SHACL_MAX_DATA_TRIPLES);
-          return whole;
-        });
+      // A dry run validates with the whole dataset when the touched graphs needed it, instead of
+      // reading it a second time.
+      const { graphs, whole } = await this.touchedGraphs(executor, subjects);
       const hash = stateHash(graphs, subjects);
       if (request.expectedStateHash && request.expectedStateHash !== hash)
         throw new ConflictException('Touched subject graphs have changed');
       if (!request.dryRun && !request.expectedStateHash)
         throw new BadRequestException('expectedStateHash is required; obtain it with dryRun first');
+      // The hash that was checked: a dry run's to send back, or the one the commit sent.
       const counts = {
-        dryRun: request.dryRun,
         expectedStateHash: hash,
         deletedCount: deleted.size,
         insertedCount: inserts.length,
       };
       if (request.dryRun) {
         return {
+          dryRun: true as const,
           ...counts,
           validation: await core.validatePlanned(
             executor,
@@ -146,11 +140,41 @@ export class TripleService {
         insertedIds: [...new Set(insertedIds)],
         since,
       });
-      return { ...counts, validation };
+      // The touched graphs as committed, read in the same transaction and hashed as a dry run
+      // hashes them: a dry run of the next change to the same subjects returns this hash (#130).
+      const committed = await this.touchedGraphs(executor, subjects);
+      return {
+        dryRun: false as const,
+        ...counts,
+        validation,
+        insertedTripleIds: insertedIds,
+        stateHash: stateHash(committed.graphs, subjects),
+      };
     });
     // A dry run commits nothing; a commit is recorded for the request's audit line.
     if (!request.dryRun) markCommitted();
     return result;
+  }
+
+  /**
+   * The graphs of a transaction's touched subjects, read by term, for its state hash. A literal
+   * subject that cannot be looked up by its value (UnreadableNode) is found in the whole dataset,
+   * as full validation reads it; `whole` is then that read.
+   */
+  private async touchedGraphs(
+    executor: QueryExecutor,
+    subjects: readonly CoreTerm[],
+  ): Promise<{ graphs: CoreTriple[]; whole?: CoreTriple[] }> {
+    try {
+      return { graphs: await this.core.datasets.reader(executor).triplesOfSubjects(subjects) };
+    } catch (error: unknown) {
+      if (!(error instanceof UnreadableNode)) throw error;
+      const whole = await this.core.datasets.read(
+        executor,
+        this.core.config.SHACL_MAX_DATA_TRIPLES,
+      );
+      return { graphs: whole, whole };
+    }
   }
 
   /**
@@ -467,10 +491,12 @@ export class TripleService {
     items: TripleBatchPreparedItem[],
     includeItems: boolean,
   ): Promise<TripleBatchCreateResult> {
-    const firstFailure = items.find(isPreparedBatchFailure);
+    // The first item that failed refuses the batch with its message and its position (#130).
+    const index = items.findIndex(isPreparedBatchFailure);
+    const firstFailure = items[index];
 
-    if (firstFailure) {
-      throw toHttpExceptionFromSummary(firstFailure.error);
+    if (firstFailure && isPreparedBatchFailure(firstFailure)) {
+      throw toHttpExceptionFromSummary({ ...firstFailure.error, index });
     }
 
     const preparedInputs = items.map((item) => (item as TripleBatchPreparedSuccessItem).input);

@@ -1,3 +1,4 @@
+import { BadRequestException, type ArgumentsHost } from '@nestjs/common';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
 import { Test } from '@nestjs/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -5,16 +6,67 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { schemaTables } from '../../scripts/check-documents.mjs';
 import { AppModule } from '../../src/app.module';
 import { configureHttpApp } from '../../src/app.setup';
+import { AllExceptionsFilter } from '../../src/common/filters/all-exceptions.filter';
 import { DatabaseService } from '../../src/infrastructure/db/database.service';
-import { expectOnly } from '../known-violations.helper';
 import { bearer, configureTestAuthEnv } from './test-client.helper';
 
 type Operation = {
   description?: string;
   security?: Record<string, string[]>[];
-  parameters?: { name: string; in: string; deprecated?: boolean; required?: boolean }[];
-  responses: Record<string, unknown>;
+  parameters?: {
+    name: string;
+    in: string;
+    deprecated?: boolean;
+    required?: boolean;
+    schema?: { default?: unknown };
+  }[];
+  responses: Record<string, { content?: Record<string, { schema?: object }> }>;
   'x-required-scopes'?: string[];
+};
+
+/**
+ * The error statuses of each operation, as HD can answer them (docs/api/api-layer.md, "Error
+ * handling"): 400 for every protected route, as an invalid x-on-behalf-of answers it; 404 where a
+ * path names a record that must exist; 413 and 415 on every POST, whose body Fastify parses before
+ * the handler, also on a route that reads none; 503 wherever the database or the validator is
+ * used. A new operation fails the test until it is listed here.
+ */
+const ERROR_STATUSES: Record<string, string[]> = {
+  'GET /health': ['503'],
+  'POST /triples': ['400', '401', '403', '413', '415', '503'],
+  'GET /triples': ['400', '401', '403', '503'],
+  'POST /triples/batch': ['400', '401', '403', '413', '415', '503'],
+  'POST /triples/subjects/search': ['400', '401', '403', '413', '415', '503'],
+  'GET /triples/{tripleId}': ['400', '401', '403', '404', '503'],
+  'GET /triples/subjects/{subjectValueListId}': ['400', '401', '403', '503'],
+  'GET /triples/subjects/{subjectValueListId}/predicates/{predicateValueListId}': [
+    '400',
+    '401',
+    '403',
+    '503',
+  ],
+  'POST /triples/transaction': ['400', '401', '403', '409', '413', '415', '503'],
+  'GET /validation/capabilities': ['400', '401', '403', '503'],
+  'POST /validation/dataset': ['400', '401', '403', '413', '415', '503'],
+  'POST /validation/subjects/{subjectValueListId}': [
+    '400',
+    '401',
+    '403',
+    '404',
+    '413',
+    '415',
+    '503',
+  ],
+  'POST /validation/subjects/{subjectValueListId}/resolved': [
+    '400',
+    '401',
+    '403',
+    '404',
+    '413',
+    '415',
+    '503',
+  ],
+  'GET /validation/subjects/{subjectValueListId}/shapes': ['400', '401', '403', '404', '503'],
 };
 
 describe('OpenAPI document', () => {
@@ -22,10 +74,20 @@ describe('OpenAPI document', () => {
   let document: {
     components: {
       securitySchemes: Record<string, unknown>;
-      schemas: Record<string, { properties?: Record<string, { enum?: string[] }> }>;
+      schemas: Record<
+        string,
+        { properties?: Record<string, { enum?: string[]; type?: string }>; required?: string[] }
+      >;
     };
     paths: Record<string, Record<string, Operation>>;
   };
+  const operations = () =>
+    Object.entries(document.paths).flatMap(([path, item]) =>
+      Object.entries(item).map(([method, operation]) => ({
+        name: `${method.toUpperCase()} ${path}`,
+        operation,
+      })),
+    );
 
   beforeAll(async () => {
     process.env.DB_HOST = process.env.DB_HOST ?? '127.0.0.1';
@@ -85,11 +147,64 @@ describe('OpenAPI document', () => {
         return described ? [] : [`${method.toUpperCase()} ${path}`];
       }),
     );
-    expectOnly(without, {
-      known: {
-        '#130': ['GET /health', 'POST /triples/transaction', 'GET /validation/capabilities'],
-      },
-    });
+    expect(without).toEqual([]);
+  });
+
+  it('lists the error statuses of each operation, each with the error payload', () => {
+    expect(
+      Object.fromEntries(
+        operations().map(({ name, operation }) => [
+          name,
+          Object.keys(operation.responses).filter((status) => !status.startsWith('2')),
+        ]),
+      ),
+    ).toEqual(ERROR_STATUSES);
+    for (const { name, operation } of operations()) {
+      for (const [status, response] of Object.entries(operation.responses)) {
+        if (status.startsWith('2')) continue;
+        expect(response.content, `${status} of ${name}`).toEqual({
+          'application/json': { schema: { $ref: '#/components/schemas/ErrorResponseDto' } },
+        });
+      }
+    }
+  });
+
+  it('declares every field of the error payload, and requires those it always has', () => {
+    let payload: Record<string, unknown> = {};
+    const host = {
+      switchToHttp: () => ({
+        getResponse: () => ({
+          status: () => ({ send: (body: Record<string, unknown>) => (payload = body) }),
+        }),
+        getRequest: () => ({ method: 'POST', url: '/triples/batch', routeOptions: {} }),
+      }),
+    } as unknown as ArgumentsHost;
+    // Every detail an exception can carry at once: a report, a reason and the index of an item.
+    new AllExceptionsFilter().catch(
+      new BadRequestException({
+        message: 'SHACL validation failed',
+        errors: [],
+        appliedShapeIds: [],
+        truncated: true,
+        code: 'InvalidShapesGraph',
+        retryable: false,
+        index: 0,
+      }),
+      host,
+    );
+    const schema = document.components.schemas.ErrorResponseDto!;
+    expect(Object.keys(payload).sort()).toEqual(Object.keys(schema.properties!).sort());
+    expect([...schema.required!].sort()).toEqual(
+      ['message', 'method', 'path', 'statusCode', 'timestamp'].sort(),
+    );
+  });
+
+  it('refers only to schemas that it declares', () => {
+    const references = [
+      ...JSON.stringify(document).matchAll(/"\$ref":"#\/components\/schemas\/([^"]+)"/g),
+    ].map(([, name]) => name!);
+    expect(references).toContain('ValidationErrorDto');
+    expect(references.filter((name) => !(name in document.components.schemas))).toEqual([]);
   });
 
   it('names every typed value table of the schema file as a dataType', () => {
@@ -100,6 +215,29 @@ describe('OpenAPI document', () => {
         .filter((table) => /^dt[A-Z]/.test(table))
         .sort(),
     );
+  });
+
+  it('gives includeMetadata one default, true, on every route that reads triples (#130)', () => {
+    const defaults = operations().flatMap(({ name, operation }) =>
+      (operation.parameters ?? [])
+        .filter((parameter) => parameter.name === 'includeMetadata')
+        .map((parameter) => [name, parameter.schema?.default]),
+    );
+    expect(Object.fromEntries(defaults)).toEqual({
+      'GET /triples': true,
+      'GET /triples/subjects/{subjectValueListId}': true,
+      'GET /triples/subjects/{subjectValueListId}/predicates/{predicateValueListId}': true,
+    });
+    expect(
+      document.components.schemas.SubjectGraphSearchDto!.properties!.includeMetadata,
+    ).toMatchObject({ type: 'boolean', default: true });
+  });
+
+  it('declares the datatype IRI of a typed literal value, as its language tag (#130)', () => {
+    const value = document.components.schemas.TripleValueResponseDto!;
+    expect(value.properties!.datatype).toMatchObject({ type: 'string' });
+    expect(value.properties!.language).toMatchObject({ type: 'string' });
+    expect(value.required).not.toContain('datatype');
   });
 
   it('declares the bearer scheme and requires it on every operation except /health', () => {

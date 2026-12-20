@@ -29,7 +29,7 @@ The other forms (`<p>*`, `<p>+`, `<p>?`, `(<p>|<q>)`, a sequence joined by `/`) 
 
 ## Verification
 
-- The full check: `npm run check:format`, `npm run typecheck`, `npm run build`, `npm run check:build` and `npm run check:documents` pass; `npm test` against a disposable PostgreSQL 16: 2,004 of 2,005 tests passed, 115 files; `npm run check:mutations`: 16 of 16 mutations rejected. The one failure, the COMMIT test of `tests/db/bounded-waits.e2e-spec.ts`, failed again when that file ran alone: it creates a temporary table, and `TEMPORARY` had been revoked from PUBLIC on the test database, which neither the schema files nor this change do.
+- The full check: `npm run check:format`, `npm run typecheck`, `npm run build`, `npm run check:build` and `npm run check:documents` pass; `npm test` against a disposable PostgreSQL 16: 2,004 of 2,005 tests passed, 115 files; `npm run check:mutations`: 16 of 16 mutations rejected. The one failure, the COMMIT test of `tests/db/bounded-waits.e2e-spec.ts`, came from the test database, on which another change had revoked `TEMPORARY` from PUBLIC; on a fresh test database the file passes, 13 of 13.
 - **The tests fail without the change.** With `report.ts` of `main`, the seven cases of the unit test with a refused character fail, and so does the e2e test in both validation modes; the two cases with an IRI that the API takes pass, as they should. With `encodeURI` in place of `percentEncodeRefused`, which encodes the `%` of a percent-encoding again, those two fail. Without the two new modules in the load list, the load-list test of `tests/source-rules.spec.ts` fails.
 - The independent review follows on the pull request.
 

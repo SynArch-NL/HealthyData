@@ -1,17 +1,9 @@
-import { Test } from '@nestjs/testing';
-import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
+import { type NestFastifyApplication } from '@nestjs/platform-fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { AppModule } from '../src/app.module';
-import { configureHttpApp } from '../src/app.setup';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
-import { authenticateAsTestClient } from './auth/test-client.helper';
-import {
-  configureOneDbTestEnv,
-  ensureOneDbTestDatabase,
-  ensureOneDbTestSchema,
-  resetOneDbTestData,
-} from './onedb-test-db';
+import { resetOneDbTestData } from './onedb-test-db';
+import { startTestApp } from './test-app.helper';
 
 const iri = (value: string) => ({ term: `<https://input.e2e/${value}>` });
 const valid = { subject: iri('s'), predicate: iri('p'), object: { term: '"o"' } };
@@ -26,16 +18,7 @@ describe('Triple input that the API refuses with 400', () => {
     app.inject({ method, url, ...(payload !== undefined ? { payload: payload as object } : {}) });
 
   beforeAll(async () => {
-    configureOneDbTestEnv();
-    await ensureOneDbTestDatabase();
-    const module = await Test.createTestingModule({ imports: [AppModule.forRoot()] }).compile();
-    app = module.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
-    configureHttpApp(app, { enableSwagger: false });
-    authenticateAsTestClient(app);
-    await app.init();
-    await app.getHttpAdapter().getInstance().ready();
-    db = module.get(DatabaseService);
-    await ensureOneDbTestSchema(db);
+    ({ app, db } = await startTestApp());
   });
   beforeEach(async () => {
     await resetOneDbTestData(db);

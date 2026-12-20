@@ -5,7 +5,7 @@ import type { DatabaseService } from '../../src/infrastructure/db/database.servi
 import type { CoreDatasetRepository, CoreTriple } from '../../src/validation/shacl/core-dataset';
 import { CoreValidationService } from '../../src/validation/shacl/core-validation.service';
 import type { ShapeValidationResult } from '../../src/validation/shacl/validation.types';
-import { parseEnv } from '../../src/config/env.schema';
+import { testConfig } from '../test-config.helper';
 
 // shacl-engine evaluates only flat property paths; HD accepts those and refuses the rest, rather than
 // let a constraint on a path the engine cannot follow go unchecked (#116, ADR 0006). Each path form of
@@ -96,15 +96,7 @@ function turtle(path: Path): string {
 const service = new CoreValidationService(
   {} as CoreDatasetRepository,
   {} as DatabaseService,
-  parseEnv({
-    DB_HOST: 'test',
-    DB_NAME: 'test',
-    DB_USER: 'test',
-    DB_SSL_MODE: 'disable',
-    NODE_ENV: 'test',
-    TLS_MODE: 'off',
-    AUTH_DISABLED: 'true',
-  }),
+  testConfig(),
 );
 afterAll(async () => service.onModuleDestroy());
 

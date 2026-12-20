@@ -3,19 +3,11 @@ import { describe, expect, it } from 'vitest';
 
 import { AllExceptionsFilter } from '../src/common/filters/all-exceptions.filter';
 import { createHttpAdapter } from '../src/http-adapter';
-import { parseEnv } from '../src/config/env.schema';
+import { testConfig } from './test-config.helper';
 
 describe('HTTP body limit configuration', () => {
   it('defaults to an eight MiB generic request body limit', () => {
-    const config = parseEnv({
-      DB_HOST: 'localhost',
-      DB_NAME: 'onedb',
-      DB_USER: 'onedb',
-      DB_SSL_MODE: 'disable',
-      NODE_ENV: 'test',
-      TLS_MODE: 'off',
-      AUTH_DISABLED: 'true',
-    });
+    const config = testConfig();
 
     expect(config.HTTP_BODY_LIMIT_BYTES).toBe(8 * 1024 * 1024);
   });

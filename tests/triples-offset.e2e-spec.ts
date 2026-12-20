@@ -1,17 +1,9 @@
-import { Test } from '@nestjs/testing';
-import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
+import { type NestFastifyApplication } from '@nestjs/platform-fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { AppModule } from '../src/app.module';
-import { configureHttpApp } from '../src/app.setup';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
-import { authenticateAsTestClient } from './auth/test-client.helper';
-import {
-  configureOneDbTestEnv,
-  ensureOneDbTestDatabase,
-  ensureOneDbTestSchema,
-  resetOneDbTestData,
-} from './onedb-test-db';
+import { resetOneDbTestData } from './onedb-test-db';
+import { startTestApp } from './test-app.helper';
 
 const EX = 'https://triples-offset.test/';
 
@@ -21,18 +13,9 @@ describe('The offset of GET /triples and the limit of the subject search', () =>
   let db: DatabaseService;
 
   beforeAll(async () => {
-    configureOneDbTestEnv();
     // The largest bound that TRIPLE_QUERY_MAX_OFFSET takes (its default: request-bounds tests).
     process.env.TRIPLE_QUERY_MAX_OFFSET = String(Number.MAX_SAFE_INTEGER);
-    await ensureOneDbTestDatabase();
-    const module = await Test.createTestingModule({ imports: [AppModule.forRoot()] }).compile();
-    app = module.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
-    configureHttpApp(app, { enableSwagger: false });
-    authenticateAsTestClient(app);
-    await app.init();
-    await app.getHttpAdapter().getInstance().ready();
-    db = module.get(DatabaseService);
-    await ensureOneDbTestSchema(db);
+    ({ app, db } = await startTestApp());
   });
   beforeEach(async () => {
     await resetOneDbTestData(db);

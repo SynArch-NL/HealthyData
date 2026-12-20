@@ -531,6 +531,8 @@ Database connection (TLS to PostgreSQL, phase 1b.1):
 
 `GET /health` reports `authentication.mode` (`enforced` or `disabled`), `tls` (`mode`, `clientCertificates`, and `notAfter` of the certificate it serves) and `database.ssl` (`mode`, and `serverCertificateNotAfter` and `clientCertificateNotAfter` of PostgreSQL's and HD's certificates).
 
+Every log line that names a certificate gives its SHA-256 fingerprint in one form, lowercase hex without colons, as `step certificate fingerprint <file>` prints it: the audit lines; the listener's lines about HD's server certificate, after a renewal and when a replacement cannot be loaded; and the database's lines about HD's client certificate for PostgreSQL, at startup, after a renewal, when a replacement cannot be loaded and when HD cannot connect with the replaced files. Until 2026-12-20 the lines about HD's own certificates printed Node's `AB:CD:…` form.
+
 The `x-triple-mutation-token` header and `TRIPLE_MUTATION_TOKEN` were removed on 2026-10-22: the header grants nothing, and HD refuses to start while `TRIPLE_MUTATION_TOKEN` has a value (`Invalid environment configuration: TRIPLE_MUTATION_TOKEN: removed: …`). Unset it and give the caller a client with `triples:transaction`, plus `shapes:write` to change shapes.
 
 `DB_SSL` was removed on 2026-10-23 in the same way: HD refuses to start while it has a value (`Invalid environment configuration: DB_SSL: removed: …`). Set `DB_SSL_MODE` instead (`DB_SSL=true` was `require`, `DB_SSL=false` was `disable`) and unset `DB_SSL`.
@@ -631,9 +633,10 @@ Swagger:
 | `sql/OneDB Owner Role.sql`, `sql/OneDB API Role.sql` | The two database roles: on an empty data volume after the schema, by the bootstrap of the tests, and by hand on the database host of a deployment or on an existing volume ([docs/operations/pki.md](docs/operations/pki.md), "Database roles") |
 | `sql/fixtures/*.sql` | The generic fixtures, by `npm run seed` (see [Generic fixtures](#generic-fixtures)) |
 | `scripts/seed.ts` | `npm run seed`, which the stack's `tools` also runs on every start; needs `NODE_ENV=development` or `test` |
+| `scripts/onedb-core-schema.ts` | The check that the database holds OneDB's core tables, for `seed.ts` and the bootstrap of the tests |
 | `scripts/check-build-metadata.ts` | `npm run check:build`; with the next file the only scripts that are part of the build |
 | `scripts/dto-validation-metadata.ts` | The check itself, for `check-build-metadata.ts` and `tests/dto-validation-metadata.spec.ts` |
-| `scripts/smoke-tls.ts` | `npm run smoke:tls` |
+| `scripts/smoke-tls.ts` | `npm run smoke:tls`; it makes its certificate of another CA with `tests/test-certificates.helper.ts`, so it runs from a checkout |
 | `scripts/smoke-db-tls.ts` | The database checks of that smoke test, inside HD's host group (`HD_DB_CHECK_COMMAND`) |
 | `scripts/smoke-renewal.ts` | `npm run smoke:renewal` |
 | `scripts/hash-client-secret.ts` | By hand, for a client's secret and its hash ([docs/api/api-layer.md](docs/api/api-layer.md)) |
@@ -792,7 +795,7 @@ The e2e tests stay Linux- and CI-friendly:
 - they reset only the mutable OneDB tables between tests
 - they rely exclusively on `dataTypes`, `valueList`, `Triples` and the active `dt*` tables with their lookup tables
 
-They run over `app.inject()` without a socket: `tests/auth/test-client.helper.ts` sets `TLS_MODE=off` and an all-scope test client whatever the environment says, and the suites send its bearer credential. It also sets `DB_SSL_MODE=disable` unless `DB_SSL_MODE` is set, and drops a `DB_SSL` left in the environment; the test bootstrap's own connection uses the same TLS settings as HD (`src/infrastructure/db/pg-ssl-options.ts`), so `DB_SSL_MODE` and the other `DB_SSL_*` variables apply to it as they do to HD.
+They run over `app.inject()` without a socket: `tests/test-app.helper.ts` starts HD's application for them, `tests/auth/test-client.helper.ts` sets `TLS_MODE=off` and an all-scope test client whatever the environment says, and the suites send its bearer credential. It also sets `DB_SSL_MODE=disable` unless `DB_SSL_MODE` is set, and drops a `DB_SSL` left in the environment; the test bootstrap's own connection uses the same TLS settings as HD (`src/infrastructure/db/pg-ssl-options.ts`), so `DB_SSL_MODE` and the other `DB_SSL_*` variables apply to it as they do to HD.
 
 The tests do not load `.env`: `DB_*` come from the shell or from the defaults in `tests/onedb-test-db.ts` (`onedb_schema_test_codex` on `127.0.0.1:5432` as `postgres`/`postgres`; the database is created if it is missing). Run them only against a disposable database: the bootstrap of every suite that needs PostgreSQL creates the roles `onedb_owner` and `onedb_api` and hands the database to `onedb_owner`, and the suites empty the OneDB tables. The test database guard (`assertDisposableTestDatabase` in `tests/onedb-test-db.ts`) enforces that: every e2e suite stops before its first connection when `DB_NAME` is not `onedb_schema_test_codex` and `TEST_DB_DISPOSABLE` does not name it, and the bootstrap checks the database a connection is on (`current_database()`) again before it applies the schema and before it empties the tables. Without a reachable PostgreSQL every e2e suite that needs it fails; only `tests/health.e2e-spec.ts` runs without it.
 

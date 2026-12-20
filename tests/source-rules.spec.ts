@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 
 import { beforeAll, describe, expect, it } from 'vitest';
 
@@ -153,17 +153,17 @@ describe('The rules for the code of src/', () => {
         '#88': [
           `${DB}: "PostgreSQL rollback failed…" with rollbackError.stack`,
           `${DB}: "Cannot connect with the replaced database TLS files…; keeping the curr" with error.message, error`,
-          `${DB}: "Cannot load the replaced database TLS files; keeping the current pool…" with error.message, error`,
+          `${DB}: "Cannot load the replaced database TLS files; keeping the current pool…" with error.message, replacement.error`,
           `${DB}: "Ending a database pool failed: …" with error.message, error`,
           `${DB}: "Reloading the database TLS files failed: …" with error.message, error`,
-          // The callback that watchFiles gives its warnings to.
+          // The callback that watchFiles gives its warnings to, through WatchedPemMaterial.
           `${DB}: "message" with error.message, error`,
         ],
         '#214': [
           `${TLS}: "Cannot apply the replaced TLS certificate; keeping the current one: …" with error.message, error`,
-          `${TLS}: "Cannot load the replaced TLS certificate; still serving … (valid until" with error.message, error`,
-          `${TLS}: "Cannot watch … (…); checking every … s" with error.message, error`,
-          `${TLS}: "Watching … failed (…); checking every … s" with error.message`,
+          `${TLS}: "Cannot load the replaced TLS certificate; still serving … (valid until" with error.message, replacement.error`,
+          // The callback that watchFiles gives its warnings to, through WatchedPemMaterial.
+          `${TLS}: "message" with error.message, error`,
           'src/main.ts: "message" with error.stack, error.message, error',
         ],
       },
@@ -335,10 +335,12 @@ describe('The rules for the code of src/', () => {
         const text = (error: unknown): string => { if (error instanceof Error) return error.message; return 'unknown'; };
         const line = (name: string, ...values: string[]): string => name + ': ' + values.join();
         const run = (warn: (message: string) => void, error: Error): void => warn('b ' + error.message);
+        const relay = (warn: (message: string) => void, error: Error): void => run(warn, error);
         function report(value: string): void { logger.warn(\`c \${value}\`); }
         export function violations(error: Error, unknownError: unknown): void {
           logger.error(\`a \${error.message}\`);
           run((message) => logger.warn(message), error);
+          relay((relayed) => logger.warn(relayed), error);
           report(error.message);
           logger.error('d', error.stack);
           logger.log(\`e \${String(unknownError)}\`);
@@ -465,6 +467,7 @@ describe('The rules for the code of src/', () => {
         [
           '"a …" with error.message',
           '"message" with error.message',
+          '"relayed" with error.message',
           '"c …" with error.message',
           '"d" with error.stack',
           '"e …" with unknownError',
@@ -563,5 +566,34 @@ describe('The rules for the code of src/', () => {
         ].sort(),
       );
     });
+  });
+});
+
+// A spec file takes its certificates from test-certificates.helper.ts and starts HD's application on
+// the test database through test-app.helper.ts, so that a fix in either lands in every suite (#144).
+describe('The spec files and the shared test helpers', () => {
+  const specFiles = readdirSync('tests', { recursive: true, encoding: 'utf8' })
+    .filter((file) => /\.(?:e2e-)?spec\.ts$/.test(file))
+    .map((file) => `tests/${file.replaceAll('\\', '/')}`)
+    .sort();
+  const offending = (test: (text: string) => boolean) =>
+    specFiles.filter((file) => test(readFileSync(file, 'utf8')));
+
+  // The command as a string of its own, at the start of a command line or after a path, and the
+  // option of a self-signed certificate.
+  const OPENSSL = /['"`](?:[^'"`\n]*[/\\])?openssl(?:\.exe)?(?:\s|['"`])|['"`]-x509['"`]/;
+
+  it('no spec file runs openssl itself', () => {
+    expect(offending((text) => OPENSSL.test(text))).toEqual([]);
+  });
+
+  it('no spec file creates an application on the test database itself', () => {
+    expect(
+      offending(
+        (text) =>
+          /\b(?:createNestApplication[<(]|NestFactory\.create\b)/.test(text) &&
+          /\b(?:ensureOneDbTestDatabase|configureOneDbTestEnv)\(\)/.test(text),
+      ),
+    ).toEqual([]);
   });
 });

@@ -1,9 +1,16 @@
-import { createHash, createPrivateKey, X509Certificate } from 'node:crypto';
+import { X509Certificate } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { isIP } from 'node:net';
 import { checkServerIdentity, type ConnectionOptions, createSecureContext } from 'node:tls';
 
+import { errorMessage } from '../../common/errors/error-message';
 import { type AppConfig, type DbSslMode, isPemContent } from '../../config/env.schema';
+import {
+  type CertificateSummary,
+  checkCertificatePair,
+  contentDigest,
+  WatchedPemMaterial,
+} from '../tls/watched-pem-material';
 
 /**
  * TLS of HD's PostgreSQL connections (phase 1b.1 of the authentication plan). `DatabaseService`,
@@ -29,11 +36,7 @@ export function pgVerifiedName(
 }
 
 /** HD's client certificate as `/health` and the log report it. */
-export interface PgClientCertificate {
-  subject: string;
-  notAfter: Date;
-  fingerprint: string;
-}
+export type PgClientCertificate = CertificateSummary;
 
 /** What the connections of one pool use, read and checked once. */
 export interface PgSslMaterial {
@@ -72,13 +75,18 @@ export function pgSslWatchedFiles(settings: PgSslSettings): string[] {
   ];
 }
 
-/** SHA-256 over the files as they are now; a cheap check for the watcher. */
+/** SHA-256 over the files as they are now, as the watcher of `DatabaseService` computes it. */
 export function pgSslDigest(settings: PgSslSettings): string {
-  try {
-    return contentDigest(readContent(settings));
-  } catch (error: unknown) {
-    return `unreadable: ${errorMessage(error)}`;
-  }
+  return watchedPgSslMaterial(settings).digest();
+}
+
+/** The files of the database's TLS as `DatabaseService` watches and reloads them. */
+export function watchedPgSslMaterial(settings: PgSslSettings): WatchedPemMaterial<PgSslMaterial> {
+  return new WatchedPemMaterial({
+    files: pgSslWatchedFiles(settings),
+    read: () => digestedParts(readContent(settings)),
+    load: () => loadPgSslMaterial(settings),
+  });
 }
 
 /**
@@ -99,27 +107,14 @@ export function loadPgSslMaterial(settings: PgSslSettings): PgSslMaterial {
     }
   }
 
-  let clientCertificate: PgClientCertificate | null = null;
-  if (content.cert && content.key) {
-    let certificate: X509Certificate;
-    try {
-      certificate = new X509Certificate(content.cert);
-    } catch (error: unknown) {
-      throw new Error(
-        `DB_SSL_CERT (${settings.DB_SSL_CERT}) holds no readable PEM certificate: ${errorMessage(error)}`,
-      );
-    }
-    if (!certificate.checkPrivateKey(createPrivateKey(content.key))) {
-      throw new Error(
-        `the key in ${settings.DB_SSL_KEY} does not belong to the certificate in ${settings.DB_SSL_CERT}`,
-      );
-    }
-    clientCertificate = {
-      subject: certificate.subject.replace(/\n/g, ', '),
-      notAfter: new Date(certificate.validTo),
-      fingerprint: certificate.fingerprint256,
-    };
-  }
+  const clientCertificate =
+    content.cert && content.key
+      ? checkCertificatePair(
+          { cert: content.cert, key: content.key },
+          { cert: settings.DB_SSL_CERT, key: settings.DB_SSL_KEY },
+          'DB_SSL_CERT',
+        )
+      : null;
 
   if (settings.DB_SSL_MODE !== 'disable') {
     createSecureContext({ ...content });
@@ -129,7 +124,7 @@ export function loadPgSslMaterial(settings: PgSslSettings): PgSslMaterial {
     mode: settings.DB_SSL_MODE,
     ...content,
     clientCertificate,
-    digest: contentDigest(content),
+    digest: contentDigest(digestedParts(content)),
   };
 }
 
@@ -201,14 +196,7 @@ function describeCa(value: string): string {
   return isPemContent(value) ? 'PEM content' : value;
 }
 
-function contentDigest(content: PgSslContent): string {
-  const hash = createHash('sha256');
-  for (const part of [content.ca, content.cert, content.key]) {
-    hash.update(part ?? '').update('\0');
-  }
-  return hash.digest('hex');
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+/** The parts the digest covers, in a fixed order; an absent one counts as empty. */
+function digestedParts(content: PgSslContent): (Buffer | undefined)[] {
+  return [content.ca, content.cert, content.key];
 }

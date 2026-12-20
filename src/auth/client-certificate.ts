@@ -1,4 +1,8 @@
-import type { PeerCertificate, TLSSocket } from 'node:tls';
+import type { PeerCertificate } from 'node:tls';
+
+import { errorMessage } from '../common/errors/error-message';
+import { fingerprintForLog } from '../common/log-text';
+import { isTlsSocket } from '../common/tls-socket';
 
 /**
  * The client certificate presented on a request's connection (phase 1b.2), as far as
@@ -17,11 +21,7 @@ export interface PresentedCertificate {
   commonName?: string;
   notBefore: Date;
   notAfter: Date;
-  /**
-   * SHA-256 fingerprint of the certificate, for the log: lowercase hex without colons, as
-   * `step certificate fingerprint` prints it, so it compares directly with a caller's certificate
-   * file.
-   */
+  /** SHA-256 fingerprint of the certificate, for the log, in its form (`fingerprintForLog`). */
   fingerprint: string;
 }
 
@@ -29,21 +29,6 @@ export interface PresentedCertificate {
  * The certificates of TLS connections, read once per connection: they do not change while it lasts.
  */
 const certificates = new WeakMap<object, PresentedCertificate | null>();
-
-function isTlsSocket(socket: unknown): socket is TLSSocket {
-  return (
-    typeof socket === 'object' &&
-    socket !== null &&
-    typeof (socket as Partial<TLSSocket>).getPeerCertificate === 'function'
-  );
-}
-
-/**
- * Node's `fingerprint256` (`AB:CD:…`) in the form `step certificate fingerprint` prints (`abcd…`).
- */
-export function normalizeFingerprint(fingerprint256: string): string {
-  return fingerprint256.replaceAll(':', '').toLowerCase();
-}
 
 function commonNameOf(certificate: PeerCertificate): string | undefined {
   const value: unknown = certificate.subject?.CN;
@@ -76,13 +61,11 @@ export function presentedCertificate(socket: unknown): PresentedCertificate | un
   const commonName = commonNameOf(peer);
   const certificate: PresentedCertificate = {
     verified: socket.authorized === true,
-    ...(verifyError
-      ? { verifyError: verifyError instanceof Error ? verifyError.message : String(verifyError) }
-      : {}),
+    ...(verifyError ? { verifyError: errorMessage(verifyError) } : {}),
     ...(commonName !== undefined ? { commonName } : {}),
     notBefore: new Date(peer.valid_from),
     notAfter: new Date(peer.valid_to),
-    fingerprint: normalizeFingerprint(peer.fingerprint256),
+    fingerprint: fingerprintForLog(peer.fingerprint256),
   };
   certificates.set(socket, certificate);
   return certificate;

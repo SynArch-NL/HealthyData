@@ -1,43 +1,22 @@
-import { Test } from '@nestjs/testing';
-import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
+import { type NestFastifyApplication } from '@nestjs/platform-fastify';
 import { beforeAll, afterAll, beforeEach, describe, it, expect, vi } from 'vitest';
-import { AppModule } from '../src/app.module';
-import { configureHttpApp } from '../src/app.setup';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
 import { CoreDatasetRepository } from '../src/validation/shacl/core-dataset';
 import { APP_CONFIG } from '../src/config/config.constants';
 import type { AppConfig } from '../src/config/env.schema';
-import { authenticateAsTestClient } from './auth/test-client.helper';
-import {
-  configureOneDbTestEnv,
-  ensureOneDbTestDatabase,
-  ensureOneDbTestSchema,
-  resetOneDbTestData,
-} from './onedb-test-db';
+import { resetOneDbTestData } from './onedb-test-db';
+import { startTestApp } from './test-app.helper';
+import { iri, t } from './triple-terms.helper';
 
-const iri = (value: string) => ({ term: '<' + value + '>' });
-const t = (s: string, p: string, o: string, literal = false) => ({
-  subject: iri(s),
-  predicate: iri(p),
-  object: literal ? { term: JSON.stringify(o) } : iri(o),
-});
 const base = 'https://transaction.test/',
   SH = 'http://www.w3.org/ns/shacl#',
   RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
 describe('Core validation and atomic triple transactions', () => {
   let app: NestFastifyApplication, db: DatabaseService, config: AppConfig;
   beforeAll(async () => {
-    configureOneDbTestEnv();
-    await ensureOneDbTestDatabase();
-    const module = await Test.createTestingModule({ imports: [AppModule.forRoot()] }).compile();
-    app = module.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
-    configureHttpApp(app, { enableSwagger: false });
-    authenticateAsTestClient(app);
-    await app.init();
-    await app.getHttpAdapter().getInstance().ready();
-    db = module.get(DatabaseService);
-    config = module.get(APP_CONFIG);
-    await ensureOneDbTestSchema(db);
+    const started = await startTestApp();
+    ({ app, db } = started);
+    config = started.module.get(APP_CONFIG);
   });
   beforeEach(async () => {
     await resetOneDbTestData(db);

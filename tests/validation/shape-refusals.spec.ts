@@ -4,7 +4,7 @@ import { Parser, type Term } from 'n3';
 import type { DatabaseService } from '../../src/infrastructure/db/database.service';
 import type { CoreDatasetRepository, CoreTriple } from '../../src/validation/shacl/core-dataset';
 import { CoreValidationService } from '../../src/validation/shacl/core-validation.service';
-import { parseEnv } from '../../src/config/env.schema';
+import { testConfig } from '../test-config.helper';
 
 // The worker's check of the shapes answers InvalidShapesGraph from many branches, so a test that asserts
 // only the code passes when another branch than the one meant refuses the shape (#135). Each branch has a
@@ -41,15 +41,7 @@ function dataset(turtle: string): CoreTriple[] {
 const service = new CoreValidationService(
   {} as CoreDatasetRepository,
   {} as DatabaseService,
-  parseEnv({
-    DB_HOST: 'test',
-    DB_NAME: 'test',
-    DB_USER: 'test',
-    DB_SSL_MODE: 'disable',
-    NODE_ENV: 'test',
-    TLS_MODE: 'off',
-    AUTH_DISABLED: 'true',
-  }),
+  testConfig(),
 );
 afterAll(async () => service.onModuleDestroy());
 

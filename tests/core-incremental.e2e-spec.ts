@@ -1,25 +1,12 @@
-import { Test } from '@nestjs/testing';
-import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
+import { type NestFastifyApplication } from '@nestjs/platform-fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { AppModule } from '../src/app.module';
-import { configureHttpApp } from '../src/app.setup';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
 import { CoreDatasetRepository } from '../src/validation/shacl/core-dataset';
-import { authenticateAsTestClient } from './auth/test-client.helper';
-import {
-  configureOneDbTestEnv,
-  ensureOneDbTestDatabase,
-  ensureOneDbTestSchema,
-  resetOneDbTestData,
-} from './onedb-test-db';
+import { resetOneDbTestData } from './onedb-test-db';
+import { startTestApp } from './test-app.helper';
+import { iri, t } from './triple-terms.helper';
 
-const iri = (value: string) => ({ term: '<' + value + '>' });
-const t = (s: string, p: string, o: string, literal = false) => ({
-  subject: iri(s),
-  predicate: iri(p),
-  object: literal ? { term: JSON.stringify(o) } : iri(o),
-});
 const base = 'https://incremental.e2e/',
   SH = 'http://www.w3.org/ns/shacl#',
   RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
@@ -27,18 +14,10 @@ const base = 'https://incremental.e2e/',
 describe('Incremental validation of writes', () => {
   let app: NestFastifyApplication, db: DatabaseService, datasets: CoreDatasetRepository;
   beforeAll(async () => {
-    configureOneDbTestEnv();
-    await ensureOneDbTestDatabase();
     process.env.SHACL_INCREMENTAL_VALIDATION = 'true';
-    const module = await Test.createTestingModule({ imports: [AppModule.forRoot()] }).compile();
-    app = module.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
-    configureHttpApp(app, { enableSwagger: false });
-    authenticateAsTestClient(app);
-    await app.init();
-    await app.getHttpAdapter().getInstance().ready();
-    db = module.get(DatabaseService);
-    datasets = module.get(CoreDatasetRepository);
-    await ensureOneDbTestSchema(db);
+    const started = await startTestApp();
+    ({ app, db } = started);
+    datasets = started.module.get(CoreDatasetRepository);
   });
   beforeEach(async () => {
     await resetOneDbTestData(db);

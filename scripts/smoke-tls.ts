@@ -52,7 +52,7 @@
 // write paths run against the stack's PostgreSQL, where HD is onedb_api by its own login and grants:
 // a validated batch with a shape, a best-effort batch, a single write, and a transaction with a delete
 // and an insert, each also with a write that the shape refuses.
-import { exec, execFileSync, execSync } from 'node:child_process';
+import { exec, execSync } from 'node:child_process';
 import { randomUUID, X509Certificate } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { get as httpGet } from 'node:http';
@@ -61,6 +61,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { TLSSocket } from 'node:tls';
 import { promisify } from 'node:util';
+
+import { certificateFiles, selfSigned } from '../tests/test-certificates.helper';
 
 const url = new URL(process.env.HD_URL ?? 'https://localhost:3000');
 const ca = readFileSync(process.env.HD_CA_FILE ?? '.pki/root_ca.crt');
@@ -334,33 +336,10 @@ async function checkDatabaseRenewal(): Promise<void> {
 function foreignCertificate(commonName: string): ClientCertificate {
   const dir = mkdtempSync(join(tmpdir(), 'hd-smoke-foreign-'));
   try {
-    execFileSync(
-      'openssl',
-      [
-        'req',
-        '-x509',
-        '-newkey',
-        'ec',
-        '-pkeyopt',
-        'ec_paramgen_curve:P-256',
-        '-nodes',
-        '-days',
-        '1',
-        '-keyout',
-        join(dir, 'foreign.key'),
-        '-out',
-        join(dir, 'foreign.crt'),
-        '-subj',
-        `/CN=${commonName}`,
-        '-addext',
-        'extendedKeyUsage=clientAuth',
-      ],
-      { stdio: 'ignore' },
-    );
-    return {
-      cert: readFileSync(join(dir, 'foreign.crt')),
-      key: readFileSync(join(dir, 'foreign.key')),
-    };
+    const files = selfSigned(certificateFiles(dir, 'foreign'), commonName, {
+      extensions: ['extendedKeyUsage=clientAuth'],
+    });
+    return { cert: readFileSync(files.cert), key: readFileSync(files.key) };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

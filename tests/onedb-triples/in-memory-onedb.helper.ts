@@ -15,7 +15,6 @@ import {
   type ValueReadService,
 } from '../../src/infrastructure/onedb-values/value-read.service';
 import type { ValueStorageService } from '../../src/infrastructure/onedb-values/value-storage.service';
-import { parseEnv } from '../../src/config/env.schema';
 import {
   type CoreDatasetRepository,
   type CoreTriple,
@@ -26,6 +25,7 @@ import {
 import { termKey } from '../../src/validation/shacl/core-incremental';
 import { SHACL_NAMESPACE } from '../../src/validation/shacl/shacl.constants';
 import { CoreValidationService } from '../../src/validation/shacl/core-validation.service';
+import { testConfig } from '../test-config.helper';
 
 type Triple = Pick<
   TripleRecord,
@@ -237,14 +237,7 @@ export class InMemoryOneDb {
     this.core = new CoreValidationService(
       datasets,
       database,
-      parseEnv({
-        DB_HOST: 'test',
-        DB_NAME: 'test',
-        DB_USER: 'test',
-        DB_SSL_MODE: 'disable',
-        NODE_ENV: 'test',
-        TLS_MODE: 'off',
-        AUTH_DISABLED: 'true',
+      testConfig({
         SHACL_INCREMENTAL_VALIDATION: String(incremental),
       }),
     );

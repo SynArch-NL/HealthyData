@@ -9,7 +9,7 @@ import {
 } from '../../src/validation/shacl/core-dataset';
 import { UnreadableNode } from '../../src/validation/shacl/core-incremental';
 import { CoreValidationService } from '../../src/validation/shacl/core-validation.service';
-import { parseEnv } from '../../src/config/env.schema';
+import { testConfig } from '../test-config.helper';
 
 const XSD = 'http://www.w3.org/2001/XMLSchema#';
 const SH = 'http://www.w3.org/ns/shacl#';
@@ -101,14 +101,7 @@ describe('incremental validation with a node that cannot be looked up', () => {
         stored.filter((t) => ids.includes(t.id)),
       reader: () => ({ triplesOfSubjects: unreadable, triplesWithObjects: unreadable }),
     };
-    const config = parseEnv({
-      DB_HOST: 'test',
-      DB_NAME: 'test',
-      DB_USER: 'test',
-      DB_SSL_MODE: 'disable',
-      NODE_ENV: 'test',
-      TLS_MODE: 'off',
-      AUTH_DISABLED: 'true',
+    const config = testConfig({
       SHACL_INCREMENTAL_VALIDATION: 'true',
     });
     const service = new CoreValidationService(

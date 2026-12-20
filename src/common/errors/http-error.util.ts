@@ -2,6 +2,7 @@ import { BadRequestException, HttpException, Logger } from '@nestjs/common';
 
 import { InvalidValueError } from '../../domain/invalid-value.error';
 import { boundedText, escapeLogText, stackForLog } from '../log-text';
+import { errorMessage } from './error-message';
 
 const unexpectedErrorLogger = new Logger('BatchItem');
 
@@ -91,7 +92,7 @@ export function toHttpErrorSummary(caught: unknown, fallbackMessage: string): Ht
   // An unexpected error is HD's, not the caller's: its text stays in the log, as the exception
   // filter does for a whole request, and the item gets the fixed message.
   unexpectedErrorLogger.error(
-    `${fallbackMessage}: ${escapeLogText(boundedText(error instanceof Error ? error.message : String(error)))}`,
+    `${fallbackMessage}: ${escapeLogText(boundedText(errorMessage(error)))}`,
     stackForLog(error),
   );
   return {

@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { Client, type QueryResult } from 'pg';
 
 import { schemaTables } from '../scripts/check-documents.mjs';
+import { assertOneDbCoreSchema } from '../scripts/onedb-core-schema';
 import type { DatabaseService } from '../src/infrastructure/db/database.service';
 import { pgSslOptions } from '../src/infrastructure/db/pg-ssl-options';
 import { parseEnv } from '../src/config/env.schema';
@@ -165,26 +166,6 @@ export async function resetOneDbTestData(databaseService: DatabaseService): Prom
       `TRUNCATE TABLE ${DATA_TABLES.map((table) => `"${table}"`).join(', ')} RESTART IDENTITY`,
     ),
   );
-}
-
-async function assertOneDbCoreSchema(databaseService: DatabaseService): Promise<void> {
-  const requiredTables = ['dataTypes', 'valueList', 'Triples'];
-  const existingTablesResult = await databaseService.query<{ tableName: string }>(
-    `SELECT table_name AS "tableName"
-     FROM information_schema.tables
-     WHERE table_schema = 'public'
-       AND table_name = ANY($1::text[])`,
-    [requiredTables],
-  );
-
-  const existingTables = new Set(existingTablesResult.rows.map((row) => row.tableName));
-  const missingTables = requiredTables.filter((tableName) => !existingTables.has(tableName));
-
-  if (missingTables.length > 0) {
-    throw new Error(
-      `OneDB test schema bootstrap is incomplete; missing required tables: ${missingTables.join(', ')}`,
-    );
-  }
 }
 
 /**

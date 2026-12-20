@@ -1,12 +1,16 @@
 import { Inject, Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
-import { createHash, createPrivateKey, X509Certificate } from 'node:crypto';
-import { type FSWatcher, readFileSync, watch } from 'node:fs';
+import { X509Certificate } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import type { ServerOptions } from 'node:https';
-import { dirname } from 'node:path';
 import { createSecureContext, type SecureContextOptions } from 'node:tls';
 
+import { errorMessage } from '../../common/errors/error-message';
+import { fingerprintForLog } from '../../common/log-text';
+import type { TlsHealthStatus } from '../../domain/health/health-status';
 import type { AppConfig } from '../../config/env.schema';
 import { APP_CONFIG } from '../../config/config.constants';
+import type { FileWatch } from '../files/watch-files';
+import { checkCertificatePair, contentDigest, WatchedPemMaterial } from './watched-pem-material';
 
 export type TlsSettings = Pick<
   AppConfig,
@@ -18,14 +22,6 @@ export type TlsSettings = Pick<
   | 'TLS_CLIENT_CA_FILE'
 >;
 
-/** What `/health` reports about the listener. */
-export interface TlsStatus {
-  mode: AppConfig['TLS_MODE'];
-  clientCertificates: AppConfig['TLS_CLIENT_CERT'];
-  /** Expiry of the certificate the listener serves now (ISO 8601); null without TLS. */
-  notAfter: string | null;
-}
-
 /**
  * The certificate and key of the listener, checked to belong together, and the root of its clients.
  */
@@ -36,8 +32,9 @@ export interface TlsMaterial {
   clientCa?: Buffer;
   notAfter: Date;
   subject: string;
+  /** Node's `fingerprint256` (`AB:CD:…`); the log prints it with `fingerprintForLog`. */
   fingerprint: string;
-  /** SHA-256 over the files, to recognise unchanged content. */
+  /** SHA-256 over the files (`contentDigest`), to recognise unchanged content. */
   digest: string;
 }
 
@@ -48,20 +45,8 @@ export interface SecureContextTarget {
   setSecureContext(options: SecureContextOptions): void;
 }
 
-const RELOAD_DEBOUNCE_MS = 500;
-
 function isSecureContextTarget(server: object): server is SecureContextTarget {
   return typeof (server as Partial<SecureContextTarget>).setSecureContext === 'function';
-}
-const RELOAD_POLL_MS = 10_000;
-
-/** SHA-256 over the files, to recognise unchanged content without parsing it. */
-function contentDigest(...files: Buffer[]): string {
-  const hash = createHash('sha256');
-  for (const file of files) {
-    hash.update(file).update('\0');
-  }
-  return hash.digest('hex');
 }
 
 /**
@@ -85,13 +70,10 @@ function listenerFiles(settings: TlsSettings): string[] {
 export function loadTlsMaterial(settings: TlsSettings): TlsMaterial {
   const cert = readFileSync(settings.TLS_CERT_FILE);
   const key = readFileSync(settings.TLS_KEY_FILE);
-  const certificate = new X509Certificate(cert);
-
-  if (!certificate.checkPrivateKey(createPrivateKey(key))) {
-    throw new Error(
-      `the key in ${settings.TLS_KEY_FILE} does not belong to the certificate in ${settings.TLS_CERT_FILE}`,
-    );
-  }
+  const certificate = checkCertificatePair(
+    { cert, key },
+    { cert: settings.TLS_CERT_FILE, key: settings.TLS_KEY_FILE },
+  );
 
   let clientCa: Buffer | undefined;
   if (settings.TLS_CLIENT_CERT !== 'off') {
@@ -100,7 +82,7 @@ export function loadTlsMaterial(settings: TlsSettings): TlsMaterial {
       new X509Certificate(clientCa);
     } catch (error: unknown) {
       throw new Error(
-        `${settings.TLS_CLIENT_CA_FILE} (TLS_CLIENT_CA_FILE) holds no certificate: ${error instanceof Error ? error.message : String(error)}`,
+        `${settings.TLS_CLIENT_CA_FILE} (TLS_CLIENT_CA_FILE) holds no certificate: ${errorMessage(error)}`,
       );
     }
   }
@@ -110,11 +92,19 @@ export function loadTlsMaterial(settings: TlsSettings): TlsMaterial {
     cert,
     key,
     ...(clientCa ? { clientCa } : {}),
-    notAfter: new Date(certificate.validTo),
-    subject: certificate.subject.replace(/\n/g, ', '),
-    fingerprint: certificate.fingerprint256,
-    digest: contentDigest(cert, key, ...(clientCa ? [clientCa] : [])),
+    ...certificate,
+    digest: contentDigest([cert, key, ...(clientCa ? [clientCa] : [])]),
   };
+}
+
+/** The listener's files as `WatchedPemMaterial` reads and loads them. */
+function watchedListenerFiles(settings: TlsSettings): WatchedPemMaterial<TlsMaterial> {
+  const files = listenerFiles(settings);
+  return new WatchedPemMaterial({
+    files,
+    read: () => files.map((file) => readFileSync(file)),
+    load: () => loadTlsMaterial(settings),
+  });
 }
 
 /** The `https` options of the listener (`createHttpAdapter`), or undefined without TLS. */
@@ -152,21 +142,17 @@ export class TlsContextService implements OnModuleDestroy {
   private readonly logger = new Logger('TlsContext');
   private material: TlsMaterial | undefined;
   private target: SecureContextTarget | undefined;
-  private watchers: FSWatcher[] = [];
-  private poll: NodeJS.Timeout | undefined;
-  private debounce: NodeJS.Timeout | undefined;
-  /**
-   * Content of the last replacement that failed to load, so it is reported once, not on every poll.
-   */
-  private failedDigest: string | undefined;
+  private readonly files: WatchedPemMaterial<TlsMaterial>;
+  private fileWatch: FileWatch | undefined;
 
   constructor(@Inject(APP_CONFIG) private readonly config: AppConfig) {
+    this.files = watchedListenerFiles(config);
     if (config.TLS_MODE === 'required') {
       this.material = loadTlsMaterial(config);
     }
   }
 
-  status(): TlsStatus {
+  status(): TlsHealthStatus {
     return {
       mode: this.config.TLS_MODE,
       clientCertificates: this.config.TLS_CLIENT_CERT,
@@ -196,28 +182,10 @@ export class TlsContextService implements OnModuleDestroy {
     const target = server;
     this.target = target;
     target.setSecureContext(this.secureContextOptions(this.material));
-
-    const directories = new Set(listenerFiles(this.config).map((file) => dirname(file)));
-    for (const directory of directories) {
-      try {
-        // Renewals replace the files by rename or rewrite them; both show as events on the folder.
-        const watcher = watch(directory, () => this.scheduleReload());
-        watcher.on('error', (error) =>
-          this.logger.warn(
-            `Watching ${directory} failed (${error.message}); checking every ${RELOAD_POLL_MS / 1000} s`,
-          ),
-        );
-        watcher.unref();
-        this.watchers.push(watcher);
-      } catch (error: unknown) {
-        this.logger.warn(
-          `Cannot watch ${directory} (${error instanceof Error ? error.message : String(error)}); checking every ${RELOAD_POLL_MS / 1000} s`,
-        );
-      }
-    }
-    // Bind mounts on some platforms deliver no file events; a periodic check covers them.
-    this.poll = setInterval(() => this.reload(), RELOAD_POLL_MS);
-    this.poll.unref();
+    this.fileWatch = this.files.watch(
+      () => this.reload(),
+      (message) => this.logger.warn(message),
+    );
   }
 
   /**
@@ -230,32 +198,23 @@ export class TlsContextService implements OnModuleDestroy {
       return false;
     }
 
-    const digest = this.fileDigest();
-    if (digest === this.material.digest || digest === this.failedDigest) {
-      return false;
-    }
-
-    let next: TlsMaterial;
-    try {
-      next = loadTlsMaterial(this.config);
-    } catch (error: unknown) {
-      this.failedDigest = digest;
+    const replacement = this.files.replacement(this.material);
+    if (replacement.status === 'failed') {
       this.logger.error(
-        `Cannot load the replaced TLS certificate; still serving ${this.material.fingerprint} (valid until ${this.material.notAfter.toISOString()}): ${error instanceof Error ? error.message : String(error)}`,
+        `Cannot load the replaced TLS certificate; still serving ${fingerprintForLog(this.material.fingerprint)} (valid until ${this.material.notAfter.toISOString()}): ${errorMessage(replacement.error)}`,
       );
       return false;
     }
-
-    this.failedDigest = undefined;
-    if (next.digest === this.material.digest) {
+    if (replacement.status === 'unchanged') {
       return false;
     }
 
+    const next = replacement.material;
     try {
       this.target.setSecureContext(this.secureContextOptions(next));
     } catch (error: unknown) {
       this.logger.error(
-        `Cannot apply the replaced TLS certificate; keeping the current one: ${error instanceof Error ? error.message : String(error)}`,
+        `Cannot apply the replaced TLS certificate; keeping the current one: ${errorMessage(error)}`,
       );
       return false;
     }
@@ -264,27 +223,16 @@ export class TlsContextService implements OnModuleDestroy {
     this.material = next;
     this.logger.log(
       certificateChanged
-        ? `Serving the renewed TLS certificate for ${next.subject}, valid until ${next.notAfter.toISOString()} (${next.fingerprint})`
+        ? `Serving the renewed TLS certificate for ${next.subject}, valid until ${next.notAfter.toISOString()} (${fingerprintForLog(next.fingerprint)})`
         : `Loaded the replaced root of the client certificates (${this.config.TLS_CLIENT_CA_FILE})`,
     );
     return true;
   }
 
   onModuleDestroy(): void {
-    for (const watcher of this.watchers) {
-      watcher.close();
-    }
-    this.watchers = [];
-    clearInterval(this.poll);
-    clearTimeout(this.debounce);
+    this.fileWatch?.close();
+    this.fileWatch = undefined;
     this.target = undefined;
-  }
-
-  private scheduleReload(): void {
-    // A renewal touches several files in a row; load once they have settled.
-    clearTimeout(this.debounce);
-    this.debounce = setTimeout(() => this.reload(), RELOAD_DEBOUNCE_MS);
-    this.debounce.unref();
   }
 
   private secureContextOptions(material: TlsMaterial): SecureContextOptions {
@@ -294,13 +242,5 @@ export class TlsContextService implements OnModuleDestroy {
       minVersion: this.config.TLS_MIN_VERSION,
       ...(material.clientCa ? { ca: material.clientCa } : {}),
     };
-  }
-
-  private fileDigest(): string {
-    try {
-      return contentDigest(...listenerFiles(this.config).map((file) => readFileSync(file)));
-    } catch (error: unknown) {
-      return `unreadable: ${error instanceof Error ? error.message : String(error)}`;
-    }
   }
 }

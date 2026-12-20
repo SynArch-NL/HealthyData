@@ -1,6 +1,8 @@
 import { type FSWatcher, watch } from 'node:fs';
 import { dirname } from 'node:path';
 
+import { errorMessage } from '../../common/errors/error-message';
+
 export interface FileWatch {
   close(): void;
 }
@@ -47,9 +49,7 @@ export function watchFiles(
       watcher.unref();
       watchers.push(watcher);
     } catch (error: unknown) {
-      warn(
-        `Cannot watch ${directory} (${error instanceof Error ? error.message : String(error)}); checking every ${pollMs / 1000} s`,
-      );
+      warn(`Cannot watch ${directory} (${errorMessage(error)}); checking every ${pollMs / 1000} s`);
     }
   }
 

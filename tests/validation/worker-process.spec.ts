@@ -12,7 +12,7 @@ import {
   workerEnvironment,
   workerProgram,
 } from '../../src/validation/shacl/core-validation.service';
-import { parseEnv } from '../../src/config/env.schema';
+import { testConfig } from '../test-config.helper';
 
 // The validation runs in a child process of HD (ADR 0012), so that running out of its heap ends that
 // process and not HD (#248).
@@ -95,14 +95,7 @@ function engine(env: Record<string, string> = {}): CoreValidationService {
   const service = new CoreValidationService(
     {} as CoreDatasetRepository,
     {} as DatabaseService,
-    parseEnv({
-      DB_HOST: 'test',
-      DB_NAME: 'test',
-      DB_USER: 'test',
-      DB_SSL_MODE: 'disable',
-      NODE_ENV: 'test',
-      TLS_MODE: 'off',
-      AUTH_DISABLED: 'true',
+    testConfig({
       SHACL_MAX_DATA_TRIPLES: '1000000',
       ...env,
     }),

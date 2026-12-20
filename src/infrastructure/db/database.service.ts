@@ -7,23 +7,28 @@ import {
   OnModuleDestroy,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import type { TLSSocket } from 'node:tls';
 import type { PoolClient, QueryResult, QueryResultRow } from 'pg';
 import { Pool, types } from 'pg';
 
 import { currentRequestClient, type RequestClient } from '../../common/request-context';
+import { errorMessage } from '../../common/errors/error-message';
 import { asHttpError } from '../../common/errors/http-error.util';
-import { stackForLog } from '../../common/log-text';
-import type { AppConfig, DbSslMode } from '../../config/env.schema';
-import { type FileWatch, watchFiles } from '../files/watch-files';
+import { fingerprintForLog, stackForLog } from '../../common/log-text';
+import { isTlsSocket } from '../../common/tls-socket';
+import type {
+  DatabaseHealthStatus,
+  DatabaseSslHealthStatus,
+} from '../../domain/health/health-status';
+import type { AppConfig } from '../../config/env.schema';
+import type { FileWatch } from '../files/watch-files';
+import type { WatchedPemMaterial } from '../tls/watched-pem-material';
 import { APP_CONFIG } from '../../config/config.constants';
 import { ExclusiveQueue } from './exclusive-queue';
 import {
   loadPgSslMaterial,
   type PgSslMaterial,
-  pgSslDigest,
   pgSslOptions,
-  pgSslWatchedFiles,
+  watchedPgSslMaterial,
 } from './pg-ssl-options';
 import { extractSqlState } from './sql-state.util';
 
@@ -43,24 +48,6 @@ export function attributionParameters(client: RequestClient): [string, string, s
     client.onBehalfOf ?? '',
     `hd:${client.id}`.slice(0, APPLICATION_NAME_MAX_LENGTH),
   ];
-}
-
-/** What `/health` reports about the TLS of the database connection. */
-export interface DatabaseSslStatus {
-  mode: DbSslMode;
-  /**
-   * Expiry of the server certificate seen at the most recent TLS handshake (ISO 8601); null before
-   * one, or without TLS.
-   */
-  serverCertificateNotAfter: string | null;
-  /** Expiry of the client certificate new connections present (ISO 8601); null without one. */
-  clientCertificateNotAfter: string | null;
-}
-
-export interface DatabasePingStatus {
-  status: 'ok';
-  latencyMs: number;
-  ssl: DatabaseSslStatus;
 }
 
 /** How long a new pool may take to prove it can connect before it replaces the current one. */
@@ -143,13 +130,11 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
   private readonly logger = new Logger(DatabaseService.name);
   private active: PoolGeneration;
   private readonly retiring = new Set<PoolGeneration>();
+  /** The TLS files and their reload; a replacement that fails to load is reported once. */
+  private readonly files: WatchedPemMaterial<PgSslMaterial>;
   private readonly fileWatch: FileWatch | undefined;
   private serverCertificateNotAfter: string | null = null;
   private reloading: Promise<boolean> | undefined;
-  /**
-   * Content of the last replacement that failed to load; tried again only when the files change.
-   */
-  private failedDigest: string | undefined;
   /**
    * Content of the last replacement that loaded but could not connect, so the error is logged once.
    */
@@ -167,17 +152,14 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
       );
     }
 
-    const files = pgSslWatchedFiles(config);
-    if (files.length > 0) {
-      this.fileWatch = watchFiles(
-        files,
-        () =>
-          void this.reload().catch((error: unknown) =>
-            this.logger.error(`Reloading the database TLS files failed: ${errorMessage(error)}`),
-          ),
-        (message) => this.logger.warn(message),
-      );
-    }
+    this.files = watchedPgSslMaterial(config);
+    this.fileWatch = this.files.watch(
+      () =>
+        void this.reload().catch((error: unknown) =>
+          this.logger.error(`Reloading the database TLS files failed: ${errorMessage(error)}`),
+        ),
+      (message) => this.logger.warn(message),
+    );
   }
 
   async query<T extends QueryResultRow>(
@@ -352,7 +334,7 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
   }
 
   /** Checks the database over a connection of its own, which a busy pool does not hold up. */
-  async ping(): Promise<DatabasePingStatus> {
+  async ping(): Promise<DatabaseHealthStatus> {
     const startedAt = Date.now();
 
     try {
@@ -375,7 +357,7 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
     }
   }
 
-  sslStatus(): DatabaseSslStatus {
+  sslStatus(): DatabaseSslHealthStatus {
     const clientCertificate = this.active.material.clientCertificate;
 
     return {
@@ -412,26 +394,22 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
 
   private async replacePool(): Promise<boolean> {
     const current = this.active;
-    const digest = pgSslDigest(this.config);
-    if (this.destroyed || digest === current.material.digest || digest === this.failedDigest) {
+    if (this.destroyed) {
       return false;
     }
 
-    let material: PgSslMaterial;
-    try {
-      material = loadPgSslMaterial(this.config);
-    } catch (error: unknown) {
-      this.failedDigest = digest;
+    const replacement = this.files.replacement(current.material);
+    if (replacement.status === 'failed') {
       this.logger.error(
-        `Cannot load the replaced database TLS files; keeping the current pool${describeClientCertificate(current.material)}: ${errorMessage(error)}`,
+        `Cannot load the replaced database TLS files; keeping the current pool${describeClientCertificate(current.material)}: ${errorMessage(replacement.error)}`,
       );
       return false;
     }
-    if (material.digest === current.material.digest) {
-      this.failedDigest = undefined;
+    if (replacement.status === 'unchanged') {
       return false;
     }
 
+    const material = replacement.material;
     const next = this.createGeneration(material);
     try {
       await withTimeout(
@@ -457,7 +435,6 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
       return false;
     }
 
-    this.failedDigest = undefined;
     this.unconnectedDigest = undefined;
     this.active = next;
     this.retire(current);
@@ -745,7 +722,7 @@ const readTimestampsAsText = ((oid: number, format?: 'text' | 'binary') =>
 function describeClientCertificate(material: PgSslMaterial): string {
   const certificate = material.clientCertificate;
   return certificate
-    ? `, client certificate ${certificate.subject} valid until ${certificate.notAfter.toISOString()} (${certificate.fingerprint})`
+    ? `, client certificate ${certificate.subject} valid until ${certificate.notAfter.toISOString()} (${fingerprintForLog(certificate.fingerprint)})`
     : '';
 }
 
@@ -761,10 +738,6 @@ function endConnection(client: PoolClient): void {
   } else {
     void client.end().catch(() => undefined);
   }
-}
-
-function isTlsSocket(stream: unknown): stream is Pick<TLSSocket, 'getPeerCertificate'> {
-  return typeof (stream as Partial<TLSSocket> | undefined)?.getPeerCertificate === 'function';
 }
 
 function describeSqlState(error: unknown): string {
@@ -785,10 +758,6 @@ function errorCode(exception: ServiceUnavailableException): unknown {
   return typeof response === 'object' && response !== null
     ? (response as { code?: unknown }).code
     : undefined;
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {

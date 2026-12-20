@@ -1,12 +1,8 @@
-import { Test } from '@nestjs/testing';
 import { Parser } from 'n3';
-import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
-import { Logger } from '@nestjs/common';
+import { type NestFastifyApplication } from '@nestjs/platform-fastify';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { auditLog } from '../src/auth/audit-line';
-import { AppModule } from '../src/app.module';
-import { configureHttpApp } from '../src/app.setup';
 import { DatabaseService, type QueryExecutor } from '../src/infrastructure/db/database.service';
 import { ALL_SCOPES } from '../src/config/auth.config';
 import { runWithRequestClient } from '../src/common/request-context';
@@ -21,20 +17,12 @@ import {
   TEST_CLIENT,
   type TestClient,
 } from './auth/test-client.helper';
-import {
-  configureOneDbTestEnv,
-  ensureOneDbTestDatabase,
-  ensureOneDbTestSchema,
-  resetOneDbTestData,
-} from './onedb-test-db';
+import { auditLines } from './auth/audit-lines.helper';
+import { resetOneDbTestData } from './onedb-test-db';
 import { storeTripleBelowTheApi } from './stored-triples.helper';
+import { startTestApp } from './test-app.helper';
+import { iri, t } from './triple-terms.helper';
 
-const iri = (value: string) => ({ term: '<' + value + '>' });
-const t = (s: string, p: string, o: string, literal = false) => ({
-  subject: iri(s),
-  predicate: iri(p),
-  object: literal ? { term: JSON.stringify(o) } : iri(o),
-});
 const base = 'https://auth.e2e/',
   SH = 'http://www.w3.org/ns/shacl#',
   RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
@@ -84,19 +72,14 @@ describe('Client authentication and scopes against PostgreSQL', () => {
     );
 
   beforeAll(async () => {
-    configureOneDbTestEnv();
-    configureTestAuthEnv([reader, writer, admin, validationReader]);
-    await ensureOneDbTestDatabase();
-    const module = await Test.createTestingModule({ imports: [AppModule.forRoot()] }).compile();
-    app = module.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
-    configureHttpApp(app, { enableSwagger: false });
-    await app.init();
-    await app.getHttpAdapter().getInstance().ready();
-    db = module.get(DatabaseService);
-    core = module.get(CoreValidationService);
-    triples = module.get(TripleService);
-    datasets = module.get(CoreDatasetRepository);
-    await ensureOneDbTestSchema(db);
+    const started = await startTestApp({
+      clients: [reader, writer, admin, validationReader],
+      authenticate: false,
+    });
+    ({ app, db } = started);
+    core = started.module.get(CoreValidationService);
+    triples = started.module.get(TripleService);
+    datasets = started.module.get(CoreDatasetRepository);
   });
   beforeEach(async () => {
     await resetOneDbTestData(db);
@@ -366,11 +349,7 @@ describe('Client authentication and scopes against PostgreSQL', () => {
       payload: '{broken',
     });
     expect(response.statusCode).toBe(400);
-    const audit = lines.mock.calls
-      .filter(
-        (_, index) => (lines.mock.contexts[index] as { context?: string }).context === 'Audit',
-      )
-      .map(([line]) => JSON.parse(String(line)));
+    const audit = auditLines(lines);
     expect(audit).toEqual([
       expect.objectContaining({
         event: 'request',
@@ -685,11 +664,7 @@ describe('Client authentication and scopes against PostgreSQL', () => {
         activity: 'hd:e2e-writer',
       },
     ]);
-    const audit = lines.mock.calls
-      .filter(
-        (_, index) => (lines.mock.contexts[index] as { context?: string }).context === 'Audit',
-      )
-      .map(([line]) => JSON.parse(String(line)));
+    const audit = auditLines(lines);
     expect(audit).toEqual([
       {
         event: 'request',
@@ -727,7 +702,7 @@ describe('Client authentication and scopes against PostgreSQL', () => {
         .statusCode,
     ).toBe(500);
     expect(await count()).toBe(1);
-    expect(lines.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual([
+    expect(auditLines(lines)).toEqual([
       expect.objectContaining({ route: '/triples', status: 500, committed: true }),
     ]);
   });
@@ -779,9 +754,7 @@ describe('Client authentication and scopes against PostgreSQL', () => {
     ).toBe(500);
     expect(await count()).toBe(2);
     expect(
-      lines.mock.calls
-        .map(([line]) => JSON.parse(String(line)))
-        .map(({ route, status, committed }) => ({ route, status, committed })),
+      auditLines(lines).map(({ route, status, committed }) => ({ route, status, committed })),
     ).toEqual([
       { route: '/triples', status: 403, committed: false },
       { route: '/triples/batch', status: 403, committed: false },
@@ -823,11 +796,7 @@ describe('Client authentication and scopes against PostgreSQL', () => {
     expect(refused.statusCode).toBe(403);
     expect(refused.json().message).toBe('triples:read scope required');
     // Logged as the guard logs a missing scope.
-    const refusals = warnings.mock.calls
-      .filter(
-        (_, index) => (warnings.mock.contexts[index] as { context?: string }).context === 'Audit',
-      )
-      .map(([line]) => JSON.parse(String(line)));
+    const refusals = auditLines(warnings);
     expect(refusals).toEqual([
       expect.objectContaining({
         event: 'refused',
@@ -980,17 +949,8 @@ describe.each([
   });
 
   beforeAll(async () => {
-    configureOneDbTestEnv();
-    configureTestAuthEnv([reader, writer, admin]);
     process.env.SHACL_INCREMENTAL_VALIDATION = incremental;
-    await ensureOneDbTestDatabase();
-    const module = await Test.createTestingModule({ imports: [AppModule.forRoot()] }).compile();
-    app = module.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
-    configureHttpApp(app, { enableSwagger: false });
-    await app.init();
-    await app.getHttpAdapter().getInstance().ready();
-    db = module.get(DatabaseService);
-    await ensureOneDbTestSchema(db);
+    ({ app, db } = await startTestApp({ clients: [reader, writer, admin], authenticate: false }));
   });
   beforeEach(async () => {
     await resetOneDbTestData(db);

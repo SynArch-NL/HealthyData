@@ -13,7 +13,7 @@ import { resolveStatusCode } from '../common/filters/all-exceptions.filter';
 import { APP_CONFIG } from '../config/config.constants';
 import type { AppConfig } from '../config/env.schema';
 import { auditJson, auditLog, auditPeer, auditRoute } from './audit-line';
-import type { Scope } from '../config/auth.config';
+import { type Scope, WRITE_SCOPES } from '../config/auth.config';
 import {
   getRequestClient,
   markAudited,
@@ -22,9 +22,6 @@ import {
   wasCommitted,
 } from '../common/request-context';
 import { REQUIRED_SCOPES } from './require-scopes.decorator';
-
-/** Routes with one of these scopes change data; the others are reads. */
-const MUTATING_SCOPES: ReadonlySet<Scope> = new Set(['triples:write', 'triples:transaction']);
 
 /** The counts a write reports in its response. */
 export interface AuditCounts {
@@ -134,9 +131,9 @@ function elapsed(started: number): number {
   return Math.round(performance.now() - started);
 }
 
-/** Whether a route with these scopes changes data. */
+/** Whether a route with these scopes changes data: the others are reads. */
 export function isMutating(scopes: readonly string[] | undefined): boolean {
-  return (scopes ?? []).some((scope) => MUTATING_SCOPES.has(scope as Scope));
+  return (scopes ?? []).some((scope) => WRITE_SCOPES.has(scope as Scope));
 }
 
 /**

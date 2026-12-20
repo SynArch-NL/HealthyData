@@ -4,16 +4,8 @@ import { describe, expect, it } from 'vitest';
 
 import { createHttpAdapter } from '../src/http-adapter';
 import { parseEnv } from '../src/config/env.schema';
+import { TEST_ENV } from './test-config.helper';
 
-const base = {
-  DB_HOST: 'localhost',
-  DB_NAME: 'onedb',
-  DB_USER: 'onedb',
-  DB_SSL_MODE: 'disable',
-  NODE_ENV: 'test',
-  TLS_MODE: 'off',
-  AUTH_DISABLED: 'true',
-};
 const LIMITS = [
   'DB_POOL_ACQUIRE_TIMEOUT_MS',
   'DB_LOCK_TIMEOUT_MS',
@@ -23,7 +15,7 @@ const LIMITS = [
 
 describe('The limits on waiting', () => {
   it('have defaults', () => {
-    const config = parseEnv(base);
+    const config = parseEnv(TEST_ENV);
     expect(Object.fromEntries(LIMITS.map((name) => [name, config[name]]))).toEqual({
       DB_POOL_ACQUIRE_TIMEOUT_MS: 10_000,
       DB_LOCK_TIMEOUT_MS: 60_000,
@@ -33,9 +25,9 @@ describe('The limits on waiting', () => {
   });
 
   it.each(LIMITS)('refuse %s of 0, which would turn the limit off, and more than a day', (name) => {
-    expect(() => parseEnv({ ...base, [name]: '0' })).toThrow(name);
-    expect(() => parseEnv({ ...base, [name]: String(24 * 60 * 60 * 1000 + 1) })).toThrow(name);
-    expect(parseEnv({ ...base, [name]: '250' })[name]).toBe(250);
+    expect(() => parseEnv({ ...TEST_ENV, [name]: '0' })).toThrow(name);
+    expect(() => parseEnv({ ...TEST_ENV, [name]: String(24 * 60 * 60 * 1000 + 1) })).toThrow(name);
+    expect(parseEnv({ ...TEST_ENV, [name]: '250' })[name]).toBe(250);
   });
 
   it('give Fastify its limit on receiving a request, which it turns off by default', async () => {

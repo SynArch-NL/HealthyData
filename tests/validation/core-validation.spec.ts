@@ -6,7 +6,7 @@ import { CoreValidationService } from '../../src/validation/shacl/core-validatio
 import { type CoreTriple, stateHash } from '../../src/validation/shacl/core-dataset';
 import type { CoreDatasetRepository } from '../../src/validation/shacl/core-dataset';
 import type { DatabaseService } from '../../src/infrastructure/db/database.service';
-import { parseEnv } from '../../src/config/env.schema';
+import { testConfig } from '../test-config.helper';
 
 const prelude =
   '@prefix ex: <https://generic.test/>. @prefix sh: <http://www.w3.org/ns/shacl#>. @prefix xsd: <http://www.w3.org/2001/XMLSchema#>. @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.';
@@ -33,14 +33,7 @@ export function dataset(turtle: string): CoreTriple[] {
 }
 const services: CoreValidationService[] = [];
 function service(timeout = 30000) {
-  const config = parseEnv({
-    DB_HOST: 'test',
-    DB_NAME: 'test',
-    DB_USER: 'test',
-    DB_SSL_MODE: 'disable',
-    NODE_ENV: 'test',
-    TLS_MODE: 'off',
-    AUTH_DISABLED: 'true',
+  const config = testConfig({
     SHACL_MUTATION_TIMEOUT_MS: String(timeout),
   });
   const result = new CoreValidationService(

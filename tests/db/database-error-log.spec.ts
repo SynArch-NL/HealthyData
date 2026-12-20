@@ -2,7 +2,7 @@ import { Logger } from '@nestjs/common';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { DatabaseService } from '../../src/infrastructure/db/database.service';
-import { parseEnv } from '../../src/config/env.schema';
+import { testConfig } from '../test-config.helper';
 
 /** Controls (C0 but line feed and tab, DEL, C1), format characters and separators: never raw in a log line. */
 const RAW_DISGUISING = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\p{Cf}\p{Zl}\p{Zp}]/u;
@@ -17,17 +17,7 @@ function refusedValue(): Error {
 }
 
 function setup() {
-  const service = new DatabaseService(
-    parseEnv({
-      DB_HOST: 'test',
-      DB_NAME: 'test',
-      DB_USER: 'test',
-      DB_SSL_MODE: 'disable',
-      NODE_ENV: 'test',
-      TLS_MODE: 'off',
-      AUTH_DISABLED: 'true',
-    }),
-  );
+  const service = new DatabaseService(testConfig());
   // query() and transaction() both check a client out of the pool.
   const pool = (service as unknown as { active: { pool: { connect: unknown } } }).active.pool;
   pool.connect = async () => ({

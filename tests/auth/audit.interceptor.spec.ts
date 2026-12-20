@@ -24,8 +24,9 @@ import { AllExceptionsFilter } from '../../src/common/filters/all-exceptions.fil
 import { InvalidValueError } from '../../src/domain/invalid-value.error';
 import { APP_CONFIG } from '../../src/config/config.constants';
 import { createLogLevels } from '../../src/common/logging/log-levels';
-import { parseEnv } from '../../src/config/env.schema';
+import { auditLines } from './audit-lines.helper';
 import { authClientsJson, bearer, TEST_CLIENT } from './test-client.helper';
+import { testConfig } from '../test-config.helper';
 
 @Controller('probe')
 class ProbeController {
@@ -69,13 +70,8 @@ describe('AuditInterceptor', () => {
   });
 
   async function start(env: Record<string, string> = {}) {
-    const config = parseEnv({
-      DB_HOST: 'test',
-      DB_NAME: 'test',
-      DB_USER: 'test',
-      DB_SSL_MODE: 'disable',
-      NODE_ENV: 'test',
-      TLS_MODE: 'off',
+    const config = testConfig({
+      AUTH_DISABLED: 'false',
       AUTH_CLIENTS: authClientsJson(),
       ...env,
     });
@@ -94,12 +90,7 @@ describe('AuditInterceptor', () => {
     await app.init();
     await app.getHttpAdapter().getInstance().ready();
     const lines = vi.spyOn(auditLog, 'log').mockImplementation(() => undefined);
-    const audit = () =>
-      lines.mock.calls
-        .filter(
-          (_, index) => (lines.mock.contexts[index] as { context?: string }).context === 'Audit',
-        )
-        .map(([line]) => JSON.parse(String(line)) as Record<string, unknown>);
+    const audit = () => auditLines(lines);
     const send = (method: 'GET' | 'POST', url: string, headers: Record<string, string> = {}) =>
       app!.inject({ method, url, headers: { authorization: bearer(TEST_CLIENT), ...headers } });
     return { audit, send };
@@ -220,11 +211,7 @@ describe('AuditInterceptor', () => {
     const warnings = vi.spyOn(auditLog, 'warn').mockImplementation(() => undefined);
     expect((await send('GET', '/probe/refused/1')).statusCode).toBe(403);
     expect(audit()).toEqual([]);
-    const refusals = warnings.mock.calls
-      .filter(
-        (_, index) => (warnings.mock.contexts[index] as { context?: string }).context === 'Audit',
-      )
-      .map(([line]) => JSON.parse(String(line)));
+    const refusals = auditLines(warnings);
     expect(refusals).toEqual([
       expect.objectContaining({
         event: 'refused',

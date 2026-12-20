@@ -1,50 +1,22 @@
-import { Test } from '@nestjs/testing';
 import { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { AppModule } from '../src/app.module';
-import { configureHttpApp } from '../src/app.setup';
-import { createHttpAdapter } from '../src/http-adapter';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
-import { authenticateAsTestClient } from './auth/test-client.helper';
 import { storeTripleBelowTheApi } from './stored-triples.helper';
-import {
-  configureOneDbTestEnv,
-  ensureOneDbTestDatabase,
-  ensureOneDbTestSchema,
-  resetOneDbTestData,
-} from './onedb-test-db';
+import { resetOneDbTestData } from './onedb-test-db';
+import { startTestApp } from './test-app.helper';
 
 describe('Triples API', () => {
   let app!: NestFastifyApplication;
   let databaseService!: DatabaseService;
 
   beforeAll(async () => {
-    configureOneDbTestEnv();
     // The maxima of the subject search that the tests below expect, whatever .env says.
     process.env.TRIPLE_SEARCH_MAX_PATTERNS = '20';
     process.env.TRIPLE_SEARCH_MAX_OBJECTS = '10000';
-    // Fails, like every suite that needs PostgreSQL, when it is unreachable.
-    await ensureOneDbTestDatabase();
-
-    const testingModule = await Test.createTestingModule({
-      imports: [AppModule.forRoot()],
-    }).compile();
-
-    // The request body limit of production (HTTP_BODY_LIMIT_BYTES), not Fastify's 1 MiB.
-    app = testingModule.createNestApplication<NestFastifyApplication>(
-      createHttpAdapter({ HTTP_BODY_LIMIT_BYTES: 8 * 1024 * 1024 }),
-    );
-    configureHttpApp(app, { enableSwagger: false });
-    authenticateAsTestClient(app);
-
-    await app.init();
-    await app.getHttpAdapter().getInstance().ready();
-
-    const resolvedDatabaseService = testingModule.get(DatabaseService);
-    databaseService = resolvedDatabaseService;
-
-    await ensureOneDbTestSchema(resolvedDatabaseService);
+    // Fails, like every suite that needs PostgreSQL, when it is unreachable. The request body limit
+    // of production (HTTP_BODY_LIMIT_BYTES), not Fastify's 1 MiB.
+    ({ app, db: databaseService } = await startTestApp({ bodyLimit: 8 * 1024 * 1024 }));
   });
 
   beforeEach(async () => {

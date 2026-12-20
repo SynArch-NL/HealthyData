@@ -1,27 +1,15 @@
-import { Test } from '@nestjs/testing';
-import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
+import { type NestFastifyApplication } from '@nestjs/platform-fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { AppModule } from '../src/app.module';
-import { configureHttpApp } from '../src/app.setup';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
-import { bearer, configureTestAuthEnv, TEST_CLIENT } from './auth/test-client.helper';
-import {
-  configureOneDbTestEnv,
-  ensureOneDbTestDatabase,
-  ensureOneDbTestSchema,
-  resetOneDbTestData,
-} from './onedb-test-db';
+import { bearer, TEST_CLIENT } from './auth/test-client.helper';
+import { resetOneDbTestData } from './onedb-test-db';
+import { startTestApp } from './test-app.helper';
+import { iri, t } from './triple-terms.helper';
 
 const RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
 const SH = 'http://www.w3.org/ns/shacl#';
 const ex = 'https://report.e2e/';
-const iri = (value: string) => ({ term: '<' + value + '>' });
-const t = (s: string, p: string, o: string) => ({
-  subject: iri(s),
-  predicate: iri(p),
-  object: iri(o),
-});
 
 // The report of every route through HTTP, with SHACL_MAX_REPORT_RESULTS at 2 (#129).
 describe.each([
@@ -39,18 +27,9 @@ describe.each([
     });
 
   beforeAll(async () => {
-    configureOneDbTestEnv();
-    configureTestAuthEnv();
     process.env.SHACL_INCREMENTAL_VALIDATION = incremental;
     process.env.SHACL_MAX_REPORT_RESULTS = '2';
-    await ensureOneDbTestDatabase();
-    const module = await Test.createTestingModule({ imports: [AppModule.forRoot()] }).compile();
-    app = module.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
-    configureHttpApp(app, { enableSwagger: false });
-    await app.init();
-    await app.getHttpAdapter().getInstance().ready();
-    db = module.get(DatabaseService);
-    await ensureOneDbTestSchema(db);
+    ({ app, db } = await startTestApp({ authenticate: false }));
   });
   beforeEach(async () => {
     await resetOneDbTestData(db);

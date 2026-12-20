@@ -4,20 +4,10 @@ import { BadRequestException, Logger, ServiceUnavailableException } from '@nestj
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { DatabaseService } from '../../src/infrastructure/db/database.service';
-import { parseEnv } from '../../src/config/env.schema';
+import { testConfig } from '../test-config.helper';
 
 function setup() {
-  const service = new DatabaseService(
-    parseEnv({
-      DB_HOST: 'test',
-      DB_NAME: 'test',
-      DB_USER: 'test',
-      DB_SSL_MODE: 'disable',
-      NODE_ENV: 'test',
-      TLS_MODE: 'off',
-      AUTH_DISABLED: 'true',
-    }),
-  );
+  const service = new DatabaseService(testConfig());
   const queries: string[] = [];
   let lost = false;
   const client = Object.assign(new EventEmitter(), {

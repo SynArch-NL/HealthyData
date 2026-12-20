@@ -1,21 +1,13 @@
-import { Test } from '@nestjs/testing';
-import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
+import { type NestFastifyApplication } from '@nestjs/platform-fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { AppModule } from '../src/app.module';
-import { configureHttpApp } from '../src/app.setup';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
 import { parseEnv } from '../src/config/env.schema';
 import { validationLock } from '../src/validation/shacl/core-dataset';
-import { authenticateAsTestClient } from './auth/test-client.helper';
-import {
-  configureOneDbTestEnv,
-  ensureOneDbTestDatabase,
-  ensureOneDbTestSchema,
-  resetOneDbTestData,
-} from './onedb-test-db';
+import { resetOneDbTestData } from './onedb-test-db';
+import { startTestApp } from './test-app.helper';
+import { iri } from './triple-terms.helper';
 
-const iri = (value: string) => ({ term: '<' + value + '>' });
 const triple = (index: number) => ({
   subject: iri(`https://waits.e2e/s${index}`),
   predicate: iri('https://waits.e2e/p'),
@@ -37,19 +29,10 @@ describe('Reads and /health while writers wait for the validation lock', () => {
   };
 
   beforeAll(async () => {
-    configureOneDbTestEnv();
     process.env.DB_POOL_MAX = String(POOL_MAX);
     process.env.DB_LOCK_TIMEOUT_MS = String(LOCK_TIMEOUT_MS);
-    await ensureOneDbTestDatabase();
-    const module = await Test.createTestingModule({ imports: [AppModule.forRoot()] }).compile();
-    app = module.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
-    configureHttpApp(app, { enableSwagger: false });
-    authenticateAsTestClient(app);
-    await app.init();
-    await app.getHttpAdapter().getInstance().ready();
-    db = module.get(DatabaseService);
+    ({ app, db } = await startTestApp());
     admin = new DatabaseService(parseEnv(process.env));
-    await ensureOneDbTestSchema(db);
   });
   beforeEach(async () => {
     await resetOneDbTestData(db);

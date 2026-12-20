@@ -226,14 +226,19 @@ describe('OpenAPI document', () => {
     };
     for (const { operation } of operations()) visit(operation.responses);
     expect(reached).toContain('ShapeTripleResponseDto');
-    // `{ type: 'object' }` alone says nothing of its fields, and an array of arrays is no list of
-    // strings or objects.
+    // `{ type: 'object' }` alone says nothing of its fields, nor does a list of them, and an array of
+    // arrays is no list of strings or objects.
     const bare = (schema: Schema) =>
       schema.type === 'object' && !schema.properties && !schema.oneOf && !schema.$ref;
     expect(
       [...reached].flatMap((name) =>
         Object.entries(document.components.schemas[name]!.properties ?? {})
-          .filter(([, schema]) => bare(schema) || schema.items?.type === 'array')
+          .filter(
+            ([, schema]) =>
+              bare(schema) ||
+              (schema.items !== undefined && bare(schema.items)) ||
+              schema.items?.type === 'array',
+          )
           .map(([property]) => `${name}.${property}`),
       ),
     ).toEqual([]);

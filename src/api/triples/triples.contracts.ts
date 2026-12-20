@@ -1,4 +1,4 @@
-import { ApiHideProperty, ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiHideProperty, ApiProperty, ApiPropertyOptional, getSchemaPath } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
   ArrayMinSize,
@@ -541,8 +541,8 @@ export class TripleBatchItemErrorResponseDto {
   @ApiPropertyOptional({
     description:
       'The violations of an item that fails validation, as in the 400 of a write (docs/api/api-layer.md, "Validation reports").',
-    isArray: true,
-    type: Object,
+    type: 'array',
+    items: { $ref: getSchemaPath('ValidationErrorDto') },
   })
   errors?: unknown;
 

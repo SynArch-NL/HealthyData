@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 
+import { percentEncodeRefused } from '../../../domain/lexical/uri';
 import type { ShapeValidationError } from '../validation.types';
 import { RDF_NAMESPACE, SHACL_NAMESPACE as SH, XSD_NAMESPACE } from '../shacl.constants';
 import {
@@ -85,7 +86,8 @@ function once<O, T>(object: O, name: string, make: (object: O) => T): T {
 // A property path in SPARQL's property path syntax, with full IRIs: ^<p> for sh:inversePath, <p>*,
 // <p>+ and <p>? for the repeated paths, (<p>|<q>) for sh:alternativePath, a sequence joined by /. A
 // path of one predicate stays the bare IRI. The engine has a step per member of a sequence
-// (parsePath).
+// (parsePath). Each IRI is percent-encoded as the rdfTerm of an IRI is (ADR 0009), so that one
+// stored before the IRI grammar, with a > or a space, cannot end its term or the path (#237).
 function pathText(steps: readonly PathStep[]): string {
   const [first] = steps;
   if (
@@ -94,11 +96,11 @@ function pathText(steps: readonly PathStep[]): string {
     first!.quantifier === 'one' &&
     first!.start === 'subject'
   )
-    return first!.predicates[0]!.value;
+    return percentEncodeRefused(first!.predicates[0]!.value);
   const quantifiers = { one: '', zeroOrMore: '*', oneOrMore: '+', zeroOrOne: '?' };
   return steps
     .map((step) => {
-      const predicates = step.predicates.map((p) => '<' + p.value + '>');
+      const predicates = step.predicates.map((p) => '<' + percentEncodeRefused(p.value) + '>');
       const operand = predicates.length > 1 ? '(' + predicates.join('|') + ')' : predicates[0];
       return (step.start === 'object' ? '^' : '') + operand + quantifiers[step.quantifier];
     })

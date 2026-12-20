@@ -89,9 +89,9 @@ export class CoreValidationService implements OnModuleDestroy {
   /**
    * Whether the stored shapes let a write validate incrementally, as this process last read them
    * (`GET /validation/capabilities`). It knows them only from a full validation since they last
-   * changed. With incremental validation on, it reads the stored shapes' fingerprint: a scan of
-   * `Triples` like the one that every incremental write runs, so the route is not a liveness probe
-   * (`/health` is).
+   * changed. With incremental validation on, it reads the stored shapes' fingerprint, as every
+   * incremental write does, through the indexes of `Triples`: the route needs the database, so it
+   * is not a liveness probe (`/health` is).
    */
   async storedShapes(): Promise<StoredShapesCapability> {
     if (!this.config.SHACL_INCREMENTAL_VALIDATION)
@@ -636,10 +636,11 @@ export class CoreValidationService implements OnModuleDestroy {
 /**
  * The shapes of the store as of `fingerprint` (`CoreDatasetRepository.shapeFingerprint`). Its
  * premise, that the API only inserts and deletes triples and that new ones get higher IDs, makes
- * two committed states with the same fingerprint have the same triples with SHACL terms, lists,
- * `rdfs:subClassOf` and `owl:imports`, which decide the shapes, for every HD process that writes
- * through the API. A state that a write left and did not commit can share the fingerprint of a
- * later committed one, so a write's shapes are kept only once it has committed (#145).
+ * two committed states with the same fingerprint have the same triples with the terms that decide
+ * the shapes (`SHAPE_FINGERPRINT_TERMS`): SHACL parameters and shape classes, lists,
+ * `rdfs:subClassOf` and `owl:imports`, for every HD process that writes through the API. A state
+ * that a write left and did not commit can share the fingerprint of a later committed one, so a
+ * write's shapes are kept only once it has committed (#145).
  */
 interface KnownShapes {
   readonly fingerprint: string;

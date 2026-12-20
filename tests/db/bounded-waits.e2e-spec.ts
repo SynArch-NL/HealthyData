@@ -7,6 +7,7 @@ import { DatabaseService } from '../../src/infrastructure/db/database.service';
 import { parseEnv } from '../../src/config/env.schema';
 import { validationLock } from '../../src/validation/shacl/core-dataset';
 import {
+  asRole,
   configureOneDbTestEnv,
   connectAsSuperuser,
   ensureOneDbTestDatabase,
@@ -91,15 +92,26 @@ describe('Limits on waiting for PostgreSQL', () => {
     });
 
     it('does not cancel the work of COMMIT: PostgreSQL turns statement_timeout off for it', async () => {
-      // One connection, so the session's temporary table and trigger are the transaction's.
+      // One connection, so the session's temporary table and trigger are the transaction's. onedb_api
+      // may not create temporary tables (ADR 0008), so the owner of the database creates them in the
+      // same session and lets onedb_api add rows.
       const database = make({ DB_POOL_MAX: '1', DB_STATEMENT_TIMEOUT_MS: '300' });
-      await database.query('CREATE TEMP TABLE "slow_commit" ("id" int)');
+      await database.query(asRole('onedb_owner', 'CREATE TEMP TABLE "slow_commit" ("id" int)'));
       await database.query(
-        "CREATE FUNCTION pg_temp.slow_commit() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN PERFORM pg_sleep(2); RETURN NULL; END'",
+        asRole(
+          'onedb_owner',
+          "CREATE FUNCTION pg_temp.slow_commit() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN PERFORM pg_sleep(2); RETURN NULL; END'",
+        ),
       );
       // A deferred trigger runs at COMMIT.
       await database.query(
-        'CREATE CONSTRAINT TRIGGER "slow_commit" AFTER INSERT ON "slow_commit" DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION pg_temp.slow_commit()',
+        asRole(
+          'onedb_owner',
+          'CREATE CONSTRAINT TRIGGER "slow_commit" AFTER INSERT ON "slow_commit" DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION pg_temp.slow_commit()',
+        ),
+      );
+      await database.query(
+        asRole('onedb_owner', 'GRANT SELECT, INSERT ON "slow_commit" TO onedb_api'),
       );
 
       // The trigger sleeps two seconds at COMMIT, past the limit of 300 ms, and the write commits.

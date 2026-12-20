@@ -2,11 +2,11 @@
 
 ## Summary
 
-An HD from before ADR 0009 can have stored a predicate IRI with a character that the IRI grammar now refuses, such as a `>` or a space. The `path` of a validation report wrote such an IRI between `<` and `>` as it was stored, so its `>` ended the term and the rest of the IRI extended the path: a consumer that put the path into SPARQL could be injected by whoever wrote the IRI ([#237](https://github.com/SynArch-NL/HealthyData/issues/237)). Each IRI of the path is now percent-encoded as the `rdfTerm` of an IRI is (ADR 0009, decision 4), in every form of the path, the bare IRI of a predicate path included. A path of IRIs that follow the grammar, which are all that the API takes, is unchanged.
+An HD from before ADR 0009 can have stored a predicate IRI with a character that the IRI grammar now refuses, such as a `>` or a space. The `path` of a validation report wrote such an IRI between `<` and `>` as it was stored, so its `>` ended the term and the rest of the IRI extended the path: a consumer that put the path into SPARQL could be injected by whoever wrote the IRI ([#237](https://github.com/SynArch-NL/HealthyData/issues/237)). Each IRI of the path is now percent-encoded as the `rdfTerm` of an IRI is (ADR 0009, decision 4), in every form of the path, the bare IRI of a predicate path included. A path of IRIs that follow the grammar, which are all that the triple routes take, is unchanged. The legacy JSON shape of `POST /validation/subjects/:subjectValueListId` takes any string as its `path`: one with a character that the grammar refuses now comes back encoded, where it came back as sent (`https://example.org/a b` gives `https://example.org/a%20b`).
 
 By the owner's decision of 2026-12-20 on the issue, the rest of #237's scope was dropped: since #145, writes to the triples outside the API are not supported, so the `rdfTerm` of a typed literal or a language tag written that way stays as it is. This change does only the path.
 
-The path of a predicate IRI that holds each character the brief names, `http://a/x` followed by the character and `y`, before and after, here for an inverse path:
+The path of a predicate IRI that holds one of the characters below, `http://a/x` followed by the character and `y`, before and after, here for an inverse path:
 
 | Character | Before | After |
 | --- | --- | --- |
@@ -31,7 +31,7 @@ The other forms (`<p>*`, `<p>+`, `<p>?`, `(<p>|<q>)`, a sequence joined by `/`) 
 
 - The full check: `npm run check:format`, `npm run typecheck`, `npm run build`, `npm run check:build` and `npm run check:documents` pass; `npm test` against a disposable PostgreSQL 16: 2,004 of 2,005 tests passed, 115 files; `npm run check:mutations`: 16 of 16 mutations rejected. The one failure, the COMMIT test of `tests/db/bounded-waits.e2e-spec.ts`, came from the test database, on which another change had revoked `TEMPORARY` from PUBLIC; on a fresh test database the file passes, 13 of 13.
 - **The tests fail without the change.** With `report.ts` of `main`, the seven cases of the unit test with a refused character fail, and so does the e2e test in both validation modes; the two cases with an IRI that the API takes pass, as they should. With `encodeURI` in place of `percentEncodeRefused`, which encodes the `%` of a percent-encoding again, those two fail. Without the two new modules in the load list, the load-list test of `tests/source-rules.spec.ts` fails.
-- The independent review follows on the pull request.
+- Own review on the pull request (three reviewers, for correctness, security and documents, and tests, and a refuter): one P2 (the owner's narrowing recorded as a row of the decision index) and six P3s, all fixed; one finding refuted (the OpenAPI description of `path`).
 
 ## Remarks
 

@@ -200,7 +200,7 @@ describe('the validation report contract (#129)', () => {
     // keeps its text, its percent-encodings included.
     const OUTSIDE = `${EX}a> b|c/d^e)f`;
     const ENCODED = `${EX}a%3E%20b%7Cc/d%5Ee)f`;
-    const TAKEN = `${EX}a(b)/c*d+e?f%3E`;
+    const TAKEN = `${EX}a(b)/c*d+e?f%3Eé`;
     /** The dataset with `ex:odd` renamed to `iri`, which Turtle cannot write. */
     const withOdd = (turtle: string, iri: string) => {
       const rename = (term: CoreTerm) =>
@@ -225,9 +225,21 @@ describe('the validation report contract (#129)', () => {
         `(<${EX}q>|<${ENCODED}>)`,
       ],
       ['a sequence', '(ex:odd [sh:inversePath ex:q])', OUTSIDE, `<${ENCODED}>/^<${EX}q>`],
+      [
+        'a later step of a sequence',
+        '([sh:inversePath ex:q] ex:odd)',
+        OUTSIDE,
+        `^<${EX}q>/<${ENCODED}>`,
+      ],
+      [
+        'the first alternative',
+        '[sh:alternativePath (ex:odd ex:q)]',
+        OUTSIDE,
+        `(<${ENCODED}>|<${EX}q>)`,
+      ],
       ['a predicate the API takes', 'ex:odd', TAKEN, TAKEN],
       ['a sequence the API takes', '(ex:odd [sh:inversePath ex:q])', TAKEN, `<${TAKEN}>/^<${EX}q>`],
-    ])('percent-encodes what the IRI grammar refuses in %s', async (_name, path, iri, text) => {
+    ])('gives each IRI of %s as one term', async (_name, path, iri, text) => {
       const result = await service().validate(
         withOdd(
           `ex:S a sh:NodeShape; sh:targetNode ex:x; sh:property [sh:path ${path}; sh:maxCount 0]. ex:x ex:odd ex:y; ex:q ex:y. ex:y ex:odd ex:x; ex:q ex:x.`,

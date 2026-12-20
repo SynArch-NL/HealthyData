@@ -8,17 +8,24 @@ import {
   IRI_TERMS,
   LANG_STRING_LITERALS,
   LITERAL_DATATYPES,
-  literalDatatypeOfIri,
-  literalDatatypeOfLegacyName,
-  literalDatatypeOfPrefixed,
   parseLiteralValue,
-  TYPED_LITERAL_DATATYPES,
   type LiteralDatatype,
   type LiteralValue,
 } from '../../../src/domain/datatypes/literal-datatypes';
 import { InvalidValueError } from '../../../src/domain/invalid-value.error';
-import { TRIPLE_RAW_DATATYPES } from '../../../src/domain/triples/triple-values';
-import { SUPPORTED_RDF_LITERAL_DATATYPES } from '../../../src/domain/rdf/rdf-datatype-registry';
+import {
+  literalDatatypeOfLegacyName,
+  TRIPLE_RAW_DATATYPES,
+} from '../../../src/domain/triples/triple-values';
+import {
+  literalDatatypeOfIri,
+  literalDatatypeOfPrefixed,
+  normalizeRdfDatatype,
+  rdfDatatypeIriToPrefixed,
+  rdfDatatypeNameToIri,
+  rdfDatatypeToIri,
+  SUPPORTED_RDF_LITERAL_DATATYPES,
+} from '../../../src/domain/rdf/rdf-datatype-registry';
 
 const XSD = 'http://www.w3.org/2001/XMLSchema#';
 const datatype = (prefixed: string): LiteralDatatype =>
@@ -36,7 +43,7 @@ const refusal = (prefixed: string, value: LiteralValue): string => {
 };
 
 describe('the registry of literal datatypes (#140)', () => {
-  it('has one row per datatype with a table of its own, named the ways the API names it', () => {
+  it('has one row per literal datatype, named the ways the API names it', () => {
     expect(LITERAL_DATATYPES.map((row) => row.prefixed)).toEqual([
       'xsd:string',
       'xsd:boolean',
@@ -49,14 +56,21 @@ describe('the registry of literal datatypes (#140)', () => {
       'xsd:float',
       'xsd:date',
       'xsd:time',
+      'xsd:anyURI',
       'xsd:dateTime',
       'xsd:hexBinary',
     ]);
-    for (const row of [...LITERAL_DATATYPES, ...TYPED_LITERAL_DATATYPES]) {
+    for (const row of LITERAL_DATATYPES) {
       expect(row.iri).toBe(`${XSD}${row.prefixed.slice('xsd:'.length)}`);
       expect(literalDatatypeOfIri(row.iri)).toBe(row);
       expect(literalDatatypeOfPrefixed(row.prefixed)).toBe(row);
       expect(SUPPORTED_RDF_LITERAL_DATATYPES).toContain(row.prefixed);
+      expect(rdfDatatypeToIri(row.prefixed)).toBe(row.iri);
+      expect(rdfDatatypeIriToPrefixed(row.iri)).toBe(row.prefixed);
+      expect(normalizeRdfDatatype(` <${row.iri}> `)).toBe(row.prefixed);
+      expect(normalizeRdfDatatype(row.prefixed)).toBe(row.prefixed);
+      // A row has a legacy name, or is a typed literal.
+      expect(row.storedAs).toBe(row.legacyNames[0] ?? 'typedLiteral');
     }
     expect(literalDatatypeOfLegacyName('numeric')).toBe(datatype('xsd:decimal'));
     expect(datatype('xsd:decimal').storedAs).toBe('decimal');
@@ -66,11 +80,66 @@ describe('the registry of literal datatypes (#140)', () => {
       expect(
         [
           literalDatatypeOfLegacyName(name),
-          IRI_TERMS.legacyNames.includes(name) || undefined,
+          (IRI_TERMS.legacyNames as readonly string[]).includes(name) || undefined,
         ].filter(Boolean).length,
         name,
       ).toBe(1);
     expect(literalDatatypeOfPrefixed(LANG_STRING_LITERALS.prefixed)).toBeUndefined();
+  });
+
+  // The lists derive from the rows (#140), in the order of the Swagger enums, which clients compare.
+  it('gives the lists of the API in the order of the Swagger enums', () => {
+    expect(SUPPORTED_RDF_LITERAL_DATATYPES).toEqual([
+      'xsd:string',
+      'xsd:boolean',
+      'xsd:short',
+      'xsd:int',
+      'xsd:long',
+      'xsd:integer',
+      'xsd:decimal',
+      'xsd:double',
+      'xsd:float',
+      'xsd:date',
+      'xsd:time',
+      'xsd:anyURI',
+      'xsd:dateTime',
+      'xsd:hexBinary',
+      'rdf:langString',
+    ]);
+    expect(TRIPLE_RAW_DATATYPES).toEqual([
+      'boolean',
+      'short',
+      'int',
+      'long',
+      'integer',
+      'decimal',
+      'numeric',
+      'double',
+      'float',
+      'date',
+      'time',
+      'dateTime',
+      'hexBinary',
+      'string',
+      'uri',
+    ]);
+  });
+
+  it('expands and compacts the IRIs of the datatypes through the rows', () => {
+    const langString = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#langString';
+    expect(rdfDatatypeToIri('rdf:langString')).toBe(langString);
+    expect(rdfDatatypeIriToPrefixed(langString)).toBe('rdf:langString');
+    expect(normalizeRdfDatatype(`<${langString}>`)).toBe('rdf:langString');
+    // A datatype IRI of the XSD namespace that is no row is none of the registry.
+    expect(rdfDatatypeIriToPrefixed(`${XSD}gYear`)).toBeUndefined();
+    expect(() => normalizeRdfDatatype('xsd:gYear')).toThrow(
+      'Unsupported RDF literal datatype xsd:gYear. Supported datatypes are xsd:string, xsd:boolean, xsd:short, xsd:int, xsd:long, xsd:integer, xsd:decimal, xsd:double, xsd:float, xsd:date, xsd:time, xsd:anyURI, xsd:dateTime, xsd:hexBinary, rdf:langString',
+    );
+    expect(() => normalizeRdfDatatype(`<${XSD}gYear>`)).toThrow(InvalidValueError);
+    expect(() => normalizeRdfDatatype(' ')).toThrow('RDF literal datatypes must not be empty');
+    // The name of a datatype that HD reads back: a prefixed name of the registry, or another IRI.
+    expect(rdfDatatypeNameToIri('xsd:date')).toBe(`${XSD}date`);
+    expect(rdfDatatypeNameToIri('urn:example:datatype')).toBe('urn:example:datatype');
   });
 
   // The canonical form is what HD reads back, and the validator looks a stored literal up by it.

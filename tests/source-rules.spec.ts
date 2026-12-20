@@ -76,8 +76,8 @@ describe('The rules for the code of src/', () => {
       names.map((name) => `${SHACL}/${file}: ${name}`);
     expectOnly(namespaces(source), {
       accepted: {
-        'src/domain/rdf/rdf-datatype-registry.ts: rdf:': 'the declaration',
-        'src/domain/rdf/rdf-datatype-registry.ts: xsd:': 'the declaration',
+        'src/domain/rdf/rdf-namespaces.ts: rdf:': 'the declaration',
+        'src/domain/rdf/rdf-namespaces.ts: xsd:': 'the declaration',
         [`${SHACL}/shacl.constants.ts: sh:`]: 'the declaration',
       },
       known: {

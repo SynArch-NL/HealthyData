@@ -8,10 +8,8 @@ import {
   rdfDatatypeToIri,
 } from '../../../src/domain/rdf/rdf-datatype-registry';
 import { buildRdfTerm } from '../../../src/domain/rdf/rdf-term-renderer';
-import {
-  IRI_TERMS,
-  literalDatatypeOfLegacyName,
-} from '../../../src/domain/datatypes/literal-datatypes';
+import { IRI_TERMS } from '../../../src/domain/datatypes/literal-datatypes';
+import { literalDatatypeOfLegacyName } from '../../../src/domain/triples/triple-values';
 import { inferRdfSemanticsFromStoredValue } from '../../../src/infrastructure/onedb-values/stored-value-semantics';
 
 describe('shared RDF helpers', () => {
@@ -116,6 +114,54 @@ describe('shared RDF helpers', () => {
     for (const iri of ['urn:a%41', 'http://é.org/ü?q=1#f', 'urn:emoji:\u{1F600}', 'urn:x\u2028y'])
       expect(buildRdfTerm(iri, 'iri')).toBe(`<${iri}>`);
   });
+
+  // #140: SQL outside the API can store a typed literal of a datatype that the API does not take.
+  // The read names it by its IRI, as the validator does (`storedTerm`), not as an xsd:string.
+  it('names the datatype of a stored typed literal of another datatype by its IRI', () => {
+    for (const datatype of ['https://example.org/units#kg', 'urn:example:unit cm>'])
+      expect(
+        inferRdfSemanticsFromStoredValue({
+          valueListId: '15',
+          dataTypeId: 15,
+          dataType: 'dtTypedLiteral',
+          rawValue: '5',
+          datatype,
+        }),
+      ).toEqual({ rdfTermType: 'literal', rdfDatatype: datatype });
+    const rendered = buildRdfTerm('5', 'literal', 'urn:example:unit cm>');
+    expect(rendered).toBe('"5"^^<urn:example:unit%20cm%3E>');
+    const [quad] = new Parser().parse(`<urn:s> <urn:p> ${rendered} .`);
+    expect(quad?.object.termType).toBe('Literal');
+    expect((quad?.object as { datatype: { value: string } }).datatype.value).toBe(
+      'urn:example:unit%20cm%3E',
+    );
+    expect(buildRdfTerm('5', 'literal', 'https://example.org/units#kg')).toBe(
+      '"5"^^<https://example.org/units#kg>',
+    );
+  });
+
+  // A name of the registry always means its own datatype. A datatype IRI spelled like one (the
+  // absolute IRI `xsd:boolean`, with the scheme `xsd`) is not that datatype, so it reads as an
+  // xsd:string, as before #140, and its term stays a quoted string. Another IRI keeps its own.
+  it.each([
+    ['xsd:boolean', 'false', 'xsd:string', '"false"'],
+    ['xsd:integer', 'abc def', 'xsd:string', '"abc def"'],
+    ['xsd:short', '5', 'xsd:string', '"5"'],
+    ['urn:example:unit:kg', '5', 'urn:example:unit:kg', '"5"^^<urn:example:unit:kg>'],
+  ])(
+    'reads a typed literal of the datatype IRI %j, %j, as a literal of %j',
+    (datatype, rawValue, rdfDatatype, term) => {
+      const semantics = inferRdfSemanticsFromStoredValue({
+        valueListId: '15',
+        dataTypeId: 15,
+        dataType: 'dtTypedLiteral',
+        rawValue,
+        datatype,
+      });
+      expect(semantics).toEqual({ rdfTermType: 'literal', rdfDatatype });
+      expect(buildRdfTerm(rawValue, semantics.rdfTermType, semantics.rdfDatatype)).toBe(term);
+    },
+  );
 
   it('renders RDF terms consistently from shared semantics', () => {
     expect(buildRdfTerm('https://example.org/resource/1', 'iri')).toBe(

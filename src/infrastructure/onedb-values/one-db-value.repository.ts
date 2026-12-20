@@ -8,34 +8,6 @@ import type {
   StoredPrimitiveValue,
 } from './one-db-value.types';
 
-/** The column type of each typed value table, for array parameters. */
-const VALUE_COLUMN_TYPES: Readonly<Record<string, string>> = {
-  dtShort: 'smallint',
-  dtInt: 'integer',
-  dtLong: 'bigint',
-  dtDecimal: 'numeric',
-  dtInteger: 'numeric',
-  dtFloat: 'real',
-  dtDouble: 'double precision',
-  dtDate: 'date',
-  dtTime: 'time',
-  dtDateTime: 'timestamp',
-  dtString: 'text',
-  dtBoolean: 'boolean',
-  dtBinary: 'bytea',
-  dtIri: 'text',
-  dtTypedLiteral: 'text',
-  dtLangString: 'text',
-};
-
-function valueColumnType(tableName: string): string {
-  const columnType = VALUE_COLUMN_TYPES[tableName];
-  if (!columnType) {
-    throw new Error(`Unknown typed value table ${tableName}`);
-  }
-  return columnType;
-}
-
 interface ValueListRow {
   id?: string;
   dataTypeId: number;
@@ -106,7 +78,7 @@ export class OneDbValueRepository {
     if (values.length === 0) return [];
     // One array parameter instead of one per value: PostgreSQL takes at most 65,535 parameters
     // per statement.
-    const columnType = valueColumnType(mapping.tableName);
+    const columnType = mapping.columnType;
     const rawValues = values.map((value) => value.rawValue);
     const qualifier = mapping.qualifier;
     if (!qualifier) {
@@ -375,7 +347,7 @@ export class OneDbValueRepository {
     executor: QueryExecutor = this.databaseService,
   ): Promise<string[][]> {
     if (values.length === 0) return [];
-    const columnType = valueColumnType(mapping.tableName);
+    const columnType = mapping.columnType;
     const rawValues = values.map((value) => value.rawValue);
     const qualifier = mapping.qualifier;
     const result = qualifier

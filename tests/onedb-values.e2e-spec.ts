@@ -9,6 +9,8 @@ import {
   normalizeOneDbDataTypeId,
   normalizeOneDbId,
 } from '../src/infrastructure/onedb-values/one-db-value.db.util';
+import { ONE_DB_VALUE_MAPPINGS } from '../src/infrastructure/onedb-values/one-db-value.mapping';
+import type { ValueColumnType } from '../src/infrastructure/onedb-values/one-db-value.tables';
 import type { ValueStorageInput } from '../src/infrastructure/onedb-values/one-db-value.types';
 import { OneDbTypedValuesModule } from '../src/infrastructure/onedb-values/onedb-typed-values.module';
 import { ValueReadService } from '../src/infrastructure/onedb-values/value-read.service';
@@ -19,6 +21,26 @@ import {
   ensureOneDbTestSchema,
   resetOneDbTestData,
 } from './onedb-test-db';
+
+/**
+ * The constraint that keeps the values of a table without a qualifier unique, by the type of its
+ * `value` column: a unique btree constraint (`u`) for a fixed size, an exclusion constraint over a
+ * hash index (`x`) for a variable length. A new column type does not compile until it is here.
+ */
+const VALUE_UNIQUENESS: Record<ValueColumnType, 'u' | 'x'> = {
+  smallint: 'u',
+  integer: 'u',
+  bigint: 'u',
+  numeric: 'x',
+  real: 'u',
+  'double precision': 'u',
+  date: 'u',
+  time: 'u',
+  timestamp: 'u',
+  text: 'x',
+  boolean: 'u',
+  bytea: 'x',
+};
 
 describe('OneDB typed values integration', () => {
   let moduleRef: TestingModule | undefined;
@@ -235,29 +257,48 @@ describe('OneDB typed values integration', () => {
     });
   });
 
-  it('keeps variable-length values unique with hash exclusion constraints, other values with btree', async () => {
-    const constraints = await databaseService!.query<{ name: string; type: string }>(
-      `SELECT "conname" AS "name", "contype" AS "type" FROM "pg_constraint"
-       WHERE "conname" LIKE 'uq_dt%' OR "conname" LIKE 'ex_dt%' ORDER BY "conname"`,
+  // Every table of the mapping (#140), so a new table without its constraint fails here. The
+  // repository inserts with ON CONFLICT DO NOTHING and reads the ids back by value, so a table
+  // without one keeps a value twice and its reads fail. A value of a fixed size has a unique btree
+  // constraint, one of variable length an exclusion constraint over a hash index (a btree entry
+  // holds at most 2704 bytes), and a qualified value a unique index on its qualifier and the hash
+  // of the value (`sql/OneDB Postgres.sql`).
+  it('keeps the values of every table unique: variable-length ones with hash exclusion constraints, qualified ones within their qualifier, the others with btree', async () => {
+    const tables = ONE_DB_VALUE_MAPPINGS.map((mapping) => mapping.tableName);
+    const constraints = await databaseService!.query<{ name: string; type: string; table: string }>(
+      `SELECT "con"."conname" AS "name", "con"."contype" AS "type", "cls"."relname" AS "table"
+       FROM "pg_constraint" AS "con" JOIN "pg_class" AS "cls" ON "cls"."oid" = "con"."conrelid"
+       WHERE "cls"."relname" = ANY($1::text[])`,
+      [tables],
     );
-    const byName = new Map(constraints.rows.map((row) => [row.name, row.type]));
+    const indexes = await databaseService!.query<{ table: string; definition: string }>(
+      `SELECT "tablename" AS "table", "indexdef" AS "definition" FROM "pg_indexes"
+       WHERE "tablename" = ANY($1::text[])`,
+      [tables],
+    );
+    const byName = new Map(constraints.rows.map((row) => [row.name, row]));
 
-    for (const table of ['dtdecimal', 'dtinteger', 'dtstring', 'dtbinary']) {
-      expect(byName.get(`ex_${table}_value`), table).toBe('x');
-      expect(byName.has(`uq_${table}_value`), table).toBe(false);
-    }
-    for (const table of [
-      'dtshort',
-      'dtint',
-      'dtlong',
-      'dtfloat',
-      'dtdouble',
-      'dtdate',
-      'dttime',
-      'dtdatetime',
-      'dtboolean',
-    ]) {
-      expect(byName.get(`uq_${table}_value`), table).toBe('u');
+    for (const mapping of ONE_DB_VALUE_MAPPINGS) {
+      const { tableName, qualifier } = mapping;
+      if (qualifier) {
+        const unique = new RegExp(
+          `^CREATE UNIQUE INDEX .*\\("?${qualifier.column}"?, md5\\(value\\)\\)$`,
+        );
+        expect(
+          indexes.rows.filter((row) => row.table === tableName && unique.test(row.definition)),
+          tableName,
+        ).toHaveLength(1);
+        continue;
+      }
+      const type = VALUE_UNIQUENESS[mapping.columnType];
+      const [name, other] = type === 'x' ? ['ex', 'uq'] : ['uq', 'ex'];
+      const lower = tableName.toLowerCase();
+      expect(byName.get(`${name}_${lower}_value`), tableName).toEqual({
+        name: `${name}_${lower}_value`,
+        type,
+        table: tableName,
+      });
+      expect(byName.has(`${other}_${lower}_value`), tableName).toBe(false);
     }
   });
 

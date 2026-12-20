@@ -1,4 +1,3 @@
-import type { SupportedRdfLiteralDatatype } from '../../domain/rdf/rdf-datatype-registry';
 import type {
   RdfTermType,
   TripleCreateInput,
@@ -24,7 +23,8 @@ export interface TripleRecord {
 
 export interface ExpandedTripleValue extends ValueReadResult {
   rdfTermType?: RdfTermType;
-  rdfDatatype?: SupportedRdfLiteralDatatype;
+  /** A prefixed name of the registry, or the IRI of another datatype (`RdfTermSemantics`). */
+  rdfDatatype?: string;
   rdfTerm?: string;
 }
 

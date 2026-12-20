@@ -13,6 +13,7 @@ import type {
   OneDbValueMapping,
   StoredPrimitiveValue,
   SupportedPrimitiveValue,
+  ValueColumnType,
   ValueReadResult,
 } from './one-db-value.types';
 import { LEXICAL_PATTERNS } from '../../domain/datatypes/lexical-patterns';
@@ -70,7 +71,7 @@ export class ValueReadService {
     executor: QueryExecutor,
   ): Promise<ValueReadResult[]> {
     const floats = resolved.flatMap((value, index) =>
-      value.mapping.dataType === 'dtFloat' && typeof value.rawValue === 'number'
+      value.mapping.columnType === 'real' && typeof value.rawValue === 'number'
         ? [{ index, value: value.rawValue }]
         : [],
     );
@@ -182,40 +183,51 @@ function toValueReadResult(
     valueListId,
     dataTypeId: mapping.dataTypeId,
     dataType: mapping.dataType,
-    rawValue: normalizeReadValue(mapping.dataType, stored.value),
+    rawValue: normalizeReadValue(mapping, stored.value),
     ...(mapping.qualifier && stored.qualifier !== undefined
       ? { [mapping.qualifier.field]: stored.qualifier }
       : {}),
   };
 }
 
+/**
+ * What a column returns, as HD returns it: by the column's type, as the storage mapping writes it
+ * (#140). A date, time, timestamp, binary and floating-point column reads back in another form.
+ */
+const READ_VALUES: Partial<
+  Record<
+    ValueColumnType,
+    (rawValue: StoredPrimitiveValue, tableName: string) => SupportedPrimitiveValue
+  >
+> = {
+  date: normalizeDateReadValue,
+  time: normalizeTimeReadValue,
+  timestamp: normalizeDateTimeReadValue,
+  bytea: normalizeBinaryReadValue,
+  real: normalizeFloatingPointReadValue,
+  'double precision': normalizeFloatingPointReadValue,
+};
+
 function normalizeReadValue(
-  dataType: ValueReadResult['dataType'],
+  mapping: OneDbValueMapping,
   rawValue: StoredPrimitiveValue,
 ): SupportedPrimitiveValue {
-  switch (dataType) {
-    case 'dtDate':
-      return normalizeDateReadValue(rawValue);
-    case 'dtTime':
-      return normalizeTimeReadValue(rawValue);
-    case 'dtDateTime':
-      return normalizeDateTimeReadValue(rawValue);
-    case 'dtBinary':
-      return normalizeBinaryReadValue(rawValue);
-    case 'dtFloat':
-    case 'dtDouble':
-      return normalizeFloatingPointReadValue(rawValue);
-    default:
-      if (rawValue instanceof Date) {
-        return rawValue.toISOString();
-      }
-
-      if (Buffer.isBuffer(rawValue)) {
-        throw new InternalServerErrorException(`Unexpected binary value returned for ${dataType}`);
-      }
-
-      return rawValue;
+  const read = READ_VALUES[mapping.columnType];
+  if (read) {
+    return read(rawValue, mapping.tableName);
   }
+
+  if (rawValue instanceof Date) {
+    return rawValue.toISOString();
+  }
+
+  if (Buffer.isBuffer(rawValue)) {
+    throw new InternalServerErrorException(
+      `Unexpected binary value returned for ${mapping.dataType}`,
+    );
+  }
+
+  return rawValue;
 }
 
 /**
@@ -233,25 +245,27 @@ function normalizeFloatingPointReadValue(rawValue: StoredPrimitiveValue): Suppor
   return rawValue;
 }
 
-function normalizeDateReadValue(rawValue: StoredPrimitiveValue): string {
+function normalizeDateReadValue(rawValue: StoredPrimitiveValue, tableName: string): string {
   const date = typeof rawValue === 'string' ? dateFromStoredDate(rawValue) : undefined;
 
   if (date !== undefined) {
     return date;
   }
 
-  throw new InternalServerErrorException('dtDate values must round-trip as YYYY-MM-DD strings');
+  throw new InternalServerErrorException(
+    `${tableName} values must round-trip as YYYY-MM-DD strings`,
+  );
 }
 
-function normalizeTimeReadValue(rawValue: StoredPrimitiveValue): string {
+function normalizeTimeReadValue(rawValue: StoredPrimitiveValue, tableName: string): string {
   if (typeof rawValue !== 'string') {
-    throw new InternalServerErrorException('dtTime values must round-trip as strings');
+    throw new InternalServerErrorException(`${tableName} values must round-trip as strings`);
   }
 
   const normalizedValue = rawValue.trim();
 
   if (!LEXICAL_PATTERNS.time.test(normalizedValue)) {
-    throw new InternalServerErrorException('dtTime values must round-trip as time strings');
+    throw new InternalServerErrorException(`${tableName} values must round-trip as time strings`);
   }
 
   return normalizedValue;
@@ -262,19 +276,19 @@ function normalizeTimeReadValue(rawValue: StoredPrimitiveValue): string {
  * text: a `Date` that node-postgres would build from it goes through the process's local time,
  * which moves the instants in a daylight-saving gap and loses the microseconds.
  */
-function normalizeDateTimeReadValue(rawValue: StoredPrimitiveValue): string {
+function normalizeDateTimeReadValue(rawValue: StoredPrimitiveValue, tableName: string): string {
   const dateTime = typeof rawValue === 'string' ? dateTimeFromStoredTimestamp(rawValue) : undefined;
 
   if (dateTime === undefined) {
     throw new InternalServerErrorException(
-      'dtDateTime values must round-trip as timestamp text in UTC',
+      `${tableName} values must round-trip as timestamp text in UTC`,
     );
   }
 
   return dateTime;
 }
 
-function normalizeBinaryReadValue(rawValue: StoredPrimitiveValue): string {
+function normalizeBinaryReadValue(rawValue: StoredPrimitiveValue, tableName: string): string {
   if (Buffer.isBuffer(rawValue)) {
     return rawValue.toString('hex').toUpperCase();
   }
@@ -283,5 +297,7 @@ function normalizeBinaryReadValue(rawValue: StoredPrimitiveValue): string {
     return rawValue.slice(2).toUpperCase();
   }
 
-  throw new InternalServerErrorException('dtBinary values must round-trip as Buffer or bytea text');
+  throw new InternalServerErrorException(
+    `${tableName} values must round-trip as Buffer or bytea text`,
+  );
 }

@@ -1,50 +1,50 @@
+import type { IRI_TERMS, LITERAL_DATATYPES } from '../../domain/datatypes/literal-datatypes';
+import type {
+  LITERAL_TABLES,
+  OneDbValueQualifier,
+  TERM_KIND_TABLES,
+  ValueColumnType,
+} from './one-db-value.tables';
+
+export type { OneDbValueQualifier, ValueColumnType };
+
+/** The name of a typed value table: one of the registry's rows or of a term kind (#140). */
 export type OneDbDataTypeName =
-  | 'dtShort'
-  | 'dtInt'
-  | 'dtLong'
-  | 'dtDecimal'
-  | 'dtInteger'
-  | 'dtFloat'
-  | 'dtDouble'
-  | 'dtDate'
-  | 'dtTime'
-  | 'dtDateTime'
-  | 'dtString'
-  | 'dtBoolean'
-  | 'dtBinary'
-  | 'dtIri'
-  | 'dtTypedLiteral'
-  | 'dtLangString';
+  | (typeof LITERAL_TABLES)[keyof typeof LITERAL_TABLES]['tableName']
+  | (typeof TERM_KIND_TABLES)[keyof typeof TERM_KIND_TABLES]['tableName'];
 
 export type SupportedPrimitiveValue = boolean | number | string;
 export type OneDbWriteValue = SupportedPrimitiveValue | Buffer;
 export type StoredPrimitiveValue = SupportedPrimitiveValue | Date | Buffer;
 
+/** The row of the registry with the legacy name `Name`. */
+type RowNamed<Name, Row = (typeof LITERAL_DATATYPES)[number]> = Row extends {
+  readonly legacyNames: readonly (infer Names)[];
+}
+  ? Name extends Names
+    ? Row
+    : never
+  : never;
+
+/** The value of each legacy name: what the parse of its row gives, or of an IRI (#140). */
+type ParsedValues = {
+  [Name in (typeof LITERAL_DATATYPES)[number]['legacyNames'][number]]: ReturnType<
+    RowNamed<Name>['parse']
+  >;
+} & { [Name in (typeof IRI_TERMS.legacyNames)[number]]: ReturnType<typeof IRI_TERMS.parse> };
+
 /**
  * A value to store or look up, as the parse of its datatype gave it (`parseLiteralValue` in
  * `src/domain/datatypes/literal-datatypes.ts`, `IRI_TERMS.parse` for an IRI): in its canonical
- * form, and checked. The storage mapping trusts it and writes it as it is (#140), so nothing may
- * build one from input that did not go through that parse.
+ * form, and checked. Its `type` is a legacy name of its row, with the value that row's parse gives:
+ * a `short` is a number, a `long` or an `integer` a number where JavaScript holds it exactly and
+ * otherwise its canonical digits, a `decimal` a string, a `dateTime` the canonical form in UTC
+ * (`YYYY-MM-DDThh:mm:ss.fffZ`), a `hexBinary` upper-case digits. The storage mapping trusts it
+ * and writes it as it is (#140), so nothing may build one from input that did not go through that
+ * parse.
  */
 export type ValueStorageInput =
-  | { type: 'boolean'; value: boolean }
-  | { type: 'short'; value: number }
-  | { type: 'int'; value: number }
-  /** A number where JavaScript holds it exactly, otherwise its canonical digits. */
-  | { type: 'long'; value: number | string }
-  | { type: 'integer'; value: number | string }
-  | { type: 'decimal'; value: string }
-  | { type: 'numeric'; value: string }
-  | { type: 'double'; value: number }
-  | { type: 'float'; value: number }
-  | { type: 'date'; value: string }
-  | { type: 'time'; value: string }
-  /** The canonical `xsd:dateTime`, in UTC: `YYYY-MM-DDThh:mm:ss.fffZ`. */
-  | { type: 'dateTime'; value: string }
-  /** Upper-case hexadecimal digits. */
-  | { type: 'hexBinary'; value: string }
-  | { type: 'string'; value: string }
-  | { type: 'uri'; value: string }
+  | { [Name in keyof ParsedValues]: { type: Name; value: ParsedValues[Name] } }[keyof ParsedValues]
   /** A literal of a datatype without a value table of its own; `datatype` is its absolute IRI. */
   | { type: 'typedLiteral'; value: string; datatype: string }
   /**
@@ -53,21 +53,12 @@ export type ValueStorageInput =
    */
   | { type: 'langString'; value: string; language: string };
 
-/**
- * A column of a typed value table that refers to a lookup table and qualifies the value, such as
- * the datatype of a typed literal. The value is unique within its qualifier, and reads return the
- * qualifier under `field`.
- */
-export interface OneDbValueQualifier {
-  column: string;
-  lookupTable: string;
-  field: 'datatype' | 'language';
-}
-
+/** A typed value table, as `ONE_DB_VALUE_MAPPINGS` lists it. */
 export interface OneDbValueMapping {
   dataTypeId: number;
   dataType: OneDbDataTypeName;
   tableName: OneDbDataTypeName;
+  columnType: ValueColumnType;
   qualifier?: OneDbValueQualifier;
 }
 
@@ -80,102 +71,4 @@ export interface ValueReadResult {
   datatype?: string;
   /** The language tag of a `dtLangString` value, in lower case. */
   language?: string;
-}
-
-export function isBooleanValueInput(
-  input: ValueStorageInput,
-): input is { type: 'boolean'; value: boolean } {
-  return input.type === 'boolean';
-}
-
-export function isShortValueInput(
-  input: ValueStorageInput,
-): input is { type: 'short'; value: number } {
-  return input.type === 'short';
-}
-
-export function isIntValueInput(input: ValueStorageInput): input is { type: 'int'; value: number } {
-  return input.type === 'int';
-}
-
-export function isLongValueInput(
-  input: ValueStorageInput,
-): input is { type: 'long'; value: number | string } {
-  return input.type === 'long';
-}
-
-export function isIntegerValueInput(
-  input: ValueStorageInput,
-): input is { type: 'integer'; value: number | string } {
-  return input.type === 'integer';
-}
-
-export function isDecimalValueInput(
-  input: ValueStorageInput,
-): input is { type: 'decimal'; value: string } {
-  return input.type === 'decimal';
-}
-
-export function isNumericValueInput(
-  input: ValueStorageInput,
-): input is { type: 'numeric'; value: string } {
-  return input.type === 'numeric';
-}
-
-export function isDoubleValueInput(
-  input: ValueStorageInput,
-): input is { type: 'double'; value: number } {
-  return input.type === 'double';
-}
-
-export function isFloatValueInput(
-  input: ValueStorageInput,
-): input is { type: 'float'; value: number } {
-  return input.type === 'float';
-}
-
-export function isDateValueInput(
-  input: ValueStorageInput,
-): input is { type: 'date'; value: string } {
-  return input.type === 'date';
-}
-
-export function isTimeValueInput(
-  input: ValueStorageInput,
-): input is { type: 'time'; value: string } {
-  return input.type === 'time';
-}
-
-export function isDateTimeValueInput(
-  input: ValueStorageInput,
-): input is { type: 'dateTime'; value: string } {
-  return input.type === 'dateTime';
-}
-
-export function isHexBinaryValueInput(
-  input: ValueStorageInput,
-): input is { type: 'hexBinary'; value: string } {
-  return input.type === 'hexBinary';
-}
-
-export function isStringValueInput(
-  input: ValueStorageInput,
-): input is { type: 'string'; value: string } {
-  return input.type === 'string';
-}
-
-export function isUriValueInput(input: ValueStorageInput): input is { type: 'uri'; value: string } {
-  return input.type === 'uri';
-}
-
-export function isLangStringValueInput(
-  input: ValueStorageInput,
-): input is { type: 'langString'; value: string; language: string } {
-  return input.type === 'langString';
-}
-
-export function isTypedLiteralValueInput(
-  input: ValueStorageInput,
-): input is { type: 'typedLiteral'; value: string; datatype: string } {
-  return input.type === 'typedLiteral';
 }

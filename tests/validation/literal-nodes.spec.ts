@@ -124,11 +124,11 @@ describe('incremental validation with a node that cannot be looked up', () => {
     const stored = [...shape, valid];
     const { service, datasets } = setup(stored);
     const executor = {} as QueryExecutor;
-    // The first write learns the shapes from a full validation.
-    expect(
-      (await service.assertWritten(executor, { deleted: [], insertedIds: [valid.id], since: '0' }))
-        .valid,
-    ).toBe(true);
+    // A dry run learns the shapes from a full validation; a write would keep them only once it had
+    // committed in a transaction of the service's (#145).
+    expect((await service.validatePlanned(executor, { deleted: [], inserted: [] })).valid).toBe(
+      true,
+    );
     stored.push(invalid);
     await expect(
       service.assertWritten(executor, { deleted: [], insertedIds: [invalid.id], since: '0' }),
@@ -139,10 +139,9 @@ describe('incremental validation with a node that cannot be looked up', () => {
   it('validates a planned change in full', async () => {
     const { service, datasets } = setup([...shape, valid]);
     const executor = {} as QueryExecutor;
-    expect(
-      (await service.assertWritten(executor, { deleted: [], insertedIds: [valid.id], since: '0' }))
-        .valid,
-    ).toBe(true);
+    expect((await service.validatePlanned(executor, { deleted: [], inserted: [] })).valid).toBe(
+      true,
+    );
     expect(
       await service.validatePlanned(executor, { deleted: [], inserted: [invalid] }),
     ).toMatchObject({

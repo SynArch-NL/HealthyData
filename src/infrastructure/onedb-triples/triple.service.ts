@@ -24,7 +24,6 @@ import { ValueStorageService } from '../onedb-values/value-storage.service';
 import type { SubjectValidationGraph } from '../../validation/shacl/validation.types';
 import { TripleRepository } from './triple.repository';
 import {
-  validationLock,
   inputTriple,
   stateHash,
   storedTerm,
@@ -81,82 +80,74 @@ export class TripleService {
   }) {
     const core = this.core;
     assertWritable(request.insert);
-    const result = await this.databaseService.exclusiveTransaction(
-      validationLock,
-      async (executor) => {
-        // Only the triples that the change touches are read here: the deleted ones and the graphs
-        // of the touched subjects. The validation reads what its mode needs, so that a full
-        // validation reads the whole dataset once (#143).
-        const deleted = new Set(request.deleteTripleIds);
-        const deletedTriples = await core.datasets.readByIds(executor, [...deleted]);
-        if (
-          deleted.size !== request.deleteTripleIds.length ||
-          deletedTriples.length !== deleted.size
+    const result = await core.underValidationLock(async (executor) => {
+      // Only the triples that the change touches are read here: the deleted ones and the graphs
+      // of the touched subjects. The validation reads what its mode needs, so that a full
+      // validation reads the whole dataset once (#143).
+      const deleted = new Set(request.deleteTripleIds);
+      const deletedTriples = await core.datasets.readByIds(executor, [...deleted]);
+      if (deleted.size !== request.deleteTripleIds.length || deletedTriples.length !== deleted.size)
+        throw new ConflictException('Deleted triples are missing or duplicated');
+      // The terms as the commit stores and reads them back, so the dry run judges the same forms
+      // and hashes the subjects as stored. The API's parse refused what storage cannot hold.
+      const inserts = await this.planInserts(request.insert, executor);
+      // HD's reserved namespace is not for the API to delete from either.
+      if (
+        deletedTriples.some((triple) =>
+          isReservedMetadataTriple(triple.subject.value, triple.predicate.value),
         )
-          throw new ConflictException('Deleted triples are missing or duplicated');
-        // The terms as the commit stores and reads them back, so the dry run judges the same forms
-        // and hashes the subjects as stored. The API's parse refused what storage cannot hold.
-        const inserts = await this.planInserts(request.insert, executor);
-        // HD's reserved namespace is not for the API to delete from either.
-        if (
-          deletedTriples.some((triple) =>
-            isReservedMetadataTriple(triple.subject.value, triple.predicate.value),
-          )
-        )
-          throw new BadRequestException(RESERVED_NAMESPACE_MESSAGE);
-        await this.assertShapeScope(executor, inserts, deletedTriples);
-        const subjects = uniqueTerms([
-          ...deletedTriples.map((t) => t.subject),
-          ...inserts.map((t) => t.subject),
-        ]);
-        // The graphs of the touched subjects, read by term. A literal subject that cannot be looked
-        // up by its value (UnreadableNode) is found in the whole dataset, as full validation reads
-        // it; a dry run validates with that read instead of a second one.
-        let whole: CoreTriple[] | undefined;
-        const graphs = await core.datasets
-          .reader(executor)
-          .triplesOfSubjects(subjects)
-          .catch(async (error: unknown) => {
-            if (!(error instanceof UnreadableNode)) throw error;
-            whole = await core.datasets.read(executor, core.config.SHACL_MAX_DATA_TRIPLES);
-            return whole;
-          });
-        const hash = stateHash(graphs, subjects);
-        if (request.expectedStateHash && request.expectedStateHash !== hash)
-          throw new ConflictException('Touched subject graphs have changed');
-        if (!request.dryRun && !request.expectedStateHash)
-          throw new BadRequestException(
-            'expectedStateHash is required; obtain it with dryRun first',
-          );
-        const counts = {
-          dryRun: request.dryRun,
-          expectedStateHash: hash,
-          deletedCount: deleted.size,
-          insertedCount: inserts.length,
-        };
-        if (request.dryRun) {
-          return {
-            ...counts,
-            validation: await core.validatePlanned(
-              executor,
-              { deleted: deletedTriples, inserted: inserts },
-              whole,
-            ),
-          };
-        }
-        const since = await core.datasets.lastTripleId(executor);
-        await this.tripleRepository.deleteTriples(request.deleteTripleIds, executor);
-        const insertedIds = await this.insertTriplesInTransaction(request.insert, executor);
-        // A commit validates once: the dataset as written, inside the transaction. A violation
-        // throws, which rolls the whole transaction back.
-        const validation = await core.assertWritten(executor, {
-          deleted: deletedTriples,
-          insertedIds: [...new Set(insertedIds)],
-          since,
+      )
+        throw new BadRequestException(RESERVED_NAMESPACE_MESSAGE);
+      await this.assertShapeScope(executor, inserts, deletedTriples);
+      const subjects = uniqueTerms([
+        ...deletedTriples.map((t) => t.subject),
+        ...inserts.map((t) => t.subject),
+      ]);
+      // The graphs of the touched subjects, read by term. A literal subject that cannot be looked
+      // up by its value (UnreadableNode) is found in the whole dataset, as full validation reads
+      // it; a dry run validates with that read instead of a second one.
+      let whole: CoreTriple[] | undefined;
+      const graphs = await core.datasets
+        .reader(executor)
+        .triplesOfSubjects(subjects)
+        .catch(async (error: unknown) => {
+          if (!(error instanceof UnreadableNode)) throw error;
+          whole = await core.datasets.read(executor, core.config.SHACL_MAX_DATA_TRIPLES);
+          return whole;
         });
-        return { ...counts, validation };
-      },
-    );
+      const hash = stateHash(graphs, subjects);
+      if (request.expectedStateHash && request.expectedStateHash !== hash)
+        throw new ConflictException('Touched subject graphs have changed');
+      if (!request.dryRun && !request.expectedStateHash)
+        throw new BadRequestException('expectedStateHash is required; obtain it with dryRun first');
+      const counts = {
+        dryRun: request.dryRun,
+        expectedStateHash: hash,
+        deletedCount: deleted.size,
+        insertedCount: inserts.length,
+      };
+      if (request.dryRun) {
+        return {
+          ...counts,
+          validation: await core.validatePlanned(
+            executor,
+            { deleted: deletedTriples, inserted: inserts },
+            whole,
+          ),
+        };
+      }
+      const since = await core.datasets.lastTripleId(executor);
+      await this.tripleRepository.deleteTriples(request.deleteTripleIds, executor);
+      const insertedIds = await this.insertTriplesInTransaction(request.insert, executor);
+      // A commit validates once: the dataset as written, inside the transaction. A violation
+      // throws, which rolls the whole transaction back.
+      const validation = await core.assertWritten(executor, {
+        deleted: deletedTriples,
+        insertedIds: [...new Set(insertedIds)],
+        since,
+      });
+      return { ...counts, validation };
+    });
     // A dry run commits nothing; a commit is recorded for the request's audit line.
     if (!request.dryRun) markCommitted();
     return result;
@@ -465,7 +456,7 @@ export class TripleService {
   }
 
   private async createValidatedTriple(input: TripleCreateInput): Promise<string> {
-    const tripleId = await this.databaseService.exclusiveTransaction(validationLock, (executor) =>
+    const tripleId = await this.core.underValidationLock((executor) =>
       this.createValidatedTripleInTransaction(input, executor),
     );
     markCommitted();
@@ -483,24 +474,21 @@ export class TripleService {
     }
 
     const preparedInputs = items.map((item) => (item as TripleBatchPreparedSuccessItem).input);
-    const tripleIds = await this.databaseService.exclusiveTransaction(
-      validationLock,
-      async (executor) => {
-        await this.assertShapeScope(
-          executor,
-          preparedInputs.map((input, index) => inputTriple(input, `pending-${index}`)),
-        );
-        const since = await this.core.datasets.lastTripleId(executor);
-        const createdTripleIds = await this.insertTriplesInTransaction(preparedInputs, executor);
-        await this.core.assertWritten(executor, {
-          deleted: [],
-          insertedIds: [...new Set(createdTripleIds)],
-          since,
-        });
+    const tripleIds = await this.core.underValidationLock(async (executor) => {
+      await this.assertShapeScope(
+        executor,
+        preparedInputs.map((input, index) => inputTriple(input, `pending-${index}`)),
+      );
+      const since = await this.core.datasets.lastTripleId(executor);
+      const createdTripleIds = await this.insertTriplesInTransaction(preparedInputs, executor);
+      await this.core.assertWritten(executor, {
+        deleted: [],
+        insertedIds: [...new Set(createdTripleIds)],
+        since,
+      });
 
-        return createdTripleIds;
-      },
-    );
+      return createdTripleIds;
+    });
     markCommitted();
     const resultItems: TripleBatchResultSuccessItem[] = includeItems
       ? (await this.readExpandedTriplesByIdsInOrder(tripleIds)).map((triple, index) => ({

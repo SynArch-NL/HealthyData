@@ -1,9 +1,9 @@
 import type { OpenAPIObject } from '@nestjs/swagger';
 
+import { type Scope, WRITE_SCOPES } from '../config/auth.config';
 import { REQUIRED_SCOPES_EXTENSION } from './require-scopes.decorator';
 
 const METHODS = ['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace'] as const;
-const WRITE_SCOPES = new Set(['triples:write', 'triples:transaction']);
 
 export const BEARER_SCHEME_DESCRIPTION =
   "Client credential: `Authorization: Bearer <clientId>.<secret>`. HD holds only the SHA-256 hash of the secret (AUTH_CLIENTS). Where HD asks for client certificates (TLS_CLIENT_CERT), a TLS client certificate of its environment's CA whose CN is the client's certificateSubject authenticates the client instead, and with TLS_CLIENT_CERT=required it is the only credential accepted. A missing, unknown or wrong credential answers 401 with WWW-Authenticate: Bearer; a valid credential without the scope of the operation answers 403 naming the scope.";
@@ -19,7 +19,7 @@ export function documentAuthentication(document: OpenAPIObject): OpenAPIObject {
       if (!operation) continue;
 
       const scopes = (operation as unknown as Record<string, unknown>)[REQUIRED_SCOPES_EXTENSION] as
-        | string[]
+        | Scope[]
         | undefined;
       if (scopes?.length) {
         const sentences = [`Required scope: ${scopes.map((scope) => `\`${scope}\``).join(', ')}.`];

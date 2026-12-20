@@ -14,6 +14,12 @@ export const ALL_SCOPES = [
 
 export type Scope = (typeof ALL_SCOPES)[number];
 
+/**
+ * The scopes of the routes that write triples: their audit lines are writes, and a shape triple
+ * they insert needs `shapes:write` as well.
+ */
+export const WRITE_SCOPES: ReadonlySet<Scope> = new Set(['triples:write', 'triples:transaction']);
+
 /** The message of a 403 for a missing scope. */
 export function scopeRequiredMessage(scope: Scope): string {
   return `${scope} scope required`;

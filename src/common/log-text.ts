@@ -2,10 +2,16 @@ import type { FastifyRequest } from 'fastify';
 
 /**
  * Characters that can break or disguise a log line in a viewer or a terminal: control characters
- * (C0, DEL, C1), format characters (bidirectional overrides, zero-width characters) and line or
- * paragraph separators, the classes `x-on-behalf-of` refuses.
+ * (C0, DEL, C1), format characters (bidirectional overrides, zero-width characters, the soft
+ * hyphen) and line or paragraph separators. `x-on-behalf-of` refuses them.
  */
 const DISGUISING = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
+
+/** Whether `text` has a character that can break or disguise a log line: it is not printable. */
+export function hasDisguisingCharacter(text: string): boolean {
+  // search() ignores the g flag and leaves lastIndex as it was.
+  return text.search(DISGUISING) !== -1;
+}
 
 /** The most characters a caller-chosen text keeps in a log line. */
 export const LOG_TEXT_MAX_LENGTH = 256;
@@ -67,4 +73,13 @@ export function stackForLog(error: unknown): string | undefined {
  */
 export function routeForLog(request: FastifyRequest): string {
   return request.routeOptions?.url ?? boundedText(request.url);
+}
+
+/**
+ * A certificate's SHA-256 fingerprint as every log line of HD prints it: lowercase hex without
+ * colons, as `step certificate fingerprint` prints it, so it compares directly with a certificate
+ * file. `fingerprint256` is Node's form (`AB:CD:…`).
+ */
+export function fingerprintForLog(fingerprint256: string): string {
+  return fingerprint256.replaceAll(':', '').toLowerCase();
 }

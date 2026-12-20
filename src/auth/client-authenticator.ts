@@ -8,6 +8,7 @@ import { auditJson, auditLog, auditPeer, auditRoute, boundedText } from './audit
 import { ALL_SCOPES, ANONYMOUS_CLIENT_ID, type AuthClient } from '../config/auth.config';
 import { isCurrent, type PresentedCertificate, presentedCertificate } from './client-certificate';
 import { matchSecret, parseBearer } from './client-credentials';
+import { hasDisguisingCharacter } from '../common/log-text';
 import { markAudited, type RequestClient } from '../common/request-context';
 
 /**
@@ -17,12 +18,6 @@ import { markAudited, type RequestClient } from '../common/request-context';
 export const AUTHENTICATION_REQUIRED_MESSAGE = 'Authentication required';
 export const ON_BEHALF_OF_HEADER = 'x-on-behalf-of';
 const ON_BEHALF_OF_MAX_LENGTH = 256;
-/**
- * Not printable: control characters (C0, DEL, C1), format characters (soft hyphen, bidirectional
- * overrides) and line or paragraph separators. They could break or disguise a log line or a
- * PostgreSQL setting.
- */
-const NOT_PRINTABLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 /** Node hands header values over as Latin-1, one character per byte. */
 const BEYOND_LATIN1 = /[^\x00-\xff]/;
 const ON_BEHALF_OF_INVALID = `${ON_BEHALF_OF_HEADER} must be at most ${ON_BEHALF_OF_MAX_LENGTH} printable characters`;
@@ -101,7 +96,8 @@ export function parseOnBehalfOf(value: string | string[] | undefined): string | 
   } catch {
     throw new BadRequestException(ON_BEHALF_OF_INVALID);
   }
-  if ([...decoded].length > ON_BEHALF_OF_MAX_LENGTH || NOT_PRINTABLE.test(decoded)) {
+  // A character that is not printable could break or disguise a log line or a PostgreSQL setting.
+  if ([...decoded].length > ON_BEHALF_OF_MAX_LENGTH || hasDisguisingCharacter(decoded)) {
     throw new BadRequestException(ON_BEHALF_OF_INVALID);
   }
 

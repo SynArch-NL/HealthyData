@@ -468,8 +468,8 @@ type Scope = ReadonlyMap<ts.Symbol, { held: string[]; written: string[] }>;
  * Logger calls that receive the text of an error without `escapeLogText` or `stackForLog`: its
  * message, its stack, or the error itself as text; one line per call, with every such text. The text
  * is followed through constants, assignments, `push`, the results of functions in src/ and of
- * callbacks, and parameters to the calls that fill them. An object literal is followed as a whole,
- * not by the property that is read from it.
+ * callbacks, and parameters to the calls that fill them, also a callback that a function passes on
+ * to another. An object literal is followed as a whole, not by the property that is read from it.
  */
 export function unescapedErrorsInLogs(source: Source): string[] {
   const { checker } = source;
@@ -481,12 +481,18 @@ export function unescapedErrorsInLogs(source: Source): string[] {
   };
 
   const calls = new Map<ts.Symbol, ts.CallExpression[]>();
+  /** The calls that a value is an argument of, by name, and at which position. */
+  const passed = new Map<ts.Symbol, [call: ts.CallExpression, index: number][]>();
   const assignments = new Map<ts.Symbol, ts.Expression[]>();
   const add = <T>(map: Map<ts.Symbol, T[]>, symbol: ts.Symbol | undefined, ...items: T[]) =>
     symbol && map.set(symbol, [...(map.get(symbol) ?? []), ...items]);
   for (const file of source.files) {
     walk(file, (node) => {
       if (ts.isCallExpression(node)) add(calls, symbolOf(node.expression), node);
+      if (ts.isCallExpression(node))
+        node.arguments.forEach((argument, index) => {
+          if (ts.isIdentifier(argument)) add(passed, symbolOf(argument), [node, index]);
+        });
       if (
         ts.isCallExpression(node) &&
         ts.isPropertyAccessExpression(node.expression) &&
@@ -563,9 +569,25 @@ export function unescapedErrorsInLogs(source: Source): string[] {
       const holder = functionOf(fn.parent.expression)?.parameters[
         fn.parent.arguments.indexOf(fn as unknown as ts.Expression)
       ];
-      if (holder) callers.push(...(calls.get(symbolOf(holder.name)!) ?? []));
+      if (holder) callers.push(...callsOf(holder, new Set()));
     }
     return callers.flatMap((call) => call.arguments[index] ?? []);
+  };
+  /** The calls of a parameter that holds a callback, and of those it is passed on to in src/. */
+  const callsOf = (
+    holder: ts.ParameterDeclaration,
+    seen: Set<ts.ParameterDeclaration>,
+  ): ts.CallExpression[] => {
+    if (seen.has(holder)) return [];
+    seen.add(holder);
+    const symbol = symbolOf(holder.name)!;
+    return [
+      ...(calls.get(symbol) ?? []),
+      ...(passed.get(symbol) ?? []).flatMap(([call, index]) => {
+        const next = functionOf(call.expression)?.parameters[index];
+        return next ? callsOf(next, seen) : [];
+      }),
+    ];
   };
 
   const visiting = new Set<ts.Node>();

@@ -153,17 +153,17 @@ describe('The rules for the code of src/', () => {
         '#88': [
           `${DB}: "PostgreSQL rollback failed…" with rollbackError.stack`,
           `${DB}: "Cannot connect with the replaced database TLS files…; keeping the curr" with error.message, error`,
-          `${DB}: "Cannot load the replaced database TLS files; keeping the current pool…" with error.message, error`,
+          `${DB}: "Cannot load the replaced database TLS files; keeping the current pool…" with error.message, replacement.error`,
           `${DB}: "Ending a database pool failed: …" with error.message, error`,
           `${DB}: "Reloading the database TLS files failed: …" with error.message, error`,
-          // The callback that watchFiles gives its warnings to.
+          // The callback that watchFiles gives its warnings to, through WatchedPemMaterial.
           `${DB}: "message" with error.message, error`,
         ],
         '#214': [
           `${TLS}: "Cannot apply the replaced TLS certificate; keeping the current one: …" with error.message, error`,
-          `${TLS}: "Cannot load the replaced TLS certificate; still serving … (valid until" with error.message, error`,
-          `${TLS}: "Cannot watch … (…); checking every … s" with error.message, error`,
-          `${TLS}: "Watching … failed (…); checking every … s" with error.message`,
+          `${TLS}: "Cannot load the replaced TLS certificate; still serving … (valid until" with error.message, replacement.error`,
+          // The callback that watchFiles gives its warnings to, through WatchedPemMaterial.
+          `${TLS}: "message" with error.message, error`,
           'src/main.ts: "message" with error.stack, error.message, error',
         ],
       },
@@ -335,10 +335,12 @@ describe('The rules for the code of src/', () => {
         const text = (error: unknown): string => { if (error instanceof Error) return error.message; return 'unknown'; };
         const line = (name: string, ...values: string[]): string => name + ': ' + values.join();
         const run = (warn: (message: string) => void, error: Error): void => warn('b ' + error.message);
+        const relay = (warn: (message: string) => void, error: Error): void => run(warn, error);
         function report(value: string): void { logger.warn(\`c \${value}\`); }
         export function violations(error: Error, unknownError: unknown): void {
           logger.error(\`a \${error.message}\`);
           run((message) => logger.warn(message), error);
+          relay((relayed) => logger.warn(relayed), error);
           report(error.message);
           logger.error('d', error.stack);
           logger.log(\`e \${String(unknownError)}\`);
@@ -465,6 +467,7 @@ describe('The rules for the code of src/', () => {
         [
           '"a …" with error.message',
           '"message" with error.message',
+          '"relayed" with error.message',
           '"c …" with error.message',
           '"d" with error.stack',
           '"e …" with unknownError',
@@ -565,3 +568,4 @@ describe('The rules for the code of src/', () => {
     });
   });
 });
+

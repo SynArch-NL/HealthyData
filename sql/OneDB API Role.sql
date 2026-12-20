@@ -4,16 +4,19 @@
 -- catalog "dataTypes" (which the schema file fills), or alter, drop or truncate tables, nor create
 -- them in the schema, nor create temporary tables or large objects: the schema file takes back the
 -- TEMPORARY that PostgreSQL gives PUBLIC, and this file the large-object functions that create or
--- write an object (ADR 0008, decision 4). Values are erased by the database owner
--- (docs/operations/erasing-values.md).
+-- write an object (ADR 0008, decision 4); this file also resets the settings of the role. Values
+-- are erased by the database owner (docs/operations/erasing-values.md).
 --
 -- Run as a superuser (the bootstrap user of the image, over the local socket), in the OneDB
 -- database, after "OneDB Owner Role.sql". Only a superuser can take the large-object functions back
 -- from PUBLIC: run as another role, such as a managed PostgreSQL's administrator that is not one,
--- that REVOKE only warns ("no privileges could be revoked"), the file still succeeds, and onedb_api
--- keeps them. Idempotent: it creates the role when missing, takes back what an earlier version of
--- this file granted, and grants again; the default privileges give it the same rights on tables and
--- sequences that a later schema version creates as onedb_owner.
+-- that REVOKE only warns ("no privileges could be revoked"), and onedb_api keeps them. Such a role
+-- resets the settings of onedb_api only with CREATEROLE and the ADMIN option on onedb_api, which
+-- PostgreSQL gives the role that created it, and then keeps those that only a superuser may set;
+-- without them the reset fails, and the file changes nothing. Idempotent: it creates the role when
+-- missing, takes back what an earlier version of this file granted, and grants again; the default
+-- privileges give it the same rights on tables and sequences that a later schema version creates as
+-- onedb_owner.
 --
 -- The role logs in with a client certificate whose CN is its name (pg_hba method cert), so it has
 -- no password.
@@ -25,6 +28,27 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'onedb_api') THEN
     CREATE ROLE onedb_api LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
   END IF;
+END $$;
+
+-- The role's own settings (ADR 0008, decision 4). Every role may set defaults for its own sessions
+-- (ALTER ROLE ... SET, also IN DATABASE), and no privilege takes that away. PostgreSQL keeps them
+-- in its catalog (pg_db_role_setting), outside the tables of the schema, and applies them to every
+-- later connection of the role. Neither HD nor its files set one, so this file resets them: those
+-- for all databases, and those of each database of the cluster that has its own.
+ALTER ROLE onedb_api RESET ALL;
+
+DO $$
+DECLARE
+  database_name name;
+BEGIN
+  FOR database_name IN
+    SELECT d.datname
+    FROM pg_db_role_setting AS s
+    JOIN pg_database AS d ON d.oid = s.setdatabase
+    WHERE s.setrole = 'onedb_api'::regrole
+  LOOP
+    EXECUTE format('ALTER ROLE onedb_api IN DATABASE %I RESET ALL', database_name);
+  END LOOP;
 END $$;
 
 DO $$

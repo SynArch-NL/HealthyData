@@ -144,9 +144,11 @@ The arrays of a request and the `offset` of `GET /triples` have maxima of their 
 | `TRIPLE_QUERY_MAX_OFFSET` | the `offset` of `GET /triples`; a deeper page follows `nextCursor` | `100000` |
 | `TRIPLE_SUBJECT_PAGE_SIZE` | the triples in one response of `GET /triples/subjects/:subjectValueListId` and its predicate route | `10000` |
 | `VALIDATION_SHAPE_MAX_PROPERTIES` | the `properties` of the JSON shape of `POST /validation/subjects/:subjectValueListId` | `1000` |
-| `VALIDATION_SHAPE_MAX_IN_VALUES` | the `in` values of all those properties together | `10000` |
+| `VALIDATION_SHAPE_MAX_IN_VALUES` | the `in` values of all those properties together | `8000` |
 
 The defaults of the batch and the transaction are those of `SHACL_MAX_DATA_TRIPLES`: a client may write or replace a whole dataset in one request.
+
+`VALIDATION_SHAPE_MAX_IN_VALUES` takes at most `8000`, which the default worker heap holds in every layout of a shape. The values cost the most on one property, where their memory grows faster than their number: on the default heap 11,000 values on one property validated and 12,000 ran out of the heap, and 8,000 validated on a heap of 640 MiB ([#259](https://github.com/SynArch-NL/HealthyData/issues/259)). `npx tsx scripts/measure-shape-in-values.ts` repeats the measurement on the heap that `SHACL_WORKER_MAX_OLD_GENERATION_MB` sets, and with `--search` finds the most values that validate in each layout.
 
 All triple storage uses only:
 
@@ -305,7 +307,7 @@ Each statement becomes one item of the batch, with full IRIs in the `term` input
 
 Three older routes remain for existing clients. They run on the same SHACL Core engine; the JSON shape format itself can only express `sh:targetClass`, `sh:path`, `sh:class`, `sh:nodeKind`, `sh:datatype`, `sh:in`, `sh:minCount` and `sh:maxCount`.
 
-- `POST /validation/subjects/:subjectValueListId` validates an existing subject against a JSON shape in the request. The shape is converted to RDF with the subject as `sh:targetNode`; a subject without the shape's `targetClass` as `rdf:type` returns a `TargetClassMismatch` error in the report. The target class and `sh:class` look at the stated `rdf:type` only: unlike for a stored shape, an instance of a subclass (`rdfs:subClassOf`) does not count.
+- `POST /validation/subjects/:subjectValueListId` validates an existing subject against a JSON shape in the request. The shape's IRIs, its `id` and `targetClass` and the `path` and `class` of each property, have at most 2,048 characters each; a longer one answers `400`. The shape is converted to RDF with the subject as `sh:targetNode`; a subject without the shape's `targetClass` as `rdf:type` returns a `TargetClassMismatch` error in the report. The target class and `sh:class` look at the stated `rdf:type` only: unlike for a stored shape, an instance of a subclass (`rdfs:subClassOf`) does not count.
 - `POST /validation/subjects/:subjectValueListId/resolved` validates the whole dataset against the stored shapes and returns the results for this subject.
 - `GET /validation/subjects/:subjectValueListId/shapes` returns summaries of the stored shapes whose `sh:targetClass` matches an `rdf:type` of the subject, in the JSON shape format. Constructs the format cannot express are left out, so the summaries are not the validation source. With `includeGraph=true` the response also contains the subject graph and the complete stored shape graph (`shapeTriples`), read without a validation run; the client then needs `triples:read` as well, since the subject graph is data.
 

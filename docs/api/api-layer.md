@@ -320,7 +320,7 @@ One contract (`ShapeValidationResponseDto`) serves every route that returns a re
 
 A result has `code`, `shapeId` and `sourceShape` (the shape), `subject` and `focusNode` (the focus node, by its IRI), `constraintComponent`, `severity`, `message`, `details` (the results of nested shapes, such as `sh:node`), and where they apply:
 
-- `path`: the IRI of a predicate path; any other path in SPARQL property path syntax with full IRIs: `^<p>` for `sh:inversePath`, `<p>*`, `<p>+` and `<p>?` for the repeated paths, `(<p>|<q>)` for `sh:alternativePath`, steps of a sequence joined by `/`.
+- `path`: the IRI of a predicate path; any other path in SPARQL property path syntax with full IRIs: `^<p>` for `sh:inversePath`, `<p>*`, `<p>+` and `<p>?` for the repeated paths, `(<p>|<q>)` for `sh:alternativePath`, steps of a sequence joined by `/`. Each IRI in it, the bare IRI of a predicate path too, is percent-encoded as the `rdfTerm` of an IRI is (see [IRIs, and where a literal may stand](#iris-and-where-a-literal-may-stand)), so that an IRI that an older HD stored with a character the IRI grammar refuses cannot end its term or the path: the stored predicate `http://a/> <http://b/` gives the path `http://a/%3E%20%3Chttp://b/`, and as an inverse path `^<http://a/%3E%20%3Chttp://b/>`. The path of IRIs that follow the grammar is unchanged (since 2026-12-20, [#237](https://github.com/SynArch-NL/HealthyData/issues/237)).
 - `actualCount` (`MinCountViolation`, `MaxCountViolation`): the number of distinct value terms, so `"x"@nl` and `"x"@en` are two.
 - `expectedClass`, `expectedDatatype` and `actualDatatype`, `expectedNodeKind` and `actualNodeKind`.
 

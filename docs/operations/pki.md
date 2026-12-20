@@ -116,7 +116,7 @@ api-cert:
     test: ["CMD", "/bin/sh", "/pki/issue-and-renew.sh", "health"]
 ```
 
-The process mounts the same volume read-only (`api_certs:/certs:ro`) and depends on the sidecar with `condition: service_healthy`.
+The process mounts the same volume read-only (`api_certs:/certs:ro`) and depends on the sidecar with `condition: service_healthy`. In HD's `docker-compose.yml` the sidecars take what they share from the extension fields `x-cert-sidecar` and `x-cert-environment`, through YAML anchors, and add their subject, their volume and what else they need.
 
 `issue-and-renew.sh` reads:
 

@@ -1,7 +1,7 @@
 import model from '@rdfjs/data-model';
 import datasets from '@rdfjs/dataset';
 import toNTriples from '@rdfjs/to-ntriples';
-import { PathList as GrapoiPathList } from 'grapoi';
+import { Edge as GrapoiEdge, PathList as GrapoiPathList } from 'grapoi';
 import { Validator as ShaclValidator } from 'shacl-engine';
 import Context from 'shacl-engine/lib/Context.js';
 
@@ -64,12 +64,51 @@ export interface NodePtr extends Ptr {
   readonly term: Term;
 }
 
-/** One step of a path as the engine parses it (its parsePath). */
+/**
+ * One step of a path as the engine parses it (its parsePath): from the term at the `start` of a
+ * quad with one of the predicates to the term at its `end`.
+ */
 export interface PathStep {
   readonly predicates: readonly Term[];
   readonly quantifier: 'one' | 'zeroOrMore' | 'oneOrMore' | 'zeroOrOne';
   readonly start: 'subject' | 'object';
+  readonly end: 'subject' | 'object';
 }
+
+/** A dataset as a step of a path reads it: the quads that match a pattern, `null` for any term. */
+export interface MatchDataset {
+  match(
+    subject: Term | null,
+    predicate: Term | null,
+    object: Term | null,
+    graph: Term | null,
+  ): Iterable<Quad>;
+}
+
+/** An edge of a path (grapoi's Edge): a quad, walked from its start to its end. */
+export interface GraphEdge {
+  readonly quad: Quad;
+}
+
+/** One path of a pointer (grapoi's Path): from a node, through its edges, to the term it is at. */
+export interface GraphPath {
+  /** The term it is at; `null` for a pointer at any node. */
+  readonly term: Term | null;
+  readonly dataset: MatchDataset;
+  /** The quads of its edges. */
+  quads(): Iterable<Quad>;
+  /** The path with one more edge. */
+  extend(edge: GraphEdge): GraphPath;
+}
+
+/** A pointer as a step of its path sees it (grapoi's PathList): its paths, and their factory. */
+export interface StepPtr extends Ptr {
+  readonly ptrs: readonly GraphPath[];
+  readonly factory: object | undefined;
+}
+
+/** How a pointer takes one step of a path, and any other instruction of grapoi. */
+export type StepMethod = (this: StepPtr, instruction: Readonly<Record<string, unknown>>) => StepPtr;
 
 /** A shape of the validator. */
 export interface EngineShape {
@@ -139,6 +178,56 @@ export const Validator: new (dataset: Dataset, options: ValidatorOptions) => Eng
 
 /** A pointer at every node of a dataset, as the engine starts from. */
 export const PathList: new (graph: { dataset: Dataset; factory: Factory }) => Ptr = GrapoiPathList;
+
+/** An edge of grapoi, as its paths are made of. */
+export const Edge: new (edge: {
+  readonly dataset: MatchDataset;
+  readonly start: 'subject' | 'object';
+  readonly end: 'subject' | 'object';
+  readonly quad: Quad;
+}) => GraphEdge = GrapoiEdge;
+
+// The pointer of grapoi, which the engine follows a path with: each step (`execute`, which
+// `executeAll` calls for each step of a path) makes a new one with the paths that the step reaches.
+const pointer = (GrapoiPathList as { prototype: object }).prototype;
+const ownStep = Object.getOwnPropertyDescriptor(pointer, 'execute')?.value as unknown;
+const ownDataset = Object.getOwnPropertyDescriptor(pointer, 'dataset')?.get;
+if (typeof ownStep !== 'function' || !ownDataset)
+  throw new Error('grapoi has changed: its PathList has no execute method or dataset getter');
+
+/** grapoi's own step of a pointer, `PathList.prototype.execute`. */
+export const engineStep = ownStep as StepMethod;
+
+/**
+ * Replaces how a pointer takes a step of a path (#194): `step` is given each instruction, with
+ * grapoi's own step for the instructions it leaves to grapoi.
+ */
+export function replaceStep(
+  step: (this: StepPtr, instruction: Readonly<Record<string, unknown>>, own: StepMethod) => StepPtr,
+): void {
+  (pointer as { execute: StepMethod }).execute = function (instruction) {
+    return step.call(this, instruction, engineStep);
+  };
+}
+
+// A pointer that works out its dataset once, where grapoi works it out from all its paths each time
+// it is asked. The pointers that a repetition step makes are of this kind, and so are those that
+// the next steps and the engine make from them.
+const datasetOf = new WeakMap<object, unknown>();
+class PointerOfOneDataset extends (GrapoiPathList as new (options: {
+  readonly factory: object | undefined;
+  readonly ptrs: readonly GraphPath[];
+}) => StepPtr) {
+  get dataset(): unknown {
+    if (!datasetOf.has(this)) datasetOf.set(this, ownDataset!.call(this));
+    return datasetOf.get(this);
+  }
+}
+
+/** A pointer at `paths`, with the factory of `ptr`, that works out its dataset once. */
+export function pointerAt(ptr: StepPtr, paths: readonly GraphPath[]): StepPtr {
+  return new PointerOfOneDataset({ factory: ptr.factory, ptrs: paths });
+}
 
 /** A term in N-Triples. */
 export const toNT: (term: Term) => string = toNTriples;

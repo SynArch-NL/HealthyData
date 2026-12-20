@@ -1,8 +1,8 @@
 # ADR 0006: HD refuses where the engine's verdict on SHACL Core is wrong or costly, and lists the other deviations
 
-- Status: accepted (2026-11-25; amended the same day for nested property paths, and on 2026-12-17 for `sh:pattern` on a blank node, for HD's own checks of `sh:in` and `sh:languageIn`, and for the text by which the engine tells validations apart)
+- Status: accepted (2026-11-25; amended the same day for nested property paths, on 2026-12-17 for `sh:pattern` on a blank node, for HD's own checks of `sh:in` and `sh:languageIn`, and for the text by which the engine tells validations apart, and on 2026-12-20 for HD's own evaluation of the repetition paths)
 - Date: 2026-11-25
-- Related: [#142](https://github.com/SynArch-NL/HealthyData/issues/142), [#116](https://github.com/SynArch-NL/HealthyData/issues/116), [ADR 0004](adr-0004-refuse-disjoint-qualified-value-shapes.md), [#102](https://github.com/SynArch-NL/HealthyData/issues/102), `src/validation/shacl/worker/shapes.ts` (`checkShapes`), `docs/commits/2026-11-25-shacl-core-deviations.md`
+- Related: [#142](https://github.com/SynArch-NL/HealthyData/issues/142), [#116](https://github.com/SynArch-NL/HealthyData/issues/116), [#194](https://github.com/SynArch-NL/HealthyData/issues/194), [ADR 0004](adr-0004-refuse-disjoint-qualified-value-shapes.md), [#102](https://github.com/SynArch-NL/HealthyData/issues/102), `src/validation/shacl/worker/shapes.ts` (`checkShapes`), `docs/commits/2026-11-25-shacl-core-deviations.md`
 
 ## Context
 
@@ -26,7 +26,7 @@ HD refuses the constructs whose verdict would otherwise be wrong or costly. The 
 
   An optional part (`?`) and a fixed count (`{2}`) are fine. The check runs on the parse tree of ret, the parser that safe-regex2 uses.
 - a member of `sh:languageIn` with an upper-case letter, or the wildcard `"*"`, which could never match a stored tag;
-- a property path that the engine does not evaluate (amended 2026-11-25, #116). The engine (its `parsePath`) evaluates one step, or a sequence of two or more steps, where a step is a predicate, one operator around a predicate (`sh:inversePath`, `sh:zeroOrOnePath`, `sh:zeroOrMorePath`, `sh:oneOrMorePath`), or `sh:alternativePath` of predicates. It reads any other operand as a predicate and finds no or too few values, so a constraint on such a path would silently not be checked. Refused are an operator around another operator or around a sequence, an alternative with a member that is not a predicate, a sequence inside a sequence, which made the engine fail with a 503 as soon as the shape had a focus node, and `rdf:nil` as the whole path, which the engine reads as an empty sequence whose value is the focus node. Repetition paths stay accepted; their cost in the engine is #194. A draft upstream report is on #116.
+- a property path that the engine does not evaluate (amended 2026-11-25, #116). The engine (its `parsePath`) evaluates one step, or a sequence of two or more steps, where a step is a predicate, one operator around a predicate (`sh:inversePath`, `sh:zeroOrOnePath`, `sh:zeroOrMorePath`, `sh:oneOrMorePath`), or `sh:alternativePath` of predicates. It reads any other operand as a predicate and finds no or too few values, so a constraint on such a path would silently not be checked. Refused are an operator around another operator or around a sequence, an alternative with a member that is not a predicate, a sequence inside a sequence, which made the engine fail with a 503 as soon as the shape had a focus node, and `rdf:nil` as the whole path, which the engine reads as an empty sequence whose value is the focus node. Repetition paths stay accepted, and HD evaluates them itself (below). A draft upstream report is on #116.
 
 `/validation/capabilities` lists these refusals under `unsupported`.
 
@@ -36,13 +36,22 @@ HD also replaces the engine's checks of `sh:in` and `sh:languageIn` (amended 202
 
 HD also gives the engine its own way to tell validations apart (amended 2026-12-17, [#222](https://github.com/SynArch-NL/HealthyData/issues/222)). This too changes no verdict. The engine remembers which pairs of a shape and a focus node it has validated, and the results of each, by a text with the whole terms and the quads of the value's paths. With a shape whose IRI has a million characters, the texts for a thousand focus nodes took more memory than the worker has. The worker replaces the method that makes that text, `Context.prototype.id`, with one that has a long term by its start and a hash. The engine has no option for this, so the worker reaches into its file `lib/Context.js`. HD pins the version of the engine, and a test fails when an update moves or changes that method or the text it makes of the paths.
 
+HD evaluates the repetition paths, `sh:zeroOrMorePath` and `sh:oneOrMorePath`, itself (amended 2026-12-20, [#194](https://github.com/SynArch-NL/HealthyData/issues/194)). The engine follows a path through grapoi, which kept a node once for each route that reached it on a level, so that the routes doubled with each diamond of the data, and copied all it had found on each level, which made a chain quadratic. Fourteen diamonds took 75 seconds, so a client that may write the path's predicate could make every later write hold the validation lock up to the mutation timeout. The worker replaces grapoi's step of a pointer (`PathList.prototype.execute`) for the two repetition steps (`src/validation/shacl/worker/paths.ts`):
+
+- it walks the nodes level by level, with one set of the nodes it has reached for all paths of the pointer, so that each node is reached once and followed once, also where the step is part of a sequence;
+- the values are those of grapoi: for `sh:zeroOrMorePath` the nodes where the step starts and every node that one or more edges lead to from them, for `sh:oneOrMorePath` only the latter, so a start node only when a cycle leads back to it;
+- it gives each value it reaches one path, marked so that two validations share one only where grapoi's paths let them (with zero or more, each path of the pointer is a value too), where grapoi gave one for each route. The path is the path it starts from, an edge of a mark of the step and of every path it starts from, and the edge that reached the value; the engine tells validations apart by these paths;
+- the engine resolves the subclasses of `sh:class` and of class targets with the same step, which HD takes too.
+
+HD evaluates a repetition path from a focus node in time linear in the nodes and edges it reaches from there, and evaluates it again for each focus node of the shape. The engine has no option for this either, so the worker reaches into grapoi's `PathList`. HD pins grapoi; the worker fails at load when the method is gone, and a test fails when an update changes a file of grapoi or of the engine that the replacement relies on.
+
 The other deviations stay as the engine has them. The README lists them under "Storing shapes", and #142 holds a draft upstream report for each:
 - the allowed properties of a closed shape;
 - the implicit class targets of node and property shapes;
 - the prefix match of `sh:languageIn`;
 - the JavaScript dialect of `sh:pattern`.
 
-The refusals, the check of `sh:pattern` and the list end when shacl-engine follows SHACL Core there, the checks of `sh:in` and `sh:languageIn` when it no longer makes that text for each result, and the replaced method when it no longer keeps whole terms; a new decision then supersedes this one.
+The refusals, the check of `sh:pattern` and the list end when shacl-engine follows SHACL Core there, the checks of `sh:in` and `sh:languageIn` when it no longer makes that text for each result, the replaced method when it no longer keeps whole terms, and the replaced step when grapoi takes linear time for repetition paths; a new decision then supersedes this one.
 
 `sh:qualifiedValueShapesDisjoint false` counts every qualified value, as without the parameter, so it no longer switches incremental validation off; `true` stays refused ([ADR 0004](adr-0004-refuse-disjoint-qualified-value-shapes.md)).
 
@@ -55,6 +64,7 @@ The refusals, the check of `sh:pattern` and the list end when shacl-engine follo
   - It accepts the common patterns with optional parts and fixed counts, such as a date with an optional time (`^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$`) or a postcode (`^[1-9][0-9]{3}( ?[A-Z]{2})?$`).
   - It refuses some patterns that run in linear time, such as `^[a-z]+(-[a-z]+)*$`; `^[a-z](-[a-z]|[a-z])*$` matches the same values and passes.
   - It does not refuse every slow pattern: alternatives that overlap (`^(a|a)*$`, `^(a|){25}a{25}$`) and polynomial patterns (`.*.*=.*`) pass. For those the mutation timeout remains the bound.
+- **A report is at least as close to SHACL Core as with grapoi's evaluation** (amended 2026-12-20). Where grapoi's routes of two steps to a value happened to be the same, the engine validated a nested shape there once and replayed it for the other step without the results of its nested property shapes (#102). HD's paths of two such steps differ, so it validates the nested shape again, with the outcome SHACL Core has: a report can have a result more, as under `sh:node`, and under `sh:not` and `sh:xone` a result can also disappear, one that the replay made. A dataset can so become invalid, or valid. Two validations from the same step from the same paths still share one (#102): where such a replay hides a violation that grapoi's verdict caught only through a wrong result of `sh:not`, HD's verdict is valid. The cases need a repetition path and another path from one focus node that reach a value by the same routes, each with the same nested shape, which fails there only through a nested property shape.
 - **Some verdicts differ from SHACL Core,** where the deviations are documented, not refused. Tests pin each of them, so an update of the engine that changes one shows.
 - **ret becomes a direct dependency.** It was already installed, through Fastify's router and safe-regex2.
 
@@ -64,6 +74,8 @@ The refusals, the check of `sh:pattern` and the list end when shacl-engine follo
 - **Run patterns through a linear-time engine (RE2).** Exact, but it needs a patch or fork of shacl-engine and a native or WebAssembly dependency. Not chosen.
 - **The static check of safe-regex2 as it is.** It counts every quantifier, `?` and `{n}` included, toward the nesting and the limit. It therefore refuses common linear patterns, such as the date with an optional time and the postcode above, and a pattern with more than 25 fixed counts. First chosen, then replaced by the check above, which refuses the same exponential forms.
 - **Refuse closed shapes with a path other than a single IRI, and node shapes that are used as classes without `rdfs:Class`.** That refuses valid SHACL to avoid a deviation that affects few shapes. Not chosen.
+- **Fix the repetition step upstream in grapoi** (amended 2026-12-20). HD would replace nothing inside the engine's packages, but the cost would stay until grapoi releases the fix. Not chosen by the owner on [#194](https://github.com/SynArch-NL/HealthyData/issues/194), so as not to wait for it; HD's step ends once grapoi takes linear time (above).
+- **Refuse repetition paths** (amended 2026-12-20). HD would replace nothing inside the engine's packages either, but it would refuse valid SHACL Core, and the engine would still take grapoi's step to resolve subclasses. Not chosen by the owner on [#194](https://github.com/SynArch-NL/HealthyData/issues/194).
 
 ## Conformance run
 

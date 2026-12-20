@@ -48,3 +48,12 @@ The worker's datasets now number their terms after 2^16, so that every index sta
 
 - The subclass relies on three internals of `@rdfjs/dataset` 2.0.3, which `package.json` pins to that version: the counter `_id`, a constructor that adds its quads with `add`, and a `match()` that makes its result with `new this.constructor(quads)`. A version that changes one of them fails the field check or the test of the term numbers.
 - The data of these measurements differ from those behind the figure of 3.1 KiB (`docs/commits/2026-12-19-request-bounds.md`), which had resources of 12 classes, so the figure of 2.1 KiB does not replace it.
+
+## Merge of `main`
+
+`main` was merged after #279, which evaluates repetition paths in the worker (#194) and changed `engine.ts` and `tests/validation/engine-fields.spec.ts` too.
+
+- **The conflict:** one, in the import list of `tests/validation/engine-fields.spec.ts`, where this branch imports the type `DatasetCore` and #279 the class `Edge`. Both stay.
+- **`engine.ts`:** merged without a conflict. The repetition step of #279 makes its datasets through `match()` of the worker's datasets, so they number their terms after the start too.
+- **Checks after the merge:** the typecheck, and the specs of the engine's fields, the worker heap, the repetition paths and the source rules. Then the full check.
+

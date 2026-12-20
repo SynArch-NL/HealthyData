@@ -6,17 +6,24 @@ import { SHACL_NAMESPACE as SH } from '../../src/validation/shacl/shacl.constant
 import {
   type ConstraintContext,
   type DatasetCore,
+  Edge,
   type EngineContext,
   type EngineResult,
   type EngineShape,
   type EngineValidator,
+  engineStep,
   type Factory,
   factory,
+  type GraphEdge,
+  type GraphPath,
   identifyContexts,
+  type MatchDataset,
   PathList,
   type PathStep,
+  pointerAt,
   type Ptr,
   type Quad,
+  type StepPtr,
   type Term,
   toNT,
   Validator,
@@ -64,7 +71,25 @@ const STEP = {
   predicates: 'array',
   quantifier: 'string',
   start: 'string',
+  end: 'string',
 } as const satisfies Record<keyof PathStep, Field>;
+// What a step of a path reads of a pointer beyond the fields of PTR (worker/paths.ts).
+const STEP_PTR = {
+  ptrs: 'array',
+  factory: 'object?',
+} as const satisfies Record<Exclude<keyof StepPtr, keyof Ptr>, Field>;
+const GRAPH_PATH = {
+  term: 'term?',
+  dataset: 'object',
+  quads: 'function',
+  extend: 'function',
+} as const satisfies Record<keyof GraphPath, Field>;
+const MATCH_DATASET = {
+  match: 'function',
+} as const satisfies Record<keyof MatchDataset, Field>;
+const GRAPH_EDGE = {
+  quad: 'object',
+} as const satisfies Record<keyof GraphEdge, Field>;
 const VALIDATOR = {
   shapes: 'object',
   validate: 'function',
@@ -98,7 +123,9 @@ const CONSTRAINT_CONTEXT = {
 
 function kindOf(value: unknown): string {
   if (Array.isArray(value)) return 'array';
-  if (value !== null && typeof value === 'object' && 'termType' in value) return 'term';
+  // A quad of RDF/JS has a termType too.
+  if (value !== null && typeof value === 'object' && 'termType' in value)
+    return value.termType === 'Quad' ? 'object' : 'term';
   return typeof value;
 }
 
@@ -209,6 +236,15 @@ describe('the objects of shacl-engine', () => {
       shapes.map((shape) => shape.ptr),
       PTR,
     );
+    const pointers = [...targets, ...results.map((result) => result.focusNode)] as StepPtr[];
+    expectFields('step pointer', pointers, STEP_PTR);
+    const paths = pointers.flatMap((pointer) => pointer.ptrs);
+    expectFields('path', paths, GRAPH_PATH);
+    expectFields(
+      'dataset of a path',
+      paths.map((path) => path.dataset),
+      MATCH_DATASET,
+    );
     expectFields('context', contexts, CONTEXT);
     expectFields('constraint context', constraintContexts, CONSTRAINT_CONTEXT);
     expectFields(
@@ -235,5 +271,24 @@ describe('the objects of shacl-engine', () => {
     expect(nested.map((result) => result.constraintComponent.value)).toContain(
       `${SH}ClassConstraintComponent`,
     );
+
+    // What a step of a path does with them (worker/paths.ts): match the quads of a node, extend a
+    // path with an edge of grapoi, and make a pointer that keeps the factory and the dataset.
+    const focus = minCount!.focusNode as StepPtr;
+    const [path] = focus.ptrs;
+    const matched = [...path!.dataset.match(path!.term, factory.namedNode(`${EX}p`), null, null)];
+    expect(matched.map((each) => toNT(each.object)).sort()).toEqual([`"y"@en`, `<${EX}v>`]);
+    const quad = matched[0];
+    const edge = new Edge({ dataset: path!.dataset, start: 'subject', end: 'object', quad: quad! });
+    expectFields('edge', [edge], GRAPH_EDGE);
+    const extended = path!.extend(edge);
+    expect(toNT(extended.term!)).toBe(toNT(quad!.object));
+    expect([...extended.quads()]).toEqual([...path!.quads(), quad]);
+    const pointer = pointerAt(focus, [extended]);
+    expect(pointer.factory).toBe(focus.factory);
+    expect(pointer.terms.map(toNT)).toEqual([toNT(quad!.object)]);
+    expect((pointer.node([quad!.object]) as StepPtr).ptrs[0]!.dataset).toBe(path!.dataset);
+    const step = engineStep.call(focus, { ...minCount!.path![0]! });
+    expect(step.terms.map(toNT).sort()).toEqual([`"y"@en`, `<${EX}v>`]);
   });
 });

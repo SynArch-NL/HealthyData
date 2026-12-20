@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { DatabaseService } from '../src/infrastructure/db/database.service';
 import { bearer, TEST_CLIENT } from './auth/test-client.helper';
-import { resetOneDbTestData } from './onedb-test-db';
+import { asRole, resetOneDbTestData } from './onedb-test-db';
 import { startTestApp } from './test-app.helper';
 import { iri, t } from './triple-terms.helper';
 
@@ -96,6 +96,54 @@ describe.each([
         errors: [expect.objectContaining({ code: 'MinCountViolation', focusNode: `${ex}r0` })],
       },
     });
+  });
+
+  it('percent-encodes a path IRI that an HD from before the IRI grammar stored (#237)', async () => {
+    // Two warnings for ex:x, on the path ex:old and on the sequence ex:old/^ex:q.
+    const shape = [
+      t(ex + 'Q', RDF + 'type', SH + 'NodeShape'),
+      t(ex + 'Q', SH + 'targetNode', ex + 'x'),
+      t(ex + 'Q', SH + 'property', ex + 'Q-plain'),
+      t(ex + 'Q', SH + 'property', ex + 'Q-sequence'),
+      t(ex + 'Q-plain', SH + 'path', ex + 'old'),
+      t(ex + 'Q-sequence', SH + 'path', ex + 'Q-list'),
+      t(ex + 'Q-list', RDF + 'first', ex + 'old'),
+      t(ex + 'Q-list', RDF + 'rest', ex + 'Q-rest'),
+      t(ex + 'Q-rest', RDF + 'first', ex + 'Q-inverse'),
+      t(ex + 'Q-rest', RDF + 'rest', RDF + 'nil'),
+      t(ex + 'Q-inverse', SH + 'inversePath', ex + 'q'),
+      ...['Q-plain', 'Q-sequence'].flatMap((property) => [
+        t(ex + property, SH + 'severity', SH + 'Warning'),
+        { subject: iri(ex + property), predicate: iri(SH + 'maxCount'), object: { term: '0' } },
+      ]),
+      t(ex + 'x', ex + 'old', ex + 'y'),
+      t(ex + 'z', ex + 'q', ex + 'y'),
+    ];
+    expect(
+      (await post('/triples/batch', { mode: 'all-or-nothing', items: shape })).statusCode,
+    ).toBe(201);
+    // The IRI as an HD from before ADR 0009 could store it, with characters that the IRI grammar
+    // refuses, as the owner of the database can still write it.
+    await db.query(
+      asRole(
+        'onedb_owner',
+        `UPDATE "dtIri" SET "value" = '${ex}old>|^<https://evil.e2e/ x' WHERE "value" = '${ex}old'`,
+      ),
+    );
+    const response = await post('/validation/dataset');
+    expect(response.statusCode, response.body).toBe(200);
+    const encoded = `${ex}old%3E%7C%5E%3Chttps://evil.e2e/%20x`;
+    expect(
+      response
+        .json()
+        .warnings.map((warning: { shapeId: string; path: string }) => [
+          warning.shapeId,
+          warning.path,
+        ]),
+    ).toEqual([
+      [ex + 'Q-plain', encoded],
+      [ex + 'Q-sequence', `<${encoded}>/^<${ex}q>`],
+    ]);
   });
 
   it('gives the audit the report contract', async () => {

@@ -52,7 +52,20 @@ A node is an RDF term, identified by its kind and value, and for a literal by it
 
 **Recognizing a shape change.** A write touches the shapes when it changes a triple with a SHACL term as predicate or object, an RDF list (`rdf:first`/`rdf:rest`), `rdfs:subClassOf` or `owl:imports`, or a triple of a node that belongs to the shapes, as subject or as predicate (the worker refuses a node of the shapes' lists and paths as a predicate, which only a full validation sees everywhere).
 
-**Fingerprint.** Whether the shapes have changed shows from a fingerprint in the database: the count and the highest ID of the triples with such terms. A full validation reads the shapes again and remembers them with that fingerprint. A dry run does the same, if the change does not touch the shapes.
+**Fingerprint.** Whether the shapes have changed shows from a fingerprint in the database: the count and the highest ID of the triples with such terms. A full validation reads the shapes again, and the instance keeps them with that fingerprint:
+
+- an audit and a dry run write nothing, so the shapes they read are those stored, and are kept at once; a dry run keeps them only if the change does not touch them;
+- a write's full validation reads the shapes of the dataset the write leaves. They are kept only when that dataset conforms, and only once the write's transaction has committed (`CoreValidationService.underValidationLock`). A refused write, or one whose transaction fails after its validation, leaves the kept shapes as they were.
+
+The fingerprint rests on a premise: triples are only inserted and deleted, never changed, and a new triple gets a higher ID than every triple before it. Then two committed states with the same fingerprint have the same shape triples. A state that a write left and did not commit is not covered: one shape triple fewer, under the same highest ID, is also what another deletion can commit later. Keeping only committed shapes is what makes the cache follow the premise ([#145](https://github.com/SynArch-NL/HealthyData/issues/145)).
+
+**Log.** Each fallback names its reason in one line of `CoreValidationService`: "SHACL validation of a write falls back to a full validation: …" (or "of a dry run"). It is logged at `log` when its reason differs from that of the fallback before it, and at `debug` otherwise, so shapes that make every write validate in full give one line at the default `LOG_LEVEL`, not one per write. In the default mode (`SHACL_INCREMENTAL_VALIDATION=false`) there is no fallback, and no such line. `GET /validation/capabilities` reports under `storedShapes` whether the shapes as this instance last read them let a write validate incrementally (`docs/api/api-layer.md`, "Validation API").
+
+## Several HD processes on one database
+
+Several HD processes may serve one database, as long as only HD writes the triples; the owner's erasure procedure ([`docs/operations/erasing-values.md`](../operations/erasing-values.md)) deletes values, not triples, and takes the validation lock, so it is the one exception (decision of the owner, 2026-12-20, #145). Each process keeps the shapes it last read with their fingerprint, and the validation lock serializes the validated writes of every process ([standing decisions](standing-decisions.md#one-validation-lock-for-every-validated-write)). The premise of the fingerprint holds for every process that writes through the API, so a process sees from the fingerprint when another one has changed the shapes, and reads them again. Writes to the triples outside the API, other than the erasure procedure, are not supported: SQL that changes a triple in place, or inserts one with a lower ID, can give other shapes the fingerprint that a process keeps. After such a write, restart the HD processes, which then read the shapes again, and audit the store (`POST /validation/dataset`). This leaves [ADR 0001](adr-0001-authentication-and-authorization.md) as it is: it keeps applications apart by giving each its own HD and its own database.
+
+The proof is `tests/incremental-orchestration.e2e-spec.ts`, which runs two instances on one database: one validates with the shapes that the other changed, also when a write of the other one commits the fingerprint of a write that the first one refused. `tests/validation-lock.e2e-spec.ts` sends writes that conform alone and violate a shape together to two instances at the same time.
 
 ## Triple limit
 
@@ -87,7 +100,11 @@ Random cases rarely build the structure that some reads need, so separate tests 
 - a write under shapes that read without bound is refused;
 - an instance validates with the shapes that the other instance changed, which only the fingerprint shows;
 - after a shape write that failed and was rolled back, a data write is validated with the stored shapes;
-- a dry run that adds `rdfs:subClassOf` is validated in full.
+- a dry run that adds `rdfs:subClassOf` is validated in full;
+- after one instance refused to delete a subclass, the other one deletes another subclass, which gives the stored shapes the fingerprint of the refused deletion; the first instance still validates with the stored shapes;
+- each instance reports in `GET /validation/capabilities` whether the shapes as it last read them validate incrementally.
+
+`tests/validation/shape-cache.spec.ts` checks, over a store in memory, that a refused shape write and a valid one whose transaction fails after its validation leave the kept shapes as they were, and that the next write validates incrementally by them.
 
 `tests/literal-nodes.e2e-spec.ts` runs the literal cases through the API in both modes, and checks that the reader finds a stored literal of every datatype by its term.
 

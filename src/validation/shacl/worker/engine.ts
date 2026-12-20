@@ -1,0 +1,151 @@
+import model from '@rdfjs/data-model';
+import datasets from '@rdfjs/dataset';
+import toNTriples from '@rdfjs/to-ntriples';
+import { PathList as GrapoiPathList } from 'grapoi';
+import { Validator as ShaclValidator } from 'shacl-engine';
+import Context from 'shacl-engine/lib/Context.js';
+
+// The engine and its RDF/JS packages, typed by what the validation worker reads of them. They ship
+// no types (untyped-modules.d.ts), so these interfaces are the worker's assumptions: the README of
+// shacl-engine documents `new Validator`, `validate` and `report.conforms`, and the worker also
+// reads the internals below. tests/validation/engine-fields.spec.ts checks each field on the
+// engine's own objects, so that an engine that loses one fails a test rather than a validation.
+
+/** An RDF/JS term; `language` and `datatype` are a literal's. */
+export interface Term {
+  readonly termType: 'NamedNode' | 'BlankNode' | 'Literal' | 'Variable' | 'DefaultGraph';
+  readonly value: string;
+  readonly language?: string;
+  readonly datatype?: Term;
+}
+
+export interface Quad {
+  readonly subject: Term;
+  readonly predicate: Term;
+  readonly object: Term;
+}
+
+/** An RDF/JS dataset, which the worker only builds and iterates. */
+export type Dataset = Iterable<Quad>;
+
+/** The RDF/JS data factory, with a dataset. */
+export interface Factory {
+  namedNode(value: string): Term;
+  blankNode(value?: string): Term;
+  literal(value: string, languageOrDatatype?: string | Term): Term;
+  quad(subject: Term, predicate: Term, object: Term): Quad;
+  dataset(quads?: Iterable<Quad>): Dataset;
+}
+
+/** A pointer into a graph (grapoi): the terms it points at, and the steps from them. */
+export interface Ptr {
+  /** The term, when it points at exactly one. */
+  readonly term: Term | undefined;
+  readonly terms: readonly Term[];
+  /** The value of the term, when it points at exactly one. */
+  readonly value: string | undefined;
+  out(predicates: readonly Term[]): Ptr;
+  node(terms: readonly Term[]): Ptr;
+  /** The members of the RDF list it points at, or nothing when it points at no list. */
+  list(): Iterable<Ptr> | undefined;
+  /** Every node that the path reaches. */
+  executeAll(path: readonly PathStep[]): Ptr;
+}
+
+/** A pointer at one node: a shape, a focus node, a value. */
+export interface NodePtr extends Ptr {
+  readonly term: Term;
+}
+
+/** One step of a path as the engine parses it (its parsePath). */
+export interface PathStep {
+  readonly predicates: readonly Term[];
+  readonly quantifier: 'one' | 'zeroOrMore' | 'oneOrMore' | 'zeroOrOne';
+  readonly start: 'subject' | 'object';
+}
+
+/** A shape of the validator. */
+export interface EngineShape {
+  readonly ptr: NodePtr;
+  readonly deactivated: boolean | undefined;
+  /** Its `sh:message` values. */
+  readonly message: readonly Term[];
+  resolveTargets(context: { readonly focusNode: Ptr }): Promise<Ptr>;
+}
+
+/** A result of the validator, with the results of nested shapes. */
+export interface EngineResult {
+  readonly args: Record<string, unknown>;
+  readonly constraintComponent: Term;
+  readonly focusNode: NodePtr;
+  /** The steps of its path; none for a node shape. */
+  readonly path: readonly PathStep[] | null;
+  readonly results: readonly EngineResult[];
+  readonly severity: Term;
+  /** Its shape; reassigned for a moment to read the message of the constraint alone. */
+  shape: EngineShape;
+  /** The messages, with the values of `args` in place. */
+  readonly message: readonly Term[];
+  readonly value: NodePtr | undefined;
+}
+
+/** The context of a constraint, as the engine gives it to a validation of its registry. */
+export interface ConstraintContext {
+  readonly valueOrNode: NodePtr;
+  test(
+    success: boolean,
+    constraintComponent: Term,
+    result: { args: Record<string, unknown>; message: Term[]; value: NodePtr },
+  ): void;
+}
+
+/** A constraint compiled for a shape, as a validation of the engine's registry gives it. */
+export interface CompiledConstraint {
+  generic(context: ConstraintContext): void;
+}
+
+/** The context in which the engine tells validations apart (`Context.prototype.id`). */
+export interface EngineContext {
+  readonly shape: EngineShape;
+  readonly focusNode: NodePtr;
+  readonly valuePaths: readonly ({ quads(): Iterable<Quad> } | undefined)[] | undefined;
+}
+
+export interface EngineValidator {
+  /** Every shape of the shapes graph, by its term. */
+  readonly shapes: { values(): Iterable<EngineShape> };
+  validate(
+    data: { readonly dataset: Dataset; readonly terms?: readonly Term[] },
+    shapes?: readonly Ptr[],
+  ): Promise<{ readonly results: readonly EngineResult[] }>;
+}
+
+export interface ValidatorOptions {
+  readonly factory: Factory;
+  readonly details: boolean;
+  /** Validations that replace the engine's own, by their parameter. */
+  readonly validations: readonly [Term, (shape: EngineShape) => CompiledConstraint][];
+}
+
+export const Validator: new (dataset: Dataset, options: ValidatorOptions) => EngineValidator =
+  ShaclValidator;
+
+/** A pointer at every node of a dataset, as the engine starts from. */
+export const PathList: new (graph: { dataset: Dataset; factory: Factory }) => Ptr = GrapoiPathList;
+
+/** A term in N-Triples. */
+export const toNT: (term: Term) => string = toNTriples;
+
+/** The data factory of the engine's own RDF/JS packages, with their dataset. */
+export const factory: Factory = Object.create(model);
+factory.dataset = datasets.dataset.bind(datasets);
+
+/**
+ * Replaces the text by which the engine tells validations apart (#222): of the context's shape and
+ * focus node, or of another shape for the same focus node.
+ */
+export function identifyContexts(
+  id: (this: EngineContext, options?: { readonly shape?: EngineShape }) => string,
+): void {
+  (Context as { prototype: { id: unknown } }).prototype.id = id;
+}

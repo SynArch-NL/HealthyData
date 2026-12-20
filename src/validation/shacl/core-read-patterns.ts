@@ -1,10 +1,21 @@
-import type { CoreTriple } from './core-dataset';
-
-const SH = 'http://www.w3.org/ns/shacl#';
-const RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
-const RDFS_SUBCLASS_OF = 'http://www.w3.org/2000/01/rdf-schema#subClassOf';
-const OWL_IMPORTS = 'http://www.w3.org/2002/07/owl#imports';
-const RDF_TYPE = RDF + 'type';
+import type { CoreTerm, CoreTriple } from './core-dataset';
+import { listDefect, listMembers, walkList, type ListGraph } from './rdf-list';
+import {
+  constructOf,
+  parametersThatRead,
+  type SHACL_CORE_CONSTRUCTS,
+  type ShaclCoreParameter,
+} from './shacl-constructs';
+import {
+  OWL_IMPORTS,
+  RDF_FIRST,
+  RDF_REST,
+  RDF_TYPE,
+  RDFS_SUBCLASS_OF,
+  SH_NODE_SHAPE_URI,
+  SH_PROPERTY_SHAPE_URI,
+  SHACL_NAMESPACE,
+} from './shacl.constants';
 
 /**
  * One step of a SHACL path: from a node to the objects (forward) or subjects (inverse) of a
@@ -37,17 +48,43 @@ export interface ReadModel {
 
 class Unbounded extends Error {}
 
+/** The path operators that the analysis follows as a step: those the description reads as one. */
+type StepOperator = {
+  [Name in ShaclCoreParameter]: (typeof SHACL_CORE_CONSTRUCTS)[Name]['reads'] extends 'path step'
+    ? Name
+    : never;
+}[ShaclCoreParameter];
+
+const SH = SHACL_NAMESPACE;
+const iris = (...names: string[]) => names.map((name) => SH + name);
+/** The parameters that make their subject a shape for the analysis, besides the shape classes. */
+const ROOT_PARAMETERS = [
+  ...parametersThatRead('own triples', 'referrers'),
+  ...iris('property', 'path'),
+];
+const NODE_READS = new Set(parametersThatRead('node triples'));
+const TYPE_READS = parametersThatRead('types');
+const NESTED_SHAPES = parametersThatRead('shape');
+const NESTED_LISTS = parametersThatRead('shape list');
+const QUALIFIED_SHAPES = parametersThatRead('qualified shape');
+const PATHS = parametersThatRead('path');
+const REFERRER_TARGETS = parametersThatRead('referrers');
+const UNBOUNDED_STEPS = parametersThatRead('unbounded path step');
+
 /**
  * Derives from the shape triples (the shapes, their lists and paths, and the `rdfs:subClassOf`
  * ontology, as the validation worker compiles them) every read that validating a focus node can
- * make. Each property shape reads its path step by step and then whatever its value constraints
- * read at the value nodes: `sh:class` the `rdf:type`, nested shapes their own reads. A focus node
- * always reads its own triples, which covers its targets, `sh:closed` and the pair constraints.
- * A nested shape reads only what its constraints read at the node it applies to, since targets do
- * not apply there: all of that node's triples only for `sh:closed` and the pair constraints, so a
- * change to a node that is checked only with `sh:class` affects its referrers only through
- * `rdf:type`. The term kind of a node does not depend on its own triples: the worker turns only the
- * RDF lists and paths of the shapes into blank nodes, and those are part of the shape triples.
+ * make, by what the description of the supported constructs (shacl-constructs.ts) says each
+ * parameter reads. Each property shape reads its path step by step and then whatever its value
+ * constraints read at the value nodes: `sh:class` the `rdf:type`, nested shapes their own reads. A
+ * focus node always reads its own triples, which covers its targets, `sh:closed` and the pair
+ * constraints. A nested shape reads only what its constraints read at the node it applies to,
+ * since targets do not apply there: all of that node's triples only for `sh:closed` and the pair
+ * constraints, so a change to a node that is checked only with `sh:class` affects its referrers
+ * only through `rdf:type`. The term kind of a node does not depend on its own triples: the worker
+ * turns only the RDF lists and paths of the shapes into blank nodes, and those are part of the
+ * shape triples. A SHACL parameter that the description does not have ends the analysis, as a
+ * malformed list does: the worker refuses both.
  */
 export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
   const bySubject = new Map<string, CoreTriple[]>();
@@ -57,48 +94,51 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
     else bySubject.set(triple.subject.value, [triple]);
   }
   const shapeSubjects = new Set(bySubject.keys());
-  const objects = (subject: string, predicate: string) =>
+  const terms = (subject: string, predicate: string): CoreTerm[] =>
     (bySubject.get(subject) ?? [])
       .filter((t) => t.predicate.value === predicate)
-      .map((t) => t.object.value);
-  const list = (head: string): string[] => {
-    const members: string[] = [];
-    const seen = new Set<string>();
-    let node = head;
-    while (node !== RDF + 'nil') {
-      if (seen.has(node)) throw new Unbounded('cyclic RDF list');
-      seen.add(node);
-      const [first] = objects(node, RDF + 'first');
-      const [rest] = objects(node, RDF + 'rest');
-      if (first === undefined || rest === undefined) throw new Unbounded('malformed RDF list');
-      members.push(first);
-      node = rest;
-    }
-    return members;
+      .map((t) => t.object);
+  const objects = (subject: string, ...predicates: string[]) =>
+    predicates.flatMap((predicate) => terms(subject, predicate).map((term) => term.value));
+  const graph: ListGraph<CoreTerm> = {
+    objects: (node, predicate) => terms(node.value, predicate),
+    isLiteral: (term) => term.type === 'literal',
   };
+  /** The members of a list; the analysis gives up on a malformed one, which the worker refuses. */
+  const list = (head: CoreTerm): string[] => {
+    const walk = walkList(head, graph);
+    const defect = listDefect(walk);
+    if (defect) {
+      throw new Unbounded(defect.kind === 'cycle' ? 'cyclic RDF list' : 'malformed RDF list');
+    }
+    return listMembers(walk).map((member) => member.value);
+  };
+  const listOf = (node: string) => list({ type: 'iri', value: node });
 
+  /** The step sequences of each path step operator, from its operand. */
+  const steps: Record<StepOperator, (operand: CoreTerm, inverse: boolean) => PathStep[][]> = {
+    alternativePath: (operand, inverse) =>
+      list(operand).flatMap((member) => branches(member, inverse)),
+    inversePath: (operand, inverse) => branches(operand.value, !inverse),
+    zeroOrOnePath: (operand, inverse) => [[], ...branches(operand.value, inverse)],
+  };
   /** The step sequences that a path can take; every alternative is one sequence. */
   const branches = (path: string, inverse: boolean): PathStep[][] => {
     const definitions = bySubject.get(path) ?? [];
-    const one = (predicate: string) =>
-      definitions.find((t) => t.predicate.value === predicate)?.object.value;
-    if (definitions.some((t) => t.predicate.value === RDF + 'first')) {
+    if (definitions.some((t) => t.predicate.value === RDF_FIRST)) {
       let result: PathStep[][] = [[]];
-      const members = list(path);
+      const members = listOf(path);
       for (const member of inverse ? [...members].reverse() : members) {
         const next = branches(member, inverse);
         result = result.flatMap((prefix) => next.map((branch) => [...prefix, ...branch]));
       }
       return result;
     }
-    const alternative = one(SH + 'alternativePath');
-    if (alternative !== undefined)
-      return list(alternative).flatMap((member) => branches(member, inverse));
-    const inversePath = one(SH + 'inversePath');
-    if (inversePath !== undefined) return branches(inversePath, !inverse);
-    const zeroOrOne = one(SH + 'zeroOrOnePath');
-    if (zeroOrOne !== undefined) return [[], ...branches(zeroOrOne, inverse)];
-    if (one(SH + 'zeroOrMorePath') !== undefined || one(SH + 'oneOrMorePath') !== undefined) {
+    for (const [operator, stepsOf] of Object.entries(steps)) {
+      const operand = definitions.find((t) => t.predicate.value === SH + operator)?.object;
+      if (operand !== undefined) return stepsOf(operand, inverse);
+    }
+    if (definitions.some((t) => UNBOUNDED_STEPS.includes(t.predicate.value))) {
       throw new Unbounded('a path of unbounded length');
     }
     return [[{ predicate: path, inverse }]];
@@ -109,8 +149,8 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
     const pattern = { steps: [...steps], predicate, inverse };
     patterns.set(JSON.stringify(pattern), pattern);
   };
-  const listMembers = (shape: string, predicate: string) =>
-    objects(shape, predicate).flatMap((head) => list(head));
+  const listMembersOf = (shape: string, predicates: readonly string[]) =>
+    predicates.flatMap((predicate) => terms(shape, predicate).flatMap((head) => list(head)));
 
   /** The reads of a shape applied to the node that `prefix` reaches. Shapes are not recursive. */
   const collect = (shape: string, prefix: readonly PathStep[], stack: ReadonlySet<string>) => {
@@ -118,39 +158,25 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
     const inner = new Set([...stack, shape]);
     const constraints = bySubject.get(shape) ?? [];
     for (const triple of constraints) {
-      const name = triple.predicate.value.startsWith(SH)
-        ? triple.predicate.value.slice(SH.length)
-        : undefined;
+      const predicate = triple.predicate.value;
+      if (!predicate.startsWith(SH)) continue;
+      const construct = constructOf(predicate);
+      if (construct === undefined) throw new Unbounded('an unknown SHACL construct');
       // false counts every qualified value, as without the parameter; true compares each value with
       // the sibling shapes, which the analysis does not model (the worker refuses it while ADR 0004
       // stands).
-      if (name === 'qualifiedValueShapesDisjoint' && ['true', '1'].includes(triple.object.value))
-        throw new Unbounded('sh:qualifiedValueShapesDisjoint');
+      if (construct.reads === 'sibling shapes' && ['true', '1'].includes(triple.object.value))
+        throw new Unbounded('sh:' + predicate.slice(SH.length));
       // Apart from the paths below and the rdf:type of sh:class, these are the only constraints
       // that read triples of the node the shape applies to; the others look only at the value
       // node's term.
-      if (
-        name === 'closed' ||
-        name === 'equals' ||
-        name === 'disjoint' ||
-        name === 'lessThan' ||
-        name === 'lessThanOrEquals'
-      ) {
-        add(prefix, undefined, false);
-      }
+      if (NODE_READS.has(predicate)) add(prefix, undefined, false);
     }
-    const hasClass = objects(shape, SH + 'class').length > 0;
+    const hasClass = objects(shape, ...TYPE_READS).length > 0;
     // Like sh:node, sh:property applies to the value nodes: the focus node of a node shape, the
     // path values of a property shape.
-    const nested = [
-      ...objects(shape, SH + 'node'),
-      ...objects(shape, SH + 'property'),
-      ...objects(shape, SH + 'not'),
-      ...listMembers(shape, SH + 'and'),
-      ...listMembers(shape, SH + 'or'),
-      ...listMembers(shape, SH + 'xone'),
-    ];
-    const paths = objects(shape, SH + 'path');
+    const nested = [...objects(shape, ...NESTED_SHAPES), ...listMembersOf(shape, NESTED_LISTS)];
+    const paths = objects(shape, ...PATHS);
     if (paths.length === 0) {
       if (hasClass) add(prefix, RDF_TYPE, false);
       for (const member of nested) collect(member, prefix, inner);
@@ -164,11 +190,11 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
       // Since shacl-engine 1.1.3 a qualified value shape, like the nested shapes, applies to the
       // values themselves (below a value node, 1.1.2 applied it to the value node of the enclosing
       // context).
-      for (const member of [...nested, ...objects(shape, SH + 'qualifiedValueShape')])
+      for (const member of [...nested, ...objects(shape, ...QUALIFIED_SHAPES)])
         collect(member, values, inner);
     }
     // An object target reads the triples that point at the focus node.
-    for (const predicate of objects(shape, SH + 'targetObjectsOf')) add(prefix, predicate, true);
+    for (const predicate of objects(shape, ...REFERRER_TARGETS)) add(prefix, predicate, true);
   };
 
   try {
@@ -177,15 +203,8 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
         (t) =>
           (t.predicate.value === RDF_TYPE &&
             t.object.type === 'iri' &&
-            (t.object.value === SH + 'NodeShape' || t.object.value === SH + 'PropertyShape')) ||
-          [
-            'targetClass',
-            'targetNode',
-            'targetSubjectsOf',
-            'targetObjectsOf',
-            'property',
-            'path',
-          ].some((name) => t.predicate.value === SH + name),
+            (t.object.value === SH_NODE_SHAPE_URI || t.object.value === SH_PROPERTY_SHAPE_URI)) ||
+          ROOT_PARAMETERS.includes(t.predicate.value),
       ),
     );
     add([], undefined, false);
@@ -198,10 +217,6 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
   }
   return { incremental: true, patterns: [...patterns.values()], shapeSubjects };
 }
-
-export const RDF_FIRST = RDF + 'first';
-export const RDF_REST = RDF + 'rest';
-export const SHACL_NAMESPACE = SH;
 
 /**
  * The lexical half of the `shapes:write` rule (ADR 0001): a triple with a SHACL term as subject,
@@ -247,8 +262,8 @@ export function isShapeChange(triple: CoreTriple, model: ReadModel): boolean {
   return (
     predicate.startsWith(SH) ||
     (triple.object.type === 'iri' && triple.object.value.startsWith(SH)) ||
-    predicate === RDF + 'first' ||
-    predicate === RDF + 'rest' ||
+    predicate === RDF_FIRST ||
+    predicate === RDF_REST ||
     predicate === RDFS_SUBCLASS_OF ||
     predicate === OWL_IMPORTS ||
     model.shapeSubjects.has(triple.subject.value) ||

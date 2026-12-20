@@ -387,8 +387,10 @@ async function checkDtoValidation(): Promise<void> {
 
 /**
  * HD's write paths, with terms of their own per run: a value of each kind that storage treats in its own
- * way, and a shape that allows one name. Each route also gets a write that the shape refuses, so the
- * 2xx answers are those of writes that HD validated.
+ * way, and a shape that allows one name, of lower-case letters. Each route also gets a write that the
+ * shape refuses, so the 2xx answers are those of writes that HD validated. The shape's `sh:pattern`
+ * makes the stack's build run the worker's pattern check, whose parser (`ret`) the tests only run as
+ * SWC compiles it: if the build could not load the parser, the shape would be refused with a 400.
  */
 async function checkWrites(): Promise<void> {
   const run = `urn:healthydata:smoke:${randomUUID()}`;
@@ -413,6 +415,7 @@ async function checkWrites(): Promise<void> {
     triple(`${run}:shape`, `${SH}property`, iri(`${run}:property`)),
     triple(`${run}:property`, `${SH}path`, iri(`${run}:name`)),
     triple(`${run}:property`, `${SH}maxCount`, { term: `"1"^^<${XSD}integer>` }),
+    triple(`${run}:property`, `${SH}pattern`, { term: JSON.stringify('^[a-z]+$') }),
   ];
   const values = [
     `<${run}:other>`,

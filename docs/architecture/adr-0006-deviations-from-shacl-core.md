@@ -2,7 +2,7 @@
 
 - Status: accepted (2026-11-25; amended the same day for nested property paths, and on 2026-12-17 for `sh:pattern` on a blank node, for HD's own checks of `sh:in` and `sh:languageIn`, and for the text by which the engine tells validations apart)
 - Date: 2026-11-25
-- Related: [#142](https://github.com/SynArch-NL/HealthyData/issues/142), [#116](https://github.com/SynArch-NL/HealthyData/issues/116), [ADR 0004](adr-0004-refuse-disjoint-qualified-value-shapes.md), [#102](https://github.com/SynArch-NL/HealthyData/issues/102), `src/validation/shacl/core-worker-source.ts` (`checkShapes`), `docs/commits/2026-11-25-shacl-core-deviations.md`
+- Related: [#142](https://github.com/SynArch-NL/HealthyData/issues/142), [#116](https://github.com/SynArch-NL/HealthyData/issues/116), [ADR 0004](adr-0004-refuse-disjoint-qualified-value-shapes.md), [#102](https://github.com/SynArch-NL/HealthyData/issues/102), `src/validation/shacl/worker/shapes.ts` (`checkShapes`), `docs/commits/2026-11-25-shacl-core-deviations.md`
 
 ## Context
 

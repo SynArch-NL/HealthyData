@@ -1,7 +1,6 @@
 import type { CoreTerm, CoreTriple } from './core-dataset';
 import type { ReadModel } from './core-read-patterns';
-
-const XSD_STRING = 'http://www.w3.org/2001/XMLSchema#string';
+import { XSD_STRING } from './shacl.constants';
 
 /**
  * The identity of an RDF term: its kind and value, and for a literal its language or else its

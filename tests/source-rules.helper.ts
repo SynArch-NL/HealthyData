@@ -114,6 +114,85 @@ export function forbiddenImports(source: Source): string[] {
   });
 }
 
+/**
+ * What a module of src/ loads when it runs, directly and through what it loads: the files of the
+ * repository, as paths from its root, and the packages, as their specifiers. An import that is only
+ * of types is left out, as the compilers leave it out: `import type`, `export type … from`, an
+ * import type node, and an import or re-export whose bindings are all types, by a `type` of their
+ * own or because what they name is no value. A value that a module imports and uses only as a type
+ * counts as loaded, though the compilers leave that import out too: write `import type` for it.
+ */
+export function loadedModules(source: Source, entry: string): string[] {
+  const { checker, program } = source;
+  const isType = (binding: ts.ImportSpecifier | ts.ExportSpecifier | ts.ImportClause): boolean => {
+    if (binding.isTypeOnly) return true;
+    const symbol = binding.name && checker.getSymbolAtLocation(binding.name);
+    const target =
+      symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+    return target !== undefined && (target.flags & ts.SymbolFlags.Value) === 0;
+  };
+  const onlyTypes = (node: ts.Node): boolean => {
+    if (ts.isImportTypeNode(node)) return true;
+    if (ts.isExternalModuleReference(node))
+      return ts.isImportEqualsDeclaration(node.parent) && node.parent.isTypeOnly;
+    if (ts.isExportDeclaration(node))
+      return (
+        node.isTypeOnly ||
+        (node.exportClause !== undefined &&
+          ts.isNamedExports(node.exportClause) &&
+          node.exportClause.elements.every(isType))
+      );
+    if (!ts.isImportDeclaration(node) || !node.importClause) return false;
+    const clause = node.importClause;
+    if (clause.isTypeOnly) return true;
+    const bindings = clause.namedBindings;
+    return (
+      (!clause.name || isType(clause)) &&
+      (!bindings || (ts.isNamedImports(bindings) && bindings.elements.every(isType)))
+    );
+  };
+  /** The file a relative module names: as the program resolved it, or, for a `require`, as Node would. */
+  const fileOf = (node: ts.Node, module: string, from: ts.SourceFile): string | undefined => {
+    const specifier =
+      ts.isImportDeclaration(node) || ts.isExportDeclaration(node)
+        ? node.moduleSpecifier
+        : ts.isExternalModuleReference(node)
+          ? node.expression
+          : ts.isCallExpression(node)
+            ? node.arguments[0]
+            : undefined;
+    const declaration = specifier && checker.getSymbolAtLocation(specifier)?.declarations?.[0];
+    const resolved =
+      declaration && ts.isSourceFile(declaration)
+        ? declaration.fileName
+        : ts.resolveModuleName(module, from.fileName, program.getCompilerOptions(), ts.sys)
+            .resolvedModule?.resolvedFileName;
+    return resolved && pathOf(resolved);
+  };
+
+  const loaded = new Set<string>([entry]);
+  const work = [entry];
+  for (let path = work.pop(); path !== undefined; path = work.pop()) {
+    const file = program.getSourceFile(join(ROOT, path));
+    if (!file) throw new Error(`${path} is not in the program`);
+    walk(file, (node) => {
+      const module = moduleOf(node);
+      if (module === undefined || onlyTypes(node)) return;
+      if (!module.startsWith('.')) {
+        loaded.add(module);
+        return;
+      }
+      const target = fileOf(node, module, file);
+      if (target === undefined) loaded.add(`${module} (not found from ${path})`);
+      else if (!loaded.has(target)) {
+        loaded.add(target);
+        work.push(target);
+      }
+    });
+  }
+  return [...loaded].sort();
+}
+
 // ------------------------------------------------------------------------------------------- SQL
 
 /** The repositories, and the adapters that hold SQL without being called a repository. */
@@ -315,21 +394,15 @@ export function patternCopies(
 
 // ------------------------------------------------------------------------------------ line width
 
-const WORKER = 'src/validation/shacl/core-worker-source.ts';
-
 /**
- * Lines of src/, and of the program of the validation worker (`workerProgram`), longer than `width`
- * characters that are long for more than a string, a template (with its substitutions) or a
- * regular expression, which the formatter leaves as they are: those that are longer also without
- * the characters of those, and those with a comment that ends beyond the width. What is left is a
- * comment or code the formatter did not format. One line per violation: the file and the start of
- * the line.
+ * Lines of src/ longer than `width` characters that are long for more than a string, a template
+ * (with its substitutions) or a regular expression, which the formatter leaves as they are: those
+ * that are longer also without the characters of those, and those with a comment that ends beyond
+ * the width. What is left is a comment or code the formatter did not format. One line per
+ * violation: the file and the start of the line.
  */
 export function longLines(source: Source, width: number): string[] {
-  const program = workerProgram(source);
-  return [...source.files, ...(program ? [program] : [])]
-    .flatMap((file) => longLinesOf(file, width))
-    .sort();
+  return source.files.flatMap((file) => longLinesOf(file, width)).sort();
 }
 
 function longLinesOf(file: ts.SourceFile, width: number): string[] {
@@ -379,47 +452,6 @@ function longLinesOf(file: ts.SourceFile, width: number): string[] {
     start = end + 1;
   }
   return found;
-}
-
-/**
- * The program of the validation worker, which is JavaScript in a `String.raw` template of the
- * worker's source file (#141 makes it code of its own), as a file of its own: each substitution
- * becomes a name of the same length, so that each line is as long as in the source file. The
- * template is the one of `coreWorkerSource`, as `scripts/format-worker.mts` finds it.
- */
-export function workerProgram(source: Source): ts.SourceFile | undefined {
-  const file = source.files.find((candidate) => pathOf(candidate.fileName) === WORKER);
-  if (!file) return undefined;
-  let found: ts.TemplateLiteral | undefined;
-  walk(file, (node) => {
-    if (
-      ts.isVariableDeclaration(node) &&
-      node.name.getText(file) === 'coreWorkerSource' &&
-      node.initializer &&
-      ts.isTaggedTemplateExpression(node.initializer) &&
-      node.initializer.tag.getText(file) === 'String.raw'
-    )
-      found = node.initializer.template;
-  });
-  const template = found;
-  if (!template) throw new Error(`${WORKER}: the String.raw template of coreWorkerSource is gone`);
-  const start = template.getStart(file) + 1;
-  let text = file.text.slice(start, template.end - 1);
-  if (ts.isTemplateExpression(template)) {
-    const ranges = template.templateSpans.map((span, index): [number, number] => [
-      (index === 0 ? template.head : template.templateSpans[index - 1]!.literal).end - 2 - start,
-      span.literal.getStart(file) + 1 - start,
-    ]);
-    for (const [index, [from, to]] of [...ranges.entries()].reverse())
-      text = text.slice(0, from) + `$${index}`.padEnd(to - from, '$') + text.slice(to);
-  }
-  return ts.createSourceFile(
-    join(ROOT, `${WORKER} (the program of the worker)`),
-    text,
-    ts.ScriptTarget.Latest,
-    true,
-    ts.ScriptKind.JS,
-  );
 }
 
 // ------------------------------------------------------------------------------------------ logs

@@ -7,6 +7,7 @@ import { expectOnly } from './known-violations.helper';
 import {
   forbiddenImports,
   literals,
+  loadedModules,
   loadSource,
   longLines,
   optionalInjections,
@@ -15,13 +16,13 @@ import {
   type Source,
   sqlOutsideAdapters,
   unescapedErrorsInLogs,
-  workerProgram,
 } from './source-rules.helper';
 
 // Rules of AGENTS.md that the code of src/ can be checked for without running it (#154). The violations
 // that src/ has today are listed, each under the issue that removes it (known-violations.helper.ts).
 
 const SHACL = 'src/validation/shacl';
+const WORKER = `${SHACL}/worker/main.ts`;
 const DB = 'src/infrastructure/db/database.service.ts';
 const TLS = 'src/infrastructure/tls/tls-context.service.ts';
 
@@ -63,6 +64,31 @@ describe('The rules for the code of src/', () => {
     expect(sqlOutsideAdapters(source)).toEqual([]);
   });
 
+  // The validation process runs its program and none of HD around it. A value import of Nest, pg or
+  // the database code would load them into the process, whose memory counts against its heap limit
+  // (SHACL_WORKER_MAX_OLD_GENERATION_MB). A module that it newly loads is added here.
+  it('the validation process loads only its program, the files it shares and the packages of the engine', () => {
+    expect(loadedModules(source, WORKER)).toEqual([
+      '@rdfjs/data-model',
+      '@rdfjs/dataset',
+      '@rdfjs/to-ntriples',
+      'grapoi',
+      'node:crypto',
+      'ret',
+      'shacl-engine',
+      'shacl-engine/lib/Context.js',
+      'src/domain/rdf/rdf-namespaces.ts',
+      `${SHACL}/rdf-list.ts`,
+      `${SHACL}/shacl-constructs.ts`,
+      `${SHACL}/shacl.constants.ts`,
+      `${SHACL}/worker/engine.ts`,
+      WORKER,
+      `${SHACL}/worker/report.ts`,
+      `${SHACL}/worker/shapes.ts`,
+      `${SHACL}/worker/validate.ts`,
+    ]);
+  });
+
   it('a constructor parameter of an injectable is optional only with @Optional()', () => {
     expect(optionalInjections(source)).toEqual([]);
   });
@@ -72,50 +98,11 @@ describe('The rules for the code of src/', () => {
   });
 
   it('the SHACL, RDF and XSD namespaces are each declared once', () => {
-    const copies = (file: string, ...names: string[]) =>
-      names.map((name) => `${SHACL}/${file}: ${name}`);
     expectOnly(namespaces(source), {
       accepted: {
         'src/domain/rdf/rdf-namespaces.ts: rdf:': 'the declaration',
         'src/domain/rdf/rdf-namespaces.ts: xsd:': 'the declaration',
         [`${SHACL}/shacl.constants.ts: sh:`]: 'the declaration',
-      },
-      known: {
-        '#141': [
-          ...copies(
-            'core-dataset.ts',
-            'sh:',
-            'rdf:first',
-            'rdf:nil',
-            'rdf:rest',
-            'rdf:type',
-            'xsd:string',
-          ),
-          ...copies('core-incremental.ts', 'xsd:string'),
-          ...copies('core-read-patterns.ts', 'sh:', 'rdf:'),
-          ...copies('core-validation.service.ts', 'sh:', 'rdf:', 'xsd:'),
-          ...copies(
-            'core-worker-source.ts',
-            'sh:',
-            'rdf:',
-            'xsd:',
-            'xsd:boolean',
-            'xsd:integer',
-            'xsd:string',
-            'xsd:string',
-            'xsd:string',
-          ),
-          ...copies('shacl-node-kind.ts', 'sh:'),
-          ...copies('shacl.constants.ts', 'rdf:type'),
-          ...copies(
-            'shape.repository.ts',
-            'rdf:first',
-            'rdf:nil',
-            'rdf:nil',
-            'rdf:rest',
-            'rdf:rest',
-          ),
-        ],
       },
     });
   });
@@ -258,14 +245,6 @@ describe('The rules for the code of src/', () => {
       [`export const j = [`, false],
       [`  '${'a'.repeat(95)}', // ${'b'.repeat(10)}`, true],
       [`];`, false],
-    ];
-    // Lines of the program of a worker, and whether the check of the line width sees them.
-    const PROGRAM_LINES: ReadonlyArray<readonly [line: string, seen: boolean]> = [
-      ['const a = ${JSON.stringify(SHACL_CORE_PARAMETERS)};', false],
-      [`const b = 1; // ${'c'.repeat(100)}`, true],
-      [`// ${'d'.repeat(98)}`, true],
-      [`const c = [${'1, '.repeat(40)}1];`, true],
-      [`const d = '${'e'.repeat(120)}';`, false],
     ];
     const SAMPLES: Record<string, string> = {
       'src/api/width.sample.ts': WIDE_LINES.map(([line]) => line).join('\n'),
@@ -515,30 +494,56 @@ describe('The rules for the code of src/', () => {
       expect(inSamples(find).sort()).toEqual([...expected].sort());
     });
 
+    it('modules that the validation process loads', () => {
+      const worker = `${SHACL}/worker`;
+      const withWorker = loadSource(
+        {
+          [WORKER]: `${readFileSync(WORKER, 'utf8')}
+            import type { A } from './types.sample';
+            import { type B } from './types.sample';
+            import { C } from './types.sample';
+            import type T = require('./types.sample');
+            export type { A as D } from './types.sample';
+            export { type B as E, C as F } from './types.sample';
+            export type G = import('./types.sample').A;
+            import { v } from './values.sample';
+            import { type M, m } from './mixed.sample';
+            import './effects.sample';
+            export * from './reexported.sample';
+            import q = require('./required.sample');
+            const p = require('pg');
+            export const z = () => import('zod');
+            export const used: [A, B, C, M, T.A] | undefined = undefined;
+            void [v, m, p, q];`,
+          [`${worker}/types.sample.ts`]:
+            'export interface A {} export type B = string; export interface C {} export const unused = 1;',
+          [`${worker}/values.sample.ts`]: "import { d } from './deep.sample'; export const v = d;",
+          [`${worker}/deep.sample.ts`]: 'export const d = 1;',
+          [`${worker}/mixed.sample.ts`]: 'export interface M {} export const m = 1;',
+          [`${worker}/effects.sample.ts`]: 'export {};',
+          [`${worker}/reexported.sample.ts`]: 'export const r = 1;',
+          [`${worker}/required.sample.ts`]: 'export const q = 1;',
+        },
+        source,
+      );
+      const before = loadedModules(source, WORKER);
+      expect(
+        loadedModules(withWorker, WORKER).filter((module) => !before.includes(module)),
+      ).toEqual(
+        [
+          'pg',
+          'zod',
+          ...['deep', 'effects', 'mixed', 'reexported', 'required', 'values'].map(
+            (name) => `${worker}/${name}.sample.ts`,
+          ),
+        ].sort(),
+      );
+    }, 60_000);
+
     it('line width', () => {
       expect(longLines(withSamples, 100).filter((found) => found.includes('width.sample'))).toEqual(
         WIDE_LINES.filter(([, seen]) => seen)
           .map(([line]) => `src/api/width.sample.ts: ${line.trim().slice(0, 60)}`)
-          .sort(),
-      );
-    });
-
-    it('the program of the worker is found in src', () => {
-      expect(workerProgram(source)?.statements.length).toBeGreaterThan(0);
-    });
-
-    it('line width in the program of the worker', () => {
-      const worker = 'src/validation/shacl/core-worker-source.ts';
-      const program = PROGRAM_LINES.map(([line]) => line).join('\n');
-      const sample = loadSource(
-        {
-          [worker]: `export const pattern = String.raw\`\\d+\`;\nexport const coreWorkerSource = String.raw\`\n${program}\n\`;\n`,
-        },
-        source,
-      );
-      expect(longLines(sample, 100).filter((found) => found.startsWith(worker))).toEqual(
-        PROGRAM_LINES.filter(([, seen]) => seen)
-          .map(([line]) => `${worker} (the program of the worker): ${line.trim().slice(0, 60)}`)
           .sort(),
       );
     });

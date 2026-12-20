@@ -18,7 +18,7 @@ Why: recorded for four of them. `lodash` and `rdf-validation` pin the versions t
 
 ## HD is built as CommonJS
 
-`package.json` has no `"type": "module"`, and `tsc` compiles `src/` to CommonJS modules (`module` `node20` in `tsconfig.json`), as it has since the first version on 2026-04-13 (then with `module` `commonjs`). With `node20` a CommonJS module may import an ESM-only package, which Node 22 loads through `require` ([commit note](../commits/2026-11-18-typescript-7.md)). The code of the validation worker is an inline string so that its own imports stay native ESM imports (AGENTS.md, ["SHACL validation"](../../AGENTS.md#shacl-validation-srcvalidationshacl)). NestJS 12 is published as ESM only, and moving there is a larger step for this build ([commit note](../commits/2026-11-18-nestjs-11-fastify-5.md)); [#156](https://github.com/SynArch-NL/HealthyData/issues/156) decides between that move and a recorded reason to stay on NestJS 11.
+`package.json` has no `"type": "module"`, and `tsc` compiles `src/` to CommonJS modules (`module` `node20` in `tsconfig.json`), as it has since the first version on 2026-04-13 (then with `module` `commonjs`). With `node20` a CommonJS module may import an ESM-only package, which Node 22 loads through `require` ([commit note](../commits/2026-11-18-typescript-7.md)). The validation worker imports the ESM-only `shacl-engine` the same way; until 2026-12-20 its code was an inline string, so that its imports stayed native ESM imports, and since #141 it is typed code of its own (AGENTS.md, ["SHACL validation"](../../AGENTS.md#shacl-validation-srcvalidationshacl)). NestJS 12 is published as ESM only, and moving there is a larger step for this build ([commit note](../commits/2026-11-18-nestjs-11-fastify-5.md)); [#156](https://github.com/SynArch-NL/HealthyData/issues/156) decides between that move and a recorded reason to stay on NestJS 11.
 
 Why HD is built as CommonJS was not recorded.
 
@@ -94,6 +94,6 @@ What it costs: in a store of a million triples, such a page takes tens of millis
 Chosen in [#143](https://github.com/SynArch-NL/HealthyData/issues/143), which asked for a recorded choice on Nest's exceptions in the domain.
 
 Why:
-- A domain free of Nest can be used where Nest is not loaded, such as the validation worker, which #141 makes typed code.
+- A domain free of Nest can be used where Nest is not loaded, such as the validation worker, which imports the RDF and XSD namespaces from it.
 - The rule of the layers can refuse an import of `@nestjs/` from `src/domain` without listing exceptions.
 - Keeping `BadRequestException` would have been the smaller change. It would also have kept the HTTP layer's status codes in the domain.

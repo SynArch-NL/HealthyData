@@ -101,10 +101,7 @@ describe('generic SHACL Core adapter', () => {
       dataset(
         'ex:S a sh:NodeShape; sh:targetNode ex:a. ex:x a "http://www.w3.org/ns/shacl#NodeShape"; ex:note "data".',
       ),
-      false,
-      undefined,
-      undefined,
-      true,
+      { inspect: true },
     );
     expect(result.valid).toBe(true);
     expect(new Set(result.shapeTriples?.map((triple) => triple.subject.value))).toEqual(

@@ -1,4 +1,5 @@
 import type { ChildProcess, SpawnOptions } from 'node:child_process';
+import { join, resolve } from 'node:path';
 import { Logger } from '@nestjs/common';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -9,6 +10,7 @@ import {
   ProcessErrorOutput,
   stoppedFromOutside,
   workerEnvironment,
+  workerProgram,
 } from '../../src/validation/shacl/core-validation.service';
 import { parseEnv } from '../../src/config/env.schema';
 
@@ -136,11 +138,20 @@ describe('the validation process', () => {
   it('gets the heap of the setting and the stack of a worker thread', async () => {
     const service = engine({ SHACL_WORKER_MAX_OLD_GENERATION_MB: '256' });
     await service.validate(dataset(1));
+    // From the sources, as here, the program runs through the hook of npm run dev.
     expect(workerOf(service)!.spawnargs.slice(1)).toEqual([
       '--max-old-space-size=256',
       '--stack-size=3904',
-      '-',
+      '--require',
+      '@swc-node/register',
+      resolve('src/validation/shacl/worker/main.ts'),
     ]);
+  });
+
+  it('runs the compiled program beside the compiled service in the build', () => {
+    expect(workerProgram(join('/app', 'dist', 'src', 'validation', 'shacl', 'service.js'))).toEqual(
+      [join('/app', 'dist', 'src', 'validation', 'shacl', 'worker', 'main.js')],
+    );
   });
 
   it('gets none of HD’s settings, only the time zone and the locale', async () => {

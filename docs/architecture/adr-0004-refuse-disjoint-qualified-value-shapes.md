@@ -2,7 +2,7 @@
 
 - Status: accepted (2026-11-15)
 - Date: 2026-11-15
-- Related: [#91](https://github.com/SynArch-NL/HealthyData/issues/91), [#102](https://github.com/SynArch-NL/HealthyData/issues/102), [#76](https://github.com/SynArch-NL/HealthyData/issues/76), `src/validation/shacl/core-worker-source.ts` (`checkShapes`), `docs/commits/2026-11-15-shacl-engine-1.1.3.md`
+- Related: [#91](https://github.com/SynArch-NL/HealthyData/issues/91), [#102](https://github.com/SynArch-NL/HealthyData/issues/102), [#76](https://github.com/SynArch-NL/HealthyData/issues/76), `src/validation/shacl/worker/shapes.ts` (`checkShapes`), `docs/commits/2026-11-15-shacl-engine-1.1.3.md`
 
 ## Context
 

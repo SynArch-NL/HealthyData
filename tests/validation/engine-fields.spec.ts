@@ -1,0 +1,231 @@
+import { Parser } from 'n3';
+import { describe, expect, it } from 'vitest';
+
+import { SHACL_NAMESPACE as SH } from '../../src/validation/shacl/shacl.constants';
+import {
+  type ConstraintContext,
+  type EngineContext,
+  type EngineResult,
+  type EngineShape,
+  type EngineValidator,
+  type Factory,
+  factory,
+  identifyContexts,
+  PathList,
+  type PathStep,
+  type Ptr,
+  type Quad,
+  type Term,
+  toNT,
+  Validator,
+} from '../../src/validation/shacl/worker/engine';
+import { contextId } from '../../src/validation/shacl/worker/report';
+
+// The validation worker reads more of shacl-engine than its README documents: the shapes of the
+// validator, the fields of a shape and of a result, the steps of a path, the pointers of grapoi, the
+// context of a constraint. worker/engine.ts types them; this test checks each typed field on the
+// engine's own objects, so that a version of the engine that drops or renames one fails here and
+// not in a validation (#141). Each table lists every field of its interface: one added to the
+// interface without a line here fails the type check.
+
+type Kind = 'array' | 'boolean' | 'function' | 'object' | 'string' | 'term';
+/** The kind of a field; with `?`, it may be undefined or null, but must be set on one object at least. */
+type Field = Kind | `${Kind}?`;
+
+const TERM = {
+  termType: 'string',
+  value: 'string',
+  language: 'string?',
+  datatype: 'term?',
+} as const satisfies Record<keyof Term, Field>;
+const FACTORY = {
+  namedNode: 'function',
+  blankNode: 'function',
+  literal: 'function',
+  quad: 'function',
+  dataset: 'function',
+} as const satisfies Record<keyof Factory, Field>;
+const PTR = {
+  term: 'term?',
+  terms: 'array',
+  value: 'string?',
+  out: 'function',
+  node: 'function',
+  list: 'function',
+  executeAll: 'function',
+} as const satisfies Record<keyof Ptr, Field>;
+const STEP = {
+  predicates: 'array',
+  quantifier: 'string',
+  start: 'string',
+} as const satisfies Record<keyof PathStep, Field>;
+const VALIDATOR = {
+  shapes: 'object',
+  validate: 'function',
+} as const satisfies Record<keyof EngineValidator, Field>;
+const SHAPE = {
+  ptr: 'object',
+  deactivated: 'boolean?',
+  message: 'array',
+  resolveTargets: 'function',
+} as const satisfies Record<keyof EngineShape, Field>;
+const RESULT = {
+  args: 'object',
+  constraintComponent: 'term',
+  focusNode: 'object',
+  path: 'array?',
+  results: 'array',
+  severity: 'term',
+  shape: 'object',
+  message: 'array',
+  value: 'object?',
+} as const satisfies Record<keyof EngineResult, Field>;
+const CONTEXT = {
+  shape: 'object',
+  focusNode: 'object',
+  valuePaths: 'array?',
+} as const satisfies Record<keyof EngineContext, Field>;
+const CONSTRAINT_CONTEXT = {
+  valueOrNode: 'object',
+  test: 'function',
+} as const satisfies Record<keyof ConstraintContext, Field>;
+
+function kindOf(value: unknown): string {
+  if (Array.isArray(value)) return 'array';
+  if (value !== null && typeof value === 'object' && 'termType' in value) return 'term';
+  return typeof value;
+}
+
+/** Checks the fields of `objects`, getters of their class included, against the table. */
+function expectFields(name: string, objects: readonly object[], fields: Record<string, Field>) {
+  expect(objects.length, `${name}: none to check`).toBeGreaterThan(0);
+  for (const [field, kind] of Object.entries(fields)) {
+    const values = objects.map((object) => {
+      expect(field in object, `${name}.${field}`).toBe(true);
+      return (object as Record<string, unknown>)[field];
+    });
+    const defined = values.filter((value) => value !== undefined && value !== null);
+    if (kind.endsWith('?')) expect(defined.length, `${name}.${field} defined`).toBeGreaterThan(0);
+    else expect(defined.length, `${name}.${field} defined`).toBe(values.length);
+    for (const value of defined)
+      expect(kindOf(value), `${name}.${field}`).toBe(kind.replace('?', ''));
+  }
+}
+
+const EX = 'https://engine-fields.test/';
+const SHAPES = `
+  @prefix sh: <http://www.w3.org/ns/shacl#>. @prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
+  @prefix ex: <${EX}>.
+  ex:S sh:targetNode ex:a; sh:node ex:N; sh:property ex:P.
+  ex:N sh:class ex:C.
+  ex:P sh:path ex:p; sh:minCount 3; sh:pattern "^z"; sh:in ( "x"@en ex:v ); sh:message "A message".
+  ex:D sh:targetNode ex:a; sh:deactivated true; sh:class ex:C.
+  ex:a ex:p "y"@en, ex:v.
+`;
+
+function quads(turtle: string): Quad[] {
+  const term = (t: Term): Term =>
+    t.termType === 'NamedNode'
+      ? factory.namedNode(t.value)
+      : t.termType === 'BlankNode'
+        ? factory.blankNode(t.value)
+        : factory.literal(t.value, t.language || term(t.datatype!));
+  return new Parser()
+    .parse(turtle)
+    .map((q) => factory.quad(term(q.subject), term(q.predicate), term(q.object)));
+}
+
+describe('the objects of shacl-engine', () => {
+  it('have the fields that the validation worker reads', async () => {
+    const contexts: EngineContext[] = [];
+    identifyContexts(function (this: EngineContext, options) {
+      contexts.push(this);
+      return contextId.call(this, options);
+    });
+    const constraintContexts: ConstraintContext[] = [];
+    const compiled: EngineShape[] = [];
+    const dataset = factory.dataset(quads(SHAPES));
+    const validator = new Validator(dataset, {
+      factory,
+      details: true,
+      // The worker replaces the engine's sh:pattern this way.
+      validations: [
+        [
+          factory.namedNode(`${SH}pattern`),
+          (shape) => {
+            compiled.push(shape);
+            return {
+              generic: (context) => {
+                constraintContexts.push(context);
+                context.test(false, factory.namedNode(`${SH}PatternConstraintComponent`), {
+                  args: {},
+                  message: [factory.literal('Value does not match')],
+                  value: context.valueOrNode,
+                });
+              },
+            };
+          },
+        ],
+      ],
+    });
+    const targetContext = { focusNode: new PathList({ dataset, factory }) };
+    const shapes = [...validator.shapes.values()];
+    const targets = await Promise.all(shapes.map((shape) => shape.resolveTargets(targetContext)));
+    const { results } = await validator.validate({ dataset });
+    const nested = results.flatMap((result) => result.results);
+
+    expectFields('factory', [factory], FACTORY);
+    expectFields('validator', [validator], VALIDATOR);
+    expect(typeof validator.shapes.values).toBe('function');
+    expectFields('shape', shapes, SHAPE);
+    expect(
+      Object.fromEntries(shapes.map((shape) => [shape.ptr.value, shape.deactivated ?? false])),
+    ).toMatchObject({ [`${EX}S`]: false, [`${EX}D`]: true });
+    expectFields('result', [...results, ...nested], RESULT);
+    expectFields(
+      'step',
+      results.flatMap((result) => result.path ?? []),
+      STEP,
+    );
+    expectFields(
+      'pointer',
+      [
+        ...targets,
+        ...results.map((result) => result.focusNode),
+        ...results.flatMap((result) => (result.value ? [result.value] : [])),
+      ],
+      PTR,
+    );
+    expectFields(
+      'shape pointer',
+      shapes.map((shape) => shape.ptr),
+      PTR,
+    );
+    expectFields('context', contexts, CONTEXT);
+    expectFields('constraint context', constraintContexts, CONSTRAINT_CONTEXT);
+    expectFields(
+      // A literal, which has all four.
+      'literal',
+      results.flatMap((result) =>
+        result.value?.term.termType === 'Literal' ? [result.value.term] : [],
+      ),
+      TERM,
+    );
+
+    // What the worker does with them: the targets, a path from the focus node, a list, a message.
+    expect(targets.flatMap((target) => target.terms.map(toNT))).toContain(`<${EX}a>`);
+    const minCount = results.find((r) =>
+      r.constraintComponent.value.endsWith('MinCountConstraintComponent'),
+    );
+    expect(minCount!.focusNode.executeAll(minCount!.path!).terms.map(toNT).sort()).toEqual([
+      `"y"@en`,
+      `<${EX}v>`,
+    ]);
+    const list = compiled[0]!.ptr.out([factory.namedNode(`${SH}in`)]).list();
+    expect([...list!].map((item) => toNT(item.term!))).toEqual([`"x"@en`, `<${EX}v>`]);
+    expect(minCount!.message.map((message) => message.value)).toEqual(['A message']);
+    expect(nested.map((result) => result.constraintComponent.value)).toContain(
+      `${SH}ClassConstraintComponent`,
+    );
+  });
+});

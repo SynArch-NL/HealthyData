@@ -24,7 +24,7 @@ import {
   validationLock,
 } from '../../src/validation/shacl/core-dataset';
 import { termKey } from '../../src/validation/shacl/core-incremental';
-import { SHACL_NAMESPACE } from '../../src/validation/shacl/core-read-patterns';
+import { SHACL_NAMESPACE } from '../../src/validation/shacl/shacl.constants';
 import { CoreValidationService } from '../../src/validation/shacl/core-validation.service';
 
 type Triple = Pick<

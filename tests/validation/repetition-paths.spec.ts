@@ -81,7 +81,7 @@ const service = new CoreValidationService(
 );
 afterAll(async () => service.onModuleDestroy());
 
-const LONG = `https://example.org/${'q'.repeat(200_000)}`;
+const LONG = `https://example.org/${'q'.repeat(1_000_000)}`;
 
 describe('a repetition path', () => {
   // The shape and the data of the issue, with a literal at the far end, which only a walk that
@@ -113,7 +113,8 @@ describe('a repetition path', () => {
       '(ex:a ex:b [sh:zeroOrMorePath ex:p])',
     ],
     // The mark of the step hashes each term once: the 3,000 paths of the pointer share the edge of
-    // a predicate of 200,000 characters, which a mark of the terms' full texts repeated 3,000 times.
+    // a predicate of 1,000,000 characters. A mark of the terms' full texts repeated it 3,000 times,
+    // and one that hashed it for each path took 9 s.
     [
       'a sequence whose 3,000 branches share an edge of a long predicate',
       `ex:n0 <${LONG}> ex:m. ` +

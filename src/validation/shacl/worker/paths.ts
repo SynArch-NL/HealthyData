@@ -52,8 +52,9 @@ function isRepetition(
   return true;
 }
 
-// The digest of a term, worked out once for each term object: paths that share an edge share its
-// terms, so a long IRI is hashed once, however many paths lead through it.
+// The digest of a term, worked out once for each term object. The mark and the step's sets of nodes
+// use it: paths that share an edge share its terms, so a long IRI is read once, however many paths
+// of the pointer lead through it or end at it.
 const digests = new WeakMap<Term, string>();
 function digestOf(term: Term): string {
   let digest = digests.get(term);
@@ -113,7 +114,7 @@ export function takeStep(
   const paths: GraphPath[] = [];
   for (const from of this.ptrs) {
     const node = from.term!,
-      key = keyOf(node);
+      key = digestOf(node);
     const marked = from.extend(
       new Edge({ dataset: from.dataset, start, end, quad: factory.quad(node, mark, node) }),
     );
@@ -134,7 +135,7 @@ export function takeStep(
             null,
           )) {
             const term = quad[end],
-              termKey = keyOf(term);
+              termKey = digestOf(term);
             if (reached.has(termKey)) continue;
             reached.add(termKey);
             const edge: GraphEdge = new Edge({ dataset: from.dataset, start, end, quad });

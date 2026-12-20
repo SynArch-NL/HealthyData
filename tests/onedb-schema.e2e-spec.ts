@@ -2,12 +2,14 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { TestingModule } from '@nestjs/testing';
+import type { Client } from 'pg';
 import { Test } from '@nestjs/testing';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { ConfigModule } from '../src/config/config.module';
 import { DatabaseModule } from '../src/infrastructure/db/database.module';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
+import { ONE_DB_VALUE_MAPPINGS } from '../src/infrastructure/onedb-values/one-db-value.mapping';
 import {
   asRole,
   assertDisposableTestConnection,
@@ -18,24 +20,8 @@ import {
   resetOneDbTestData,
 } from './onedb-test-db';
 
-const DT_TABLES = [
-  'dtShort',
-  'dtInt',
-  'dtLong',
-  'dtDecimal',
-  'dtInteger',
-  'dtFloat',
-  'dtDouble',
-  'dtDate',
-  'dtTime',
-  'dtDateTime',
-  'dtString',
-  'dtBoolean',
-  'dtBinary',
-  'dtIri',
-  'dtTypedLiteral',
-  'dtLangString',
-];
+/** The typed value tables, as the storage mapping derives them from the registry (#140). */
+const DT_TABLES = ONE_DB_VALUE_MAPPINGS.map((mapping) => mapping.tableName);
 
 /**
  * `sql/OneDB Postgres.sql` is applied again to existing databases: by the stack's `schema` service
@@ -137,7 +123,10 @@ describe('applying the OneDB schema again', () => {
     ).toMatch(/^BEGIN;[^]*\nCOMMIT;$/);
   });
 
-  it('fills the datatype catalog of an empty database', async () => {
+  // The storage mapping gives each row of the registry and each term kind its table (#140): the
+  // catalog and the tables of the schema file are the ones it names, with the column types it casts
+  // its array parameters to.
+  it('fills the datatype catalog of an empty database with the tables of the storage mapping', async () => {
     const client = await connectAsSuperuser();
     try {
       await assertDisposableTestConnection((sql) => client.query(sql));
@@ -145,16 +134,53 @@ describe('applying the OneDB schema again', () => {
       await client.query('BEGIN');
       await client.query('CREATE SCHEMA empty_database; SET LOCAL search_path TO empty_database');
       await client.query(schemaStatements());
-      const { rows } = await client.query<{ value: string }>(
-        'SELECT "value" FROM "dataTypes" ORDER BY "id"',
-      );
-      expect(rows.map((row) => row.value)).toEqual(DT_TABLES);
+      expect(await catalogOf(client)).toEqual(expectedCatalog());
     } finally {
       await client.query('ROLLBACK');
       await client.end();
     }
   });
+
+  it('has the catalog and the value columns of the storage mapping in the test database', async () => {
+    const client = await connectAsSuperuser();
+    try {
+      expect(await catalogOf(client)).toEqual(expectedCatalog());
+    } finally {
+      await client.end();
+    }
+  });
 });
+
+/** Each table of the storage mapping: its row of the catalog, and the type of its value column. */
+function expectedCatalog(): string[] {
+  return ONE_DB_VALUE_MAPPINGS.map(
+    (mapping) =>
+      `${mapping.dataTypeId} ${mapping.dataType} ${mapping.tableName} ${mapping.columnType}`,
+  );
+}
+
+/**
+ * Each row of the `dataTypes` catalog in the schema of the search path, with its table and the
+ * type of the table's value column, written as the storage mapping casts to it.
+ */
+async function catalogOf(client: Client): Promise<string[]> {
+  const { rows } = await client.query<{ row: string }>(
+    `SELECT concat_ws(' ', d."id", d."value", c.relname, t."name") AS "row"
+     FROM "dataTypes" AS d
+     LEFT JOIN pg_class AS c
+       ON c.relname = d."value" AND c.relnamespace = to_regnamespace(current_schema())
+     LEFT JOIN pg_attribute AS a ON a.attrelid = c.oid AND a.attname = 'value'
+     LEFT JOIN LATERAL (
+       SELECT CASE format_type(a.atttypid, NULL)
+         WHEN 'time without time zone' THEN 'time'
+         WHEN 'timestamp without time zone' THEN 'timestamp'
+         ELSE format_type(a.atttypid, NULL)
+       END AS "name"
+     ) AS t ON true
+     ORDER BY d."id"`,
+  );
+  return rows.map((row) => row.row);
+}
 
 function schemaSql(): string {
   return readFileSync(join(process.cwd(), 'sql', 'OneDB Postgres.sql'), 'utf8');

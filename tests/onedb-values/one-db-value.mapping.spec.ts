@@ -1,16 +1,17 @@
 import { describe, expect, it } from 'vitest';
 
-import {
-  LITERAL_DATATYPES,
-  parseLiteralValue,
-  TYPED_LITERAL_DATATYPES,
-} from '../../src/domain/datatypes/literal-datatypes';
+import { schemaTables } from '../../scripts/check-documents.mjs';
+import { LITERAL_DATATYPES, parseLiteralValue } from '../../src/domain/datatypes/literal-datatypes';
 import type { ValueStorageInput } from '../../src/infrastructure/onedb-values/one-db-value.types';
 import {
   getOneDbValueMappingByDataTypeId,
   ONE_DB_VALUE_MAPPINGS,
   resolveOneDbWriteMapping,
 } from '../../src/infrastructure/onedb-values/one-db-value.mapping';
+import {
+  LITERAL_TABLES,
+  TERM_KIND_TABLES,
+} from '../../src/infrastructure/onedb-values/one-db-value.tables';
 
 /** A lexical form of each literal datatype of the registry. */
 const SAMPLES: Record<string, string> = {
@@ -46,41 +47,59 @@ const TABLES: Record<string, string> = {
   'xsd:float': 'dtFloat',
   'xsd:date': 'dtDate',
   'xsd:time': 'dtTime',
+  'xsd:anyURI': 'dtTypedLiteral',
   'xsd:dateTime': 'dtDateTime',
   'xsd:hexBinary': 'dtBinary',
-  'xsd:anyURI': 'dtTypedLiteral',
 };
 
 describe('OneDB value mapping', () => {
+  // The ids and names are those of the databases in use: the schema file's catalog
+  // (tests/onedb-schema.e2e-spec.ts compares it with the mapping).
   it('exposes the supported OneDB datatype ids used by the typed-value layer', () => {
+    const table = (dataTypeId: number, tableName: string, columnType: string) => ({
+      dataTypeId,
+      dataType: tableName,
+      tableName,
+      columnType,
+    });
     expect(ONE_DB_VALUE_MAPPINGS).toEqual([
-      { dataTypeId: 1, dataType: 'dtShort', tableName: 'dtShort' },
-      { dataTypeId: 2, dataType: 'dtInt', tableName: 'dtInt' },
-      { dataTypeId: 3, dataType: 'dtLong', tableName: 'dtLong' },
-      { dataTypeId: 4, dataType: 'dtDecimal', tableName: 'dtDecimal' },
-      { dataTypeId: 5, dataType: 'dtInteger', tableName: 'dtInteger' },
-      { dataTypeId: 6, dataType: 'dtFloat', tableName: 'dtFloat' },
-      { dataTypeId: 7, dataType: 'dtDouble', tableName: 'dtDouble' },
-      { dataTypeId: 8, dataType: 'dtDate', tableName: 'dtDate' },
-      { dataTypeId: 9, dataType: 'dtTime', tableName: 'dtTime' },
-      { dataTypeId: 10, dataType: 'dtDateTime', tableName: 'dtDateTime' },
-      { dataTypeId: 11, dataType: 'dtString', tableName: 'dtString' },
-      { dataTypeId: 12, dataType: 'dtBoolean', tableName: 'dtBoolean' },
-      { dataTypeId: 13, dataType: 'dtBinary', tableName: 'dtBinary' },
-      { dataTypeId: 14, dataType: 'dtIri', tableName: 'dtIri' },
+      table(1, 'dtShort', 'smallint'),
+      table(2, 'dtInt', 'integer'),
+      table(3, 'dtLong', 'bigint'),
+      table(4, 'dtDecimal', 'numeric'),
+      table(5, 'dtInteger', 'numeric'),
+      table(6, 'dtFloat', 'real'),
+      table(7, 'dtDouble', 'double precision'),
+      table(8, 'dtDate', 'date'),
+      table(9, 'dtTime', 'time'),
+      table(10, 'dtDateTime', 'timestamp'),
+      table(11, 'dtString', 'text'),
+      table(12, 'dtBoolean', 'boolean'),
+      table(13, 'dtBinary', 'bytea'),
+      table(14, 'dtIri', 'text'),
       {
-        dataTypeId: 15,
-        dataType: 'dtTypedLiteral',
-        tableName: 'dtTypedLiteral',
+        ...table(15, 'dtTypedLiteral', 'text'),
         qualifier: { column: 'datatypeId', lookupTable: 'literalDatatypes', field: 'datatype' },
       },
       {
-        dataTypeId: 16,
-        dataType: 'dtLangString',
-        tableName: 'dtLangString',
+        ...table(16, 'dtLangString', 'text'),
         qualifier: { column: 'languageTagId', lookupTable: 'languageTags', field: 'language' },
       },
     ]);
+  });
+
+  it('names the tables of the schema file: those of the mapping, their lookup tables and the core', () => {
+    expect(new Set(schemaTables())).toEqual(
+      new Set([
+        'dataTypes',
+        'valueList',
+        'Triples',
+        ...ONE_DB_VALUE_MAPPINGS.flatMap((mapping) => [
+          mapping.tableName,
+          ...(mapping.qualifier ? [mapping.qualifier.lookupTable] : []),
+        ]),
+      ]),
+    );
   });
 
   it('maps language-tagged literals to dtLangString with their tag, which the parse gave in lower case', () => {
@@ -122,6 +141,7 @@ describe('OneDB value mapping', () => {
         dataTypeId: 15,
         dataType: 'dtTypedLiteral',
         tableName: 'dtTypedLiteral',
+        columnType: 'text',
         qualifier: { column: 'datatypeId', lookupTable: 'literalDatatypes', field: 'datatype' },
       },
       rawValue: 'https://example.org/x',
@@ -201,9 +221,14 @@ describe('OneDB value mapping', () => {
 
   // #140: the parse of the datatype checks a value once; the mapping writes what it gives.
   it('maps every row of the registry, by each name of its type, to its table of the mapping', () => {
-    const rows = [...LITERAL_DATATYPES, ...TYPED_LITERAL_DATATYPES];
+    const rows = LITERAL_DATATYPES;
     expect(Object.keys(TABLES)).toEqual(rows.map((datatype) => datatype.prefixed));
+    expect(Object.keys(LITERAL_TABLES)).toEqual(rows.map((datatype) => datatype.prefixed));
     for (const datatype of rows) {
+      // A typed literal of the registry is kept in the table of typed literals, and only it.
+      expect(datatype.storedAs === 'typedLiteral', datatype.prefixed).toBe(
+        LITERAL_TABLES[datatype.prefixed] === TERM_KIND_TABLES.typedLiteral,
+      );
       const value = parseLiteralValue(datatype, SAMPLES[datatype.prefixed]!, 'object');
       for (const type of new Set([datatype.storedAs, ...datatype.legacyNames])) {
         const { mapping } = resolveOneDbWriteMapping({
@@ -224,6 +249,18 @@ describe('OneDB value mapping', () => {
     expect(new Set([...Object.values(TABLES), iri, langString])).toEqual(
       new Set(ONE_DB_VALUE_MAPPINGS.map((mapping) => mapping.tableName)),
     );
+    // A row with a table of its own shares it with no other row, and a table its id with none.
+    const own = rows.filter((datatype) => datatype.storedAs !== 'typedLiteral');
+    expect(new Set(own.map((datatype) => TABLES[datatype.prefixed])).size).toBe(own.length);
+    expect(new Set(ONE_DB_VALUE_MAPPINGS.map((mapping) => mapping.dataTypeId)).size).toBe(
+      ONE_DB_VALUE_MAPPINGS.length,
+    );
+  });
+
+  it('refuses a value of a type that names no table', () => {
+    expect(() =>
+      resolveOneDbWriteMapping({ type: 'gYear', value: '2026' } as unknown as ValueStorageInput),
+    ).toThrow('Unsupported value input');
   });
 
   it('returns undefined for unsupported storage ids at read time', () => {

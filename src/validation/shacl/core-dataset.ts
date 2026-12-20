@@ -5,15 +5,15 @@ import { ValueReadService } from '../../infrastructure/onedb-values/value-read.s
 import { ValueLookupService } from '../../infrastructure/onedb-values/value-lookup.service';
 import { resolveOneDbWriteMapping } from '../../infrastructure/onedb-values/one-db-value.mapping';
 import type { ValueStorageInput } from '../../infrastructure/onedb-values/one-db-value.types';
-import {
-  IRI_TERMS,
-  literalDatatypeOfIri,
-  parseLiteralValue,
-} from '../../domain/datatypes/literal-datatypes';
+import { IRI_TERMS, parseLiteralValue } from '../../domain/datatypes/literal-datatypes';
 import { InvalidValueError } from '../../domain/invalid-value.error';
 import { normalizeLanguageTag } from '../../domain/rdf/rdf-language-tag';
 import { inferRdfSemanticsFromStoredValue } from '../../infrastructure/onedb-values/stored-value-semantics';
-import { rdfDatatypeToIri } from '../../domain/rdf/rdf-datatype-registry';
+import {
+  literalDatatypeOfIri,
+  rdfDatatypeNameToIri,
+  rdfDatatypeToIri,
+} from '../../domain/rdf/rdf-datatype-registry';
 import type { TripleCreateInput } from '../../domain/triples/triple-values';
 import { termKey, UnreadableNode, type GraphReader } from './core-incremental';
 import { listMembers, walkList, type ListGraph } from './rdf-list';
@@ -468,7 +468,8 @@ export class CoreDatasetRepository {
 export function storedTerm(value: StoredValue): CoreTerm {
   const semantics = inferRdfSemanticsFromStoredValue(value);
   const datatype =
-    value.datatype ?? (semantics.rdfDatatype ? rdfDatatypeToIri(semantics.rdfDatatype) : undefined);
+    value.datatype ??
+    (semantics.rdfDatatype ? rdfDatatypeNameToIri(semantics.rdfDatatype) : undefined);
   return {
     type: semantics.rdfTermType,
     value: String(value.rawValue),

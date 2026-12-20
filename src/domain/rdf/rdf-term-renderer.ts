@@ -1,6 +1,6 @@
 import type { RdfTermType, TripleRawValue } from '../triples/triple-values';
 import { percentEncodeRefused } from '../lexical/uri';
-import type { SupportedRdfLiteralDatatype } from './rdf-datatype-registry';
+import { isSupportedRdfLiteralDatatype } from './rdf-datatype-registry';
 
 /**
  * The term of an IRI, between `<` and `>`. HD refuses some characters in new IRIs (ADR 0009), but
@@ -12,10 +12,14 @@ export function iriTerm(iri: string): string {
   return `<${percentEncodeRefused(iri)}>`;
 }
 
+/**
+ * The term of a value in Turtle-like notation. `rdfDatatype` is a prefixed name of the registry or
+ * the absolute IRI of another datatype (`RdfTermSemantics`), which is written as an IRI term.
+ */
 export function buildRdfTerm(
   rawValue: TripleRawValue,
   rdfTermType: RdfTermType,
-  rdfDatatype?: SupportedRdfLiteralDatatype,
+  rdfDatatype?: string,
   language?: string,
 ): string {
   if (rdfTermType === 'iri') {
@@ -26,6 +30,7 @@ export function buildRdfTerm(
     return `${JSON.stringify(String(rawValue))}@${language}`;
   }
 
+  // Turtle's own abbreviations of a boolean and an integer, and of a string without a datatype.
   switch (rdfDatatype) {
     case 'xsd:boolean':
       return rawValue ? 'true' : 'false';
@@ -35,6 +40,8 @@ export function buildRdfTerm(
     case undefined:
       return JSON.stringify(String(rawValue));
     default:
-      return `${JSON.stringify(String(rawValue))}^^${rdfDatatype}`;
+      return `${JSON.stringify(String(rawValue))}^^${
+        isSupportedRdfLiteralDatatype(rdfDatatype) ? rdfDatatype : iriTerm(rdfDatatype)
+      }`;
   }
 }

@@ -4,7 +4,8 @@ import type { SupportedShaclNodeKind } from './shacl-node-kind';
 export interface ShapeAllowedValueDefinition {
   rdfTermType: 'iri' | 'literal';
   rawValue: boolean | number | string;
-  rdfDatatype?: SupportedRdfLiteralDatatype;
+  /** A prefixed name of the registry, or the IRI of another datatype (`RdfTermSemantics`). */
+  rdfDatatype?: string;
   /** The lower-case tag of an `rdf:langString` value. */
   language?: string;
 }

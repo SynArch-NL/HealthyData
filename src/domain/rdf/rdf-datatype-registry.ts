@@ -1,28 +1,40 @@
+import {
+  LANG_STRING_LITERALS,
+  LITERAL_DATATYPES,
+  type LiteralRow,
+} from '../datatypes/literal-datatypes';
 import { InvalidValueError } from '../invalid-value.error';
 
-export const XSD_NAMESPACE = 'http://www.w3.org/2001/XMLSchema#';
-export const RDF_NAMESPACE = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
-export const RDF_LANG_STRING_IRI = `${RDF_NAMESPACE}langString`;
+/** The prefixed name of a datatype the API takes: a row of the registry, or `rdf:langString`. */
+export type SupportedRdfLiteralDatatype =
+  (typeof LITERAL_DATATYPES)[number]['prefixed'] | typeof LANG_STRING_LITERALS.prefixed;
 
-export const SUPPORTED_RDF_LITERAL_DATATYPES = [
-  'xsd:string',
-  'xsd:boolean',
-  'xsd:short',
-  'xsd:int',
-  'xsd:long',
-  'xsd:integer',
-  'xsd:decimal',
-  'xsd:double',
-  'xsd:float',
-  'xsd:date',
-  'xsd:time',
-  'xsd:anyURI',
-  'xsd:dateTime',
-  'xsd:hexBinary',
-  'rdf:langString',
-] as const;
+/**
+ * The literal datatypes that the API takes, by prefixed name: the rows of the registry in their
+ * order, then `rdf:langString`. The Swagger enums list them in this order (#140).
+ */
+export const SUPPORTED_RDF_LITERAL_DATATYPES: readonly SupportedRdfLiteralDatatype[] = [
+  ...LITERAL_DATATYPES.map((row) => row.prefixed),
+  LANG_STRING_LITERALS.prefixed,
+];
 
-export type SupportedRdfLiteralDatatype = (typeof SUPPORTED_RDF_LITERAL_DATATYPES)[number];
+const datatypes: readonly { prefixed: SupportedRdfLiteralDatatype; iri: string }[] = [
+  ...LITERAL_DATATYPES,
+  LANG_STRING_LITERALS,
+];
+const iriOfPrefixed = new Map(datatypes.map(({ prefixed, iri }) => [prefixed as string, iri]));
+const prefixedOfIri = new Map(datatypes.map(({ prefixed, iri }) => [iri, prefixed]));
+/** A datatype as a request names it: its prefixed name, or its IRI in `<…>`. */
+const prefixedOfToken = new Map(
+  datatypes.flatMap(({ prefixed, iri }) => [
+    [prefixed as string, prefixed],
+    [`<${iri}>`, prefixed],
+  ]),
+);
+const rowOfPrefixed = new Map<string, LiteralRow>(
+  LITERAL_DATATYPES.map((row) => [row.prefixed, row]),
+);
+const rowOfIri = new Map<string, LiteralRow>(LITERAL_DATATYPES.map((row) => [row.iri, row]));
 
 export function normalizeRdfDatatype(datatypeToken: string): SupportedRdfLiteralDatatype {
   const normalizedToken = datatypeToken.trim();
@@ -31,79 +43,50 @@ export function normalizeRdfDatatype(datatypeToken: string): SupportedRdfLiteral
     throw new InvalidValueError('RDF literal datatypes must not be empty');
   }
 
-  switch (normalizedToken) {
-    case 'xsd:string':
-    case `<${XSD_NAMESPACE}string>`:
-      return 'xsd:string';
-    case 'xsd:boolean':
-    case `<${XSD_NAMESPACE}boolean>`:
-      return 'xsd:boolean';
-    case 'xsd:short':
-    case `<${XSD_NAMESPACE}short>`:
-      return 'xsd:short';
-    case 'xsd:int':
-    case `<${XSD_NAMESPACE}int>`:
-      return 'xsd:int';
-    case 'xsd:long':
-    case `<${XSD_NAMESPACE}long>`:
-      return 'xsd:long';
-    case 'xsd:integer':
-    case `<${XSD_NAMESPACE}integer>`:
-      return 'xsd:integer';
-    case 'xsd:decimal':
-    case `<${XSD_NAMESPACE}decimal>`:
-      return 'xsd:decimal';
-    case 'xsd:double':
-    case `<${XSD_NAMESPACE}double>`:
-      return 'xsd:double';
-    case 'xsd:float':
-    case `<${XSD_NAMESPACE}float>`:
-      return 'xsd:float';
-    case 'xsd:date':
-    case `<${XSD_NAMESPACE}date>`:
-      return 'xsd:date';
-    case 'xsd:time':
-    case `<${XSD_NAMESPACE}time>`:
-      return 'xsd:time';
-    case 'xsd:anyURI':
-    case `<${XSD_NAMESPACE}anyURI>`:
-      return 'xsd:anyURI';
-    case 'xsd:dateTime':
-    case `<${XSD_NAMESPACE}dateTime>`:
-      return 'xsd:dateTime';
-    case 'xsd:hexBinary':
-    case `<${XSD_NAMESPACE}hexBinary>`:
-      return 'xsd:hexBinary';
-    case 'rdf:langString':
-    case `<${RDF_LANG_STRING_IRI}>`:
-      return 'rdf:langString';
-    default:
-      throw new InvalidValueError(
-        `Unsupported RDF literal datatype ${normalizedToken}. Supported datatypes are ${SUPPORTED_RDF_LITERAL_DATATYPES.join(', ')}`,
-      );
+  const datatype = prefixedOfToken.get(normalizedToken);
+  if (datatype === undefined) {
+    throw new InvalidValueError(
+      `Unsupported RDF literal datatype ${normalizedToken}. Supported datatypes are ${SUPPORTED_RDF_LITERAL_DATATYPES.join(', ')}`,
+    );
   }
+  return datatype;
 }
 
+/** Whether `name` is the prefixed name of a literal datatype that the API takes. */
+export function isSupportedRdfLiteralDatatype(name: string): name is SupportedRdfLiteralDatatype {
+  return iriOfPrefixed.has(name);
+}
+
+/** The IRI of a datatype of the registry: the expansion of its prefixed name. */
 export function rdfDatatypeToIri(datatype: SupportedRdfLiteralDatatype): string {
-  return datatype === 'rdf:langString'
-    ? RDF_LANG_STRING_IRI
-    : `${XSD_NAMESPACE}${datatype.slice('xsd:'.length)}`;
+  const iri = iriOfPrefixed.get(datatype);
+  if (iri === undefined) {
+    throw new Error(`${datatype} is no datatype of the registry`);
+  }
+  return iri;
 }
 
+/**
+ * The IRI of a datatype as `RdfTermSemantics` names it: the expansion of a prefixed name of the
+ * registry, or the absolute IRI of another datatype as it is.
+ */
+export function rdfDatatypeNameToIri(name: string): string {
+  return iriOfPrefixed.get(name) ?? name;
+}
+
+/** The prefixed name of a datatype IRI of the registry, its compaction; `undefined` for another. */
 export function rdfDatatypeIriToPrefixed(iri: string): SupportedRdfLiteralDatatype | undefined {
-  if (iri === RDF_LANG_STRING_IRI) {
-    return 'rdf:langString';
-  }
+  return prefixedOfIri.get(iri);
+}
 
-  if (!iri.startsWith(XSD_NAMESPACE)) {
-    return undefined;
-  }
+/** The row of a prefixed name; `undefined` for `rdf:langString`, which has none. */
+export function literalDatatypeOfPrefixed(
+  prefixed: SupportedRdfLiteralDatatype,
+): LiteralRow | undefined {
+  return rowOfPrefixed.get(prefixed);
+}
 
-  const prefixed = `xsd:${iri.slice(XSD_NAMESPACE.length)}`;
-
-  if (SUPPORTED_RDF_LITERAL_DATATYPES.includes(prefixed as SupportedRdfLiteralDatatype)) {
-    return prefixed as SupportedRdfLiteralDatatype;
-  }
-
-  return undefined;
+/** The row of a datatype IRI; `undefined` for any other datatype. */
+export function literalDatatypeOfIri(iri: string): LiteralRow | undefined {
+  return rowOfIri.get(iri);
 }

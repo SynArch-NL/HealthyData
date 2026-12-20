@@ -107,7 +107,9 @@ function toAllowedValueDefinition(
 
     return {
       rdfTermType: parsed.rdfTermType,
-      rawValue: normalizeAllowedValueRawValue(parsed.type, parsed.value),
+      // The value the parse of its datatype gives; `CoreValidationService.explicit` writes its
+      // lexical form into the shapes graph.
+      rawValue: parsed.value,
       ...(parsed.rdfDatatype ? { rdfDatatype: parsed.rdfDatatype } : {}),
       ...(parsed.language !== undefined ? { language: parsed.language } : {}),
     };
@@ -120,49 +122,5 @@ function toAllowedValueDefinition(
     }
 
     throw error;
-  }
-}
-
-function normalizeAllowedValueRawValue(
-  type:
-    | 'boolean'
-    | 'short'
-    | 'int'
-    | 'long'
-    | 'integer'
-    | 'decimal'
-    | 'numeric'
-    | 'double'
-    | 'float'
-    | 'date'
-    | 'time'
-    | 'dateTime'
-    | 'hexBinary'
-    | 'string'
-    | 'uri'
-    | 'typedLiteral'
-    | 'langString',
-  value: boolean | number | string,
-): boolean | number | string {
-  switch (type) {
-    case 'boolean':
-    case 'short':
-    case 'int':
-    case 'double':
-    case 'float':
-      return value as boolean | number;
-    case 'long':
-    case 'integer':
-    case 'decimal':
-    case 'numeric':
-    case 'date':
-    case 'time':
-    case 'dateTime':
-    case 'hexBinary':
-    case 'string':
-    case 'uri':
-    case 'typedLiteral':
-    case 'langString':
-      return String(value);
   }
 }

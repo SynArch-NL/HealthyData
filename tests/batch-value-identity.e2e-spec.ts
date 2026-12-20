@@ -5,11 +5,11 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { AppModule } from '../src/app.module';
 import { configureHttpApp } from '../src/app.setup';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
+import { parseLiteralValue } from '../src/domain/datatypes/literal-datatypes';
 import {
   literalDatatypeOfLegacyName,
-  parseLiteralValue,
-} from '../src/domain/datatypes/literal-datatypes';
-import type { TripleRawDatatype } from '../src/domain/triples/triple-values';
+  type TripleRawDatatype,
+} from '../src/domain/triples/triple-values';
 import type { ValueStorageInput } from '../src/infrastructure/onedb-values/one-db-value.types';
 import { ValueStorageService } from '../src/infrastructure/onedb-values/value-storage.service';
 import { authenticateAsTestClient } from './auth/test-client.helper';

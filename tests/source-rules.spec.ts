@@ -77,8 +77,7 @@ describe('The rules for the code of src/', () => {
       'ret',
       'shacl-engine',
       'shacl-engine/lib/Context.js',
-      'src/domain/invalid-value.error.ts',
-      'src/domain/rdf/rdf-datatype-registry.ts',
+      'src/domain/rdf/rdf-namespaces.ts',
       `${SHACL}/rdf-list.ts`,
       `${SHACL}/shacl-constructs.ts`,
       `${SHACL}/shacl.constants.ts`,
@@ -101,8 +100,8 @@ describe('The rules for the code of src/', () => {
   it('the SHACL, RDF and XSD namespaces are each declared once', () => {
     expectOnly(namespaces(source), {
       accepted: {
-        'src/domain/rdf/rdf-datatype-registry.ts: rdf:': 'the declaration',
-        'src/domain/rdf/rdf-datatype-registry.ts: xsd:': 'the declaration',
+        'src/domain/rdf/rdf-namespaces.ts: rdf:': 'the declaration',
+        'src/domain/rdf/rdf-namespaces.ts: xsd:': 'the declaration',
         [`${SHACL}/shacl.constants.ts: sh:`]: 'the declaration',
       },
     });

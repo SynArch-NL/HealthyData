@@ -2,19 +2,21 @@ import { BadRequestException } from '@nestjs/common';
 
 import {
   IRI_TERMS,
-  literalDatatypeOfLegacyName,
-  literalDatatypeOfPrefixed,
   parseLiteralValue,
-  type LiteralDatatype,
+  type LiteralRow,
   type LiteralValue,
 } from '../../domain/datatypes/literal-datatypes';
 import { LEXICAL_PATTERNS, trimXsdWhitespace } from '../../domain/datatypes/lexical-patterns';
-import { normalizeRdfDatatype } from '../../domain/rdf/rdf-datatype-registry';
+import {
+  literalDatatypeOfPrefixed,
+  normalizeRdfDatatype,
+} from '../../domain/rdf/rdf-datatype-registry';
 import { normalizeLanguageTag } from '../../domain/rdf/rdf-language-tag';
-import type {
-  RdfTermType,
-  TripleRawDatatype,
-  TripleValueInput,
+import {
+  literalDatatypeOfLegacyName,
+  type RdfTermType,
+  type TripleRawDatatype,
+  type TripleValueInput,
 } from '../../domain/triples/triple-values';
 
 interface TripleBodyComponentInput {
@@ -319,7 +321,7 @@ export function parseLegacyComponent(
 
 /** A literal of `datatype`, parsed by its row of the registry, as every input style does (#140). */
 function literalInput(
-  datatype: LiteralDatatype,
+  datatype: LiteralRow,
   value: LiteralValue,
   fieldName: string,
 ): TripleValueInput {

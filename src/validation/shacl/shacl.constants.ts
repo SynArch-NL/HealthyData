@@ -1,9 +1,9 @@
-import { RDF_NAMESPACE, XSD_NAMESPACE } from '../../domain/rdf/rdf-datatype-registry';
+import { RDF_NAMESPACE, XSD_NAMESPACE } from '../../domain/rdf/rdf-namespaces';
 
 /**
  * The IRIs of the validation, for the typed code and the validation worker alike. The SHACL
  * namespace is declared here, the RDF and XSD namespaces with the datatypes
- * (`rdf-datatype-registry.ts`); the other modules take them from here.
+ * (`src/domain/rdf/rdf-namespaces.ts`); the other modules take them from here.
  */
 export const SHACL_NAMESPACE = 'http://www.w3.org/ns/shacl#';
 export { RDF_NAMESPACE, XSD_NAMESPACE };

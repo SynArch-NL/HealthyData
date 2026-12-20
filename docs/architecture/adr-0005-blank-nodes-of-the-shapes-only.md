@@ -2,7 +2,7 @@
 
 - Status: accepted (2026-11-24)
 - Date: 2026-11-24
-- Related: [#115](https://github.com/SynArch-NL/HealthyData/issues/115), [#75](https://github.com/SynArch-NL/HealthyData/issues/75), [ADR 0001](adr-0001-authentication-and-authorization.md) (`shapes:write`), [ADR 0002](adr-0002-one-table-per-rdf-term-kind.md), `src/validation/shacl/core-worker-source.ts` (`shapeStructure`)
+- Related: [#115](https://github.com/SynArch-NL/HealthyData/issues/115), [#75](https://github.com/SynArch-NL/HealthyData/issues/75), [ADR 0001](adr-0001-authentication-and-authorization.md) (`shapes:write`), [ADR 0002](adr-0002-one-table-per-rdf-term-kind.md), `src/validation/shacl/worker/shapes.ts` (`shapeStructure`)
 
 ## Context
 

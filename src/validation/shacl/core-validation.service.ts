@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { boundedText, escapeLogText } from '../../common/log-text';
 import { type ChildProcess, spawn } from 'node:child_process';
+import { dirname, extname, join } from 'node:path';
 import { APP_CONFIG } from '../../config/config.constants';
 import { DatabaseService, type QueryExecutor } from '../../infrastructure/db/database.service';
 import type { AppConfig } from '../../config/env.schema';
@@ -23,19 +24,25 @@ import {
   UnreadableNode,
   type DatasetChange,
 } from './core-incremental';
+import { analyzeShapes, isShapeChange, type ReadModel } from './core-read-patterns';
+import { STRUCTURE_PREDICATES, UNSUPPORTED_CONSTRUCTS } from './shacl-constructs';
 import {
-  analyzeShapes,
-  isShapeChange,
   RDF_FIRST,
+  RDF_NIL,
   RDF_REST,
-  SHACL_NAMESPACE,
-  type ReadModel,
-} from './core-read-patterns';
-import { coreWorkerSource } from './core-worker-source';
+  RDF_TYPE,
+  RDF_NAMESPACE as RDF,
+  SH_NODE_SHAPE_URI,
+  SHACL_NAMESPACE as SH,
+  XSD_INTEGER,
+  XSD_NAMESPACE as XSD,
+  XSD_STRING,
+} from './shacl.constants';
 import type { ShapeDefinition } from './shape-definition';
 import type { ShapeValidationResult } from './validation.types';
 import { ValidationFailedException } from './validation.exception';
 import { ENGINE_FAILURE_MESSAGE, validationUnavailable } from './validation-errors';
+import type { StructureChange, WorkerRequest, WorkerResponse } from './worker/protocol';
 
 @Injectable()
 export class CoreValidationService implements OnModuleDestroy {
@@ -58,19 +65,7 @@ export class CoreValidationService implements OnModuleDestroy {
       engineVersion: '1.1.3',
       profile: 'SHACL Core 1.0',
       storage: 'OneDB triples',
-      unsupported: [
-        'SHACL-SPARQL',
-        'SHACL-JS',
-        'SHACL-AF',
-        'network imports',
-        'recursive shapes',
-        'sh:qualifiedValueShapesDisjoint true',
-        'sh:flags other than i, m and s',
-        'sh:pattern with a repeated part that holds a varying quantifier, more than 25 varying quantifiers, or lookbehind',
-        'sh:languageIn tags with upper-case letters',
-        'sh:languageIn wildcard *',
-        'property paths with an operator around another operator or a sequence, a sequence inside a sequence, or rdf:nil as the whole path',
-      ],
+      unsupported: [...UNSUPPORTED_CONSTRUCTS],
       incrementalValidation: this.config.SHACL_INCREMENTAL_VALIDATION,
       limits: {
         mutationTimeoutMs: this.config.SHACL_MUTATION_TIMEOUT_MS,
@@ -141,12 +136,7 @@ export class CoreValidationService implements OnModuleDestroy {
         stored ?? (await this.datasets.read(executor, this.config.SHACL_MAX_DATA_TRIPLES));
       return this.validate(
         [...before.filter((triple) => !deleted.has(triple.id)), ...change.inserted],
-        false,
-        undefined,
-        undefined,
-        false,
-        undefined,
-        plannedStructure(change),
+        { change: plannedStructure(change) },
       );
     }
     return this.validateChange(executor, change, true, plannedStructure(change));
@@ -199,7 +189,7 @@ export class CoreValidationService implements OnModuleDestroy {
     }
     if (focus.length === 0)
       return { valid: true, conforms: true, errors: [], warnings: [], appliedShapeIds: [] };
-    return this.validate(subgraph, false, shapes.triples, undefined, false, focus);
+    return this.validate(subgraph, { explicitShapes: shapes.triples, focus });
   }
 
   /** Validates the stored dataset; with incremental validation on, it keeps the shapes it found. */
@@ -214,12 +204,7 @@ export class CoreValidationService implements OnModuleDestroy {
       : undefined;
     const result = await this.validate(
       await this.datasets.read(executor, this.config.SHACL_MAX_DATA_TRIPLES),
-      audit,
-      undefined,
-      undefined,
-      fingerprint !== undefined,
-      undefined,
-      change,
+      { audit, inspect: fingerprint !== undefined, ...(change ? { change } : {}) },
     );
     return this.keepShapes(result, fingerprint, []);
   }
@@ -242,7 +227,7 @@ export class CoreValidationService implements OnModuleDestroy {
       ...change.inserted,
     ];
     return this.keepShapes(
-      await this.validate(after, false, undefined, undefined, true, undefined, structure),
+      await this.validate(after, { inspect: true, change: structure }),
       fingerprint,
       [...change.deleted, ...change.inserted],
     );
@@ -265,12 +250,10 @@ export class CoreValidationService implements OnModuleDestroy {
 
   async resolved(subject: string, executor?: QueryExecutor): Promise<ShapeValidationResult> {
     // The worker reports the subject's results only, and takes valid and conforms from them.
-    return this.validate(
-      await this.datasets.read(executor, this.config.SHACL_MAX_DATA_TRIPLES),
-      true,
-      undefined,
+    return this.validate(await this.datasets.read(executor, this.config.SHACL_MAX_DATA_TRIPLES), {
+      audit: true,
       subject,
-    );
+    });
   }
 
   async explicit(
@@ -279,14 +262,11 @@ export class CoreValidationService implements OnModuleDestroy {
     executor?: QueryExecutor,
   ): Promise<ShapeValidationResult> {
     const data = await this.datasets.read(executor, this.config.SHACL_MAX_DATA_TRIPLES);
-    const RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#',
-      SH = 'http://www.w3.org/ns/shacl#',
-      XSD = 'http://www.w3.org/2001/XMLSchema#';
     if (
       !data.some(
         (t) =>
           t.subject.value === subject &&
-          t.predicate.value === RDF + 'type' &&
+          t.predicate.value === RDF_TYPE &&
           t.object.value === shape.targetClass,
       )
     )
@@ -315,7 +295,7 @@ export class CoreValidationService implements OnModuleDestroy {
       p: string,
       o: string,
       literal = false,
-      datatype = XSD + 'string',
+      datatype = XSD_STRING,
       language?: string,
     ) =>
       shapes.push({
@@ -326,7 +306,7 @@ export class CoreValidationService implements OnModuleDestroy {
           ? { type: 'literal', value: o, datatype, ...(language !== undefined ? { language } : {}) }
           : { type: 'iri', value: o },
       });
-    add(shape.id, RDF + 'type', SH + 'NodeShape');
+    add(shape.id, RDF_TYPE, SH_NODE_SHAPE_URI);
     add(shape.id, SH + 'targetNode', subject);
     for (const [i, property] of shape.properties.entries()) {
       const id = shape.id + '/property/' + i;
@@ -341,42 +321,41 @@ export class CoreValidationService implements OnModuleDestroy {
           );
       for (const name of ['minCount', 'maxCount'] as const)
         if (property[name] !== undefined)
-          add(id, SH + name, String(property[name]), true, XSD + 'integer');
+          add(id, SH + name, String(property[name]), true, XSD_INTEGER);
       if (property.in) {
-        add(id, SH + 'in', property.in.length ? id + '/list/0' : RDF + 'nil');
+        add(id, SH + 'in', property.in.length ? id + '/list/0' : RDF_NIL);
         property.in.forEach((value, index) => {
           const node = id + '/list/' + index;
           add(
             node,
-            RDF + 'first',
+            RDF_FIRST,
             String(value.rawValue),
             value.rdfTermType === 'literal',
-            value.rdfDatatype?.replace(/^xsd:/, XSD).replace(/^rdf:/, RDF) ?? XSD + 'string',
+            value.rdfDatatype?.replace(/^xsd:/, XSD).replace(/^rdf:/, RDF) ?? XSD_STRING,
             value.language,
           );
           add(
             node,
-            RDF + 'rest',
-            index + 1 === property.in!.length ? RDF + 'nil' : id + '/list/' + (index + 1),
+            RDF_REST,
+            index + 1 === property.in!.length ? RDF_NIL : id + '/list/' + (index + 1),
           );
         });
       }
     }
-    return this.validate(data, true, shapes);
+    return this.validate(data, { audit: true, explicitShapes: shapes });
   }
 
-  /**
-   * `change`, for a write, lets the worker refuse a write that makes stored list or path triples
-   * part of the shapes (#163); only its triples that can shape the structure are sent.
-   */
+  /** Validates `triples` in the validation process, one validation at a time. */
   validate(
     triples: CoreTriple[],
-    audit = false,
-    explicitShapes?: CoreTriple[],
-    subject?: string,
-    inspect = false,
-    focus?: readonly CoreTerm[],
-    change?: StructureChange,
+    {
+      audit = false,
+      explicitShapes,
+      subject,
+      inspect = false,
+      focus,
+      change,
+    }: ValidateOptions = {},
   ): Promise<ShapeValidationResult> {
     if (triples.length > this.config.SHACL_MAX_DATA_TRIPLES)
       return Promise.reject(
@@ -412,10 +391,7 @@ export class CoreValidationService implements OnModuleDestroy {
           worker.off('error', onError);
           worker.off('close', onClose);
         };
-        const onMessage = (response: {
-          result?: ShapeValidationResult;
-          error?: { code: string; message: string };
-        }) => {
+        const onMessage = (response: WorkerResponse) => {
           cleanup();
           if (response.error)
             reject(
@@ -463,20 +439,18 @@ export class CoreValidationService implements OnModuleDestroy {
         // A process that could not start for lack of file descriptors has no channel, and its
         // `error` event follows; one whose channel has closed ends, and `close` follows.
         if (!worker.connected) return;
-        worker.send(
-          {
-            triples,
-            explicitShapes,
-            subject,
-            inspect,
-            focus,
-            maxResults: this.config.SHACL_MAX_REPORT_RESULTS,
-            ...(change ? { change } : {}),
-          },
-          (error) => {
-            if (error) onError(error, true);
-          },
-        );
+        const request: WorkerRequest = {
+          triples,
+          explicitShapes,
+          subject,
+          inspect,
+          focus,
+          maxResults: this.config.SHACL_MAX_REPORT_RESULTS,
+          ...(change ? { change } : {}),
+        };
+        worker.send(request, (error) => {
+          if (error) onError(error, true);
+        });
       });
     const result = this.queue.then(run, run);
     this.queue = result.catch(() => undefined);
@@ -487,8 +461,8 @@ export class CoreValidationService implements OnModuleDestroy {
    * Starts the validation process and forgets it when it fails or ends between two validations, so
    * that the next one starts another instead of waiting for an answer until its time limit (#216).
    * It is a child process, not a worker thread, so that running out of its heap ends only it
-   * (ADR 0012). It reads the program from its standard input, and gets none of HD's settings. An
-   * `error` without a listener would end HD.
+   * (ADR 0012). It runs the program of `workerProgram`, and gets none of HD's settings. An `error`
+   * without a listener would end HD.
    */
   private startWorker(): ChildProcess {
     const worker = spawn(
@@ -496,10 +470,10 @@ export class CoreValidationService implements OnModuleDestroy {
       [
         `--max-old-space-size=${this.config.SHACL_WORKER_MAX_OLD_GENERATION_MB}`,
         `--stack-size=${WORKER_STACK_KB}`,
-        '-',
+        ...workerProgram(),
       ],
       {
-        stdio: ['pipe', 'ignore', 'pipe', 'ipc'],
+        stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
         serialization: 'advanced',
         env: workerEnvironment(process.env),
       },
@@ -508,9 +482,6 @@ export class CoreValidationService implements OnModuleDestroy {
     this.errorOutput.set(worker, output);
     worker.stderr?.setEncoding('utf8');
     worker.stderr?.on('data', (chunk: string) => output.add(chunk));
-    // A process that ends before it has read its program closes the pipe: its end says why.
-    worker.stdin?.on('error', () => undefined);
-    worker.stdin?.end(coreWorkerSource);
     const ended = (reason: string) => {
       if (this.worker !== worker) return;
       this.worker = undefined;
@@ -542,26 +513,39 @@ export class CoreValidationService implements OnModuleDestroy {
   }
 }
 
-// The predicates that shape the structure of the shapes' lists and paths, as the worker's
-// STRUCTURE_PREDICATES.
-const STRUCTURE_PREDICATES = new Set([
-  RDF_FIRST,
-  RDF_REST,
-  ...[
-    'path',
-    'in',
-    'and',
-    'or',
-    'xone',
-    'languageIn',
-    'ignoredProperties',
-    'inversePath',
-    'alternativePath',
-    'zeroOrMorePath',
-    'oneOrMorePath',
-    'zeroOrOnePath',
-  ].map((name) => SHACL_NAMESPACE + name),
-]);
+/** What a validation is, beside its triples. */
+export interface ValidateOptions {
+  /** An audit or a legacy route, with the time limit of an audit. */
+  readonly audit?: boolean;
+  /** The shapes to validate against, instead of those among the triples. */
+  readonly explicitShapes?: CoreTriple[];
+  /** Only this subject's results count (the resolved route). */
+  readonly subject?: string;
+  /** Whether the result has the shape triples, which incremental validation keeps. */
+  readonly inspect?: boolean;
+  /** The focus nodes of an incremental validation, which validates these alone. */
+  readonly focus?: readonly CoreTerm[];
+  /**
+   * For a write, lets the worker refuse a write that makes stored list or path triples part of the
+   * shapes (#163); only its triples that can shape the structure are sent.
+   */
+  readonly change?: StructureChange;
+}
+
+/**
+ * How the validation process runs its program (`worker/main.ts`), compiled with the rest of HD: the
+ * build runs `worker/main.js` beside this file. When HD runs from its TypeScript sources (`npm run
+ * dev` and the tests), the process runs `worker/main.ts` through `@swc-node/register`, the hook of
+ * `npm run dev`, which Node finds from the working directory, as it does for `npm run dev`.
+ */
+export function workerProgram(file = __filename): string[] {
+  const source = extname(file) === '.ts';
+  const main = join(dirname(file), 'worker', source ? 'main.ts' : 'main.js');
+  return source ? ['--require', '@swc-node/register', main] : [main];
+}
+
+/** The predicates that shape the structure of the shapes' lists and paths. */
+const STRUCTURE = new Set(STRUCTURE_PREDICATES);
 
 /**
  * A write as the caller made it: the deleted triples, the IDs of the inserted ones, and
@@ -573,20 +557,8 @@ export interface WrittenChange {
   readonly since: string;
 }
 
-/**
- * What the worker needs to refuse a takeover of list or path triples (#163): the deleted triples
- * that can shape the structure of the shapes, the IDs of the inserted triples (the worker finds
- * them among the validated ones), and the IDs of those the write created, rather than stored ones
- * it sent again.
- */
-interface StructureChange {
-  readonly deleted: readonly CoreTriple[];
-  readonly inserted: readonly string[];
-  readonly created: readonly string[];
-}
-
 function structureTriples(triples: readonly CoreTriple[]): CoreTriple[] {
-  return triples.filter((triple) => STRUCTURE_PREDICATES.has(triple.predicate.value));
+  return triples.filter((triple) => STRUCTURE.has(triple.predicate.value));
 }
 
 /**

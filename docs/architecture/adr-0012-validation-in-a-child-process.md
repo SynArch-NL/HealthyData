@@ -1,8 +1,8 @@
 # ADR 0012: The validation runs in a child process of HD
 
-- Status: accepted (2026-12-19)
+- Status: accepted (2026-12-19; decision 1 amended 2026-12-20, [#141](https://github.com/SynArch-NL/HealthyData/issues/141): the process runs the program from its own file)
 - Date: 2026-12-19
-- Related: [#248](https://github.com/SynArch-NL/HealthyData/issues/248), `src/validation/shacl/core-validation.service.ts`, `src/validation/shacl/core-worker-source.ts`, [README, "SHACL Core validation"](../../README.md#shacl-core-validation), [ADR 0010](adr-0010-reference-production-image.md)
+- Related: [#248](https://github.com/SynArch-NL/HealthyData/issues/248), `src/validation/shacl/core-validation.service.ts`, `src/validation/shacl/worker/main.ts`, [README, "SHACL Core validation"](../../README.md#shacl-core-validation), [ADR 0010](adr-0010-reference-production-image.md)
 
 ## Context
 
@@ -20,7 +20,7 @@ Every client of that HD lost it until it was restarted.
    - the heap of `SHACL_WORKER_MAX_OLD_GENERATION_MB` (`--max-old-space-size`);
    - the stack of a worker thread (`--stack-size=3904`: Node's 4 MiB less the 192 KiB at which V8 stops).
 
-   The process reads the program from its standard input and gets each validation over the IPC channel, with V8's serialization, as a worker thread's port did. It handles one message per turn of its event loop.
+   The process runs the program of `src/validation/shacl/worker/main.ts`, compiled with the rest of HD, from its file: the build runs `worker/main.js` beside the compiled service; from the TypeScript sources, in `npm run dev` and the tests, it runs `worker/main.ts` through `@swc-node/register`, the hook that `npm run dev` runs HD with, which Node finds from the working directory. (Until 2026-12-20 the program was JavaScript in a string, which the process read from its standard input.) It gets each validation over the IPC channel, with V8's serialization, as a worker thread's port did. It handles one message per turn of its event loop.
 2. **Everything else stays.** There is one process, with the same queue, time limits, report limits and capabilities, and the setting keeps its name.
 3. **A process that ends during a validation answers by why it ended:**
    - out of its heap, which V8 writes to its standard error: `503` `ValidationResourceLimit`;
@@ -41,7 +41,7 @@ Every client of that HD lost it until it was restarted.
 - **Running out of the heap aborts the child.** V8 ends it with `SIGABRT`. A system that keeps core dumps writes one for each such validation, of about the heap's size, with the validated data in it. The Docker stack sets HD's core limit to 0 (`ulimits: core: 0`); an installation that keeps core dumps does the same for HD.
 - **The container runs a second `node` process.** It runs only while HD runs, and only after the first validation. The image's first process is still `node dist/src/main.js` ([ADR 0010](adr-0010-reference-production-image.md)).
 - **The child's stack relies on the operating system.** Its main thread needs at least about 4 MiB of stack. Linux gives 8 MiB by default (`ulimit -s`), and so does the container runtime of the Docker stack; an image sets no such limit. There, shapes nested as deep as in the worker thread validate: 5,000 nested `sh:node` shapes, while 6,000 answer an engine failure in both. With a smaller system stack, a deeper validation ends the child instead of failing in the engine; HD still answers `503`.
-- **The program is still JavaScript in a string** ([#141](https://github.com/SynArch-NL/HealthyData/issues/141)). It now uses `process.on('message')` and `process.send`.
+- **The program is typed code, which the process runs from its file** (amended 2026-12-20, [#141](https://github.com/SynArch-NL/HealthyData/issues/141)). It was JavaScript in a string, so that its imports of the ESM-only engine stayed native ESM imports in the CommonJS build. Node 22 loads an ESM-only package through `require`, so the program imports the engine as the rest of HD imports its packages, and the compiler checks it with the rest. A file is what a child process runs without a build step of its own: from the sources the process needs the hook that compiles TypeScript, which is a development dependency, there wherever the sources are, and adds about 0.2 s to its start; the build and the reference image run JavaScript, without the hook. It uses `process.on('message')` and `process.send`.
 
 ## Options considered
 

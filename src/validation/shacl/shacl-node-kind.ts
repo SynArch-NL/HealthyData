@@ -1,3 +1,5 @@
+import { SHACL_NAMESPACE } from './shacl.constants';
+
 export const SUPPORTED_SHACL_NODE_KINDS = [
   'sh:IRI',
   'sh:Literal',
@@ -8,8 +10,6 @@ export const SUPPORTED_SHACL_NODE_KINDS = [
 ] as const;
 
 export type SupportedShaclNodeKind = (typeof SUPPORTED_SHACL_NODE_KINDS)[number];
-
-const SHACL_NAMESPACE = 'http://www.w3.org/ns/shacl#';
 
 export function shaclNodeKindIriToPrefixed(iri: string): SupportedShaclNodeKind | undefined {
   switch (iri) {

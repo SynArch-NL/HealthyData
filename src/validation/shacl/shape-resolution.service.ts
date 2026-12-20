@@ -3,7 +3,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import type { QueryExecutor } from '../../infrastructure/db/database.service';
 import type { ShapeDefinition } from './shape-definition';
 import { SHAPE_CATALOG, type ShapeCatalog } from './shape-catalog';
-import { RDF_TYPE_PREDICATE_URI } from './shacl.constants';
+import { RDF_TYPE } from './shacl.constants';
 import type { SubjectValidationGraph } from './validation.types';
 
 @Injectable()
@@ -35,7 +35,7 @@ function getSubjectClassIris(graph: SubjectValidationGraph): string[] {
   for (const triple of graph.triples) {
     if (
       triple.predicate.rdfTermType === 'iri' &&
-      triple.predicate.rawValue === RDF_TYPE_PREDICATE_URI &&
+      triple.predicate.rawValue === RDF_TYPE &&
       triple.object.rdfTermType === 'iri' &&
       typeof triple.object.rawValue === 'string'
     ) {

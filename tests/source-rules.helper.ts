@@ -315,21 +315,15 @@ export function patternCopies(
 
 // ------------------------------------------------------------------------------------ line width
 
-const WORKER = 'src/validation/shacl/core-worker-source.ts';
-
 /**
- * Lines of src/, and of the program of the validation worker (`workerProgram`), longer than `width`
- * characters that are long for more than a string, a template (with its substitutions) or a
- * regular expression, which the formatter leaves as they are: those that are longer also without
- * the characters of those, and those with a comment that ends beyond the width. What is left is a
- * comment or code the formatter did not format. One line per violation: the file and the start of
- * the line.
+ * Lines of src/ longer than `width` characters that are long for more than a string, a template
+ * (with its substitutions) or a regular expression, which the formatter leaves as they are: those
+ * that are longer also without the characters of those, and those with a comment that ends beyond
+ * the width. What is left is a comment or code the formatter did not format. One line per
+ * violation: the file and the start of the line.
  */
 export function longLines(source: Source, width: number): string[] {
-  const program = workerProgram(source);
-  return [...source.files, ...(program ? [program] : [])]
-    .flatMap((file) => longLinesOf(file, width))
-    .sort();
+  return source.files.flatMap((file) => longLinesOf(file, width)).sort();
 }
 
 function longLinesOf(file: ts.SourceFile, width: number): string[] {
@@ -379,47 +373,6 @@ function longLinesOf(file: ts.SourceFile, width: number): string[] {
     start = end + 1;
   }
   return found;
-}
-
-/**
- * The program of the validation worker, which is JavaScript in a `String.raw` template of the
- * worker's source file (#141 makes it code of its own), as a file of its own: each substitution
- * becomes a name of the same length, so that each line is as long as in the source file. The
- * template is the one of `coreWorkerSource`, as `scripts/format-worker.mts` finds it.
- */
-export function workerProgram(source: Source): ts.SourceFile | undefined {
-  const file = source.files.find((candidate) => pathOf(candidate.fileName) === WORKER);
-  if (!file) return undefined;
-  let found: ts.TemplateLiteral | undefined;
-  walk(file, (node) => {
-    if (
-      ts.isVariableDeclaration(node) &&
-      node.name.getText(file) === 'coreWorkerSource' &&
-      node.initializer &&
-      ts.isTaggedTemplateExpression(node.initializer) &&
-      node.initializer.tag.getText(file) === 'String.raw'
-    )
-      found = node.initializer.template;
-  });
-  const template = found;
-  if (!template) throw new Error(`${WORKER}: the String.raw template of coreWorkerSource is gone`);
-  const start = template.getStart(file) + 1;
-  let text = file.text.slice(start, template.end - 1);
-  if (ts.isTemplateExpression(template)) {
-    const ranges = template.templateSpans.map((span, index): [number, number] => [
-      (index === 0 ? template.head : template.templateSpans[index - 1]!.literal).end - 2 - start,
-      span.literal.getStart(file) + 1 - start,
-    ]);
-    for (const [index, [from, to]] of [...ranges.entries()].reverse())
-      text = text.slice(0, from) + `$${index}`.padEnd(to - from, '$') + text.slice(to);
-  }
-  return ts.createSourceFile(
-    join(ROOT, `${WORKER} (the program of the worker)`),
-    text,
-    ts.ScriptTarget.Latest,
-    true,
-    ts.ScriptKind.JS,
-  );
 }
 
 // ------------------------------------------------------------------------------------------ logs

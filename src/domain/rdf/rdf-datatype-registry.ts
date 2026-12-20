@@ -1,7 +1,7 @@
 import { InvalidValueError } from '../invalid-value.error';
 
 export const XSD_NAMESPACE = 'http://www.w3.org/2001/XMLSchema#';
-const RDF_NAMESPACE = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
+export const RDF_NAMESPACE = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
 export const RDF_LANG_STRING_IRI = `${RDF_NAMESPACE}langString`;
 
 export const SUPPORTED_RDF_LITERAL_DATATYPES = [

@@ -12,6 +12,11 @@ import {
   type GraphReader,
 } from '../../src/validation/shacl/core-incremental';
 import { analyzeShapes, isShapeChange } from '../../src/validation/shacl/core-read-patterns';
+import {
+  SHACL_CORE_CONSTRUCTS,
+  SHACL_CORE_PARAMETERS,
+  type ShaclCoreParameter,
+} from '../../src/validation/shacl/shacl-constructs';
 import { CoreValidationService } from '../../src/validation/shacl/core-validation.service';
 import { ValidationFailedException } from '../../src/validation/shacl/validation.exception';
 import type { ShapeValidationResult } from '../../src/validation/shacl/validation.types';
@@ -175,6 +180,19 @@ const fact = (id: string, s: string, p: string, o: string, literal = false): Cor
     ? { type: 'literal', value: o, datatype: XSD + 'string' }
     : { type: 'iri', value: EX + o },
 });
+
+/**
+ * A change of a valid dataset that touches what one SHACL Core parameter reads: the shapes with the
+ * parameter, the stored data, the triples it deletes (by `ex:` subject and predicate, `a` for
+ * `rdf:type`), the triples it inserts, and whether the dataset after it is valid.
+ */
+interface ConstructSample {
+  readonly shapes: string;
+  readonly data: string;
+  readonly deletes?: readonly [subject: string, predicate: string];
+  readonly insert?: string;
+  readonly valid: boolean;
+}
 
 describe('incremental validation is equivalent to full validation', () => {
   const config = (incremental: boolean) =>
@@ -377,7 +395,7 @@ describe('incremental validation is equivalent to full validation', () => {
     // The cases must exercise both outcomes, and take the incremental path: of the two incremental
     // validations per case (dry run and written), at least three in four validate a subgraph, which one
     // that falls back to a full validation or finds no affected node does not.
-    const subgraphs = validate.mock.calls.filter((call) => call[5] !== undefined).length;
+    const subgraphs = validate.mock.calls.filter((call) => call[1]?.focus !== undefined).length;
     validate.mockRestore();
     expect(compared).toBeGreaterThan(4000);
     expect(invalidChanges).toBeGreaterThan(500);
@@ -978,4 +996,359 @@ describe('incremental validation is equivalent to full validation', () => {
     );
     expect(focus).toHaveLength(2);
   });
+
+  // One sample per parameter of the description of the supported constructs (shacl-constructs.ts),
+  // whose change touches what the parameter reads: past the focus node where it reads there. A
+  // parameter added to the description without a sample fails the type check and the first test,
+  // and one whose reads the description does not model fails its own (#141).
+  const A = 'ex:S sh:targetClass ex:A; sh:property';
+  /** A shape on the value node `ex:b` of `ex:r`, for the parameters that read its triples. */
+  const onValueNode = (shape: string) =>
+    `ex:S sh:targetClass ex:A; sh:property [sh:path ex:r; sh:node [${shape}]].`;
+  const SAMPLES = {
+    targetClass: {
+      shapes: 'ex:S sh:targetClass ex:A; sh:property [sh:path ex:p; sh:minCount 1].',
+      data: 'ex:a ex:q ex:x.',
+      insert: 'ex:a a ex:A.',
+      valid: false,
+    },
+    // ex:a keeps a triple: one whose triples are all deleted is #74.
+    targetNode: {
+      shapes: 'ex:S sh:targetNode ex:a; sh:property [sh:path ex:p; sh:minCount 1].',
+      data: 'ex:a ex:p ex:x; ex:q ex:y.',
+      deletes: ['a', 'p'],
+      valid: false,
+    },
+    targetSubjectsOf: {
+      shapes: 'ex:S sh:targetSubjectsOf ex:q; sh:property [sh:path ex:p; sh:minCount 1].',
+      data: 'ex:b ex:r ex:x.',
+      insert: 'ex:a ex:q ex:x.',
+      valid: false,
+    },
+    targetObjectsOf: {
+      shapes: 'ex:S sh:targetObjectsOf ex:q; sh:property [sh:path ex:p; sh:minCount 1].',
+      data: 'ex:b ex:r ex:x.',
+      insert: 'ex:b ex:q ex:a.',
+      valid: false,
+    },
+    node: {
+      shapes: `${A} [sh:path ex:p; sh:node ex:N]. ex:N sh:property [sh:path ex:q; sh:minCount 1].`,
+      data: 'ex:a a ex:A; ex:p ex:v. ex:v ex:q ex:w.',
+      deletes: ['v', 'q'],
+      valid: false,
+    },
+    property: {
+      shapes: `${A} [sh:path ex:p; sh:property [sh:path ex:q; sh:minCount 1]].`,
+      data: 'ex:a a ex:A; ex:p ex:v. ex:v ex:q ex:w.',
+      deletes: ['v', 'q'],
+      valid: false,
+    },
+    not: {
+      shapes: `${A} [sh:path ex:p; sh:not [sh:class ex:C]].`,
+      data: 'ex:a a ex:A; ex:p ex:v.',
+      insert: 'ex:v a ex:C.',
+      valid: false,
+    },
+    and: {
+      shapes: `${A} [sh:path ex:p; sh:and ([sh:class ex:C] [sh:property [sh:path ex:q; sh:minCount 1]])].`,
+      data: 'ex:a a ex:A; ex:p ex:v. ex:v a ex:C; ex:q ex:w.',
+      deletes: ['v', 'q'],
+      valid: false,
+    },
+    or: {
+      shapes: `${A} [sh:path ex:p; sh:or ([sh:class ex:C] [sh:class ex:D])].`,
+      data: 'ex:a a ex:A; ex:p ex:v. ex:v a ex:C.',
+      deletes: ['v', 'a'],
+      valid: false,
+    },
+    xone: {
+      shapes: `${A} [sh:path ex:p; sh:xone ([sh:class ex:C] [sh:class ex:D])].`,
+      data: 'ex:a a ex:A; ex:p ex:v. ex:v a ex:C.',
+      insert: 'ex:v a ex:D.',
+      valid: false,
+    },
+    qualifiedValueShape: {
+      shapes: `${A} [sh:path ex:p; sh:qualifiedValueShape [sh:property [sh:path ex:q; sh:minCount 1]]; sh:qualifiedMinCount 1].`,
+      data: 'ex:a a ex:A; ex:p ex:v. ex:v ex:q ex:w.',
+      deletes: ['v', 'q'],
+      valid: false,
+    },
+    qualifiedMinCount: {
+      shapes: `${A} [sh:path ex:p; sh:qualifiedValueShape [sh:class ex:C]; sh:qualifiedMinCount 1].`,
+      data: 'ex:a a ex:A; ex:p ex:v. ex:v a ex:C.',
+      deletes: ['a', 'p'],
+      valid: false,
+    },
+    qualifiedMaxCount: {
+      shapes: `${A} [sh:path ex:p; sh:qualifiedValueShape [sh:class ex:C]; sh:qualifiedMaxCount 1].`,
+      data: 'ex:a a ex:A; ex:p ex:v, ex:w. ex:v a ex:C.',
+      insert: 'ex:w a ex:C.',
+      valid: false,
+    },
+    // true is refused (ADR 0004); false counts as without it.
+    qualifiedValueShapesDisjoint: {
+      shapes: `${A} [sh:path ex:p; sh:qualifiedValueShape [sh:class ex:C]; sh:qualifiedMinCount 1; sh:qualifiedValueShapesDisjoint false].`,
+      data: 'ex:a a ex:A; ex:p ex:v. ex:v a ex:C.',
+      deletes: ['v', 'a'],
+      valid: false,
+    },
+    class: {
+      shapes: `${A} [sh:path ex:p; sh:class ex:C].`,
+      data: 'ex:a a ex:A; ex:p ex:v. ex:v a ex:C.',
+      deletes: ['v', 'a'],
+      valid: false,
+    },
+    datatype: {
+      shapes: `${A} [sh:path ex:p; sh:datatype xsd:integer].`,
+      data: 'ex:a a ex:A; ex:p 1.',
+      insert: 'ex:a ex:p "x".',
+      valid: false,
+    },
+    nodeKind: {
+      shapes: `${A} [sh:path ex:p; sh:nodeKind sh:IRI].`,
+      data: 'ex:a a ex:A; ex:p ex:v.',
+      insert: 'ex:a ex:p "x".',
+      valid: false,
+    },
+    minCount: {
+      shapes: `${A} [sh:path ex:p; sh:minCount 1].`,
+      data: 'ex:a a ex:A; ex:p ex:v.',
+      deletes: ['a', 'p'],
+      valid: false,
+    },
+    maxCount: {
+      shapes: `${A} [sh:path ex:p; sh:maxCount 1].`,
+      data: 'ex:a a ex:A; ex:p ex:v.',
+      insert: 'ex:a ex:p ex:w.',
+      valid: false,
+    },
+    minExclusive: {
+      shapes: `${A} [sh:path ex:p; sh:minExclusive 1].`,
+      data: 'ex:a a ex:A; ex:p 2.',
+      insert: 'ex:a ex:p 1.',
+      valid: false,
+    },
+    minInclusive: {
+      shapes: `${A} [sh:path ex:p; sh:minInclusive 1].`,
+      data: 'ex:a a ex:A; ex:p 1.',
+      insert: 'ex:a ex:p 0.',
+      valid: false,
+    },
+    maxExclusive: {
+      shapes: `${A} [sh:path ex:p; sh:maxExclusive 1].`,
+      data: 'ex:a a ex:A; ex:p 0.',
+      insert: 'ex:a ex:p 1.',
+      valid: false,
+    },
+    maxInclusive: {
+      shapes: `${A} [sh:path ex:p; sh:maxInclusive 1].`,
+      data: 'ex:a a ex:A; ex:p 1.',
+      insert: 'ex:a ex:p 2.',
+      valid: false,
+    },
+    minLength: {
+      shapes: `${A} [sh:path ex:p; sh:minLength 2].`,
+      data: 'ex:a a ex:A; ex:p "ab".',
+      insert: 'ex:a ex:p "a".',
+      valid: false,
+    },
+    maxLength: {
+      shapes: `${A} [sh:path ex:p; sh:maxLength 2].`,
+      data: 'ex:a a ex:A; ex:p "ab".',
+      insert: 'ex:a ex:p "abc".',
+      valid: false,
+    },
+    flags: {
+      shapes: `${A} [sh:path ex:p; sh:pattern "^a"; sh:flags "i"].`,
+      data: 'ex:a a ex:A; ex:p "A".',
+      insert: 'ex:a ex:p "b".',
+      valid: false,
+    },
+    pattern: {
+      shapes: `${A} [sh:path ex:p; sh:pattern "^a"].`,
+      data: 'ex:a a ex:A; ex:p "ab".',
+      insert: 'ex:a ex:p "b".',
+      valid: false,
+    },
+    languageIn: {
+      shapes: `${A} [sh:path ex:p; sh:languageIn ("en")].`,
+      data: 'ex:a a ex:A; ex:p "x"@en.',
+      insert: 'ex:a ex:p "y"@nl.',
+      valid: false,
+    },
+    uniqueLang: {
+      shapes: `${A} [sh:path ex:p; sh:uniqueLang true].`,
+      data: 'ex:a a ex:A; ex:p "x"@en.',
+      insert: 'ex:a ex:p "y"@en.',
+      valid: false,
+    },
+    hasValue: {
+      shapes: `${A} [sh:path ex:p; sh:hasValue ex:v].`,
+      data: 'ex:a a ex:A; ex:p ex:v.',
+      deletes: ['a', 'p'],
+      valid: false,
+    },
+    in: {
+      shapes: `${A} [sh:path ex:p; sh:in (ex:v ex:w)].`,
+      data: 'ex:a a ex:A; ex:p ex:v.',
+      insert: 'ex:a ex:p ex:x.',
+      valid: false,
+    },
+    equals: {
+      shapes: onValueNode('sh:property [sh:path ex:p; sh:equals ex:q]'),
+      data: 'ex:a a ex:A; ex:r ex:b. ex:b ex:p ex:v; ex:q ex:v.',
+      deletes: ['b', 'q'],
+      valid: false,
+    },
+    disjoint: {
+      shapes: onValueNode('sh:property [sh:path ex:p; sh:disjoint ex:q]'),
+      data: 'ex:a a ex:A; ex:r ex:b. ex:b ex:p ex:v; ex:q ex:w.',
+      insert: 'ex:b ex:q ex:v.',
+      valid: false,
+    },
+    lessThan: {
+      shapes: onValueNode('sh:property [sh:path ex:p; sh:lessThan ex:q]'),
+      data: 'ex:a a ex:A; ex:r ex:b. ex:b ex:p 1; ex:q 2.',
+      insert: 'ex:b ex:q 0.',
+      valid: false,
+    },
+    lessThanOrEquals: {
+      shapes: onValueNode('sh:property [sh:path ex:p; sh:lessThanOrEquals ex:q]'),
+      data: 'ex:a a ex:A; ex:r ex:b. ex:b ex:p 1; ex:q 1.',
+      insert: 'ex:b ex:q 0.',
+      valid: false,
+    },
+    closed: {
+      shapes: onValueNode('sh:closed true; sh:property [sh:path ex:p]'),
+      data: 'ex:a a ex:A; ex:r ex:b. ex:b ex:p ex:v.',
+      insert: 'ex:b ex:q ex:w.',
+      valid: false,
+    },
+    // The type that the change adds is ignored; the other triple is not.
+    ignoredProperties: {
+      shapes: onValueNode(
+        'sh:closed true; sh:ignoredProperties (rdf:type); sh:property [sh:path ex:p]',
+      ),
+      data: 'ex:a a ex:A; ex:r ex:b. ex:b ex:p ex:v.',
+      insert: 'ex:b a ex:B; ex:q ex:w.',
+      valid: false,
+    },
+    deactivated: {
+      shapes: `${A} [sh:path ex:p; sh:minCount 1]. ex:T sh:targetClass ex:A; sh:deactivated true; sh:property [sh:path ex:q; sh:minCount 1].`,
+      data: 'ex:a a ex:A; ex:p ex:v.',
+      deletes: ['a', 'p'],
+      valid: false,
+    },
+    // A warning does not block: the change leaves the dataset valid, with a warning.
+    severity: {
+      shapes: `${A} [sh:path ex:p; sh:minCount 1; sh:severity sh:Warning].`,
+      data: 'ex:a a ex:A; ex:p ex:v.',
+      deletes: ['a', 'p'],
+      valid: true,
+    },
+    message: {
+      shapes: `${A} [sh:path ex:p; sh:minCount 1; sh:message "Needs a p"].`,
+      data: 'ex:a a ex:A; ex:p ex:v.',
+      deletes: ['a', 'p'],
+      valid: false,
+    },
+    name: {
+      shapes: `${A} [sh:path ex:p; sh:minCount 1; sh:name "p"].`,
+      data: 'ex:a a ex:A; ex:p ex:v.',
+      deletes: ['a', 'p'],
+      valid: false,
+    },
+    description: {
+      shapes: `${A} [sh:path ex:p; sh:minCount 1; sh:description "The p"].`,
+      data: 'ex:a a ex:A; ex:p ex:v.',
+      deletes: ['a', 'p'],
+      valid: false,
+    },
+    order: {
+      shapes: `${A} [sh:path ex:p; sh:minCount 1; sh:order 1].`,
+      data: 'ex:a a ex:A; ex:p ex:v.',
+      deletes: ['a', 'p'],
+      valid: false,
+    },
+    group: {
+      shapes: `${A} [sh:path ex:p; sh:minCount 1; sh:group ex:G].`,
+      data: 'ex:a a ex:A; ex:p ex:v.',
+      deletes: ['a', 'p'],
+      valid: false,
+    },
+    defaultValue: {
+      shapes: `${A} [sh:path ex:p; sh:minCount 1; sh:defaultValue ex:v].`,
+      data: 'ex:a a ex:A; ex:p ex:v.',
+      deletes: ['a', 'p'],
+      valid: false,
+    },
+    path: {
+      shapes: `${A} [sh:path ex:p; sh:class ex:C].`,
+      data: 'ex:a a ex:A; ex:p ex:v. ex:v a ex:C.',
+      insert: 'ex:a ex:p ex:w.',
+      valid: false,
+    },
+    inversePath: {
+      shapes: `${A} [sh:path [sh:inversePath ex:p]; sh:minCount 1].`,
+      data: 'ex:a a ex:A. ex:b ex:p ex:a.',
+      deletes: ['b', 'p'],
+      valid: false,
+    },
+    alternativePath: {
+      shapes: `${A} [sh:path [sh:alternativePath (ex:p ex:q)]; sh:minCount 1].`,
+      data: 'ex:a a ex:A; ex:q ex:v.',
+      deletes: ['a', 'q'],
+      valid: false,
+    },
+    zeroOrOnePath: {
+      shapes: `${A} [sh:path (ex:r [sh:zeroOrOnePath ex:p]); sh:class ex:C].`,
+      data: 'ex:a a ex:A; ex:r ex:v. ex:v a ex:C; ex:p ex:w. ex:w a ex:C.',
+      deletes: ['w', 'a'],
+      valid: false,
+    },
+    // Without bound: validated in full.
+    zeroOrMorePath: {
+      shapes: `${A} [sh:path [sh:zeroOrMorePath ex:p]; sh:class ex:C].`,
+      data: 'ex:a a ex:A, ex:C; ex:p ex:v. ex:v a ex:C.',
+      deletes: ['v', 'a'],
+      valid: false,
+    },
+    oneOrMorePath: {
+      shapes: `${A} [sh:path [sh:oneOrMorePath ex:p]; sh:class ex:C].`,
+      data: 'ex:a a ex:A; ex:p ex:v. ex:v a ex:C; ex:p ex:w. ex:w a ex:C.',
+      deletes: ['w', 'a'],
+      valid: false,
+    },
+  } satisfies Record<ShaclCoreParameter, ConstructSample>;
+
+  it('has a sample for each supported SHACL Core parameter', () => {
+    expect(Object.keys(SAMPLES).sort()).toEqual([...SHACL_CORE_PARAMETERS].sort());
+  });
+
+  it.each(SHACL_CORE_PARAMETERS.map((name) => [name] as const))(
+    'agrees on a change of what sh:%s reads',
+    async (name) => {
+      const sample: ConstructSample | undefined = SAMPLES[name];
+      if (!sample) throw new Error(`No sample for sh:${name}`);
+      const shapes = parse(sample.shapes, 1);
+      expect(shapes.some((t) => t.predicate.value === SH + name)).toBe(true);
+      const deletes = (t: CoreTriple) =>
+        sample.deletes !== undefined && about(sample.deletes[0], sample.deletes[1])(t);
+      if (SHACL_CORE_CONSTRUCTS[name].reads === 'unbounded path step') {
+        expect(analyzeShapes(shapes)).toMatchObject({ incremental: false });
+        const data = parse(sample.data, 1000);
+        const result = await throughService([...shapes, ...data], {
+          deleted: data.filter(deletes),
+          inserted: sample.insert ? parse(sample.insert, 2000) : [],
+        });
+        expect(result.audited.valid).toBe(true);
+        expect(result.full.valid).toBe(sample.valid);
+        expect(errorKeys(result.written)).toEqual(errorKeys(result.full));
+        expect(errorKeys(result.planned)).toEqual(errorKeys(result.full));
+      } else {
+        const result = await expectSameErrors(sample.shapes, sample.data, deletes, sample.insert);
+        expect(result.valid).toBe(sample.valid);
+      }
+    },
+  );
 });

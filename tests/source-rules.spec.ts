@@ -15,7 +15,6 @@ import {
   type Source,
   sqlOutsideAdapters,
   unescapedErrorsInLogs,
-  workerProgram,
 } from './source-rules.helper';
 
 // Rules of AGENTS.md that the code of src/ can be checked for without running it (#154). The violations
@@ -72,50 +71,11 @@ describe('The rules for the code of src/', () => {
   });
 
   it('the SHACL, RDF and XSD namespaces are each declared once', () => {
-    const copies = (file: string, ...names: string[]) =>
-      names.map((name) => `${SHACL}/${file}: ${name}`);
     expectOnly(namespaces(source), {
       accepted: {
         'src/domain/rdf/rdf-datatype-registry.ts: rdf:': 'the declaration',
         'src/domain/rdf/rdf-datatype-registry.ts: xsd:': 'the declaration',
         [`${SHACL}/shacl.constants.ts: sh:`]: 'the declaration',
-      },
-      known: {
-        '#141': [
-          ...copies(
-            'core-dataset.ts',
-            'sh:',
-            'rdf:first',
-            'rdf:nil',
-            'rdf:rest',
-            'rdf:type',
-            'xsd:string',
-          ),
-          ...copies('core-incremental.ts', 'xsd:string'),
-          ...copies('core-read-patterns.ts', 'sh:', 'rdf:'),
-          ...copies('core-validation.service.ts', 'sh:', 'rdf:', 'xsd:'),
-          ...copies(
-            'core-worker-source.ts',
-            'sh:',
-            'rdf:',
-            'xsd:',
-            'xsd:boolean',
-            'xsd:integer',
-            'xsd:string',
-            'xsd:string',
-            'xsd:string',
-          ),
-          ...copies('shacl-node-kind.ts', 'sh:'),
-          ...copies('shacl.constants.ts', 'rdf:type'),
-          ...copies(
-            'shape.repository.ts',
-            'rdf:first',
-            'rdf:nil',
-            'rdf:nil',
-            'rdf:rest',
-            'rdf:rest',
-          ),
-        ],
       },
     });
   });
@@ -258,14 +218,6 @@ describe('The rules for the code of src/', () => {
       [`export const j = [`, false],
       [`  '${'a'.repeat(95)}', // ${'b'.repeat(10)}`, true],
       [`];`, false],
-    ];
-    // Lines of the program of a worker, and whether the check of the line width sees them.
-    const PROGRAM_LINES: ReadonlyArray<readonly [line: string, seen: boolean]> = [
-      ['const a = ${JSON.stringify(SHACL_CORE_PARAMETERS)};', false],
-      [`const b = 1; // ${'c'.repeat(100)}`, true],
-      [`// ${'d'.repeat(98)}`, true],
-      [`const c = [${'1, '.repeat(40)}1];`, true],
-      [`const d = '${'e'.repeat(120)}';`, false],
     ];
     const SAMPLES: Record<string, string> = {
       'src/api/width.sample.ts': WIDE_LINES.map(([line]) => line).join('\n'),
@@ -519,26 +471,6 @@ describe('The rules for the code of src/', () => {
       expect(longLines(withSamples, 100).filter((found) => found.includes('width.sample'))).toEqual(
         WIDE_LINES.filter(([, seen]) => seen)
           .map(([line]) => `src/api/width.sample.ts: ${line.trim().slice(0, 60)}`)
-          .sort(),
-      );
-    });
-
-    it('the program of the worker is found in src', () => {
-      expect(workerProgram(source)?.statements.length).toBeGreaterThan(0);
-    });
-
-    it('line width in the program of the worker', () => {
-      const worker = 'src/validation/shacl/core-worker-source.ts';
-      const program = PROGRAM_LINES.map(([line]) => line).join('\n');
-      const sample = loadSource(
-        {
-          [worker]: `export const pattern = String.raw\`\\d+\`;\nexport const coreWorkerSource = String.raw\`\n${program}\n\`;\n`,
-        },
-        source,
-      );
-      expect(longLines(sample, 100).filter((found) => found.startsWith(worker))).toEqual(
-        PROGRAM_LINES.filter(([, seen]) => seen)
-          .map(([line]) => `${worker} (the program of the worker): ${line.trim().slice(0, 60)}`)
           .sort(),
       );
     });

@@ -16,12 +16,27 @@ import { inferRdfSemanticsFromStoredValue } from '../../infrastructure/onedb-val
 import { rdfDatatypeToIri } from '../../domain/rdf/rdf-datatype-registry';
 import type { TripleCreateInput } from '../../domain/triples/triple-values';
 import { termKey, UnreadableNode, type GraphReader } from './core-incremental';
-import { RDF_FIRST, RDF_REST, SHACL_NAMESPACE } from './core-read-patterns';
+import { listMembers, walkList, type ListGraph } from './rdf-list';
 import {
+  LIST_PARAMETERS,
+  LOGICAL_PARAMETERS,
+  PATH_OPERATORS,
   SHACL_CORE_PARAMETERS,
   SHACL_EXTENSION_ROOTS,
   SHACL_REFUSED_CLASSES,
-} from './shacl-core-parameters';
+  SHAPE_REFERENCES,
+} from './shacl-constructs';
+import {
+  OWL_IMPORTS,
+  RDF_FIRST,
+  RDF_REST,
+  RDF_TYPE,
+  RDFS_SUBCLASS_OF,
+  SH_NODE_SHAPE_URI,
+  SH_PROPERTY_SHAPE_URI,
+  SHACL_NAMESPACE,
+  XSD_STRING,
+} from './shacl.constants';
 import { validationUnavailable } from './validation-errors';
 
 /** An RDF term; `language` is the lower-case tag of an `rdf:langString` literal. */
@@ -37,36 +52,12 @@ export const validationLock = 'SELECT pg_advisory_xact_lock(184702, 1)';
 type TripleRow = { id: string; subjectId: string; predicateId: string; objectId: string };
 type StoredValue = Awaited<ReturnType<ValueReadService['readValue']>>;
 
-const SH = 'http://www.w3.org/ns/shacl#';
-const STRING_DATATYPE = 'http://www.w3.org/2001/XMLSchema#string';
+const SH = SHACL_NAMESPACE;
 /** Predicates whose triples belong to shapes or their ontology, besides the sh: terms. */
-const SHAPE_PREDICATES = [
-  'http://www.w3.org/1999/02/22-rdf-syntax-ns#first',
-  'http://www.w3.org/1999/02/22-rdf-syntax-ns#rest',
-  'http://www.w3.org/2000/01/rdf-schema#subClassOf',
-  'http://www.w3.org/2002/07/owl#imports',
-];
+const SHAPE_PREDICATES = [RDF_FIRST, RDF_REST, RDFS_SUBCLASS_OF, OWL_IMPORTS];
 const SELECT_ROWS =
   'SELECT "id"::text, "subjectId"::text, "predicateId"::text, "objectId"::text FROM "Triples"';
-const RDF_TYPE = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type';
-const RDF_NIL = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#nil';
-const RDFS_SUBCLASS_OF = 'http://www.w3.org/2000/01/rdf-schema#subClassOf';
-/** SHACL parameters whose object is a shape. */
-const SHAPE_REFERENCES = ['property', 'node', 'not', 'qualifiedValueShape'].map(
-  (name) => SH + name,
-);
-/** SHACL parameters whose object is an RDF list; for the logical ones its members are shapes. */
-const LIST_PARAMETERS = ['and', 'or', 'xone', 'in', 'languageIn', 'ignoredProperties'].map(
-  (name) => SH + name,
-);
-const LOGICAL_PARAMETERS = new Set(['and', 'or', 'xone'].map((name) => SH + name));
-const PATH_OPERATORS = [
-  'inversePath',
-  'alternativePath',
-  'zeroOrMorePath',
-  'oneOrMorePath',
-  'zeroOrOnePath',
-].map((name) => SH + name);
+const LOGICAL = new Set(LOGICAL_PARAMETERS);
 /**
  * The predicates that make their subject a shape for the validation worker, and its two shape
  * classes.
@@ -74,19 +65,18 @@ const PATH_OPERATORS = [
 const SHAPE_PARAMETERS = new Set(
   [...SHACL_CORE_PARAMETERS, ...SHACL_EXTENSION_ROOTS].map((name) => SH + name),
 );
-const SHAPE_CLASSES = [SH + 'NodeShape', SH + 'PropertyShape'];
+const SHAPE_CLASSES = [SH_NODE_SHAPE_URI, SH_PROPERTY_SHAPE_URI];
 /**
  * Declarations the worker refuses wherever they are stored; their triples are returned as they are.
  */
 const REFUSED_CLASSES = SHACL_REFUSED_CLASSES.map((name) => SH + name);
-const OWL_IMPORTS = 'http://www.w3.org/2002/07/owl#imports';
 
 /** What a node is to the shapes; a node can be several of these at once, and is walked as each. */
 type Role = 'shape' | 'path' | 'list' | 'shape list' | 'path list';
 
 /**
  * The subjects whose triples make up the shapes, from the triples with SHACL, list and subclass
- * predicates: the closure the validation worker's shape check walks (core-worker-source.ts). The
+ * predicates: the closure the validation worker's shape check walks (worker/shapes.ts). The
  * roots are the worker's: a subject with a SHACL Core parameter or a predicate of an unsupported
  * extension, or typed `sh:NodeShape` or `sh:PropertyShape`. Each node is walked once per role,
  * whatever the order of the triples, and with a work list rather than recursion, so deep paths and
@@ -118,17 +108,20 @@ export function shapeNodes(structure: readonly CoreTriple[]): Set<string> {
       work.push([role, node]);
     }
   };
-  const walkList = (head: string, member: Role | undefined) => {
-    const seen = new Set<string>();
-    for (
-      let node: string | undefined = head;
-      node !== undefined && node !== RDF_NIL && !seen.has(node);
-      node = objects(node, RDF_REST)[0]
-    ) {
-      seen.add(node);
-      result.add(node);
-      if (member) for (const first of objects(node, RDF_FIRST)) add(member, first);
-    }
+  const graph: ListGraph<CoreTerm> = {
+    objects: (node, predicate) =>
+      (bySubject.get(node.value) ?? [])
+        .filter((t) => t.predicate.value === predicate)
+        .map((t) => t.object),
+    isLiteral: (term) => term.type === 'literal',
+  };
+  // The nodes the walk reaches, and its members as `member`, as the worker's shapeStructure takes a
+  // list (rdf-list.ts).
+  const list = (head: string, member: Role | undefined) => {
+    const walk = walkList<CoreTerm>({ type: 'iri', value: head }, graph);
+    for (const { node } of walk.nodes) result.add(node.value);
+    if (member)
+      for (const first of listMembers(walk)) if (first.type === 'iri') add(member, first.value);
   };
 
   for (const triple of structure) {
@@ -154,9 +147,9 @@ export function shapeNodes(structure: readonly CoreTriple[]): Set<string> {
 
   for (let next = work.pop(); next; next = work.pop()) {
     const [role, node] = next;
-    if (role === 'list') walkList(node, undefined);
-    else if (role === 'shape list') walkList(node, 'shape');
-    else if (role === 'path list') walkList(node, 'path');
+    if (role === 'list') list(node, undefined);
+    else if (role === 'shape list') list(node, 'shape');
+    else if (role === 'path list') list(node, 'path');
     else if (role === 'path') {
       // An IRI without path triples is a predicate path; a node with rdf:first is a sequence.
       if (objects(node, RDF_FIRST).length > 0) {
@@ -179,7 +172,7 @@ export function shapeNodes(structure: readonly CoreTriple[]): Set<string> {
         const predicate = triple.predicate.value;
         if (SHAPE_REFERENCES.includes(predicate)) add('shape', triple.object.value);
         else if (LIST_PARAMETERS.includes(predicate))
-          add(LOGICAL_PARAMETERS.has(predicate) ? 'shape list' : 'list', triple.object.value);
+          add(LOGICAL.has(predicate) ? 'shape list' : 'list', triple.object.value);
         else if (predicate === SH + 'path') add('path', triple.object.value);
       }
     }
@@ -501,7 +494,7 @@ export function literalStorageInput(term: CoreTerm): ValueStorageInput {
       if (language === undefined) throw new InvalidValueError('not a language tag');
       return { type: 'langString', value: term.value, language };
     }
-    const iri = term.datatype ?? STRING_DATATYPE;
+    const iri = term.datatype ?? XSD_STRING;
     const datatype = literalDatatypeOfIri(iri);
     if (datatype === undefined || datatype.storedAs === 'typedLiteral')
       return {

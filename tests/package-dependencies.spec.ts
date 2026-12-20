@@ -4,7 +4,7 @@ import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 // Bare module specifiers after `from`, `import(`, `require(` and `require.resolve(`, and in a
-// side-effect import, also inside the source of the SHACL worker, which is a string.
+// side-effect import.
 const specifier =
   /(?:\bfrom\s+|\bimport\s*\(\s*|\brequire(?:\.resolve)?\s*\(\s*|^\s*import\s+)['"]([^'"./][^'"]*)['"]/gm;
 const manifest = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8')) as {
@@ -80,7 +80,7 @@ describe('Declared dependencies', () => {
     expect(new Set([...image, ...workflow])).toEqual(new Set([major]));
   });
 
-  it('sees the dynamic imports of the SHACL worker source', () => {
+  it('sees the imports of the SHACL engine in the validation worker', () => {
     const files = importedPackages('src');
     for (const name of [
       'shacl-engine',
@@ -89,10 +89,9 @@ describe('Declared dependencies', () => {
       '@rdfjs/dataset',
       '@rdfjs/to-ntriples',
     ]) {
-      expect(files.get(name)).toContain(
-        join('src', 'validation', 'shacl', 'core-worker-source.ts'),
-      );
+      expect(files.get(name)).toContain(join('src', 'validation', 'shacl', 'worker', 'engine.ts'));
     }
+    expect(files.get('ret')).toContain(join('src', 'validation', 'shacl', 'worker', 'shapes.ts'));
   });
 
   it.each(['grapoi', 'lodash', 'rdf-validation'])(

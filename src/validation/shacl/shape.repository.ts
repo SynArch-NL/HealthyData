@@ -20,7 +20,10 @@ import {
   SH_PATH_PREDICATE_URI,
   SH_PROPERTY_PREDICATE_URI,
   SH_TARGET_CLASS_PREDICATE_URI,
-  RDF_TYPE_PREDICATE_URI,
+  RDF_FIRST,
+  RDF_NIL,
+  RDF_REST,
+  RDF_TYPE,
 } from './shacl.constants';
 import { shaclNodeKindIriToPrefixed } from './shacl-node-kind';
 import type { ShapeCatalog } from './shape-catalog';
@@ -96,10 +99,8 @@ export class ShapeRepository implements ShapeCatalog {
       propertyTriples.push(...listTriples);
       for (const triple of listTriples)
         if (
-          valueIri(values.get(triple.predicateValueListId)) ===
-            'http://www.w3.org/1999/02/22-rdf-syntax-ns#rest' &&
-          valueIri(values.get(triple.objectValueListId)) !==
-            'http://www.w3.org/1999/02/22-rdf-syntax-ns#nil'
+          valueIri(values.get(triple.predicateValueListId)) === RDF_REST &&
+          valueIri(values.get(triple.objectValueListId)) !== RDF_NIL
         )
           pending.push(triple.objectValueListId);
     }
@@ -123,7 +124,7 @@ export class ShapeRepository implements ShapeCatalog {
     const rdfTypePredicateValueListIds = await this.valueLookupService.findMatchingValueListIds(
       {
         type: 'uri',
-        value: RDF_TYPE_PREDICATE_URI,
+        value: RDF_TYPE,
       },
       executor,
     );
@@ -253,27 +254,14 @@ function buildPropertyDefinition(
       while (!visited.has(id)) {
         visited.add(id);
         const list = triplesBySubject.get(id) ?? [];
-        const first = matchingTriples(
-          list,
-          'http://www.w3.org/1999/02/22-rdf-syntax-ns#first',
-          values,
-        )[0];
+        const first = matchingTriples(list, RDF_FIRST, values)[0];
         if (!first) {
           if (!result.length) result.push(allowedValue(values.get(id)));
           break;
         }
         result.push(allowedValue(values.get(first.objectValueListId)));
-        const rest = matchingTriples(
-          list,
-          'http://www.w3.org/1999/02/22-rdf-syntax-ns#rest',
-          values,
-        )[0];
-        if (
-          !rest ||
-          valueIri(values.get(rest.objectValueListId)) ===
-            'http://www.w3.org/1999/02/22-rdf-syntax-ns#nil'
-        )
-          break;
+        const rest = matchingTriples(list, RDF_REST, values)[0];
+        if (!rest || valueIri(values.get(rest.objectValueListId)) === RDF_NIL) break;
         id = rest.objectValueListId;
       }
       return result;

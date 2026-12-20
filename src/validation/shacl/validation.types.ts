@@ -1,7 +1,7 @@
 import type { RdfTermSemantics } from '../../domain/rdf/rdf-term-semantics';
 import type { ValueReadResult } from '../../infrastructure/onedb-values/one-db-value.types';
 import type { SupportedShaclNodeKind } from './shacl-node-kind';
-import type { REPORT_CODES } from './validation-errors';
+import type { REPORT_CODES } from './worker/report';
 
 /**
  * The codes of `REPORT_CODES`, `<Name>Violation` for any other component, and the explicit route's

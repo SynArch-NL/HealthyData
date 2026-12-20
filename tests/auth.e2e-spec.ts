@@ -887,8 +887,7 @@ describe('Client authentication and scopes against PostgreSQL', () => {
       ex:report a sh:ValidationReport; sh:conforms true. ex:onto sh:declare ex:decl. ex:decl sh:prefix "ex".`);
 
     const fromWorker =
-      (await core.validate(await datasets.read(db), false, undefined, undefined, true))
-        .shapeTriples ?? [];
+      (await core.validate(await datasets.read(db), { inspect: true })).shapeTriples ?? [];
     const read = await datasets.readShapeTriples(1000, db);
     expect(read.map((triple) => triple.id)).toEqual(
       fromWorker.map((triple) => triple.id).sort((a, b) => Number(a) - Number(b)),

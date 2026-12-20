@@ -1,26 +1,5 @@
 import { ServiceUnavailableException } from '@nestjs/common';
 
-/**
- * The `code` of a report result, by the local name of its SHACL constraint component without
- * `ConstraintComponent`. A component that is not listed reports `<name>Violation`, for example
- * `PatternViolation`; `TargetClassMismatch` is the legacy explicit route's own code. The worker
- * receives this map with its source, so it is the one list (docs/api/api-layer.md lists the codes).
- */
-export const REPORT_CODES = {
-  MinCount: 'MinCountViolation',
-  MaxCount: 'MaxCountViolation',
-  Class: 'ClassMismatch',
-  Datatype: 'DatatypeMismatch',
-  NodeKind: 'NodeKindMismatch',
-  In: 'InViolation',
-} as const;
-
-/**
- * The length of a report's results as JSON, at most: SHACL_MAX_REPORT_RESULTS bounds their number,
- * this their size, since a shape's sh:message and an IRI have no limit of their own.
- */
-export const REPORT_MAX_CHARACTERS = 4_000_000;
-
 /** The codes of a `503` of the validation layer. */
 export type ValidationUnavailableCode =
   'ValidationEngineFailure' | 'ValidationTimeout' | 'ValidationResourceLimit';

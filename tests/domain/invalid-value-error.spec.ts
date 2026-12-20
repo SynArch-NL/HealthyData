@@ -4,10 +4,10 @@ import { BadRequestException, Logger } from '@nestjs/common';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { asHttpError, toHttpErrorSummary } from '../../src/common/errors/http-error.util';
-import { parseEnv } from '../../src/config/env.schema';
 import { InvalidValueError } from '../../src/domain/invalid-value.error';
 import { normalizeAndValidateAbsoluteIri } from '../../src/domain/lexical/uri';
 import { DatabaseService } from '../../src/infrastructure/db/database.service';
+import { testConfig } from '../test-config.helper';
 
 // The domain refuses a value with InvalidValueError, not with Nest's exceptions (#143). HD answers it
 // as the 400 that the API used to throw: the same status, message and payload.
@@ -44,17 +44,7 @@ describe("the domain's refusal of a value", () => {
 
   it('rolls a transaction back and is answered as 400, not as a failed transaction', async () => {
     const error = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
-    const service = new DatabaseService(
-      parseEnv({
-        DB_HOST: 'test',
-        DB_NAME: 'test',
-        DB_USER: 'test',
-        DB_SSL_MODE: 'disable',
-        NODE_ENV: 'test',
-        TLS_MODE: 'off',
-        AUTH_DISABLED: 'true',
-      }),
-    );
+    const service = new DatabaseService(testConfig());
     const queries: string[] = [];
     const client = Object.assign(new EventEmitter(), {
       query: async (sql: string) => {

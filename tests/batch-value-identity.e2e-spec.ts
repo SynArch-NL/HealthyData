@@ -1,9 +1,6 @@
-import { Test } from '@nestjs/testing';
-import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
+import { type NestFastifyApplication } from '@nestjs/platform-fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { AppModule } from '../src/app.module';
-import { configureHttpApp } from '../src/app.setup';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
 import { parseLiteralValue } from '../src/domain/datatypes/literal-datatypes';
 import {
@@ -12,13 +9,8 @@ import {
 } from '../src/domain/triples/triple-values';
 import type { ValueStorageInput } from '../src/infrastructure/onedb-values/one-db-value.types';
 import { ValueStorageService } from '../src/infrastructure/onedb-values/value-storage.service';
-import { authenticateAsTestClient } from './auth/test-client.helper';
-import {
-  configureOneDbTestEnv,
-  ensureOneDbTestDatabase,
-  ensureOneDbTestSchema,
-  resetOneDbTestData,
-} from './onedb-test-db';
+import { resetOneDbTestData } from './onedb-test-db';
+import { startTestApp } from './test-app.helper';
 
 /** The storage input that the parse of a legacy type gives for a lexical form, as the API passes it. */
 const parsed = (type: TripleRawDatatype, form: string): ValueStorageInput =>
@@ -35,17 +27,9 @@ describe('A batch with two spellings of one value', () => {
   let values: ValueStorageService;
 
   beforeAll(async () => {
-    configureOneDbTestEnv();
-    await ensureOneDbTestDatabase();
-    const module = await Test.createTestingModule({ imports: [AppModule.forRoot()] }).compile();
-    app = module.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
-    configureHttpApp(app, { enableSwagger: false });
-    authenticateAsTestClient(app);
-    await app.init();
-    await app.getHttpAdapter().getInstance().ready();
-    db = module.get(DatabaseService);
-    values = module.get(ValueStorageService);
-    await ensureOneDbTestSchema(db);
+    const started = await startTestApp();
+    ({ app, db } = started);
+    values = started.module.get(ValueStorageService);
   });
   beforeEach(async () => {
     await resetOneDbTestData(db);

@@ -6,9 +6,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DatabaseService } from '../../src/infrastructure/db/database.service';
 import type { CoreDatasetRepository, CoreTriple } from '../../src/validation/shacl/core-dataset';
 import { CoreValidationService } from '../../src/validation/shacl/core-validation.service';
-import { parseEnv } from '../../src/config/env.schema';
 import { validationUnavailable } from '../../src/validation/shacl/validation-errors';
 import { Parser, type Term } from 'n3';
+import { testConfig } from '../test-config.helper';
 
 const SH = 'http://www.w3.org/ns/shacl#';
 const EX = 'https://generic.test/';
@@ -37,14 +37,7 @@ function dataset(turtle: string): CoreTriple[] {
 }
 const services: CoreValidationService[] = [];
 function service(env: Record<string, string> = {}, stored: CoreTriple[] = []) {
-  const config = parseEnv({
-    DB_HOST: 'test',
-    DB_NAME: 'test',
-    DB_USER: 'test',
-    DB_SSL_MODE: 'disable',
-    NODE_ENV: 'test',
-    TLS_MODE: 'off',
-    AUTH_DISABLED: 'true',
+  const config = testConfig({
     ...env,
   });
   const datasets = { read: vi.fn(async () => stored) } as unknown as CoreDatasetRepository;

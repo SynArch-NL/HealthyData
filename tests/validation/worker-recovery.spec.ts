@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DatabaseService } from '../../src/infrastructure/db/database.service';
 import type { CoreDatasetRepository, CoreTriple } from '../../src/validation/shacl/core-dataset';
 import { CoreValidationService } from '../../src/validation/shacl/core-validation.service';
-import { parseEnv } from '../../src/config/env.schema';
+import { testConfig } from '../test-config.helper';
 
 // After a timeout, a crash or an exit of the worker during a validation, HD answers 503 and the next
 // validation runs in a new worker (#135). A worker that stops between two validations is replaced as well,
@@ -46,14 +46,7 @@ function engine(timeoutMs: number): CoreValidationService {
   const service = new CoreValidationService(
     {} as CoreDatasetRepository,
     {} as DatabaseService,
-    parseEnv({
-      DB_HOST: 'test',
-      DB_NAME: 'test',
-      DB_USER: 'test',
-      DB_SSL_MODE: 'disable',
-      NODE_ENV: 'test',
-      TLS_MODE: 'off',
-      AUTH_DISABLED: 'true',
+    testConfig({
       SHACL_MUTATION_TIMEOUT_MS: String(timeoutMs),
     }),
   );

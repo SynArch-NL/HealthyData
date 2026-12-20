@@ -1,18 +1,11 @@
-import { Test } from '@nestjs/testing';
-import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
+import { type NestFastifyApplication } from '@nestjs/platform-fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { AppModule } from '../src/app.module';
-import { configureHttpApp } from '../src/app.setup';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
 import { CoreValidationService } from '../src/validation/shacl/core-validation.service';
-import { authenticateAsTestClient } from './auth/test-client.helper';
-import {
-  configureOneDbTestEnv,
-  ensureOneDbTestDatabase,
-  ensureOneDbTestSchema,
-  resetOneDbTestData,
-} from './onedb-test-db';
+import { resetOneDbTestData } from './onedb-test-db';
+import { startTestApps } from './test-app.helper';
+import { iri } from './triple-terms.helper';
 
 /*
  * Every write route takes the validation lock, so concurrent writes that each conform on their own
@@ -36,7 +29,6 @@ const HOLD_MS = 150;
 
 type Term = { term: string };
 type TripleBody = { subject: Term; predicate: Term; object: Term };
-const iri = (value: string): Term => ({ term: `<${value}>` });
 const triple = (s: string, p: string, o: Term): TripleBody => ({
   subject: iri(s),
   predicate: iri(p),
@@ -97,9 +89,7 @@ describe.each([false, true])('the validation lock, incremental validation %s', (
   const assertWritten = CoreValidationService.prototype.assertWritten;
 
   beforeAll(async () => {
-    configureOneDbTestEnv();
     process.env.SHACL_INCREMENTAL_VALIDATION = String(incremental);
-    await ensureOneDbTestDatabase();
     vi.spyOn(CoreValidationService.prototype, 'assertWritten').mockImplementation(async function (
       this: CoreValidationService,
       ...args: Parameters<CoreValidationService['assertWritten']>
@@ -107,17 +97,9 @@ describe.each([false, true])('the validation lock, incremental validation %s', (
       await hold.wait();
       return assertWritten.apply(this, args);
     });
-    for (let instance = 0; instance < 2; instance += 1) {
-      const module = await Test.createTestingModule({ imports: [AppModule.forRoot()] }).compile();
-      const app = module.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
-      configureHttpApp(app, { enableSwagger: false });
-      authenticateAsTestClient(app);
-      await app.init();
-      await app.getHttpAdapter().getInstance().ready();
-      apps.push(app);
-      db ??= module.get(DatabaseService);
-    }
-    await ensureOneDbTestSchema(db);
+    const started = await startTestApps(2);
+    apps.push(...started.map(({ app }) => app));
+    db = started[0]!.db;
   });
 
   beforeEach(async () => {

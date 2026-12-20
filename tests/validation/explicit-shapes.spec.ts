@@ -2,13 +2,13 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { Parser, type Term } from 'n3';
 
 import type { DatabaseService } from '../../src/infrastructure/db/database.service';
-import { parseEnv } from '../../src/config/env.schema';
 import type { CoreDatasetRepository, CoreTriple } from '../../src/validation/shacl/core-dataset';
 import { CoreValidationService } from '../../src/validation/shacl/core-validation.service';
 import type {
   ShapeDefinition,
   ShapePropertyDefinition,
 } from '../../src/validation/shacl/shape-definition';
+import { testConfig } from '../test-config.helper';
 
 // The legacy JSON shape of `POST /validation/subjects/:id`, as `CoreValidationService.explicit` gives it to
 // the SHACL engine: each constraint of the format, and the subject as its only target.
@@ -38,15 +38,7 @@ let stored: CoreTriple[] = [];
 const core = new CoreValidationService(
   { read: async () => stored } as unknown as CoreDatasetRepository,
   {} as DatabaseService,
-  parseEnv({
-    DB_HOST: 'test',
-    DB_NAME: 'test',
-    DB_USER: 'test',
-    DB_SSL_MODE: 'disable',
-    NODE_ENV: 'test',
-    TLS_MODE: 'off',
-    AUTH_DISABLED: 'true',
-  }),
+  testConfig(),
 );
 afterAll(async () => core.onModuleDestroy());
 

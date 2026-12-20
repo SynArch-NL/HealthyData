@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,36 +15,12 @@ import {
   pgVerifiedName,
 } from '../../src/infrastructure/db/pg-ssl-options';
 import { configurationWarnings, parseEnv } from '../../src/config/env.schema';
+import { certificateFiles, selfSigned } from '../test-certificates.helper';
 
 const dir = mkdtempSync(join(tmpdir(), 'hd-pg-ssl-'));
 
 /** A self-signed certificate and its key, generated for the test. */
-function generate(name: string): { cert: string; key: string } {
-  const cert = join(dir, `${name}.crt`);
-  const key = join(dir, `${name}.key`);
-  execFileSync(
-    'openssl',
-    [
-      'req',
-      '-x509',
-      '-newkey',
-      'ec',
-      '-pkeyopt',
-      'ec_paramgen_curve:P-256',
-      '-nodes',
-      '-keyout',
-      key,
-      '-out',
-      cert,
-      '-days',
-      '1',
-      '-subj',
-      `/CN=${name}`,
-    ],
-    { stdio: 'ignore' },
-  );
-  return { cert, key };
-}
+const generate = (name: string) => selfSigned(certificateFiles(dir, name), name);
 
 const root = generate('root');
 const client = generate('onedb');

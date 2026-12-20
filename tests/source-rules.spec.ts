@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 
 import { beforeAll, describe, expect, it } from 'vitest';
 
@@ -569,3 +569,27 @@ describe('The rules for the code of src/', () => {
   });
 });
 
+// A spec file takes its certificates from test-certificates.helper.ts and starts HD's application on
+// the test database through test-app.helper.ts, so that a fix in either lands in every suite (#144).
+describe('The spec files and the shared test helpers', () => {
+  const specFiles = readdirSync('tests', { recursive: true, encoding: 'utf8' })
+    .filter((file) => /\.(?:e2e-)?spec\.ts$/.test(file))
+    .map((file) => `tests/${file.replaceAll('\\', '/')}`)
+    .sort();
+  const offending = (test: (text: string) => boolean) =>
+    specFiles.filter((file) => test(readFileSync(file, 'utf8')));
+
+  it('no spec file runs openssl itself', () => {
+    expect(offending((text) => /['"`](?:openssl|-x509)['"`]/.test(text))).toEqual([]);
+  });
+
+  it('no spec file creates an application on the test database itself', () => {
+    expect(
+      offending(
+        (text) =>
+          /\bcreateNestApplication[<(]/.test(text) &&
+          /\b(?:ensureOneDbTestDatabase|configureOneDbTestEnv)\(\)/.test(text),
+      ),
+    ).toEqual([]);
+  });
+});

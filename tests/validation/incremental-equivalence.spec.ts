@@ -20,7 +20,7 @@ import {
 import { CoreValidationService } from '../../src/validation/shacl/core-validation.service';
 import { ValidationFailedException } from '../../src/validation/shacl/validation.exception';
 import type { ShapeValidationResult } from '../../src/validation/shacl/validation.types';
-import { parseEnv } from '../../src/config/env.schema';
+import { testConfig } from '../test-config.helper';
 
 const prefixes =
   '@prefix ex: <https://incremental.test/>. @prefix sh: <http://www.w3.org/ns/shacl#>. @prefix xsd: <http://www.w3.org/2001/XMLSchema#>. @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>. @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>. ';
@@ -196,14 +196,7 @@ interface ConstructSample {
 
 describe('incremental validation is equivalent to full validation', () => {
   const config = (incremental: boolean) =>
-    parseEnv({
-      DB_HOST: 'test',
-      DB_NAME: 'test',
-      DB_USER: 'test',
-      DB_SSL_MODE: 'disable',
-      NODE_ENV: 'test',
-      TLS_MODE: 'off',
-      AUTH_DISABLED: 'true',
+    testConfig({
       SHACL_INCREMENTAL_VALIDATION: String(incremental),
     });
   // Validates triples directly, to build valid datasets and for the read-pattern tests.

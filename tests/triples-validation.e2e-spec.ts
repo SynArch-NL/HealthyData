@@ -1,41 +1,18 @@
-import { Test } from '@nestjs/testing';
-import { FastifyAdapter, NestFastifyApplication } from '@nestjs/platform-fastify';
+import { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { Parser } from 'n3';
 
-import { AppModule } from '../src/app.module';
-import { configureHttpApp } from '../src/app.setup';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
-import { authenticateAsTestClient } from './auth/test-client.helper';
-import {
-  configureOneDbTestEnv,
-  ensureOneDbTestDatabase,
-  ensureOneDbTestSchema,
-  resetOneDbTestData,
-} from './onedb-test-db';
+import { resetOneDbTestData } from './onedb-test-db';
+import { startTestApp } from './test-app.helper';
 
 describe('Triples API SHACL validation', () => {
   let app!: NestFastifyApplication;
   let databaseService!: DatabaseService;
 
   beforeAll(async () => {
-    configureOneDbTestEnv();
     // Fails, like every suite that needs PostgreSQL, when it is unreachable.
-    await ensureOneDbTestDatabase();
-
-    const testingModule = await Test.createTestingModule({
-      imports: [AppModule.forRoot()],
-    }).compile();
-
-    app = testingModule.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
-    configureHttpApp(app, { enableSwagger: false });
-    authenticateAsTestClient(app);
-
-    await app.init();
-    await app.getHttpAdapter().getInstance().ready();
-
-    databaseService = testingModule.get(DatabaseService);
-    await ensureOneDbTestSchema(databaseService);
+    ({ app, db: databaseService } = await startTestApp());
   });
 
   beforeEach(async () => {

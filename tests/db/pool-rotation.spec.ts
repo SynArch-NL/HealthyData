@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,7 +6,8 @@ import { Logger } from '@nestjs/common';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DatabaseService } from '../../src/infrastructure/db/database.service';
-import { parseEnv } from '../../src/config/env.schema';
+import { certificateFiles, opensslNotAfter, selfSigned } from '../test-certificates.helper';
+import { testConfig } from '../test-config.helper';
 
 /** A stand-in for pg's Pool that records what DatabaseService does with it. */
 const fake = vi.hoisted(() => {
@@ -91,36 +91,9 @@ const caFile = join(dir, 'root_ca.crt');
 const certFile = join(dir, 'db-client.crt');
 const keyFile = join(dir, 'db-client.key');
 
-function generate(file: string, subject: string, days: number): { cert: string; key: string } {
-  const cert = join(dir, `${file}.pem`);
-  const key = join(dir, `${file}-key.pem`);
-  execFileSync(
-    'openssl',
-    [
-      'req',
-      '-x509',
-      '-newkey',
-      'ec',
-      '-pkeyopt',
-      'ec_paramgen_curve:P-256',
-      '-nodes',
-      '-keyout',
-      key,
-      '-out',
-      cert,
-      '-days',
-      String(days),
-      '-subj',
-      `/CN=${subject}`,
-    ],
-    { stdio: 'ignore' },
-  );
-  return { cert, key };
-}
-
-const root = generate('root', 'root', 3);
-const first = generate('first', 'onedb', 1);
-const renewed = generate('renewed', 'onedb', 2);
+const root = selfSigned(certificateFiles(dir, 'root'), 'root', { days: 3 });
+const first = selfSigned(certificateFiles(dir, 'first'), 'onedb', { days: 1 });
+const renewed = selfSigned(certificateFiles(dir, 'renewed'), 'onedb', { days: 2 });
 
 /** Replaces the files the way the certificate sidecar does: written next to them, then renamed. */
 function install(material: { cert: string; key: string }): void {
@@ -131,12 +104,7 @@ function install(material: { cert: string; key: string }): void {
 }
 
 function notAfter(certificate: { cert: string }): string {
-  const end = execFileSync('openssl', ['x509', '-in', certificate.cert, '-noout', '-enddate'], {
-    encoding: 'utf8',
-  })
-    .trim()
-    .split('=')[1]!;
-  return new Date(end).toISOString();
+  return opensslNotAfter(certificate.cert);
 }
 
 async function waitFor(condition: () => boolean, timeoutMs = 5000): Promise<void> {
@@ -147,13 +115,10 @@ async function waitFor(condition: () => boolean, timeoutMs = 5000): Promise<void
   }
 }
 
-const config = parseEnv({
+const config = testConfig({
   DB_HOST: 'postgres.hd-dev.test',
   DB_NAME: 'onedb',
   DB_USER: 'onedb',
-  NODE_ENV: 'test',
-  TLS_MODE: 'off',
-  AUTH_DISABLED: 'true',
   DB_SSL_MODE: 'verify-full',
   DB_SSL_CA: caFile,
   DB_SSL_CERT: certFile,
@@ -348,17 +313,7 @@ describe('database pool without TLS', () => {
   it('connects without TLS, watches nothing and reports no certificates', async () => {
     fake.pools.length = 0;
     fake.healthPools.length = 0;
-    const service = new DatabaseService(
-      parseEnv({
-        DB_HOST: 'test',
-        DB_NAME: 'test',
-        DB_USER: 'test',
-        DB_SSL_MODE: 'disable',
-        NODE_ENV: 'test',
-        TLS_MODE: 'off',
-        AUTH_DISABLED: 'true',
-      }),
-    );
+    const service = new DatabaseService(testConfig());
     expect(fake.pools[0]!.options.ssl).toBe(false);
     expect(await service.reload()).toBe(false);
     expect((await service.ping()).ssl).toEqual({

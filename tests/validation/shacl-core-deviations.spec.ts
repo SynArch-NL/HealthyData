@@ -5,7 +5,7 @@ import type { DatabaseService } from '../../src/infrastructure/db/database.servi
 import type { CoreDatasetRepository, CoreTriple } from '../../src/validation/shacl/core-dataset';
 import { analyzeShapes } from '../../src/validation/shacl/core-read-patterns';
 import { CoreValidationService } from '../../src/validation/shacl/core-validation.service';
-import { parseEnv } from '../../src/config/env.schema';
+import { testConfig } from '../test-config.helper';
 
 // Where shacl-engine deviates from SHACL Core, HD refuses what makes a verdict wrong or costly and
 // documents the rest (#142, ADR 0006).
@@ -38,15 +38,7 @@ function dataset(turtle: string): CoreTriple[] {
 const service = new CoreValidationService(
   {} as CoreDatasetRepository,
   {} as DatabaseService,
-  parseEnv({
-    DB_HOST: 'test',
-    DB_NAME: 'test',
-    DB_USER: 'test',
-    DB_SSL_MODE: 'disable',
-    NODE_ENV: 'test',
-    TLS_MODE: 'off',
-    AUTH_DISABLED: 'true',
-  }),
+  testConfig(),
 );
 afterAll(async () => service.onModuleDestroy());
 

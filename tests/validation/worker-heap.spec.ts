@@ -4,23 +4,14 @@ import type { DatabaseService } from '../../src/infrastructure/db/database.servi
 import type { CoreDatasetRepository } from '../../src/validation/shacl/core-dataset';
 import { CoreValidationService } from '../../src/validation/shacl/core-validation.service';
 import { configurationWarnings, parseEnv, workerHeapHolds } from '../../src/config/env.schema';
-
-const base = {
-  DB_HOST: 'localhost',
-  DB_NAME: 'onedb',
-  DB_USER: 'onedb',
-  DB_SSL_MODE: 'disable',
-  NODE_ENV: 'test',
-  TLS_MODE: 'off',
-  AUTH_DISABLED: 'true',
-};
+import { TEST_ENV } from '../test-config.helper';
 
 describe('heap of the SHACL validation worker', () => {
   // #151: the smaller of 1 and 2 GB that holds a full validation at the default triple limit.
   it('defaults to 1024 MB and accepts a larger heap for larger datasets', () => {
-    expect(parseEnv(base).SHACL_WORKER_MAX_OLD_GENERATION_MB).toBe(1024);
+    expect(parseEnv(TEST_ENV).SHACL_WORKER_MAX_OLD_GENERATION_MB).toBe(1024);
     expect(
-      parseEnv({ ...base, SHACL_WORKER_MAX_OLD_GENERATION_MB: '2048' })
+      parseEnv({ ...TEST_ENV, SHACL_WORKER_MAX_OLD_GENERATION_MB: '2048' })
         .SHACL_WORKER_MAX_OLD_GENERATION_MB,
     ).toBe(2048);
   });
@@ -31,7 +22,7 @@ describe('heap of the SHACL validation worker', () => {
     expect(workerHeapHolds(1024)).toBe(254_400);
     expect(workerHeapHolds(2048)).toBe(525_760);
     const heapWarnings = (env: Record<string, string>) =>
-      configurationWarnings(parseEnv({ ...base, ...env })).filter((warning) =>
+      configurationWarnings(parseEnv({ ...TEST_ENV, ...env })).filter((warning) =>
         warning.startsWith('SHACL_MAX_DATA_TRIPLES='),
       );
 
@@ -66,13 +57,13 @@ describe('heap of the SHACL validation worker', () => {
   });
 
   it('refuses a heap that is too small to validate anything', () => {
-    expect(() => parseEnv({ ...base, SHACL_WORKER_MAX_OLD_GENERATION_MB: '32' })).toThrow(
+    expect(() => parseEnv({ ...TEST_ENV, SHACL_WORKER_MAX_OLD_GENERATION_MB: '32' })).toThrow(
       'SHACL_WORKER_MAX_OLD_GENERATION_MB',
     );
   });
 
   it('reports the heap among the validation limits', () => {
-    const config = parseEnv({ ...base, SHACL_WORKER_MAX_OLD_GENERATION_MB: '1024' });
+    const config = parseEnv({ ...TEST_ENV, SHACL_WORKER_MAX_OLD_GENERATION_MB: '1024' });
     const service = new CoreValidationService(
       {} as CoreDatasetRepository,
       {} as DatabaseService,

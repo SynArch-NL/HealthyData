@@ -1,29 +1,15 @@
-import { Test } from '@nestjs/testing';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { AppModule } from '../src/app.module';
-import { configureHttpApp } from '../src/app.setup';
-import { createHttpAdapter } from '../src/http-adapter';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
-import { authenticateAsTestClient } from './auth/test-client.helper';
-import {
-  configureOneDbTestEnv,
-  ensureOneDbTestDatabase,
-  ensureOneDbTestSchema,
-  resetOneDbTestData,
-} from './onedb-test-db';
+import { resetOneDbTestData } from './onedb-test-db';
+import { startTestApp } from './test-app.helper';
+import { iri, t } from './triple-terms.helper';
 
 const base = 'https://large-literal.e2e/';
 const SH = 'http://www.w3.org/ns/shacl#',
   RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#',
   XSD = 'http://www.w3.org/2001/XMLSchema#';
-const iri = (value: string) => ({ term: '<' + value + '>' });
-const t = (s: string, p: string, o: string) => ({
-  subject: iri(s),
-  predicate: iri(p),
-  object: iri(o),
-});
 const content = (subject: string, value: string, datatype: string) => ({
   subject: iri(subject),
   predicate: iri(base + 'content'),
@@ -55,19 +41,8 @@ describe.each(['full', 'incremental'] as const)(
     let app: NestFastifyApplication, db: DatabaseService;
 
     beforeAll(async () => {
-      configureOneDbTestEnv();
-      await ensureOneDbTestDatabase();
       process.env.SHACL_INCREMENTAL_VALIDATION = String(mode === 'incremental');
-      const module = await Test.createTestingModule({ imports: [AppModule.forRoot()] }).compile();
-      app = module.createNestApplication<NestFastifyApplication>(
-        createHttpAdapter({ HTTP_BODY_LIMIT_BYTES: bodyLimit }),
-      );
-      configureHttpApp(app, { enableSwagger: false });
-      authenticateAsTestClient(app);
-      await app.init();
-      await app.getHttpAdapter().getInstance().ready();
-      db = module.get(DatabaseService);
-      await ensureOneDbTestSchema(db);
+      ({ app, db } = await startTestApp({ bodyLimit }));
     }, timeout);
     beforeEach(async () => {
       await resetOneDbTestData(db);

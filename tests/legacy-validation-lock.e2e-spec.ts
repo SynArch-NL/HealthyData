@@ -1,22 +1,14 @@
-import { Test } from '@nestjs/testing';
-import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
+import { type NestFastifyApplication } from '@nestjs/platform-fastify';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { AppModule } from '../src/app.module';
-import { configureHttpApp } from '../src/app.setup';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
 import { CoreValidationService } from '../src/validation/shacl/core-validation.service';
-import { authenticateAsTestClient } from './auth/test-client.helper';
-import {
-  configureOneDbTestEnv,
-  ensureOneDbTestDatabase,
-  ensureOneDbTestSchema,
-  resetOneDbTestData,
-} from './onedb-test-db';
+import { resetOneDbTestData } from './onedb-test-db';
+import { startTestApp } from './test-app.helper';
+import { iri } from './triple-terms.helper';
 
 const EX = 'https://legacy-lock.e2e/';
 const RDF_TYPE = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type';
-const iri = (value: string) => ({ term: `<${value}>` });
 const LOCK_TIMEOUT_MS = 1500;
 
 // The legacy subject routes read the whole store and validated it without the validation lock, so a
@@ -29,18 +21,10 @@ describe('The legacy subject routes and the validation lock', () => {
   let subjectId: string;
 
   beforeAll(async () => {
-    configureOneDbTestEnv();
     process.env.DB_LOCK_TIMEOUT_MS = String(LOCK_TIMEOUT_MS);
-    await ensureOneDbTestDatabase();
-    const module = await Test.createTestingModule({ imports: [AppModule.forRoot()] }).compile();
-    app = module.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
-    configureHttpApp(app, { enableSwagger: false });
-    authenticateAsTestClient(app);
-    await app.init();
-    await app.getHttpAdapter().getInstance().ready();
-    db = module.get(DatabaseService);
-    core = module.get(CoreValidationService);
-    await ensureOneDbTestSchema(db);
+    const started = await startTestApp();
+    ({ app, db } = started);
+    core = started.module.get(CoreValidationService);
   });
   beforeEach(async () => {
     await resetOneDbTestData(db);

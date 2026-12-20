@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { Agent, request } from 'node:https';
 import type { AddressInfo } from 'node:net';
@@ -14,47 +13,27 @@ import {
   httpsServerOptions,
   TlsContextService,
 } from '../../src/infrastructure/tls/tls-context.service';
-import { parseEnv } from '../../src/config/env.schema';
+import {
+  type CertificateFiles,
+  certificateFiles,
+  opensslFingerprint,
+  selfSigned,
+} from '../test-certificates.helper';
+import { testConfig } from '../test-config.helper';
 
 const dir = mkdtempSync(join(tmpdir(), 'hd-tls-'));
 const certFile = join(dir, 'tls.crt');
 const keyFile = join(dir, 'tls.key');
 
-/** A self-signed certificate for localhost; the certificate is its own trust anchor. */
-function generate(name: string, days = 1): { cert: string; key: string; fingerprint: string } {
-  const cert = join(dir, `${name}.crt`);
-  const key = join(dir, `${name}.key`);
-  execFileSync(
-    'openssl',
-    [
-      'req',
-      '-x509',
-      '-newkey',
-      'ec',
-      '-pkeyopt',
-      'ec_paramgen_curve:P-256',
-      '-nodes',
-      '-keyout',
-      key,
-      '-out',
-      cert,
-      '-days',
-      String(days),
-      '-subj',
-      `/CN=${name}`,
-      '-addext',
-      'subjectAltName=DNS:localhost',
-    ],
-    { stdio: 'ignore' },
-  );
-  const fingerprint = execFileSync(
-    'openssl',
-    ['x509', '-in', cert, '-noout', '-fingerprint', '-sha256'],
-    { encoding: 'utf8' },
-  )
-    .trim()
-    .split('=')[1]!;
-  return { cert, key, fingerprint };
+/** A self-signed certificate for localhost, valid for `days`, as the listener's certificate. */
+function forLocalhost(files: CertificateFiles, name: string, days = 1): CertificateFiles {
+  return selfSigned(files, name, { days, extensions: ['subjectAltName=DNS:localhost'] });
+}
+
+/** A certificate for localhost and its fingerprint; the certificate is its own trust anchor. */
+function generate(name: string, days = 1): CertificateFiles & { fingerprint: string } {
+  const files = forLocalhost(certificateFiles(dir, name), name, days);
+  return { ...files, fingerprint: opensslFingerprint(files.cert) };
 }
 
 /** Replaces the served files the way the certificate sidecar does: written next to them, then renamed. */
@@ -108,13 +87,8 @@ function get(
 describe('TLS listener and certificate reload', () => {
   const first = generate('first');
   const second = generate('second', 2);
-  const config = parseEnv({
-    DB_HOST: 'test',
-    DB_NAME: 'test',
-    DB_USER: 'test',
-    NODE_ENV: 'test',
-    DB_SSL_MODE: 'disable',
-    AUTH_DISABLED: 'true',
+  const config = testConfig({
+    TLS_MODE: 'required',
     TLS_CERT_FILE: certFile,
     TLS_KEY_FILE: keyFile,
   });
@@ -254,17 +228,7 @@ describe('TLS listener and certificate reload', () => {
   });
 
   it('reports no certificate when TLS is off', () => {
-    const off = new TlsContextService(
-      parseEnv({
-        DB_HOST: 'test',
-        DB_NAME: 'test',
-        DB_USER: 'test',
-        DB_SSL_MODE: 'disable',
-        AUTH_DISABLED: 'true',
-        NODE_ENV: 'test',
-        TLS_MODE: 'off',
-      }),
-    );
+    const off = new TlsContextService(testConfig());
     off.attach({});
     expect(off.status()).toEqual({ mode: 'off', clientCertificates: 'off', notAfter: null });
   });
@@ -279,36 +243,10 @@ describe('the minimum TLS version after a reload', () => {
   let port: number;
 
   function issue(name: string): string {
-    execFileSync(
-      'openssl',
-      [
-        'req',
-        '-x509',
-        '-newkey',
-        'ec',
-        '-pkeyopt',
-        'ec_paramgen_curve:P-256',
-        '-nodes',
-        '-keyout',
-        `${keyPath}.new`,
-        '-out',
-        `${certPath}.new`,
-        '-days',
-        '1',
-        '-subj',
-        `/CN=${name}`,
-        '-addext',
-        'subjectAltName=DNS:localhost',
-      ],
-      { stdio: 'ignore' },
-    );
+    forLocalhost({ cert: `${certPath}.new`, key: `${keyPath}.new` }, name);
     renameSync(`${keyPath}.new`, keyPath);
     renameSync(`${certPath}.new`, certPath);
-    return execFileSync('openssl', ['x509', '-in', certPath, '-noout', '-fingerprint', '-sha256'], {
-      encoding: 'utf8',
-    })
-      .trim()
-      .split('=')[1]!;
+    return opensslFingerprint(certPath);
   }
 
   /**
@@ -346,13 +284,8 @@ describe('the minimum TLS version after a reload', () => {
 
   beforeAll(async () => {
     first = issue('version-first');
-    const config = parseEnv({
-      DB_HOST: 'test',
-      DB_NAME: 'test',
-      DB_USER: 'test',
-      NODE_ENV: 'test',
-      DB_SSL_MODE: 'disable',
-      AUTH_DISABLED: 'true',
+    const config = testConfig({
+      TLS_MODE: 'required',
       TLS_CERT_FILE: certPath,
       TLS_KEY_FILE: keyPath,
       TLS_MIN_VERSION: 'TLSv1.3',

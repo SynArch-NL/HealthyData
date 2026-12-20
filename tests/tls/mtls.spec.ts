@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { Agent, request } from 'node:https';
 import type { AddressInfo } from 'node:net';
@@ -24,107 +23,35 @@ import { AllExceptionsFilter } from '../../src/common/filters/all-exceptions.fil
 import { createHttpAdapter } from '../../src/http-adapter';
 import { APP_CONFIG } from '../../src/config/config.constants';
 import { TlsContextService } from '../../src/infrastructure/tls/tls-context.service';
-import { parseEnv } from '../../src/config/env.schema';
+import { auditLines, rawAuditLines } from '../auth/audit-lines.helper';
+import {
+  type CertificateFiles,
+  certificateFiles,
+  opensslFingerprint,
+  opensslNotAfter,
+  rootCa,
+  signedBy,
+} from '../test-certificates.helper';
+import { testConfig } from '../test-config.helper';
 
 // Phase 1b.2: client certificates on HD's HTTPS listener, with a CA made by openssl for the test.
 const dir = mkdtempSync(join(tmpdir(), 'hd-mtls-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-function openssl(...args: string[]): void {
-  // A native Windows openssl reads its arguments in the ANSI code page unless told to take UTF-8,
-  // which the non-ASCII subject below needs; other platforms ignore the variable.
-  execFileSync('openssl', args, {
-    stdio: 'ignore',
-    env: { ...process.env, OPENSSL_WIN32_UTF8: '1' },
-  });
-}
-
-interface Issued {
-  cert: string;
-  key: string;
-}
+type Issued = CertificateFiles;
 
 /** A root CA. */
-function root(name: string): Issued {
-  const cert = join(dir, `${name}.crt`);
-  const key = join(dir, `${name}.key`);
-  openssl(
-    'req',
-    '-x509',
-    '-newkey',
-    'ec',
-    '-pkeyopt',
-    'ec_paramgen_curve:P-256',
-    '-nodes',
-    '-keyout',
-    key,
-    '-out',
-    cert,
-    '-days',
-    '2',
-    '-subj',
-    `/CN=${name}`,
-    '-addext',
-    'basicConstraints=critical,CA:TRUE',
-    '-addext',
-    'keyUsage=critical,keyCertSign,cRLSign',
-  );
-  return { cert, key };
-}
+const root = (name: string): Issued => rootCa(certificateFiles(dir, name), name);
 
 /** A leaf signed by `ca`, with the extensions given (one per line, in openssl's config syntax). */
-function leaf(ca: Issued, file: string, subject: string, extensions: string[]): Issued {
-  const cert = join(dir, `${file}.crt`);
-  const key = join(dir, `${file}.key`);
-  const csr = join(dir, `${file}.csr`);
-  const ext = join(dir, `${file}.ext`);
-  writeFileSync(ext, `${extensions.join('\n')}\n`);
-  openssl(
-    'req',
-    '-new',
-    '-utf8',
-    '-newkey',
-    'ec',
-    '-pkeyopt',
-    'ec_paramgen_curve:P-256',
-    '-nodes',
-    '-keyout',
-    key,
-    '-out',
-    csr,
-    '-subj',
-    subject,
-  );
-  openssl(
-    'x509',
-    '-req',
-    '-in',
-    csr,
-    '-CA',
-    ca.cert,
-    '-CAkey',
-    ca.key,
-    '-CAcreateserial',
-    '-days',
-    '1',
-    '-out',
-    cert,
-    '-extfile',
-    ext,
-  );
-  return { cert, key };
-}
+const leaf = (ca: Issued, file: string, subject: string, extensions: string[]): Issued =>
+  signedBy(ca, certificateFiles(dir, file), subject, extensions);
 
 /** The SHA-256 fingerprint (lowercase hex without colons) and the expiry of a certificate, by openssl. */
 function described(certificate: Issued): { fingerprint: string; notAfter: string } {
-  const out = execFileSync(
-    'openssl',
-    ['x509', '-in', certificate.cert, '-noout', '-fingerprint', '-sha256', '-enddate'],
-    { encoding: 'utf8' },
-  );
   return {
-    fingerprint: /Fingerprint=([0-9A-F:]+)/i.exec(out)![1]!.replaceAll(':', '').toLowerCase(),
-    notAfter: new Date(/notAfter=(.+)/.exec(out)![1]!.trim()).toISOString(),
+    fingerprint: opensslFingerprint(certificate.cert).replaceAll(':', '').toLowerCase(),
+    notAfter: opensslNotAfter(certificate.cert),
   };
 }
 
@@ -210,12 +137,8 @@ async function start(
   env: Record<string, string> = {},
 ): Promise<NestFastifyApplication> {
   installClientCa(stackRoot);
-  const config = parseEnv({
-    DB_HOST: 'test',
-    DB_NAME: 'test',
-    DB_USER: 'test',
-    NODE_ENV: 'test',
-    DB_SSL_MODE: 'disable',
+  const config = testConfig({
+    AUTH_DISABLED: 'false',
     TLS_MODE: 'required',
     TLS_CERT_FILE: server.cert,
     TLS_KEY_FILE: server.key,
@@ -316,10 +239,7 @@ function refusals(): () => Record<string, unknown>[] {
 /** The Audit warnings of an event, parsed; one spy per test. */
 function auditWarnings(): (event: string) => Record<string, unknown>[] {
   const warn = vi.spyOn(auditLog, 'warn').mockImplementation(() => undefined);
-  return (event) =>
-    warn.mock.calls
-      .map((args) => JSON.parse(String(args[0])) as Record<string, unknown>)
-      .filter((line) => line.event === event);
+  return (event) => auditLines(warn).filter((line) => line.event === event);
 }
 
 describe('client certificates on the HTTPS listener (TLS_CLIENT_CERT)', () => {
@@ -495,12 +415,7 @@ describe('client certificates on the HTTPS listener (TLS_CLIENT_CERT)', () => {
   it('names the certificate that authenticated a request in its audit line, and fingerprints in the form step prints them', async () => {
     await start('optional', { AUDIT_LOG_READS: 'true' });
     const lines = vi.spyOn(auditLog, 'log').mockImplementation(() => undefined);
-    const requests = () =>
-      lines.mock.calls
-        .filter(
-          (_, index) => (lines.mock.contexts[index] as { context?: string }).context === 'Audit',
-        )
-        .map(([line]) => JSON.parse(String(line)) as Record<string, unknown>);
+    const requests = () => auditLines(lines);
     const refused = refusals();
 
     expect(await call('/read', { certificate: reader })).toMatchObject({ status: 200 });
@@ -533,12 +448,7 @@ describe('client certificates on the HTTPS listener (TLS_CLIENT_CERT)', () => {
   it('names the authenticating certificate in the 403 and 400 refusal lines and in the line of a write Fastify answers itself', async () => {
     await start('optional');
     const lines = vi.spyOn(auditLog, 'log').mockImplementation(() => undefined);
-    const requests = () =>
-      lines.mock.calls
-        .filter(
-          (_, index) => (lines.mock.contexts[index] as { context?: string }).context === 'Audit',
-        )
-        .map(([line]) => JSON.parse(String(line)) as Record<string, unknown>);
+    const requests = () => auditLines(lines);
     const refused = refusals();
 
     // A read-only client on a write route.
@@ -584,7 +494,7 @@ describe('client certificates on the HTTPS listener (TLS_CLIENT_CERT)', () => {
     await start('optional');
     const warn = vi.spyOn(auditLog, 'warn').mockImplementation(() => undefined);
     expect(await call('/read', { certificate: disguised })).toMatchObject({ status: 401 });
-    const raw = warn.mock.calls.map(([line]) => String(line));
+    const raw = rawAuditLines(warn);
     expect(raw).toHaveLength(1);
     expect(raw[0]).not.toMatch(/[\u202e\u2028]/u);
     expect(raw[0]).toContain('admin\\u202e evil\\u2028[Nest] forged');
@@ -597,12 +507,6 @@ describe('client certificates on the HTTPS listener (TLS_CLIENT_CERT)', () => {
   it('escapes and bounds caller-chosen text in certificate-ignored and refused lines', async () => {
     await start('optional');
     const warn = vi.spyOn(auditLog, 'warn').mockImplementation(() => undefined);
-    const auditLines = () =>
-      warn.mock.calls
-        .filter(
-          (_, index) => (warn.mock.contexts[index] as { context?: string }).context === 'Audit',
-        )
-        .map(([line]) => String(line));
     const longPath = `/${'a'.repeat(1000)}`;
 
     // A certificate of another root, whose CN the caller chose freely, next to a valid bearer credential.
@@ -615,7 +519,7 @@ describe('client certificates on the HTTPS listener (TLS_CLIENT_CERT)', () => {
       await call(longPath, { certificate: foreignReader, bearer: `both.${bothSecret}` }),
     ).toMatchObject({ status: 404 });
 
-    const raw = auditLines();
+    const raw = rawAuditLines(warn);
     expect(raw).toHaveLength(3);
     for (const line of raw) {
       expect(line).not.toMatch(/[\u202e\u2028]/u);

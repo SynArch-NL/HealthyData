@@ -1,17 +1,9 @@
-import { Test } from '@nestjs/testing';
-import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
+import { type NestFastifyApplication } from '@nestjs/platform-fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { AppModule } from '../src/app.module';
-import { configureHttpApp } from '../src/app.setup';
-import { DatabaseService } from '../src/infrastructure/db/database.service';
-import { authenticateAsTestClient } from './auth/test-client.helper';
-import {
-  configureOneDbTestEnv,
-  ensureOneDbTestDatabase,
-  ensureOneDbTestSchema,
-  resetOneDbTestData,
-} from './onedb-test-db';
+import type { DatabaseService } from '../src/infrastructure/db/database.service';
+import { resetOneDbTestData } from './onedb-test-db';
+import { startTestApp } from './test-app.helper';
 
 const EX = 'https://shape-counts.e2e/';
 const RDF_TYPE = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type';
@@ -23,16 +15,8 @@ describe('minCount and maxCount of the legacy shape route', () => {
 
   // The subject has two values for ex:status.
   beforeAll(async () => {
-    configureOneDbTestEnv();
-    await ensureOneDbTestDatabase();
-    const module = await Test.createTestingModule({ imports: [AppModule.forRoot()] }).compile();
-    app = module.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
-    configureHttpApp(app, { enableSwagger: false });
-    authenticateAsTestClient(app);
-    await app.init();
-    await app.getHttpAdapter().getInstance().ready();
-    const db = module.get(DatabaseService);
-    await ensureOneDbTestSchema(db);
+    let db: DatabaseService;
+    ({ app, db } = await startTestApp());
     await resetOneDbTestData(db);
     const triple = (predicate: string, object: string) => ({
       subject: { term: `<${EX}s>` },

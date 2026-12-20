@@ -1,16 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { parseEnv } from '../src/config/env.schema';
-
-const base = {
-  DB_HOST: 'localhost',
-  DB_NAME: 'onedb',
-  DB_USER: 'onedb',
-  DB_SSL_MODE: 'disable',
-  NODE_ENV: 'test',
-  TLS_MODE: 'off',
-  AUTH_DISABLED: 'true',
-};
+import { TEST_ENV } from './test-config.helper';
 
 // #151: each maximum of a request, its default and the largest value it takes.
 const BOUNDS = {
@@ -25,7 +16,7 @@ const BOUNDS = {
 
 describe('The maxima of a request', () => {
   it('have defaults that no request of a known consumer reaches', () => {
-    const config = parseEnv(base);
+    const config = parseEnv(TEST_ENV);
     expect(
       Object.fromEntries(
         Object.keys(BOUNDS).map((name) => [name, config[name as keyof typeof BOUNDS]]),
@@ -35,21 +26,21 @@ describe('The maxima of a request', () => {
   });
 
   it.each(Object.entries(BOUNDS))('take %s from 1 to %j', (name, [, largest]) => {
-    expect(parseEnv({ ...base, [name]: '1' })[name as keyof typeof BOUNDS]).toBe(1);
-    expect(parseEnv({ ...base, [name]: String(largest) })[name as keyof typeof BOUNDS]).toBe(
+    expect(parseEnv({ ...TEST_ENV, [name]: '1' })[name as keyof typeof BOUNDS]).toBe(1);
+    expect(parseEnv({ ...TEST_ENV, [name]: String(largest) })[name as keyof typeof BOUNDS]).toBe(
       largest,
     );
-    expect(() => parseEnv({ ...base, [name]: '0' })).toThrow(name);
-    expect(() => parseEnv({ ...base, [name]: String(largest + 1) })).toThrow(name);
+    expect(() => parseEnv({ ...TEST_ENV, [name]: '0' })).toThrow(name);
+    expect(() => parseEnv({ ...TEST_ENV, [name]: String(largest + 1) })).toThrow(name);
   });
 
   it('take an offset maximum from 0, which allows only the first page, to the largest safe integer', () => {
-    expect(parseEnv({ ...base, TRIPLE_QUERY_MAX_OFFSET: '0' }).TRIPLE_QUERY_MAX_OFFSET).toBe(0);
+    expect(parseEnv({ ...TEST_ENV, TRIPLE_QUERY_MAX_OFFSET: '0' }).TRIPLE_QUERY_MAX_OFFSET).toBe(0);
     expect(
-      parseEnv({ ...base, TRIPLE_QUERY_MAX_OFFSET: String(Number.MAX_SAFE_INTEGER) })
+      parseEnv({ ...TEST_ENV, TRIPLE_QUERY_MAX_OFFSET: String(Number.MAX_SAFE_INTEGER) })
         .TRIPLE_QUERY_MAX_OFFSET,
     ).toBe(Number.MAX_SAFE_INTEGER);
-    expect(() => parseEnv({ ...base, TRIPLE_QUERY_MAX_OFFSET: '-1' })).toThrow(
+    expect(() => parseEnv({ ...TEST_ENV, TRIPLE_QUERY_MAX_OFFSET: '-1' })).toThrow(
       'TRIPLE_QUERY_MAX_OFFSET',
     );
   });

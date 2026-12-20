@@ -1,17 +1,10 @@
-import { Test } from '@nestjs/testing';
-import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
+import { type NestFastifyApplication } from '@nestjs/platform-fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { AppModule } from '../src/app.module';
-import { configureHttpApp } from '../src/app.setup';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
-import { authenticateAsTestClient } from './auth/test-client.helper';
-import {
-  configureOneDbTestEnv,
-  ensureOneDbTestDatabase,
-  ensureOneDbTestSchema,
-  resetOneDbTestData,
-} from './onedb-test-db';
+import { resetOneDbTestData } from './onedb-test-db';
+import { startTestApps } from './test-app.helper';
+import { iri } from './triple-terms.helper';
 
 /*
  * The decisions of `CoreValidationService.validateChange` with incremental validation on, against the
@@ -26,7 +19,6 @@ const RDFS = 'http://www.w3.org/2000/01/rdf-schema#';
 const XSD = 'http://www.w3.org/2001/XMLSchema#';
 
 type Term = { term: string };
-const iri = (value: string): Term => ({ term: `<${value}>` });
 const literal = (value: string, datatype = XSD + 'string'): Term => ({
   term: `${JSON.stringify(value)}^^<${datatype}>`,
 });
@@ -42,20 +34,10 @@ describe('Incremental validation decides against the stored shapes', () => {
   let db: DatabaseService;
 
   beforeAll(async () => {
-    configureOneDbTestEnv();
     process.env.SHACL_INCREMENTAL_VALIDATION = 'true';
-    await ensureOneDbTestDatabase();
-    for (let instance = 0; instance < 2; instance += 1) {
-      const module = await Test.createTestingModule({ imports: [AppModule.forRoot()] }).compile();
-      const app = module.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
-      configureHttpApp(app, { enableSwagger: false });
-      authenticateAsTestClient(app);
-      await app.init();
-      await app.getHttpAdapter().getInstance().ready();
-      apps.push(app);
-      db ??= module.get(DatabaseService);
-    }
-    await ensureOneDbTestSchema(db);
+    const started = await startTestApps(2);
+    apps.push(...started.map(({ app }) => app));
+    db = started[0]!.db;
   });
   beforeEach(async () => {
     await resetOneDbTestData(db);

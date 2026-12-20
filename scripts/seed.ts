@@ -5,6 +5,7 @@ import { Client } from 'pg';
 
 import { pgSslOptions } from '../src/infrastructure/db/pg-ssl-options';
 import { parseEnv } from '../src/config/env.schema';
+import { assertOneDbCoreSchema } from './onedb-core-schema';
 
 async function main(): Promise<void> {
   const config = parseEnv(process.env);
@@ -68,26 +69,6 @@ async function connectWithRetry(config: ReturnType<typeof parseEnv>): Promise<Cl
   }
 
   throw new Error('PostgreSQL connection retry loop exited unexpectedly');
-}
-
-async function assertOneDbCoreSchema(client: Client): Promise<void> {
-  const requiredTables = ['dataTypes', 'valueList', 'Triples'];
-  const existingTablesResult = await client.query<{ tableName: string }>(
-    `SELECT table_name AS "tableName"
-     FROM information_schema.tables
-     WHERE table_schema = 'public'
-       AND table_name = ANY($1::text[])`,
-    [requiredTables],
-  );
-
-  const existingTables = new Set(existingTablesResult.rows.map((row) => row.tableName));
-  const missingTables = requiredTables.filter((tableName) => !existingTables.has(tableName));
-
-  if (missingTables.length > 0) {
-    throw new Error(
-      `OneDB schema is not initialized; missing required tables: ${missingTables.join(', ')}`,
-    );
-  }
 }
 
 main().catch((error: unknown) => {

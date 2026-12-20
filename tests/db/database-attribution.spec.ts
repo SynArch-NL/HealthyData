@@ -6,21 +6,11 @@ import {
   attributionParameters,
   DatabaseService,
 } from '../../src/infrastructure/db/database.service';
-import { parseEnv } from '../../src/config/env.schema';
+import { testConfig } from '../test-config.helper';
 
 function setup() {
   const queries: { sql: string; params?: unknown[] }[] = [];
-  const service = new DatabaseService(
-    parseEnv({
-      DB_HOST: 'test',
-      DB_NAME: 'test',
-      DB_USER: 'test',
-      DB_SSL_MODE: 'disable',
-      NODE_ENV: 'test',
-      TLS_MODE: 'off',
-      AUTH_DISABLED: 'true',
-    }),
-  );
+  const service = new DatabaseService(testConfig());
   const client = {
     query: async (sql: string, params?: unknown[]) => {
       queries.push({ sql, ...(params ? { params } : {}) });

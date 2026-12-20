@@ -12,8 +12,8 @@ import { RequireScopes } from '../../src/auth/require-scopes.decorator';
 import { generateSecret, hashSecret } from '../../src/auth/client-credentials';
 import { AllExceptionsFilter } from '../../src/common/filters/all-exceptions.filter';
 import { APP_CONFIG } from '../../src/config/config.constants';
-import { parseEnv } from '../../src/config/env.schema';
 import { authClientsJson, bearer, type TestClient } from './test-client.helper';
+import { testConfig } from '../test-config.helper';
 
 const reader: TestClient = { id: 'reader', secret: generateSecret(), scopes: ['triples:read'] };
 const writer: TestClient = {
@@ -67,13 +67,8 @@ describe('ClientAuthGuard', () => {
   });
 
   async function start(env: Record<string, string> = {}): Promise<NestFastifyApplication> {
-    const config = parseEnv({
-      DB_HOST: 'test',
-      DB_NAME: 'test',
-      DB_USER: 'test',
-      DB_SSL_MODE: 'disable',
-      NODE_ENV: 'test',
-      TLS_MODE: 'off',
+    const config = testConfig({
+      AUTH_DISABLED: 'false',
       AUTH_CLIENTS: JSON.stringify([
         ...JSON.parse(authClientsJson([reader, writer])),
         {

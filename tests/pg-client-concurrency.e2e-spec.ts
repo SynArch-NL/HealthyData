@@ -1,21 +1,14 @@
-import { Test } from '@nestjs/testing';
-import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
+import { type NestFastifyApplication } from '@nestjs/platform-fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { AppModule } from '../src/app.module';
-import { configureHttpApp } from '../src/app.setup';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
 import { ValueReadService } from '../src/infrastructure/onedb-values/value-read.service';
 import { CoreDatasetRepository } from '../src/validation/shacl/core-dataset';
 import { ShapeRepository } from '../src/validation/shacl/shape.repository';
-import { authenticateAsTestClient } from './auth/test-client.helper';
-import {
-  configureOneDbTestEnv,
-  ensureOneDbTestDatabase,
-  ensureOneDbTestSchema,
-  resetOneDbTestData,
-} from './onedb-test-db';
+import { resetOneDbTestData } from './onedb-test-db';
 import { ClientQueryMonitor } from './pg-query-overlap.helper';
+import { startTestApp } from './test-app.helper';
+import { iri, t } from './triple-terms.helper';
 
 // A transaction runs all its queries on one pooled client, and a pg client runs one query at a
 // time: a query that starts while another one runs is queued, which pg 8 deprecates and pg 9 will
@@ -26,12 +19,6 @@ const base = 'https://pg-client.test/';
 const SH = 'http://www.w3.org/ns/shacl#',
   RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#',
   XSD = 'http://www.w3.org/2001/XMLSchema#';
-const iri = (value: string) => ({ term: '<' + value + '>' });
-const t = (s: string, p: string, o: string) => ({
-  subject: iri(s),
-  predicate: iri(p),
-  object: iri(o),
-});
 /** A triple with a literal object, given as a Turtle-like term. */
 const l = (s: string, p: string, term: string) => ({
   subject: iri(s),
@@ -73,18 +60,9 @@ describe.each([false, true])(
     let app: NestFastifyApplication, db: DatabaseService;
 
     beforeAll(async () => {
-      configureOneDbTestEnv();
-      await ensureOneDbTestDatabase();
       process.env.SHACL_INCREMENTAL_VALIDATION = String(incremental);
       monitor.install();
-      const module = await Test.createTestingModule({ imports: [AppModule.forRoot()] }).compile();
-      app = module.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
-      configureHttpApp(app, { enableSwagger: false });
-      authenticateAsTestClient(app);
-      await app.init();
-      await app.getHttpAdapter().getInstance().ready();
-      db = module.get(DatabaseService);
-      await ensureOneDbTestSchema(db);
+      ({ app, db } = await startTestApp());
     });
     beforeEach(async () => {
       await resetOneDbTestData(db);

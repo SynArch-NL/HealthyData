@@ -21,9 +21,10 @@ import { RequireScopes } from '../../src/auth/require-scopes.decorator';
 import { AllExceptionsFilter } from '../../src/common/filters/all-exceptions.filter';
 import { createHttpAdapter } from '../../src/http-adapter';
 import { APP_CONFIG } from '../../src/config/config.constants';
-import { parseEnv } from '../../src/config/env.schema';
 import { generateSecret } from '../../src/auth/client-credentials';
+import { auditLines } from './audit-lines.helper';
 import { authClientsJson, bearer, TEST_CLIENT, type TestClient } from './test-client.helper';
+import { testConfig } from '../test-config.helper';
 
 @Controller()
 class ProbeController {
@@ -69,13 +70,8 @@ describe('authentication before the body is parsed', () => {
     env: Record<string, string> = {},
     { preParsing = true, adapter = new FastifyAdapter() } = {},
   ): Promise<NestFastifyApplication> {
-    const config = parseEnv({
-      DB_HOST: 'test',
-      DB_NAME: 'test',
-      DB_USER: 'test',
-      DB_SSL_MODE: 'disable',
-      NODE_ENV: 'test',
-      TLS_MODE: 'off',
+    const config = testConfig({
+      AUTH_DISABLED: 'false',
       AUTH_CLIENTS: authClientsJson(),
       ...env,
     });
@@ -162,7 +158,7 @@ describe('authentication before the body is parsed', () => {
       method: 'GET',
       path: '/read/%zz',
     });
-    expect(audit.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual([
+    expect(auditLines(audit)).toEqual([
       expect.objectContaining({
         event: 'refused',
         status: 401,
@@ -338,13 +334,8 @@ describe('the audit line of a write that fails before the guard', () => {
   });
 
   async function start(env: Record<string, string> = {}) {
-    const config = parseEnv({
-      DB_HOST: 'test',
-      DB_NAME: 'test',
-      DB_USER: 'test',
-      DB_SSL_MODE: 'disable',
-      NODE_ENV: 'test',
-      TLS_MODE: 'off',
+    const config = testConfig({
+      AUTH_DISABLED: 'false',
       AUTH_CLIENTS: authClientsJson([TEST_CLIENT, reader]),
       ...env,
     });
@@ -368,13 +359,7 @@ describe('the audit line of a write that fails before the guard', () => {
     await app.getHttpAdapter().getInstance().ready();
     const info = vi.spyOn(auditLog, 'log').mockImplementation(() => undefined);
     const warn = vi.spyOn(auditLog, 'warn').mockImplementation(() => undefined);
-    const lines = (spy: typeof info) =>
-      spy.mock.calls
-        .filter(
-          (_, index) => (spy.mock.contexts[index] as { context?: string }).context === 'Audit',
-        )
-        .map(([line]) => JSON.parse(String(line)) as Record<string, unknown>);
-    return { requests: () => lines(info), refusals: () => lines(warn as unknown as typeof info) };
+    return { requests: () => auditLines(info), refusals: () => auditLines(warn) };
   }
 
   const post = (url: string, headers: Record<string, string>, payload: string) =>

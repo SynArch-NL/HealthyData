@@ -1,23 +1,15 @@
-import { Test } from '@nestjs/testing';
-import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
+import { type NestFastifyApplication } from '@nestjs/platform-fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { AppModule } from '../src/app.module';
-import { configureHttpApp } from '../src/app.setup';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
 import { CoreValidationService } from '../src/validation/shacl/core-validation.service';
-import { authenticateAsTestClient } from './auth/test-client.helper';
-import {
-  configureOneDbTestEnv,
-  ensureOneDbTestDatabase,
-  ensureOneDbTestSchema,
-  resetOneDbTestData,
-} from './onedb-test-db';
+import { resetOneDbTestData } from './onedb-test-db';
+import { startTestApp } from './test-app.helper';
+import { iri } from './triple-terms.helper';
 
 const EX = 'https://triple-limit.e2e/';
 const RDF_TYPE = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type';
 const LIMIT = 4;
-const iri = (value: string) => ({ term: `<${value}>` });
 const person = (index: number) => ({
   subject: iri(`${EX}person/${index}`),
   predicate: iri(RDF_TYPE),
@@ -36,18 +28,10 @@ describe('The triple limit of a full read of the dataset', () => {
   let core: CoreValidationService;
 
   beforeAll(async () => {
-    configureOneDbTestEnv();
     process.env.SHACL_MAX_DATA_TRIPLES = String(LIMIT);
-    await ensureOneDbTestDatabase();
-    const module = await Test.createTestingModule({ imports: [AppModule.forRoot()] }).compile();
-    app = module.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
-    configureHttpApp(app, { enableSwagger: false });
-    authenticateAsTestClient(app);
-    await app.init();
-    await app.getHttpAdapter().getInstance().ready();
-    db = module.get(DatabaseService);
-    core = module.get(CoreValidationService);
-    await ensureOneDbTestSchema(db);
+    const started = await startTestApp();
+    ({ app, db } = started);
+    core = started.module.get(CoreValidationService);
     expect(core.config).toMatchObject({
       SHACL_INCREMENTAL_VALIDATION: false,
       SHACL_MAX_DATA_TRIPLES: LIMIT,

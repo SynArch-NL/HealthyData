@@ -1,18 +1,9 @@
-import { Test } from '@nestjs/testing';
 import { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { AppModule } from '../src/app.module';
-import { configureHttpApp } from '../src/app.setup';
-import { createHttpAdapter } from '../src/http-adapter';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
-import { authenticateAsTestClient } from './auth/test-client.helper';
-import {
-  configureOneDbTestEnv,
-  ensureOneDbTestDatabase,
-  ensureOneDbTestSchema,
-  resetOneDbTestData,
-} from './onedb-test-db';
+import { resetOneDbTestData } from './onedb-test-db';
+import { startTestApp } from './test-app.helper';
 
 // #151: the maxima of a request are settings. Small ones here, so that each route is tested at its
 // maximum and one above it.
@@ -40,23 +31,8 @@ describe('request bounds', () => {
   let databaseService!: DatabaseService;
 
   beforeAll(async () => {
-    configureOneDbTestEnv();
     Object.assign(process.env, BOUNDS);
-    await ensureOneDbTestDatabase();
-
-    const testingModule = await Test.createTestingModule({
-      imports: [AppModule.forRoot()],
-    }).compile();
-    app = testingModule.createNestApplication<NestFastifyApplication>(
-      createHttpAdapter({ HTTP_BODY_LIMIT_BYTES: 8 * 1024 * 1024 }),
-    );
-    configureHttpApp(app, { enableSwagger: false });
-    authenticateAsTestClient(app);
-    await app.init();
-    await app.getHttpAdapter().getInstance().ready();
-
-    databaseService = testingModule.get(DatabaseService);
-    await ensureOneDbTestSchema(databaseService);
+    ({ app, db: databaseService } = await startTestApp({ bodyLimit: 8 * 1024 * 1024 }));
   });
 
   beforeEach(async () => {

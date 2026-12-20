@@ -139,11 +139,14 @@ const envSchema = z
     TRIPLE_SUBJECT_PAGE_SIZE: z.coerce.number().int().min(1).max(100000).default(10000),
     // The JSON shape of POST /validation/subjects/:id: at most this many properties, and this many
     // sh:in values over all of them. The worker gets the shape beside the stored data, and two
-    // triples per sh:in value. The values cost the most spread over 1,000 properties (#259): on
-    // the default heap 21,000 validated and 22,000 ran out of it, and 15,000 validated on a heap of
-    // 768 MiB. scripts/measure-shape-in-values.ts measures it.
+    // triples per sh:in value. The values take at most 12,000, which the default worker heap holds
+    // with a margin of a quarter beside a store of the subject alone; stored triples come on top,
+    // within SHACL_MAX_DATA_TRIPLES. They cost the most over 1,000 properties, each with path,
+    // class, nodeKind, minCount and maxCount, with the shape's IRIs at 2,048 characters (#259):
+    // 19,000 validated on the default heap, 19,500 did not, and 12,000 validated on 768 MiB.
+    // scripts/measure-shape-in-values.ts measures it.
     VALIDATION_SHAPE_MAX_PROPERTIES: z.coerce.number().int().min(1).max(10000).default(1000),
-    VALIDATION_SHAPE_MAX_IN_VALUES: z.coerce.number().int().min(1).max(15000).default(10000),
+    VALIDATION_SHAPE_MAX_IN_VALUES: z.coerce.number().int().min(1).max(12000).default(10000),
     SHACL_MUTATION_TIMEOUT_MS: z.coerce.number().int().min(1).default(30000),
     SHACL_AUDIT_TIMEOUT_MS: z.coerce.number().int().min(1).default(300000),
     SHACL_MAX_DATA_TRIPLES: z.coerce.number().int().min(1).default(250000),

@@ -23,6 +23,36 @@
 # https://localhost:${HD_PUBLISHED_PORT:-3000} with a certificate of the stack's CA and requires client
 # credentials, a bearer secret or a client certificate (README, "Local Docker workflow").
 
+# The certificate sidecar of a host group (scripts/pki/issue-and-renew.sh): issues the group's
+# certificate from the stack's CA, renews it and reports its state as the health check. Each sidecar
+# adds its subject, its volume and what else it needs.
+x-cert-sidecar: &cert-sidecar
+  image: smallstep/step-cli:0.31.0
+  user: root
+  restart: unless-stopped
+  depends_on:
+    ca-fingerprint:
+      condition: service_completed_successfully
+  entrypoint: ["/bin/sh", "/pki/issue-and-renew.sh"]
+  secrets:
+    - ca_provisioner_password
+  networks:
+    - net-ca
+  healthcheck:
+    test: ["CMD", "/bin/sh", "/pki/issue-and-renew.sh", "health"]
+    interval: 5s
+    timeout: 5s
+    retries: 30
+    start_period: 10s
+
+# The settings of the stack's CA that every sidecar has.
+x-cert-environment: &cert-environment
+  CA_URL: https://ca.hd-dev.test:9000
+  CA_FINGERPRINT: ${CA_FINGERPRINT:-}
+  CA_FINGERPRINT_FILE: /run/ca-fingerprint/root_ca.fingerprint
+  CA_PROVISIONER: healthydata
+  CERT_DURATION: ${CERT_DURATION:-}
+
 services:
   ca:
     image: smallstep/step-ca:0.30.2
@@ -132,40 +162,20 @@ services:
       start_period: 10s
 
   postgres-cert:
-    image: smallstep/step-cli:0.31.0
-    user: root
-    restart: unless-stopped
+    <<: *cert-sidecar
     # Stands for `systemctl reload postgresql` on a host: SIGHUP to PostgreSQL after each renewal.
     pid: "service:postgres"
-    depends_on:
-      ca-fingerprint:
-        condition: service_completed_successfully
-    entrypoint: ["/bin/sh", "/pki/issue-and-renew.sh"]
     environment:
-      CA_URL: https://ca.hd-dev.test:9000
-      CA_FINGERPRINT: ${CA_FINGERPRINT:-}
-      CA_FINGERPRINT_FILE: /run/ca-fingerprint/root_ca.fingerprint
-      CA_PROVISIONER: healthydata
+      <<: *cert-environment
       CERT_SUBJECT: postgres.hd-dev.test
       CERT_SANS: postgres.hd-dev.test,postgres
-      CERT_DURATION: ${CERT_DURATION:-}
       # The postgres user of the image; PostgreSQL refuses a key that others can read.
       CERT_OWNER: "70:70"
       RELOAD_PROCESS: postgres
-    secrets:
-      - ca_provisioner_password
     volumes:
       - postgres_certs:/certs
       - ./scripts/pki:/pki:ro
       - ca_fingerprint:/run/ca-fingerprint:ro
-    networks:
-      - net-ca
-    healthcheck:
-      test: ["CMD", "/bin/sh", "/pki/issue-and-renew.sh", "health"]
-      interval: 5s
-      timeout: 5s
-      retries: 30
-      start_period: 10s
 
   # HD's reference image as it is built (Dockerfile, ADR 0010): the build under NODE_ENV=production,
   # as the user node, without development dependencies or sources. The development switches, the
@@ -275,76 +285,36 @@ services:
       - net-db
 
   api-cert:
-    image: smallstep/step-cli:0.31.0
-    user: root
-    restart: unless-stopped
-    depends_on:
-      ca-fingerprint:
-        condition: service_completed_successfully
-    entrypoint: ["/bin/sh", "/pki/issue-and-renew.sh"]
+    <<: *cert-sidecar
     environment:
-      CA_URL: https://ca.hd-dev.test:9000
-      CA_FINGERPRINT: ${CA_FINGERPRINT:-}
-      CA_FINGERPRINT_FILE: /run/ca-fingerprint/root_ca.fingerprint
-      CA_PROVISIONER: healthydata
+      <<: *cert-environment
       CERT_SUBJECT: healthydata.hd-dev.test
       # localhost is the name the operator on this machine uses through the published port.
       CERT_SANS: healthydata.hd-dev.test,api,localhost
       # The user of HD's image (Dockerfile), which reads the key.
       CERT_OWNER: "1000:1000"
-      CERT_DURATION: ${CERT_DURATION:-}
-    secrets:
-      - ca_provisioner_password
     volumes:
       - api_certs:/certs
       - ./scripts/pki:/pki:ro
       - ca_fingerprint:/run/ca-fingerprint:ro
-    networks:
-      - net-ca
-    healthcheck:
-      test: ["CMD", "/bin/sh", "/pki/issue-and-renew.sh", "health"]
-      interval: 5s
-      timeout: 5s
-      retries: 30
-      start_period: 10s
 
   # HD's client certificate for PostgreSQL, in HD's host group (the same volume as api-cert, its
   # own file name). The CN is the database role HD connects as; a role name need not be a valid DNS
   # name, so the certificate carries an explicit SAN, which a CA policy can allow
   # (docs/operations/pki.md, "Certificate policy"). HD watches the files; no reload command.
   api-db-cert:
-    image: smallstep/step-cli:0.31.0
-    user: root
-    restart: unless-stopped
-    depends_on:
-      ca-fingerprint:
-        condition: service_completed_successfully
-    entrypoint: ["/bin/sh", "/pki/issue-and-renew.sh"]
+    <<: *cert-sidecar
     environment:
-      CA_URL: https://ca.hd-dev.test:9000
-      CA_FINGERPRINT: ${CA_FINGERPRINT:-}
-      CA_FINGERPRINT_FILE: /run/ca-fingerprint/root_ca.fingerprint
-      CA_PROVISIONER: healthydata
+      <<: *cert-environment
       CERT_SUBJECT: onedb_api
       CERT_SANS: onedb-api.hd-dev.test
       CERT_NAME: db-client
       # The user of HD's image (Dockerfile), which reads the key.
       CERT_OWNER: "1000:1000"
-      CERT_DURATION: ${CERT_DURATION:-}
-    secrets:
-      - ca_provisioner_password
     volumes:
       - api_certs:/certs
       - ./scripts/pki:/pki:ro
       - ca_fingerprint:/run/ca-fingerprint:ro
-    networks:
-      - net-ca
-    healthcheck:
-      test: ["CMD", "/bin/sh", "/pki/issue-and-renew.sh", "health"]
-      interval: 5s
-      timeout: 5s
-      retries: 30
-      start_period: 10s
 
   # The migration step, in a host group of its own: applies the schema file as onedb_owner, the
   # owner of the database, on every `up` (idempotent), then exits; HD starts after it. On a new
@@ -374,36 +344,16 @@ services:
       - net-db
 
   schema-cert:
-    image: smallstep/step-cli:0.31.0
-    user: root
-    restart: unless-stopped
-    depends_on:
-      ca-fingerprint:
-        condition: service_completed_successfully
-    entrypoint: ["/bin/sh", "/pki/issue-and-renew.sh"]
+    <<: *cert-sidecar
     environment:
-      CA_URL: https://ca.hd-dev.test:9000
-      CA_FINGERPRINT: ${CA_FINGERPRINT:-}
-      CA_FINGERPRINT_FILE: /run/ca-fingerprint/root_ca.fingerprint
-      CA_PROVISIONER: healthydata
+      <<: *cert-environment
       # The owner role; a role name is no DNS name, so an explicit SAN the policy allows.
       CERT_SUBJECT: onedb_owner
       CERT_SANS: onedb-owner.hd-dev.test
-      CERT_DURATION: ${CERT_DURATION:-}
-    secrets:
-      - ca_provisioner_password
     volumes:
       - schema_certs:/certs
       - ./scripts/pki:/pki:ro
       - ca_fingerprint:/run/ca-fingerprint:ro
-    networks:
-      - net-ca
-    healthcheck:
-      test: ["CMD", "/bin/sh", "/pki/issue-and-renew.sh", "health"]
-      interval: 5s
-      timeout: 5s
-      retries: 30
-      start_period: 10s
 
   # The client certificate of hd-dev, in a host group of its own as any caller of HD has: its own
   # volume, nothing shared with HD's. The CN is the client's certificateSubject in AUTH_CLIENTS; a
@@ -411,36 +361,16 @@ services:
   # The operator copies the files out (README, "Local Docker workflow"); a caller on a host renews
   # them with the systemd units (docs/operations/pki.md).
   client-cert:
-    image: smallstep/step-cli:0.31.0
-    user: root
-    restart: unless-stopped
-    depends_on:
-      ca-fingerprint:
-        condition: service_completed_successfully
-    entrypoint: ["/bin/sh", "/pki/issue-and-renew.sh"]
+    <<: *cert-sidecar
     environment:
-      CA_URL: https://ca.hd-dev.test:9000
-      CA_FINGERPRINT: ${CA_FINGERPRINT:-}
-      CA_FINGERPRINT_FILE: /run/ca-fingerprint/root_ca.fingerprint
-      CA_PROVISIONER: healthydata
+      <<: *cert-environment
       CERT_SUBJECT: hd-dev
       CERT_SANS: hd-dev.hd-dev.test
       CERT_NAME: hd-dev
-      CERT_DURATION: ${CERT_DURATION:-}
-    secrets:
-      - ca_provisioner_password
     volumes:
       - client_certs:/certs
       - ./scripts/pki:/pki:ro
       - ca_fingerprint:/run/ca-fingerprint:ro
-    networks:
-      - net-ca
-    healthcheck:
-      test: ["CMD", "/bin/sh", "/pki/issue-and-renew.sh", "health"]
-      interval: 5s
-      timeout: 5s
-      retries: 30
-      start_period: 10s
 
 networks:
   # The sidecars to the CA, nothing else.

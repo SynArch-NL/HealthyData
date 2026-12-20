@@ -1,8 +1,8 @@
 # ADR 0008: Values are erased by the database owner, and HD's role has only the privileges of its statements
 
-- Status: accepted (2026-11-24; built 2026-12-18; decision 4 added 2026-12-20, #235)
+- Status: accepted (2026-11-24; built 2026-12-18; decision 4 added 2026-12-20, #235, and amended 2026-12-21 for the settings of the role, #284)
 - Date: 2026-12-18
-- Related: [ADR 0001](adr-0001-authentication-and-authorization.md) (decision 5, the runtime role), [ADR 0002](adr-0002-one-table-per-rdf-term-kind.md), [`docs/operations/erasing-values.md`](../operations/erasing-values.md), `sql/OneDB API Role.sql`, [#152](https://github.com/SynArch-NL/HealthyData/issues/152), [#235](https://github.com/SynArch-NL/HealthyData/issues/235)
+- Related: [ADR 0001](adr-0001-authentication-and-authorization.md) (decision 5, the runtime role), [ADR 0002](adr-0002-one-table-per-rdf-term-kind.md), [`docs/operations/erasing-values.md`](../operations/erasing-values.md), `sql/OneDB API Role.sql`, [#152](https://github.com/SynArch-NL/HealthyData/issues/152), [#235](https://github.com/SynArch-NL/HealthyData/issues/235), [#284](https://github.com/SynArch-NL/HealthyData/issues/284)
 
 ## Context
 
@@ -19,15 +19,19 @@ The role HD connects as, `onedb_api`, had `SELECT, INSERT, UPDATE, DELETE` on ev
    - `TEMPORARY` on the database by `sql/OneDB Postgres.sql`. The owner of the database may take it back, so a stack's `schema` step, which applies the schema file as `onedb_owner`, takes it back from an existing volume on its next start; on a new volume the init script applies the schema file as the superuser.
    - `EXECUTE` on the functions that create a large object or write to one, `lo_creat`, `lo_create`, `lo_from_bytea`, `lo_put`, `lowrite`, `lo_truncate` and `lo_truncate64`, by `sql/OneDB API Role.sql`. The decision named the schema file, but only a superuser may take them back, and a stack applies the schema file as `onedb_owner`; the role file is the file that the superuser applies, to a new volume and by hand to an existing one. PostgreSQL itself keeps `lo_import` and `lo_export`, which read and write files on the server, for the superuser. Opening, reading and removing an object stay, as they reach only the objects that a role owns or may read.
 
-     Applied by a role that is not a superuser, such as a managed PostgreSQL's administrator that is not one, the role file's `REVOKE` of these functions only warns (`no privileges could be revoked`), the file still succeeds, and `onedb_api` keeps them: there this decision does not hold for large objects.
+     Applied by a role that is not a superuser, such as a managed PostgreSQL's administrator that is not one, the role file's `REVOKE` of these functions only warns (`no privileges could be revoked`) instead of failing, and `onedb_api` keeps them: there this decision does not hold for large objects.
 
    The owner of the database keeps `TEMPORARY` as its owner. No role gets the large-object functions back: neither HD, the schema file, the seed fixtures, the erasure procedure nor the test bootstrap uses them.
+
+   Both are taken back in the OneDB database only. On the cluster's other databases, such as `postgres`, `PUBLIC` keeps `CONNECT`, `TEMPORARY` and the large-object functions, and taking them back there would affect the cluster's other users. `pg_hba.conf` keeps `onedb_api` out of them: its line for the role names the OneDB database only, as `scripts/pki/pg-hba.sh` writes it.
+
+   `sql/OneDB API Role.sql` also resets the settings of `onedb_api` (amended 2026-12-21, [#284](https://github.com/SynArch-NL/HealthyData/issues/284)). Every role may set defaults for its own sessions, for all databases or for one (`ALTER ROLE … SET`, `ALTER ROLE … IN DATABASE … SET`), and no privilege takes that away. PostgreSQL keeps them in its catalog, outside the tables of the schema, where the erasure procedure does not reach them, and applies them to every later connection of the role. Neither HD nor its files set one, so the role file resets them, those for all databases and those of each database, whenever it is applied. Afterwards `SELECT setdatabase, setconfig FROM pg_db_role_setting WHERE setrole = 'onedb_api'::regrole;` returns no rows. Applied by a role that is not a superuser, the reset needs `CREATEROLE` and the `ADMIN` option on `onedb_api`, which PostgreSQL gives the role that created it, and keeps the settings that only a superuser may set; without them the role file fails and changes nothing.
 
 Who may ask for an erasure, and when data has to go, is for the application that owns the data.
 
 ## Consequences
 
-- The privileges are a test: `tests/onedb-roles.e2e-spec.ts` compares them per table, applies the role file and the schema file to a database with the earlier grants, and checks that `onedb_api` cannot update or delete a value, nor create a temporary table or a large object, on a new database and on one from before decision 4. `npm run smoke:tls` checks in the stack that HD's role cannot change a value or delete a row of `valueList`. `tests/erasing-values.e2e-spec.ts` runs the statements of the erasure procedure as `onedb_owner`.
+- The privileges are a test: `tests/onedb-roles.e2e-spec.ts` compares them per table, applies the role file and the schema file to a database with the earlier grants, and checks that `onedb_api` cannot update or delete a value, nor create a temporary table or a large object, on a new database and on one from before decision 4, and that applying the role files again removes its settings. `npm run smoke:tls` checks in the stack that HD's role cannot change a value or delete a row of `valueList`. `tests/erasing-values.e2e-spec.ts` runs the statements of the erasure procedure as `onedb_owner`.
 - A new statement of HD that updates or deletes a row it does not have the privilege for fails in the suite that reaches it, as every suite runs HD's statements as `onedb_api`. It needs a grant in the role file, and a change of this decision.
 - Reusing a stored value or triple takes a second statement. It reads in the write's transaction, which runs at `READ COMMITTED`, so it sees a row that another transaction committed after this one began; the writes of HD hold the validation lock in any case.
 - While the procedure holds the validation lock, whatever of HD takes that lock waits for it, as it waits for HD's own writes: the writes, the dry runs of `POST /triples/transaction` and the validations of `POST /validation/dataset` and `/validation/subjects`. They answer `503` `LockTimeout` after `DB_LOCK_TIMEOUT_MS`.

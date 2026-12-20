@@ -36,3 +36,5 @@ PostgreSQL gives `PUBLIC`, and so `onedb_api`, `TEMPORARY` on a new database and
 - **"Database roles on the database host":** `main` dropped "(phase 2)" from the label, and this change had added the database created before decision 4. The resolution takes the line of `main` and adds that clause.
 
 `main` renamed the heading "Database roles (phase 2)" to "Database roles". So the links of this change, in ADR 0008 and in `pki.md`, now point to `#database-roles`. After the merge, the full check ran again; see the pull request for the counts.
+
+A second merge of `main` brought the report path IRIs (#237). That change rewrote the row of ADR 0009 in `docs/architecture/README.md`, next to the row of ADR 0008 that this change rewrote, and the two edits conflicted. The resolution takes the ADR 0008 row of this change and the ADR 0009 row of `main`. The full check ran again after this merge too.

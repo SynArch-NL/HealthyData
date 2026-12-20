@@ -422,6 +422,35 @@ describe('incremental validation is equivalent to full validation', () => {
     expect(errorKeys(result.planned)).toEqual(errorKeys(result.full));
   });
 
+  // Repetition paths through a diamond and a cycle (#194): the change is several edges from the focus
+  // node, which reaches it by more than one route, and the service validates it in full.
+  it('validates a change in full for repetition paths through a diamond and a cycle', async () => {
+    const shapes = parse(
+      'ex:S a sh:NodeShape; sh:targetClass ex:A; sh:property [sh:path [sh:zeroOrMorePath ex:p]; sh:class ex:B], [sh:path (ex:r [sh:oneOrMorePath ex:p]); sh:class ex:B].',
+      1,
+    );
+    // From ex:a a diamond through ex:b and ex:c to ex:d, then the cycle ex:d, ex:e, ex:d.
+    const data = parse(
+      'ex:a a ex:A, ex:B; ex:p ex:b, ex:c; ex:r ex:c. ex:b a ex:B; ex:p ex:d. ex:c a ex:B; ex:p ex:d. ex:d a ex:B; ex:p ex:e. ex:e a ex:B; ex:p ex:d.',
+      1000,
+    );
+    const validate = vi.spyOn(incremental, 'validate');
+    const result = await throughService([...shapes, ...data], {
+      deleted: data.filter(about('e', 'a')),
+      inserted: [],
+    });
+    const subgraphs = validate.mock.calls.filter((call) => call[1]?.focus !== undefined).length;
+    validate.mockRestore();
+    expect(result.audited.valid).toBe(true);
+    expect(result.full.errors.map((error) => [error.focusNode, error.path])).toEqual([
+      [EX + 'a', `<${EX}p>*`],
+      [EX + 'a', `<${EX}r>/<${EX}p>+`],
+    ]);
+    expect(errorKeys(result.written)).toEqual(errorKeys(result.full));
+    expect(errorKeys(result.planned)).toEqual(errorKeys(result.full));
+    expect(subgraphs).toBe(0);
+  });
+
   // A dry run that falls back to a full validation validates the stored dataset without the triples it
   // deletes, as its commit will.
   it('validates a dry run with a deletion in full when the shapes read without bound', async () => {

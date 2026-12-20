@@ -10,7 +10,6 @@ import {
   IsOptional,
   IsString,
   Max,
-  MaxLength,
   Min,
   ValidateNested,
 } from 'class-validator';
@@ -24,6 +23,7 @@ import {
   type TripleRawDatatype,
 } from '../../domain/triples/triple-values';
 import { decimalDigits } from '../../validation/decimal-digits.transform';
+import { MaxCodeUnits } from '../../validation/max-code-units.validator';
 import type { CoreTerm, CoreTriple } from '../../validation/shacl/core-dataset';
 import type { ShapeDefinition } from '../../validation/shacl/shape-definition';
 import { SUPPORTED_SHACL_NODE_KINDS } from '../../validation/shacl/shacl-node-kind';
@@ -33,25 +33,27 @@ import type {
 } from '../../validation/shacl/validation.types';
 
 /**
- * The longest IRI of a JSON shape, in characters: its `id` and `targetClass`, and the `path` and
- * `class` of each property (#249). The validator names the nodes of the shape's RDF lists after
- * `id`, two for each `in` value, and the worker gets each of them as a string of its own.
+ * The longest IRI of a JSON shape, in UTF-16 code units: its `id` and `targetClass`, and the `path`
+ * and `class` of each property (#249).
  */
 export const SHAPE_IRI_MAX_LENGTH = 2048;
 
 export class ShapePropertyDefinitionDto {
-  @ApiProperty({ description: 'sh:path as an absolute IRI.', maxLength: SHAPE_IRI_MAX_LENGTH })
+  @ApiProperty({
+    description: 'sh:path as an absolute IRI, of at most 2,048 UTF-16 code units.',
+    maxLength: SHAPE_IRI_MAX_LENGTH,
+  })
   @IsString()
-  @MaxLength(SHAPE_IRI_MAX_LENGTH)
+  @MaxCodeUnits(SHAPE_IRI_MAX_LENGTH)
   path!: string;
 
   @ApiPropertyOptional({
-    description: 'Optional sh:class as an absolute IRI.',
+    description: 'Optional sh:class as an absolute IRI, of at most 2,048 UTF-16 code units.',
     maxLength: SHAPE_IRI_MAX_LENGTH,
   })
   @IsOptional()
   @IsString()
-  @MaxLength(SHAPE_IRI_MAX_LENGTH)
+  @MaxCodeUnits(SHAPE_IRI_MAX_LENGTH)
   class?: string;
 
   @ApiPropertyOptional({
@@ -160,19 +162,19 @@ export class ShapeAllowedValueDto {
 
 export class ShapeDefinitionDto {
   @ApiProperty({
-    description: 'Generic identifier of the shape definition.',
+    description: 'Generic identifier of the shape definition, of at most 2,048 UTF-16 code units.',
     maxLength: SHAPE_IRI_MAX_LENGTH,
   })
   @IsString()
-  @MaxLength(SHAPE_IRI_MAX_LENGTH)
+  @MaxCodeUnits(SHAPE_IRI_MAX_LENGTH)
   id!: string;
 
   @ApiProperty({
-    description: 'sh:targetClass as an absolute IRI.',
+    description: 'sh:targetClass as an absolute IRI, of at most 2,048 UTF-16 code units.',
     maxLength: SHAPE_IRI_MAX_LENGTH,
   })
   @IsString()
-  @MaxLength(SHAPE_IRI_MAX_LENGTH)
+  @MaxCodeUnits(SHAPE_IRI_MAX_LENGTH)
   targetClass!: string;
 
   @ApiProperty({

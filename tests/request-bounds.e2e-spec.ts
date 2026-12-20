@@ -201,4 +201,34 @@ describe('request bounds', () => {
       );
     }
   });
+
+  it('counts the IRIs of a JSON shape in UTF-16 code units (#249)', async () => {
+    const subjectId = await storedSubjectId();
+    const base = 'https://example.org/';
+    const room = SHAPE_IRI_MAX_LENGTH - base.length;
+    // What fills an IRI to the maximum: a character of one code unit outside ASCII, a character of
+    // a surrogate pair, and one followed by U+FE0F, of three code units together.
+    const fills = {
+      'U+4E2D': '\u4E2D'.repeat(room),
+      'U+1F600': '\u{1F600}'.repeat(room / 2),
+      'U+1F600 U+FE0F': '\u{1F600}\uFE0F'.repeat(room / 3),
+    };
+    const validate = (id: string) =>
+      post(`/validation/subjects/${subjectId}`, {
+        shape: {
+          id,
+          targetClass: 'https://example.org/Bounds',
+          properties: [{ path: 'https://example.org/bounds/value' }],
+        },
+      });
+
+    for (const [name, fill] of Object.entries(fills)) {
+      expect((base + fill).length, name).toBe(SHAPE_IRI_MAX_LENGTH);
+      expect((await validate(base + fill)).statusCode, name).toBe(200);
+      expectRefused(
+        await validate(`${base}a${fill}`),
+        `shape.id must be shorter than or equal to ${SHAPE_IRI_MAX_LENGTH} characters`,
+      );
+    }
+  });
 });

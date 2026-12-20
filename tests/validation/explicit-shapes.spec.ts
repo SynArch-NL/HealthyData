@@ -1,9 +1,11 @@
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { Parser, type Term } from 'n3';
 
 import type { DatabaseService } from '../../src/infrastructure/db/database.service';
+import { METADATA_NAMESPACE } from '../../src/infrastructure/onedb-triples/triple-rdf-metadata';
 import type { CoreDatasetRepository, CoreTriple } from '../../src/validation/shacl/core-dataset';
 import { CoreValidationService } from '../../src/validation/shacl/core-validation.service';
+import { RDF_FIRST } from '../../src/validation/shacl/shacl.constants';
 import type {
   ShapeDefinition,
   ShapePropertyDefinition,
@@ -181,6 +183,36 @@ describe('a legacy JSON shape', () => {
       await small.onModuleDestroy();
     }
   }, 30_000);
+
+  // #249: the nodes of an sh:in list are named without the shape's id, so that the id is not
+  // repeated for each value. The property shapes keep their names, which the results show.
+  it('names the nodes of an sh:in list without the shape id, whatever its length (#249)', async () => {
+    stored = parse('ex:o1 a ex:Observation; ex:status "review"; ex:code ex:absent.');
+    const code = { path: `${EX}code`, in: [{ rdfTermType: 'iri' as const, rawValue: `${EX}a` }] };
+    const run = async (id: string) => {
+      const spy = vi.spyOn(core, 'validate');
+      try {
+        const result = await core.explicit(`${EX}o1`, { ...shape(status, code), id });
+        const nodes = spy.mock.calls[0]![1]!.explicitShapes!.filter(
+          (triple) => triple.predicate.value === RDF_FIRST,
+        ).map((triple) => triple.subject.value);
+        return { result, nodes };
+      } finally {
+        spy.mockRestore();
+      }
+    };
+    const short = await run(`${EX}S`);
+    const long = await run(`${EX}S/`.padEnd(2048, 'x'));
+
+    expect(short.nodes).toHaveLength(3);
+    expect(long.nodes).toEqual(short.nodes);
+    expect(long.nodes.filter((node) => node.includes(`${EX}S`))).toEqual([]);
+    expect(long.result.errors.map((error) => [error.sourceShape, error.code]).sort()).toEqual([
+      [`${EX}S/`.padEnd(2048, 'x') + '/property/0', 'InViolation'],
+      [`${EX}S/`.padEnd(2048, 'x') + '/property/1', 'InViolation'],
+    ]);
+    expect(JSON.stringify([short.result, long.result])).not.toContain(METADATA_NAMESPACE);
+  });
 
   it('is not applied to a subject of another class, nor to another subject of its class', async () => {
     const definition = shape({ path: `${EX}status`, minCount: 1 });

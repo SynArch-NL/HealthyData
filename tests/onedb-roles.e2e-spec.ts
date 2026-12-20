@@ -20,6 +20,49 @@ import {
 const sql = (fileName: string): string =>
   readFileSync(join(process.cwd(), 'sql', fileName), 'utf8');
 const ROLE_FILES = ['OneDB Owner Role.sql', 'OneDB API Role.sql'];
+/** The files the bootstrap of the suites applies as the superuser, in its order. */
+const BOOTSTRAP_FILES = ['OneDB Postgres.sql', ...ROLE_FILES];
+
+const CREATE_TEMP_TABLE = 'CREATE TEMP TABLE roles_e2e_temp (x int)';
+const CREATE_LARGE_OBJECT = "SELECT lo_from_bytea(0, '\\x00')";
+
+/**
+ * The large-object functions of PostgreSQL 16 that create an object or write to one, which the API
+ * role file takes back from PUBLIC (ADR 0008, decision 4).
+ */
+const LARGE_OBJECT_WRITERS = [
+  'lo_creat(integer)',
+  'lo_create(oid)',
+  'lo_from_bytea(oid,bytea)',
+  'lo_import(text)',
+  'lo_import(text,oid)',
+  'lo_put(oid,bigint,bytea)',
+  'lowrite(integer,bytea)',
+  'lo_truncate(integer,integer)',
+  'lo_truncate64(integer,bigint)',
+];
+
+/**
+ * The other large-object functions of PostgreSQL 16, which open, read, close or remove an object
+ * that a role owns or may read: of the large-object functions, the only ones onedb_api may run.
+ * lo_export writes a file on the server, and PostgreSQL itself keeps it for the superuser.
+ */
+const LARGE_OBJECT_READERS = [
+  'lo_close(integer)',
+  'lo_get(oid)',
+  'lo_get(oid,bigint,integer)',
+  'lo_lseek(integer,integer,integer)',
+  'lo_lseek64(integer,bigint,integer)',
+  'lo_open(oid,integer)',
+  'lo_tell(integer)',
+  'lo_tell64(integer)',
+  'lo_unlink(oid)',
+  'loread(integer,integer)',
+].sort();
+
+/** A statement on the current database, whose name is known only at run time. */
+const onDatabase = (statement: string): string =>
+  `DO $$ BEGIN EXECUTE format('${statement}', current_database()); END $$`;
 
 /**
  * The privileges of onedb_api on each table of the public schema, column privileges included:
@@ -56,6 +99,18 @@ function expectedPrivileges(tables: readonly string[]): Record<string, string> {
           : 'SELECT,INSERT',
     ]),
   );
+}
+
+/** The large-object functions of PostgreSQL that onedb_api may run, by their signature. */
+async function apiLargeObjectFunctions(client: Client): Promise<string[]> {
+  const result = await client.query<{ signature: string }>(
+    `SELECT p.oid::regprocedure::text AS signature
+     FROM pg_proc AS p
+     WHERE p.pronamespace = 'pg_catalog'::regnamespace
+       AND (p.proname LIKE 'lo\\_%' OR p.proname IN ('loread', 'lowrite'))
+       AND has_function_privilege('onedb_api', p.oid, 'EXECUTE')`,
+  );
+  return result.rows.map((row) => row.signature).sort();
 }
 
 /** The SQLSTATE of a statement run as `role` inside a transaction that is rolled back, or 'ok'. */
@@ -260,6 +315,69 @@ describe('database roles onedb_owner and onedb_api', () => {
       await client!.query('ROLLBACK');
       // The role file grants the database what it had before this test.
       await client!.query(sql('OneDB API Role.sql'));
+    }
+  });
+
+  it.each([
+    {
+      database: 'a new database, which the superuser owns until the owner role file runs',
+      newDatabase: true,
+    },
+    {
+      database: 'a database created before the change, which onedb_owner owns',
+      newDatabase: false,
+    },
+  ])(
+    'keeps onedb_api from creating temporary tables and large objects on $database',
+    async ({ newDatabase }) => {
+      if (newDatabase) {
+        await client!.query(
+          `DO $$ BEGIN EXECUTE format('ALTER DATABASE %I OWNER TO %I', current_database(), session_user); END $$`,
+        );
+      }
+      // What PostgreSQL gives PUBLIC in a new database, and what one from before the change still
+      // has. PostgreSQL itself keeps lo_import from PUBLIC.
+      await client!.query(onDatabase('GRANT TEMPORARY ON DATABASE %I TO PUBLIC'));
+      await client!.query(
+        `GRANT EXECUTE ON FUNCTION ${LARGE_OBJECT_WRITERS.filter(
+          (signature) => !signature.startsWith('lo_import('),
+        ).join(', ')} TO PUBLIC`,
+      );
+      expect(await attempt(client!, 'onedb_api', CREATE_TEMP_TABLE)).toBe('ok');
+      expect(await attempt(client!, 'onedb_api', CREATE_LARGE_OBJECT)).toBe('ok');
+
+      for (const file of BOOTSTRAP_FILES) {
+        await client!.query(sql(file));
+      }
+
+      // 42501: insufficient privilege.
+      expect(await attempt(client!, 'onedb_api', CREATE_TEMP_TABLE)).toBe('42501');
+      expect(await attempt(client!, 'onedb_api', CREATE_LARGE_OBJECT)).toBe('42501');
+      expect(await apiLargeObjectFunctions(client!)).toEqual(LARGE_OBJECT_READERS);
+      // The owner of the database keeps TEMPORARY, as its owner.
+      expect(await attempt(client!, 'onedb_owner', CREATE_TEMP_TABLE)).toBe('ok');
+    },
+  );
+
+  it('takes TEMPORARY back when onedb_owner applies the schema file, as a stack does on every start', async () => {
+    await client!.query('BEGIN');
+    try {
+      await client!.query(onDatabase('GRANT TEMPORARY ON DATABASE %I TO PUBLIC'));
+      const before = await client!.query<{ temporary: boolean }>(
+        "SELECT has_database_privilege('onedb_api', current_database(), 'TEMPORARY') AS temporary",
+      );
+      expect(before.rows[0]?.temporary).toBe(true);
+      await client!.query('SET LOCAL ROLE onedb_owner');
+      await client!.query(
+        sql('OneDB Postgres.sql')
+          .replace(/^\s*BEGIN;\s*$/m, '')
+          .replace(/^\s*COMMIT;\s*$/m, ''),
+      );
+      await client!.query('SET LOCAL ROLE onedb_api');
+      // 42501: insufficient privilege.
+      await expect(client!.query(CREATE_TEMP_TABLE)).rejects.toMatchObject({ code: '42501' });
+    } finally {
+      await client!.query('ROLLBACK');
     }
   });
 

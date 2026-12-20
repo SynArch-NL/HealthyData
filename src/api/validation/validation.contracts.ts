@@ -10,6 +10,7 @@ import {
   IsOptional,
   IsString,
   Max,
+  MaxLength,
   Min,
   ValidateNested,
 } from 'class-validator';
@@ -31,14 +32,26 @@ import type {
   ShapeValidationResult,
 } from '../../validation/shacl/validation.types';
 
+/**
+ * The longest IRI of a JSON shape, in characters: its `id` and `targetClass`, and the `path` and
+ * `class` of each property (#249). The validator names the nodes of the shape's RDF lists after
+ * `id`, two for each `in` value, and the worker gets each of them as a string of its own.
+ */
+export const SHAPE_IRI_MAX_LENGTH = 2048;
+
 export class ShapePropertyDefinitionDto {
-  @ApiProperty({ description: 'sh:path as an absolute IRI.' })
+  @ApiProperty({ description: 'sh:path as an absolute IRI.', maxLength: SHAPE_IRI_MAX_LENGTH })
   @IsString()
+  @MaxLength(SHAPE_IRI_MAX_LENGTH)
   path!: string;
 
-  @ApiPropertyOptional({ description: 'Optional sh:class as an absolute IRI.' })
+  @ApiPropertyOptional({
+    description: 'Optional sh:class as an absolute IRI.',
+    maxLength: SHAPE_IRI_MAX_LENGTH,
+  })
   @IsOptional()
   @IsString()
+  @MaxLength(SHAPE_IRI_MAX_LENGTH)
   class?: string;
 
   @ApiPropertyOptional({
@@ -146,12 +159,20 @@ export class ShapeAllowedValueDto {
 }
 
 export class ShapeDefinitionDto {
-  @ApiProperty({ description: 'Generic identifier of the shape definition.' })
+  @ApiProperty({
+    description: 'Generic identifier of the shape definition.',
+    maxLength: SHAPE_IRI_MAX_LENGTH,
+  })
   @IsString()
+  @MaxLength(SHAPE_IRI_MAX_LENGTH)
   id!: string;
 
-  @ApiProperty({ description: 'sh:targetClass as an absolute IRI.' })
+  @ApiProperty({
+    description: 'sh:targetClass as an absolute IRI.',
+    maxLength: SHAPE_IRI_MAX_LENGTH,
+  })
   @IsString()
+  @MaxLength(SHAPE_IRI_MAX_LENGTH)
   targetClass!: string;
 
   @ApiProperty({

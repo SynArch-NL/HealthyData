@@ -1,8 +1,20 @@
 import { describe, expect, it } from 'vitest';
 
 import type { DatabaseService } from '../../src/infrastructure/db/database.service';
-import type { CoreDatasetRepository } from '../../src/validation/shacl/core-dataset';
+import type { CoreDatasetRepository, CoreTriple } from '../../src/validation/shacl/core-dataset';
 import { CoreValidationService } from '../../src/validation/shacl/core-validation.service';
+import {
+  RDF_TYPE,
+  SHACL_NAMESPACE as SH,
+  XSD_INTEGER,
+  XSD_STRING,
+} from '../../src/validation/shacl/shacl.constants';
+import {
+  type Dataset,
+  factory,
+  TERM_NUMBER_START,
+  type Term,
+} from '../../src/validation/shacl/worker/engine';
 import { configurationWarnings, parseEnv, workerHeapHolds } from '../../src/config/env.schema';
 import { TEST_ENV } from '../test-config.helper';
 
@@ -77,4 +89,88 @@ describe('heap of the SHACL validation worker', () => {
       workerMaxOldGenerationMb: 1024,
     });
   });
+});
+
+const EX = 'https://worker-heap.test/';
+
+type Index = Record<string, Record<string, Record<string, null>>>;
+
+/** The keys of the three levels of the indexes of a dataset of `@rdfjs/dataset`, as numbers. */
+function indexKeys(dataset: Dataset): number[] {
+  const { _graphs } = dataset as unknown as { _graphs: Record<string, Record<string, Index>> };
+  return Object.values(_graphs)
+    .flatMap((graph) => Object.values(graph))
+    .flatMap((index) =>
+      Object.entries(index).flatMap(([key, level]) => [
+        key,
+        ...Object.entries(level).flatMap(([key, terms]) => [key, ...Object.keys(terms)]),
+      ]),
+    )
+    .map(Number);
+}
+
+describe('the datasets of the SHACL validation worker', () => {
+  // The dataset keys its indexes by the numbers of their terms; under a number below 1,024, V8
+  // gives an index an array of elements longer than that number (worker/engine.ts).
+  it('number their terms after a start that keeps their indexes sparse', () => {
+    const p = factory.namedNode(`${EX}p`);
+    const dataset = factory.dataset(
+      [0, 1, 2].map((i) =>
+        factory.quad(factory.namedNode(`${EX}s${i}`), p, factory.literal(`v${i}`)),
+      ),
+    );
+    // The package's match() makes the dataset of its result through the dataset's constructor.
+    const matched = (dataset as unknown as { match(s: null, p: Term): Dataset }).match(null, p);
+    for (const each of [dataset, matched]) {
+      expect([...each]).toHaveLength(3);
+      expect(Math.min(...indexKeys(each))).toBe(TERM_NUMBER_START + 1);
+    }
+  });
+
+  // A full validation holds the whole store in the worker's heap, and workerHeapHolds gives the
+  // triples that a heap holds. That holds too for a predicate whose number in the dataset is near
+  // 1,000, which has an index under each of its subjects and objects.
+  it('hold the triples that workerHeapHolds gives for the heap, with a predicate numbered near 1,000', async () => {
+    const heap = 256;
+    const total = workerHeapHolds(heap);
+    const iri = (value: string) => ({ type: 'iri' as const, value });
+    const rows: [CoreTriple['subject'], string, CoreTriple['object']][] = [];
+    // 332 triples of three terms each take the numbers 1 to 996: the next subject gets 997, and
+    // its predicate 998.
+    for (let i = 0; i < 332; i++) rows.push([iri(`${EX}w${i}`), `${EX}wp${i}`, iri(`${EX}wo${i}`)]);
+    const shape: typeof rows = [
+      [iri(`${EX}s0`), RDF_TYPE, iri(`${EX}C`)],
+      [iri(`${EX}S`), `${SH}targetClass`, iri(`${EX}C`)],
+      [iri(`${EX}S`), `${SH}property`, iri(`${EX}P`)],
+      [iri(`${EX}P`), `${SH}path`, iri(`${EX}p`)],
+      [iri(`${EX}P`), `${SH}minCount`, { type: 'literal', value: '1', datatype: XSD_INTEGER }],
+    ];
+    for (let i = 0; rows.length < total - shape.length; i++)
+      rows.push([
+        iri(`${EX}s${i}`),
+        `${EX}p`,
+        { type: 'literal', value: `v${i}`, datatype: XSD_STRING },
+      ]);
+    rows.push(...shape);
+    const triples = rows.map(([subject, predicate, object], index) => ({
+      id: String(index + 1),
+      subject,
+      predicate: iri(predicate),
+      object,
+    }));
+    expect(triples).toHaveLength(total);
+
+    const service = new CoreValidationService(
+      {} as CoreDatasetRepository,
+      {} as DatabaseService,
+      parseEnv({ ...TEST_ENV, SHACL_WORKER_MAX_OLD_GENERATION_MB: String(heap) }),
+    );
+    try {
+      await expect(service.validate(triples, { audit: true })).resolves.toMatchObject({
+        valid: true,
+      });
+    } finally {
+      await service.onModuleDestroy();
+    }
+  }, 60_000);
 });

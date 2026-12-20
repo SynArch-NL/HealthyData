@@ -198,9 +198,19 @@ Key rules:
 - `offset` is between `0` and `TRIPLE_QUERY_MAX_OFFSET` (default `100000`, configurable up to `9007199254740991`, JavaScript's largest safe integer); a larger integer answers `400`. PostgreSQL reads every row an offset skips, so a deeper page follows `nextCursor`, which costs the same at any depth
 - `GET /triples/subjects/:subjectValueListId` and its predicate route return at most `TRIPLE_SUBJECT_PAGE_SIZE` triples (default `10000`) in ascending `Triple.id`, with `limit` set to that size. When more follow, the response has `nextCursor`, and `?cursor=<nextCursor>` reads the next page; the last page has no `nextCursor`. A client that may meet a subject with more triples than one page follows `nextCursor`. The pages are no snapshot: a write between two of them can give the client the first page of the old graph and the rest of the new one
 - `POST /triples/subjects/search` paginates the same way with `cursor` and `limit` (between `1` and `1000`, default `50`); there `limit` is a JSON integer or a string of decimal digits, as in the query of `GET /triples`, so `"0x10"`, `"+5"` and `true` answer `400`, and it counts subjects, each with all of its triples. A search takes at most `TRIPLE_SEARCH_MAX_PATTERNS` patterns (default `20`, configurable up to `50`) and at most `TRIPLE_SEARCH_MAX_OBJECTS` objects over all its patterns (default `10000`); every pattern and object counts as sent, repeated ones too, and more answers `400` before any value is looked up. HD looks the values of all patterns up together and searches patterns that resolve to the same values once
-- `includeMetadata=false` leaves the RDF term fields out of collection reads
+- `includeMetadata` has one default, `true`, on every route that reads triples (table below); `false` leaves the RDF term fields `rdfTermType`, `rdfDatatype` and `rdfTerm` out of the values
 - the semantic filters name a table through the legacy `type`: `objectType=string&objectValue=x` finds the `xsd:string` literal `"x"` in `dtString`, not `"x"@nl` in `dtLangString`; `POST /triples/subjects/search` takes language-tagged terms
 - the value of a semantic filter parses as the legacy form of a body parses its value (see "Triple input"): `objectType=boolean&objectValue=1` finds the stored `true`, and `objectValue=TRUE` or `objectType=double&objectValue=0x1F` answers `400`
+
+`includeMetadata` per route (one default and one parser since 2026-12-20, [#130](https://github.com/SynArch-NL/HealthyData/issues/130)):
+
+| Route | Where | Default |
+| --- | --- | --- |
+| `GET /triples` | query: `true` or `false`, in any case and with spaces around it; another value answers `400` | `true` |
+| `GET /triples/subjects/:subjectValueListId` and its predicate route | query, as `GET /triples` | `true` |
+| `POST /triples/subjects/search` | body: a JSON boolean; `null` gives the default | `true` (it was `false` until 2026-12-20) |
+
+`GET /triples/:tripleId` and the triples that a write returns always carry the RDF term fields.
 
 ## Response Conventions
 
@@ -211,9 +221,12 @@ The triple responses use an expanded form. Besides IDs, the subject, predicate a
 - `dataType`: the typed value table, which holds one RDF term kind: IRIs are `dtIri` (`14`), `xsd:string` literals `dtString` (`11`), `xsd:anyURI` literals `dtTypedLiteral` (`15`), language-tagged literals `dtLangString` (`16`)
 - `rawValue`: the lexical form
 - `language` for a language-tagged literal: its lower-case tag. It is part of the stored value, so it is present with `includeMetadata=false` too; clients that never write a language-tagged literal never see it
+- `datatype` for a value of `dtTypedLiteral`: the absolute IRI of its datatype (`http://www.w3.org/2001/XMLSchema#anyURI` for an `xsd:anyURI` literal). Like `language`, it is part of the stored value, so it is present with `includeMetadata=false` too; only such a value has it. HD returned it before 2026-12-20 too; since then `TripleValueResponseDto` declares it
 - optionally `rdfTermType`
 - optionally `rdfDatatype`: the prefixed name of a datatype that the API takes (`rdf:langString` for a language-tagged literal). A `dtTypedLiteral` value of another datatype, which only SQL outside the API stores, gets the absolute IRI of its datatype, as the validator judges it, and `rdfTerm` writes that IRI as an IRI term (`"5"^^<https://example.org/units#kg>`). The exception is a datatype IRI spelled like one of those prefixed names, such as the absolute IRI `xsd:boolean` with the scheme `xsd`: a prefixed name always means its own datatype, so such a value reads as an `xsd:string`, with its text quoted in `rdfTerm`
 - optionally `rdfTerm`, for example `"Bloeddruk"@nl`
+
+A value carries only these fields: the e2e tests compare the value objects with the whole expected object, so a field that `TripleValueResponseDto` does not declare fails them.
 
 This form matters for higher-level projects, because:
 
@@ -249,6 +262,8 @@ Meaning:
 
 For other projects this is an important integration point. Those who need strict consistency choose `all-or-nothing`; those who accept partial success in import flows choose `best-effort`.
 
+An `all-or-nothing` batch with an item that fails before anything is written (an invalid value or term, a literal subject or predicate, a triple in HD's reserved namespace) answers `400` with the message of the first such item and its 0-based position in `items` as `index`, as the `index` of an item of a `best-effort` batch (since 2026-12-20, [#130](https://github.com/SynArch-NL/HealthyData/issues/130)). A SHACL violation is a verdict on the batch as a whole, of the dataset as written, and has no `index`; its results name the focus nodes.
+
 A batch takes at most `TRIPLE_BATCH_MAX_ITEMS` items (default `250000`, the default of `SHACL_MAX_DATA_TRIPLES`), and a best-effort batch at most `TRIPLE_BATCH_BEST_EFFORT_MAX_ITEMS` (default `100`): it validates each item in a transaction of its own under the validation lock, so a large one holds every other write back for as long as it runs. `POST /triples/transaction` takes at most `TRIPLE_TRANSACTION_MAX_INSERTS` inserts and `TRIPLE_TRANSACTION_MAX_DELETES` deletions (default `250000` each). A request above one of these answers `400` with the maximum, before anything is read or written. The request body limit (`HTTP_BODY_LIMIT_BYTES`) and the validation limits apply as well. Storage passes values, valueList rows and triples as one array parameter per column, so PostgreSQL's limit of 65,535 parameters per statement is not a batch limit.
 
 By default, batch writes return the expanded triple for each successful input. A client that only needs the transaction count can send `includeItems: false`. Successful triple projections are then neither built nor returned; `total`, `succeeded` and `failed` always remain available. In `best-effort`, error items remain available, so partial failures stay traceable. The field is optional and defaults to `true`, which keeps existing clients compatible.
@@ -259,6 +274,17 @@ By default, batch writes return the expanded triple for each successful input. A
 
 1. Send the change with `dryRun: true`. The response contains `expectedStateHash` (a SHA-256 of the exact graphs of all affected subjects), the counts and the validation report of the intended end state. The report judges the inserted values as storage will hold and read them back (a decimal `"1.50"` as `1.5`, a time `"13:45:00.10"` as `13:45:00.1`, a float as PostgreSQL writes its 32-bit value, `"133.203125"` as `133.20312`), so it gives the commit's verdict, and a value that the parse of its datatype refuses answers `400` here as it would at the commit. Nothing is written.
 2. Send the same change with `dryRun: false` and that hash. If an ID to delete is missing or duplicated, or the affected graphs have changed since the dry run, the route answers `409`. A violation answers `400` and rolls back the whole transaction.
+
+The response (`TripleTransactionResponseDto`) is the same for a dry run and a commit, and a commit has two fields more (since 2026-12-20, [#130](https://github.com/SynArch-NL/HealthyData/issues/130)). The touched subjects are the subjects of the deleted triples and of the inserts.
+
+| Field | Dry run | Commit |
+| --- | --- | --- |
+| `dryRun` | `true` | `false` |
+| `expectedStateHash` | The SHA-256 of the touched subject graphs as they are: the hash to send with the commit. | The hash that the request sent, which was checked. |
+| `deletedCount`, `insertedCount` | The triples to delete, and the inserts as the request lists them. | The same, as committed. |
+| `validation` | The report of the intended end state. | The report of the dataset as written. |
+| `insertedTripleIds` | absent | The id of the triple of each insert, as a string, in the order of `insert`. An insert of a triple that was stored already, or that the request lists twice, gets the id of the stored triple. |
+| `stateHash` | absent | The SHA-256 of the touched subject graphs after the commit, read in the same transaction and computed as a dry run computes `expectedStateHash`: a dry run of a next change to the same subjects returns it, as long as no other write changes their graphs in between. |
 
 Only the designated triples are deleted; shared values and other graphs stay. A value also stays after its last triple is deleted, and a later write of it uses it again; the database owner erases it ([`docs/operations/erasing-values.md`](../operations/erasing-values.md), ADR 0008).
 
@@ -446,27 +472,36 @@ The request mappers still check what matters, such as the page limit, as a secon
 
 ### Error handling
 
-The global exception filter translates errors into a uniform payload with, among others:
+The global exception filter translates errors into a uniform payload (`ErrorResponseDto` in the OpenAPI document), which the `401` of the pre-parsing authentication and the answer to a path the router refused share:
 
-- `statusCode`
-- `message`
-- `method`
-- `path`
-- `timestamp`
+| Field | Meaning |
+| --- | --- |
+| `statusCode` | The HTTP status. Always present. |
+| `message` | A text for people; its wording may change. Always present. |
+| `method`, `path` | The method and the URL of the request as it was sent, its query included. Always present. |
+| `timestamp` | When HD answered, in ISO 8601 (UTC). Always present. |
+| `code` | The machine-readable reason of an error that has one (below). |
+| `retryable` | With `code` on a `503`: whether the same request can succeed when it is sent again. |
+| `errors`, `appliedShapeIds`, `truncated` | On the `400` of a write that violates a shape: the report's violations, as in "Validation reports". |
+| `index` | On the `400` of an `all-or-nothing` batch that one of its items fails: the 0-based position of that item in `items` (see "Batch Behavior"; since 2026-12-20). |
+
+A field may be added to the payload; `tests/auth/openapi-security.spec.ts` fails when the filter writes one that `ErrorResponseDto` does not declare.
 
 The status codes clients should handle:
 
 | Status | Meaning |
 | --- | --- |
-| `400` | invalid input (also a JSON body that is empty or not valid JSON, nested more than 32 levels of objects and arrays deep, `{}` or `null`, or an array, string, number or boolean where an object is expected), a SHACL violation (`errors`, `appliedShapeIds`), an invalid shapes graph (`code: InvalidShapesGraph`) or an invalid `x-on-behalf-of` |
+| `400` | invalid input (also a JSON body that is empty or not valid JSON, nested more than 32 levels of objects and arrays deep, `{}` or `null`, or an array, string, number or boolean where an object is expected), the item of an `all-or-nothing` batch that fails (`index`), a SHACL violation (`errors`, `appliedShapeIds`), an invalid shapes graph (`code: InvalidShapesGraph`) or an invalid `x-on-behalf-of` |
 | `401` | missing, malformed, unknown or wrong client credentials (always `Authentication required`, with `WWW-Authenticate: Bearer`) |
 | `403` | a valid client without the required scope; the message names it (`<scope> scope required`) |
-| `404` | a triple or `valueList` record that does not exist |
+| `404` | a triple (`GET /triples/:tripleId`) or a subject's `valueList` record (the routes under `/validation/subjects/:subjectValueListId`) that does not exist |
 | `408` | a request whose headers and body did not arrive within `HTTP_REQUEST_TIMEOUT_MS`; Node answers it and closes the connection |
 | `409` | `POST /triples/transaction` with missing or duplicated delete IDs, or a stale `expectedStateHash` |
 | `413` | a request body above `HTTP_BODY_LIMIT_BYTES` |
 | `415` | a request body of a media type HD does not parse: a `Content-Type` other than `application/json`, `text/plain` or `application/x-www-form-urlencoded` (parameters such as `charset` aside). The media type is compared exactly, so `application/json-patch+json` is refused. |
 | `503` | validation could not complete (`code`: `ValidationEngineFailure`, `ValidationTimeout` or `ValidationResourceLimit`, `retryable: false`; see "Validation reports"); nothing is written. A limit on waiting was exceeded (README, "Limits on waiting"): no pooled connection within `DB_POOL_ACQUIRE_TIMEOUT_MS` or PostgreSQL unreachable (`DatabaseUnavailable`, `retryable: true`), the validation lock not free within `DB_LOCK_TIMEOUT_MS` (`LockTimeout`, `retryable: true`; another lock that is not free in time answers the same code with `Timed out waiting for a database lock`), a statement cancelled after `DB_STATEMENT_TIMEOUT_MS` (`StatementTimeout`, `retryable: false`); a write that answers one of these is not committed. Also `Database connection lost`, without a `code`, when the PostgreSQL connection of the request's transaction ends (PostgreSQL restarts or fails over, its backend is terminated, the network connection is reset), or when PostgreSQL's reply to a statement of a transaction or a read has not come within `DB_STATEMENT_TIMEOUT_MS` plus five seconds and HD ends the connection: the transaction is not committed, unless the connection ended during `COMMIT` itself, which the client cannot tell; a retry opens a new connection. `GET /health` answers `503` `Database is unavailable` when its own connection cannot reach PostgreSQL or its reply has not come within that limit |
+
+Each operation of the OpenAPI document lists the statuses it can answer, each with the error payload: `400` on every protected route, as an invalid `x-on-behalf-of` answers it before the handler; `401` and `403` on every protected route; `404` on `GET /triples/:tripleId` and the routes under `/validation/subjects/:subjectValueListId`; `409` on `POST /triples/transaction`; `413` and `415` on every `POST`, whose body Fastify parses before the handler, also on a route that reads none (the body of a `GET` is not parsed); `503` on every operation, as each uses the database (`GET /validation/capabilities` with incremental validation on). `408`, `431` and a `500` are not listed.
 
 Validation errors can also return extra fields: `errors`, `appliedShapeIds` and `truncated` (see "Validation reports"). An error with a machine-readable reason returns it in `code`; a `503` with a `code` also has `retryable`; this lets clients distinguish, for example, an exceeded triple limit (`ValidationResourceLimit`) from a validation timeout (`ValidationTimeout`) without relying on the message text. For client software this is the recommended error shape to integrate against.
 
@@ -478,6 +513,8 @@ The API layer publishes its contract through Swagger, without credentials:
 
 - UI: `/docs`
 - JSON: `/docs/openapi.json`
+
+Every operation declares a schema for its success response and the error statuses it can answer, each with the error payload (`ErrorResponseDto`, see "Error handling"); `tests/auth/openapi-security.spec.ts` holds the statuses of each operation, so a new route fails it until they are listed, and checks that every reference of the document resolves (since 2026-12-20, [#130](https://github.com/SynArch-NL/HealthyData/issues/130): before, `GET /health`, `POST /triples/transaction` and `GET /validation/capabilities` had no success schema, and no operation declared `409`, `413`, `415`, `503` or the payload).
 
 The document declares the `bearer` security scheme (`http`, `bearer`) and requires it on every operation except `/health`; each protected operation lists its scopes in `x-required-scopes` and names them in its description, documents the optional `x-on-behalf-of` header and the `401` and `403` answers. `POST /triples/transaction` no longer lists an `x-triple-mutation-token` header (removed 2026-10-22). Client certificates are described in the `bearer` scheme's description and the document's description, not as a security scheme of their own: the document is OpenAPI 3.0, which has no `mutualTLS` scheme type (OpenAPI 3.1 has), and a certificate is a property of the connection, not of an operation.
 

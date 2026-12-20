@@ -177,7 +177,7 @@ outside the API must respect the same lock; they are not covered by API validati
 
 Routes:
 
-- `GET /validation/capabilities`: engine, supported profile, `incrementalValidation` and runtime limits (`limits`: `mutationTimeoutMs`, `auditTimeoutMs`, `maxDataTriples`, `maxReportResults` and `workerMaxOldGenerationMb`).
+- `GET /validation/capabilities`: engine, supported profile, `incrementalValidation`, runtime limits (`limits`: `mutationTimeoutMs`, `auditTimeoutMs`, `maxDataTriples`, `maxReportResults` and `workerMaxOldGenerationMb`) and `storedShapes`: whether the stored shapes, as this instance last read them, let a write validate incrementally (`incremental`, `full` or `unknown`, with a `reason`; see [docs/api/api-layer.md](docs/api/api-layer.md#validation-api)).
 - `POST /validation/dataset`: full, non-mutating audit.
 - `POST /triples/transaction`: `{deleteTripleIds, insert, expectedStateHash, dryRun}`.
   Requires the `triples:transaction` scope, and `shapes:write` when it inserts or
@@ -230,7 +230,9 @@ from outside by a signal, as at shutdown or by the system's out-of-memory killer
 fixed message; the engine's own goes to the log. The worker caches compiled shapes by content hash, never data.
 The worker is a child process of HD ([ADR 0012](docs/architecture/adr-0012-validation-in-a-child-process.md)),
 which gets none of HD's settings: a validation that runs out of its heap ends that process, not HD,
-and the next validation starts a new one. That process aborts, so the Docker stack keeps no core dumps
+and the next validation starts a new one. HD logs each end of that process and each timeout as a
+warning, and each restart with why the previous process ended; with incremental validation on, it
+logs why a write validates in full (`docs/architecture/incremental-validation.md`). That process aborts, so the Docker stack keeps no core dumps
 of HD's container (`ulimits: core: 0`): a core would hold the validated data. An installation that keeps
 core dumps does the same.
 Defaults: 30 seconds of engine execution per mutation, 5 minutes for an audit,
@@ -655,6 +657,7 @@ A deployment runs the build, not the development runner ([ADR 0010](docs/archite
 - **Schema:** HD does not apply it. A migration step applies `sql/OneDB Postgres.sql` as the owner role before HD starts, on every update, as the stack's `schema` service does.
 - **Seed:** none. `npm run seed` needs `NODE_ENV=development` or `test`: the generic fixtures are example data, written straight into the tables past SHACL validation. A development stack that wants them runs the seed under `development`, as the stack's `tools` service does.
 - **After a crash:** HD exits on an error it cannot handle ([Reliability and consistency](#reliability-and-consistency)) and on a configuration it refuses at startup. A supervisor starts it again: a container restart policy (`restart: unless-stopped`) or systemd.
+- **Several processes:** several HD processes may serve one database, as long as only HD writes the triples; the owner's erasure procedure ([docs/operations/erasing-values.md](docs/operations/erasing-values.md)) is the one exception. The validation lock serializes their validated writes ([Limits on waiting](#limits-on-waiting)), and with incremental validation each process sees from a fingerprint of the stored shapes when another has changed them ([docs/architecture/incremental-validation.md](docs/architecture/incremental-validation.md#several-hd-processes-on-one-database)).
 - **Health:** `GET /health` is public and answers `200` while PostgreSQL answers, `503` otherwise; the stack's health check calls it over HTTPS with the stack's root.
 
 ## Local Docker workflow

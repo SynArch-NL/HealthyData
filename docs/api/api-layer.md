@@ -66,7 +66,7 @@ Route groups and the scope each one requires (see [Authentication, scopes and TL
 | `GET /triples/subjects/:subjectValueListId` | expanded triples for exactly one subject | `triples:read` |
 | `GET /triples/subjects/:subjectValueListId/predicates/:predicateValueListId` | expanded triples for exactly one subject-predicate combination | `triples:read` |
 | `POST /triples/subjects/search` | subjects that match all given predicate/object patterns, each with its complete expanded graph | `triples:read` |
-| `GET /validation/capabilities` | validation engine, profile, `incrementalValidation` and runtime limits | `validation:read` |
+| `GET /validation/capabilities` | validation engine, profile, `incrementalValidation`, runtime limits and whether the stored shapes validate incrementally | `validation:read` |
 | `POST /validation/dataset` | full, non-mutating SHACL audit of the stored dataset | `validation:audit` |
 | `POST /validation/subjects/:subjectValueListId` | legacy: validating a subject against a JSON shape in the request | `validation:audit` |
 | `POST /validation/subjects/:subjectValueListId/resolved` | legacy: the results of a full validation for one subject | `validation:audit` |
@@ -268,8 +268,17 @@ Writes are validated with SHACL Core (`shacl-engine`) against shapes that are st
 
 OneDB has no blank nodes, so the validator treats the nodes of the shapes' RDF lists and paths (the lists of `sh:in`, `sh:and`, `sh:or`, `sh:xone`, `sh:languageIn`, `sh:ignoredProperties`, and the path nodes `sh:path` reaches) as blank nodes, and every other IRI as an IRI, also an RDF list in data. Reports and refusals name every node by its IRI, in their messages too. A write whose data uses such a node of the shapes as a predicate answers `400` `InvalidShapesGraph`, and so does a write that makes a node part of the shapes' lists or paths while that node carries stored `rdf:first`, `rdf:rest` or path-operator triples that the write does not send (#163; the message names the node) ([ADR 0005](../architecture/adr-0005-blank-nodes-of-the-shapes-only.md)).
 
-- `GET /validation/capabilities`: the engine, the profile, the unsupported features, whether incremental validation is on, and the limits (`mutationTimeoutMs`, `auditTimeoutMs`, `maxDataTriples`, `maxReportResults`, `workerMaxOldGenerationMb`).
+- `GET /validation/capabilities`: the engine, the profile, the unsupported features, whether incremental validation is on, the limits (`mutationTimeoutMs`, `auditTimeoutMs`, `maxDataTriples`, `maxReportResults`, `workerMaxOldGenerationMb`), and `storedShapes`, whether the stored shapes let a write validate incrementally, as this instance last read them (below). With incremental validation on, the route reads the fingerprint of the stored shapes, a scan of `Triples` like the one that every incremental write runs, so it needs the database and is not a liveness probe: `/health` is.
 - `POST /validation/dataset`: validates the complete stored dataset without changing anything. Use it after SQL writes outside the API, or to check a dataset that predates a shape change. It holds the validation lock for its whole validation, up to `SHACL_AUDIT_TIMEOUT_MS`, so writes wait for it and answer `503` `LockTimeout` after `DB_LOCK_TIMEOUT_MS`.
+
+`storedShapes` of `GET /validation/capabilities` (added 2026-12-20, [#145](https://github.com/SynArch-NL/HealthyData/issues/145); fields may be added to it, as to the whole response):
+
+| Field | Meaning |
+| --- | --- |
+| `validation` | `incremental`: a write that does not touch the shapes validates only what it can affect. `full`: every write validates in full, because incremental validation is off or the shapes read without bound. `unknown`: this instance has not read the stored shapes since it started or since they last changed, as another instance can change them; it stays so until the next full validation of a write that commits, or a dry run or an audit, reads them. |
+| `reason` | Present unless `validation` is `incremental`: why not, such as `incremental validation is off`, `a path of unbounded length`, `a recursive shape`, `the shapes are not known yet` or `the stored shapes have changed since they were read`. A text for people; its wording may change. |
+
+Each HD instance answers for itself: an instance keeps the shapes that its last full validation found, with a fingerprint of the stored shapes ([Incremental SHACL validation](../architecture/incremental-validation.md#when-to-validate-in-full-after-all)).
 
 ### Validation reports
 

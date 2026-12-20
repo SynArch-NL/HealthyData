@@ -12,8 +12,9 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 // Breaks the core on purpose, one line at a time, and checks that the test suite notices (#154): the lock
-// of each write path, the state hash of a transaction, the fallback of incremental validation and the
-// check of the scope shapes:write. A change that no test rejects means that a test lost its grip.
+// of each write path, the state hash of a transaction, the fallback of incremental validation, the shapes
+// it keeps (#145) and the check of the scope shapes:write. A change that no test rejects means that a test
+// lost its grip.
 //
 //   npm run check:mutations              all of them, a few minutes
 //   npm run check:mutations -- lock      those whose name has the text
@@ -38,35 +39,36 @@ const CORE = 'src/validation/shacl/core-validation.service.ts';
 const LOCK = ['tests/validation-lock.e2e-spec.ts'];
 const SCOPE = ['tests/auth/shape-scope.spec.ts'];
 const FALLBACK = ['tests/incremental-orchestration.e2e-spec.ts'];
+const KEEP = ['tests/validation/shape-cache.spec.ts'];
 
 export const MUTATIONS: Mutation[] = [
   {
     name: 'lock: one triple, and an item of a best-effort batch',
     file: TRIPLES,
     tests: LOCK,
-    from: 'const tripleId = await this.databaseService.exclusiveTransaction(validationLock, (executor) =>',
+    from: 'const tripleId = await this.core.underValidationLock((executor) =>',
     to: 'const tripleId = await this.databaseService.transaction((executor) =>',
   },
   {
     name: 'lock: an all-or-nothing batch',
     file: TRIPLES,
     tests: LOCK,
-    from: 'const tripleIds = await this.databaseService.exclusiveTransaction(\n      validationLock,\n',
-    to: 'const tripleIds = await this.databaseService.transaction(\n',
+    from: 'const tripleIds = await this.core.underValidationLock(',
+    to: 'const tripleIds = await this.databaseService.transaction(',
   },
   {
     name: 'lock: a transaction',
     file: TRIPLES,
     tests: LOCK,
-    from: 'const result = await this.databaseService.exclusiveTransaction(\n      validationLock,\n',
-    to: 'const result = await this.databaseService.transaction(\n',
+    from: 'const result = await core.underValidationLock(',
+    to: 'const result = await this.databaseService.transaction(',
   },
   {
-    name: 'lock: an audit',
+    name: 'lock: an audit, and whatever else takes it through the validator',
     file: CORE,
     tests: ['tests/legacy-validation-lock.e2e-spec.ts', 'tests/bounded-waits.e2e-spec.ts'],
-    from: 'return this.database.exclusiveTransaction(validationLock, audit);',
-    to: 'return this.database.transaction(audit);',
+    from: 'const result = await this.database.exclusiveTransaction(validationLock, (executor) => {',
+    to: 'const result = await this.database.transaction((executor) => {',
   },
   {
     name: 'state hash: a stale one commits',
@@ -86,22 +88,36 @@ export const MUTATIONS: Mutation[] = [
     name: 'fallback: the stored shapes have changed',
     file: CORE,
     tests: FALLBACK,
-    from: '      shapes.fingerprint !== fingerprint ||\n',
-    to: '',
+    from: 'if (shapes.fingerprint !== fingerprint)',
+    to: 'if (false)',
   },
   {
     name: 'fallback: shapes whose reads have no bound',
     file: CORE,
     tests: FALLBACK,
-    from: '      !shapes.model.incremental ||\n',
-    to: '',
+    from: 'if (!shapes.model.incremental)',
+    to: 'if (false)',
   },
   {
     name: 'fallback: the write changes a shape',
     file: CORE,
     tests: FALLBACK,
-    from: ' ||\n      changed.some((triple) => isShapeChange(triple, shapes.model))\n',
-    to: '\n',
+    from: 'if (changed.some((triple) => isShapeChange(triple, shapes.model)))',
+    to: 'if (false)',
+  },
+  {
+    name: 'keep: the shapes of a write, before its verdict and its commit',
+    file: CORE,
+    tests: [...KEEP, ...FALLBACK],
+    from: '    if (!result.valid) throw new ValidationFailedException(result);\n    this.keepOnCommit(executor, shapes);\n',
+    to: '    if (shapes) this.shapes = shapes;\n    if (!result.valid) throw new ValidationFailedException(result);\n',
+  },
+  {
+    name: 'keep: the shapes of a valid write, before its commit',
+    file: CORE,
+    tests: KEEP,
+    from: 'if (write && shapes) write.shapes = shapes;',
+    to: 'if (shapes) this.shapes = shapes;',
   },
   {
     name: 'scope: one triple, and an item of a best-effort batch',
@@ -114,7 +130,7 @@ export const MUTATIONS: Mutation[] = [
     name: 'scope: an all-or-nothing batch',
     file: TRIPLES,
     tests: SCOPE,
-    from: '        await this.assertShapeScope(\n          executor,\n          preparedInputs.map((input, index) => inputTriple(input, `pending-${index}`)),\n        );\n',
+    from: '      await this.assertShapeScope(\n        executor,\n        preparedInputs.map((input, index) => inputTriple(input, `pending-${index}`)),\n      );\n',
     to: '',
   },
   {

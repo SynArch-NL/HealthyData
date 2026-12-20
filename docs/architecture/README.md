@@ -6,7 +6,7 @@ The one entry point for the decisions of this repository. A new decision that to
 
 | ADR | Decision | Status |
 | --- | --- | --- |
-| [ADR 0001](adr-0001-authentication-and-authorization.md) | Authentication, authorization and transport security | accepted (2026-10-19; decision 4 amended 2026-11-24) |
+| [ADR 0001](adr-0001-authentication-and-authorization.md) | Authentication, authorization and transport security | accepted (2026-10-19; decision 4 amended 2026-11-24; context amended 2026-12-20 for several processes on one database, #145) |
 | [ADR 0002](adr-0002-one-table-per-rdf-term-kind.md) | One typed value table per RDF term kind | accepted (2026-10-26) |
 | [ADR 0003](adr-0003-postgresql-message-in-logs.md) | PostgreSQL's message stays in HD's logs | accepted (2026-11-14) |
 | [ADR 0004](adr-0004-refuse-disjoint-qualified-value-shapes.md) | HD refuses `sh:qualifiedValueShapesDisjoint true` until the engine counts it correctly | accepted (2026-11-15) |
@@ -37,6 +37,7 @@ The one entry point for the decisions of this repository. A new decision that to
 | The project's principles and what is out of scope | [README, "Principles"](../../README.md#principles) and ["Out of scope"](../../README.md#out-of-scope) |
 | The legacy JSON shape routes stay for existing clients, on the SHACL Core engine | [README, "Legacy JSON shape adapters"](../../README.md#legacy-json-shape-adapters) |
 | Incremental validation is optional and off by default, and falls back to a full validation | [Incremental SHACL validation, "When to validate in full after all"](incremental-validation.md#when-to-validate-in-full-after-all) |
+| Several HD processes may serve one database, as long as only HD writes the triples; the owner's erasure procedure is the one exception, and other writes to the triples outside the API are not supported. The premise of the shape fingerprint, that triples are only inserted and deleted and new ones get higher IDs, holds for every process that writes through the API, and a process keeps the shapes of a write only once it has committed. The e2e tests that run two instances on one database are the proof. (decision of the owner, 2026-12-20, [#145](https://github.com/SynArch-NL/HealthyData/issues/145)) | [Incremental SHACL validation, "Several HD processes on one database"](incremental-validation.md#several-hd-processes-on-one-database) and [README, "Running HD outside the development stack"](../../README.md#running-hd-outside-the-development-stack) |
 | The size limits of `rdf-validation`'s `xsd:hexBinary`, `xsd:base64Binary` and `xsd:string` checks are fixed upstream, filed by the owner, rather than worked around in HD; HD pins `rdf-validation` 0.1.3, the release with the fixes (2026-11-14, #97) | [Commit note](../commits/2026-12-05-rdf-validation-0-1-3.md) |
 | A validation result does not return the value that failed; a report holds at most `SHACL_MAX_REPORT_RESULTS` results and marks a cut report `truncated`; no `503` of the validation layer is retryable, except a validation whose worker was stopped from outside (2026-12-15, #129) | [API layer, "Validation reports"](../api/api-layer.md#validation-reports) |
 | `@swc/core` stays pinned to 1.16.2 | [Commit note](../commits/2026-10-11-dto-validation-in-tests.md) |

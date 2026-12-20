@@ -1,6 +1,6 @@
 # ADR 0001: Authentication, authorization and transport security
 
-- Status: accepted (2026-10-19, with phase 0; decision 4 amended 2026-11-24)
+- Status: accepted (2026-10-19, with phase 0; decision 4 amended 2026-11-24; context amended 2026-12-20)
 - Date: 2026-10-18
 - Related: `core-api-boundaries.md`, `authentication-implementation-plan.md`
 - Sources consulted: OWASP API Security Top 10 2023 (API2), OWASP Microservices Security Cheat Sheet, NIST SP 800-204B, IETF RFC 8705, PostgreSQL 16 `cert` authentication, step-ca documentation
@@ -15,6 +15,7 @@ Two constraints shape the decision:
 
 - The storage model is fixed. No new tables, so no ACL table, and no column to carry a tenant or graph.
 - HD is deployed as **one instance (and one database) per application**. Multi-tenancy within one store is not a goal.
+  - *Amended 2026-12-20:* one HD deployment and one database per application. The deployment may run several HD processes on that database (#145; [Incremental SHACL validation, "Several HD processes on one database"](incremental-validation.md#several-hd-processes-on-one-database)).
 
 ## Decision
 

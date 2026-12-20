@@ -41,6 +41,12 @@ describe('Incremental validation decides against the stored shapes', () => {
   });
   beforeEach(async () => {
     await resetOneDbTestData(db);
+    // The instances live for the whole file. An audit of the empty store makes each keep its
+    // shapes, none, so that no shapes kept in an earlier test match a fingerprint in this one.
+    for (const app of apps) {
+      const audit = await app.inject({ method: 'POST', url: '/validation/dataset' });
+      expect(audit.statusCode, audit.body).toBe(200);
+    }
   });
   afterAll(async () => {
     for (const app of apps) await app.close();
@@ -200,6 +206,109 @@ describe('Incremental validation decides against the stored shapes', () => {
     expect(
       (await write(app!, [triple('b', 'name', literal('1', XSD + 'integer'))])).statusCode,
     ).toBe(400);
+  });
+
+  /** Deletes triples through a transaction: its dry run, then the commit with the dry run's hash. */
+  const remove = async (app: NestFastifyApplication, deleteTripleIds: string[]) => {
+    const planned = await app.inject({
+      method: 'POST',
+      url: '/triples/transaction',
+      payload: { deleteTripleIds, insert: [], dryRun: true },
+    });
+    return app.inject({
+      method: 'POST',
+      url: '/triples/transaction',
+      payload: {
+        deleteTripleIds,
+        insert: [],
+        dryRun: false,
+        expectedStateHash: planned.json().expectedStateHash,
+      },
+    });
+  };
+
+  // The fingerprint of the stored shapes is their count and highest ID. A refused write leaves a state
+  // that is never committed, and a later committed state can share its fingerprint: here one subclass
+  // fewer, under the same highest ID. An instance keeps the shapes of a write only once it has
+  // committed (#145); before, the first instance validated with the shapes of the refused write.
+  it('validates with the stored shapes after another instance commits the fingerprint of a refused write', async () => {
+    const [first, second] = apps;
+    const subclasses = await write(first!, [
+      triple('C', RDFS + 'subClassOf', node('B')),
+      triple('D', RDFS + 'subClassOf', node('B')),
+    ]);
+    expect(subclasses.statusCode).toBe(201);
+    const [ofC, ofD] = subclasses
+      .json()
+      .items.map((item: { triple: { tripleId: string } }) => item.triple.tripleId);
+    // Written after the subclasses, so that the highest ID of the shape triples is the shape's.
+    const shape = [
+      triple('S', RDF + 'type', iri(SH + 'NodeShape')),
+      triple('S', SH + 'targetClass', node('A')),
+      triple('S', SH + 'property', node('P')),
+      triple('P', SH + 'path', node('p')),
+      triple('P', SH + 'class', node('B')),
+    ];
+    expect((await write(first!, shape)).statusCode).toBe(201);
+    const data = [
+      triple('a', RDF + 'type', node('A')),
+      triple('a', 'p', node('c')),
+      triple('c', RDF + 'type', node('C')),
+    ];
+    expect((await write(first!, data)).statusCode).toBe(201);
+
+    // ex:c is an ex:B only through the subclass of ex:C, so the first instance refuses its deletion.
+    const refused = await remove(first!, [ofC]);
+    expect(refused.statusCode, refused.body).toBe(400);
+    // No data needs the subclass of ex:D: the second instance deletes it, which gives the same count
+    // and highest ID as the refused deletion.
+    const removed = await remove(second!, [ofD]);
+    expect(removed.statusCode, removed.body).toBe(200);
+
+    // Under the stored shapes ex:D is no ex:B.
+    const judged = await write(first!, [
+      triple('b', RDF + 'type', node('A')),
+      triple('b', 'p', node('d')),
+      triple('d', RDF + 'type', node('D')),
+    ]);
+    expect(judged.statusCode, judged.body).toBe(400);
+    expect(judged.json().errors).toEqual([
+      expect.objectContaining({ code: 'ClassMismatch', focusNode: base + 'b' }),
+    ]);
+  });
+
+  // Each instance reports the shapes as it last read them, with their fingerprint: the other instance
+  // knows them only after a full validation of its own.
+  it('reports in the capabilities whether the stored shapes validate incrementally, per instance', async () => {
+    const [first, second] = apps;
+    const stored = async (app: NestFastifyApplication) =>
+      (await app.inject({ method: 'GET', url: '/validation/capabilities' })).json().storedShapes;
+    const unbounded = { validation: 'full', reason: 'a path of unbounded length' };
+    const created = await write(first!, [
+      triple('S', RDF + 'type', iri(SH + 'NodeShape')),
+      triple('S', SH + 'targetClass', node('A')),
+      triple('S', SH + 'property', node('P')),
+      triple('P', SH + 'path', node('path')),
+      triple('path', SH + 'oneOrMorePath', node('p')),
+      triple('P', SH + 'class', node('B')),
+    ]);
+    expect(created.statusCode).toBe(201);
+    expect(await stored(first!)).toEqual(unbounded);
+    expect(await stored(second!)).toMatchObject({ validation: 'unknown' });
+
+    expect((await write(second!, [triple('b', RDF + 'type', node('B'))])).statusCode).toBe(201);
+    expect(await stored(second!)).toEqual(unbounded);
+
+    // The second instance makes the path a single step; the first has not read the shapes since.
+    const operator = created
+      .json()
+      .items.map((item: { triple: { tripleId: string } }) => item.triple.tripleId)[4];
+    expect((await remove(second!, [operator])).statusCode).toBe(200);
+    expect(await stored(second!)).toEqual({ validation: 'incremental' });
+    expect(await stored(first!)).toEqual({
+      validation: 'unknown',
+      reason: 'the stored shapes have changed since they were read',
+    });
   });
 
   // A dry run leaves the stored shapes and their fingerprint as they are, so only recognizing a planned

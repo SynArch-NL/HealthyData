@@ -49,10 +49,19 @@ export class CoreValidationService implements OnModuleDestroy {
   private readonly logger = new Logger(CoreValidationService.name);
   /** The child process that runs the validations (ADR 0012), started at the first one. */
   private worker: ChildProcess | undefined;
+  /** Why the last validation process ended, for the line that starts the next one. */
+  private lastEnd: string | undefined;
   private stopped = false;
   private queue: Promise<unknown> = Promise.resolve();
-  /** The shapes of the stored dataset as of `fingerprint`, kept for incremental validation. */
-  private shapes: { fingerprint: string; triples: CoreTriple[]; model: ReadModel } | undefined;
+  /** The shapes of a committed state of the store, kept for incremental validation. */
+  private shapes: KnownShapes | undefined;
+  /**
+   * Per transaction of `underValidationLock`: the shapes that a valid write found, kept once the
+   * transaction has committed.
+   */
+  private readonly writes = new WeakMap<QueryExecutor, { shapes?: KnownShapes }>();
+  /** The reason of the last fallback to a full validation, which `logFallback` logs once. */
+  private lastFallback: string | undefined;
   constructor(
     @Inject(CoreDatasetRepository) readonly datasets: CoreDatasetRepository,
     @Inject(DatabaseService) private readonly database: DatabaseService,
@@ -77,24 +86,58 @@ export class CoreValidationService implements OnModuleDestroy {
     };
   }
 
+  /**
+   * Whether the stored shapes let a write validate incrementally, as this process last read them
+   * (`GET /validation/capabilities`). It knows them only from a full validation since they last
+   * changed. With incremental validation on, it reads the stored shapes' fingerprint: a scan of
+   * `Triples` like the one that every incremental write runs, so the route is not a liveness probe
+   * (`/health` is).
+   */
+  async storedShapes(): Promise<StoredShapesCapability> {
+    if (!this.config.SHACL_INCREMENTAL_VALIDATION)
+      return { validation: 'full', reason: 'incremental validation is off' };
+    const shapes = this.shapes;
+    if (!shapes) return { validation: 'unknown', reason: NOT_KNOWN };
+    if (shapes.fingerprint !== (await this.datasets.shapeFingerprint()))
+      return { validation: 'unknown', reason: CHANGED };
+    return shapes.model.incremental
+      ? { validation: 'incremental' }
+      : { validation: 'full', reason: shapes.model.reason ?? 'unknown' };
+  }
+
   async audit(): Promise<ShapeValidationResult> {
-    return this.underValidationLock((executor) => this.validateStored(executor, true));
+    return this.underValidationLock(async (executor) => {
+      // An audit writes nothing: the shapes it finds are the stored ones, kept at once.
+      const { result, shapes } = await this.validateStored(executor, true);
+      if (shapes) this.shapes = shapes;
+      return result;
+    });
   }
 
   /**
-   * Runs an audit that reads the store under the validation lock, for its whole validation, so
-   * writes wait for it with the limit of DB_LOCK_TIMEOUT_MS rather than in the validator's queue,
-   * which has none (README, "Limits on waiting"; #165).
+   * Runs a write, a dry run, an audit or a legacy validation in a transaction under the validation
+   * lock (`validationLock`). Writes wait for the lock with the limit of DB_LOCK_TIMEOUT_MS rather
+   * than in the validator's queue, which has none (README, "Limits on waiting"; #165), and an audit
+   * holds it for its whole validation. The shapes that a valid write found are kept once its
+   * transaction has committed: a write that is refused or rolled back leaves the kept shapes as
+   * they were (#145).
    */
-  underValidationLock<T>(audit: (executor: QueryExecutor) => Promise<T>): Promise<T> {
-    return this.database.exclusiveTransaction(validationLock, audit);
+  async underValidationLock<T>(work: (executor: QueryExecutor) => Promise<T>): Promise<T> {
+    const write: { shapes?: KnownShapes } = {};
+    const result = await this.database.exclusiveTransaction(validationLock, (executor) => {
+      this.writes.set(executor, write);
+      return work(executor);
+    });
+    if (write.shapes) this.shapes = write.shapes;
+    return result;
   }
 
   /**
    * Validates the stored dataset after a write, inside its transaction, and throws when it does not
    * conform. With incremental validation it validates what the change can affect; otherwise, or
    * when the change touches the shapes, the whole dataset. The written triples are read back only
-   * when incremental validation needs them.
+   * when incremental validation needs them. The shapes that a full validation found are those of
+   * the written dataset: they are kept only when it conforms, once the write has committed.
    */
   async assertWritten(
     executor: QueryExecutor,
@@ -106,7 +149,7 @@ export class CoreValidationService implements OnModuleDestroy {
       inserted: [...written.insertedIds],
       created: written.insertedIds.filter((id) => BigInt(id) > since),
     };
-    const result = this.config.SHACL_INCREMENTAL_VALIDATION
+    const { result, shapes } = this.config.SHACL_INCREMENTAL_VALIDATION
       ? await this.validateChange(
           executor,
           {
@@ -118,6 +161,7 @@ export class CoreValidationService implements OnModuleDestroy {
         )
       : await this.validateStored(executor, false, undefined, structure);
     if (!result.valid) throw new ValidationFailedException(result);
+    this.keepOnCommit(executor, shapes);
     return result;
   }
 
@@ -139,34 +183,45 @@ export class CoreValidationService implements OnModuleDestroy {
         { change: plannedStructure(change) },
       );
     }
-    return this.validateChange(executor, change, true, plannedStructure(change));
+    const { result, shapes } = await this.validateChange(
+      executor,
+      change,
+      true,
+      plannedStructure(change),
+    );
+    // A dry run writes nothing: the shapes it found, which the change does not touch, are the
+    // stored ones, kept at once.
+    if (shapes) this.shapes = shapes;
+    return result;
   }
 
   /**
    * Incremental validation (core-incremental.ts). It relies on the stored dataset conforming before
    * the change, which every validated write keeps. It falls back to a full validation when the
    * shapes are not known yet, changed since they were read, are changed by this change, or can
-   * read without bound, and when a literal node has no stored form to look it up by.
+   * read without bound (`fullValidationReason`), and when a literal node has no stored form to look
+   * it up by. A full validation gives the shapes it found, for the caller to keep.
    */
   private async validateChange(
     executor: QueryExecutor,
     change: DatasetChange,
     planned: boolean,
     structure: StructureChange,
-  ): Promise<ShapeValidationResult> {
+  ): Promise<Verdict> {
     const fingerprint = await this.datasets.shapeFingerprint(executor);
     const shapes = this.shapes;
-    const changed = [...change.deleted, ...change.inserted];
-    if (
-      !shapes ||
-      shapes.fingerprint !== fingerprint ||
-      !shapes.model.incremental ||
-      changed.some((triple) => isShapeChange(triple, shapes.model))
-    ) {
+    const fallback = (reason: string) => {
+      this.logFallback(reason, planned);
       return planned
         ? this.validatePlannedFully(executor, change, fingerprint, structure)
         : this.validateStored(executor, false, fingerprint, structure);
-    }
+    };
+    if (!shapes) return fallback(NOT_KNOWN);
+    const reason = fullValidationReason(shapes, fingerprint, [
+      ...change.deleted,
+      ...change.inserted,
+    ]);
+    if (reason !== undefined) return fallback(reason);
     // A full validation refuses a dataset above the triple limit when it reads it; an incremental
     // one does not read it, so it counts. A dry run counts the dataset that the change would give.
     const count =
@@ -183,22 +238,25 @@ export class CoreValidationService implements OnModuleDestroy {
     } catch (error) {
       // A literal that the store cannot be asked for: a full validation needs no lookup.
       if (!(error instanceof UnreadableNode)) throw error;
-      return planned
-        ? this.validatePlannedFully(executor, change, fingerprint, structure)
-        : this.validateStored(executor, false, fingerprint, structure);
+      return fallback(UNREADABLE);
     }
-    if (focus.length === 0)
-      return { valid: true, conforms: true, errors: [], warnings: [], appliedShapeIds: [] };
-    return this.validate(subgraph, { explicitShapes: shapes.triples, focus });
+    const result: ShapeValidationResult =
+      focus.length === 0
+        ? { valid: true, conforms: true, errors: [], warnings: [], appliedShapeIds: [] }
+        : await this.validate(subgraph, { explicitShapes: shapes.triples, focus });
+    return { result, shapes: undefined };
   }
 
-  /** Validates the stored dataset; with incremental validation on, it keeps the shapes it found. */
+  /**
+   * Validates the stored dataset in full, as stored (an audit) or as a write left it. With
+   * incremental validation on, it gives the shapes it found too, for the caller to keep.
+   */
   private async validateStored(
-    executor?: QueryExecutor,
-    audit = false,
+    executor: QueryExecutor | undefined,
+    audit: boolean,
     knownFingerprint?: string,
     change?: StructureChange,
-  ): Promise<ShapeValidationResult> {
+  ): Promise<Verdict> {
     const fingerprint = this.config.SHACL_INCREMENTAL_VALIDATION
       ? (knownFingerprint ?? (await this.datasets.shapeFingerprint(executor)))
       : undefined;
@@ -206,19 +264,19 @@ export class CoreValidationService implements OnModuleDestroy {
       await this.datasets.read(executor, this.config.SHACL_MAX_DATA_TRIPLES),
       { audit, inspect: fingerprint !== undefined, ...(change ? { change } : {}) },
     );
-    return this.keepShapes(result, fingerprint, []);
+    return foundShapes(result, fingerprint, []);
   }
 
   /**
-   * Validates a planned dataset in full; its shapes are those stored unless the change touches
-   * them.
+   * Validates a planned dataset in full; it gives the shapes it found, which are those stored,
+   * unless the change touches them.
    */
   private async validatePlannedFully(
     executor: QueryExecutor,
     change: DatasetChange,
     fingerprint: string,
     structure: StructureChange,
-  ): Promise<ShapeValidationResult> {
+  ): Promise<Verdict> {
     const deleted = new Set(change.deleted.map((triple) => triple.id));
     const after = [
       ...(await this.datasets.read(executor, this.config.SHACL_MAX_DATA_TRIPLES)).filter(
@@ -226,26 +284,33 @@ export class CoreValidationService implements OnModuleDestroy {
       ),
       ...change.inserted,
     ];
-    return this.keepShapes(
+    return foundShapes(
       await this.validate(after, { inspect: true, change: structure }),
       fingerprint,
       [...change.deleted, ...change.inserted],
     );
   }
 
-  /** Keeps the shapes that a full validation found, unless the validated change touched them. */
-  private keepShapes(
-    result: ShapeValidationResult,
-    fingerprint: string | undefined,
-    changed: CoreTriple[],
-  ): ShapeValidationResult {
-    const { shapeTriples, ...rest } = result;
-    if (fingerprint !== undefined && shapeTriples) {
-      const model = analyzeShapes(shapeTriples);
-      if (!changed.some((triple) => isShapeChange(triple, model)))
-        this.shapes = { fingerprint, triples: shapeTriples, model };
-    }
-    return rest;
+  /**
+   * Keeps the shapes of a written dataset once its transaction under the validation lock has
+   * committed (`underValidationLock`). A write outside such a transaction keeps none: nothing tells
+   * whether it commits.
+   */
+  private keepOnCommit(executor: QueryExecutor, shapes: KnownShapes | undefined): void {
+    const write = this.writes.get(executor);
+    if (write && shapes) write.shapes = shapes;
+  }
+
+  /**
+   * Logs a fallback to a full validation (#145): at `log` when its reason differs from that of the
+   * fallback before it, and at `debug` otherwise, so that shapes that every write falls back for
+   * give one line, not one per write.
+   */
+  private logFallback(reason: string, planned: boolean): void {
+    const line = `SHACL validation of a ${planned ? 'dry run' : 'write'} falls back to a full validation: ${escapeLogText(reason)}`;
+    if (reason === this.lastFallback) this.logger.debug(line);
+    else this.logger.log(line);
+    this.lastFallback = reason;
   }
 
   async resolved(subject: string, executor?: QueryExecutor): Promise<ShapeValidationResult> {
@@ -370,72 +435,85 @@ export class CoreValidationService implements OnModuleDestroy {
           worker = this.worker ??= this.startWorker();
         } catch (error) {
           // Node throws a failed start that it does not report as an `error` event, such as ENOMEM.
-          return reject(this.engineFailure(error instanceof Error ? error.message : String(error)));
+          const message = error instanceof Error ? error.message : String(error);
+          this.lastEnd = message;
+          return reject(this.engineFailure(message));
         }
-        const timeout = setTimeout(
-          () => {
-            this.worker = undefined;
-            worker.kill('SIGKILL');
-            cleanup();
-            reject(
-              validationUnavailable('ValidationTimeout', 'SHACL validation time limit exceeded'),
-            );
-          },
-          audit ? this.config.SHACL_AUDIT_TIMEOUT_MS : this.config.SHACL_MUTATION_TIMEOUT_MS,
-        );
+        const state = this.processes.get(worker)!;
+        const limit = audit
+          ? this.config.SHACL_AUDIT_TIMEOUT_MS
+          : this.config.SHACL_MUTATION_TIMEOUT_MS;
         let settled = false;
-        const cleanup = () => {
+        const settle = () => {
           settled = true;
           clearTimeout(timeout);
-          worker.off('message', onMessage);
-          worker.off('error', onError);
-          worker.off('close', onClose);
+          if (state.run === current) state.run = undefined;
         };
-        const onMessage = (response: WorkerResponse) => {
-          cleanup();
-          if (response.error)
-            reject(
-              response.error.code === 'InvalidShapesGraph'
-                ? new BadRequestException(response.error)
-                : this.engineFailure(response.error.message),
-            );
-          else resolve(response.result!);
-        };
-        // The process did not start or could not be stopped (an `error` event), or the validation
-        // could not be sent to it. Sending fails when the process's channel has closed, as when it
-        // ended after the previous validation: a retry finds a new one. Its callback can come after
-        // the validation has ended another way, also after a failed start: then it adds nothing,
-        // and the process it would forget may be the next validation's.
-        const onError = (error: Error, retryable?: boolean) => {
-          if (settled) return;
-          cleanup();
-          this.worker = undefined;
+        const timeout = setTimeout(() => {
+          settle();
+          this.forget(worker, `stopped after the time limit of ${limit} ms`);
           worker.kill('SIGKILL');
-          reject(this.engineFailure(error.message, retryable));
-        };
-        // The process ended during the validation. V8 ends a process that runs out of its heap
-        // (#248): that is a resource limit, as the triple limit is. An error or a crash would end a
-        // new process the same way; only a process stopped from outside may be retried.
-        const onClose = (code: number | null, signal: NodeJS.Signals | null) => {
-          cleanup();
-          this.worker = undefined;
-          const failure = this.errorOutput.get(worker)?.failure();
-          reject(
-            failure === OUT_OF_MEMORY
-              ? validationUnavailable('ValidationResourceLimit', 'SHACL worker heap limit exceeded')
-              : failure !== undefined
-                ? this.engineFailure(failure)
-                : this.engineFailure(
-                    'Validation worker exited: ' + (signal ?? code),
-                    stoppedFromOutside(code, signal),
-                  ),
+          this.logger.warn(
+            `SHACL validation exceeded its time limit of ${limit} ms; its worker was stopped`,
           );
+          reject(
+            validationUnavailable('ValidationTimeout', 'SHACL validation time limit exceeded'),
+          );
+        }, limit);
+        // The worker's listeners, which last as long as it does (startWorker), hand its events to
+        // the validation that it runs.
+        const current: WorkerRun = {
+          message: (response) => {
+            settle();
+            if (response.error)
+              reject(
+                response.error.code === 'InvalidShapesGraph'
+                  ? new BadRequestException(response.error)
+                  : this.engineFailure(response.error.message),
+              );
+            else resolve(response.result!);
+          },
+          // The process did not start or could not be stopped (an `error` event), or the validation
+          // could not be sent to it. Sending fails when the process's channel has closed, as when
+          // it ended after the previous validation: a retry finds a new one. Its callback can come
+          // after the validation has ended another way, also after a failed start: then it adds
+          // nothing, and the process it would forget may be the next validation's.
+          error: (error, retryable) => {
+            if (settled) return;
+            settle();
+            this.forget(worker, error.message);
+            worker.kill('SIGKILL');
+            reject(this.engineFailure(error.message, retryable));
+          },
+          // The process ended during the validation. V8 ends a process that runs out of its heap
+          // (#248): that is a resource limit, as the triple limit is. An error or a crash would end
+          // a new process the same way; only a process stopped from outside may be retried.
+          close: (code, signal) => {
+            settle();
+            const failure = state.output.failure();
+            this.forget(worker, failure ?? endOf(code, signal));
+            if (failure === OUT_OF_MEMORY) {
+              this.logger.warn(
+                `SHACL validation worker ran out of its heap of ${this.config.SHACL_WORKER_MAX_OLD_GENERATION_MB} MiB`,
+              );
+              reject(
+                validationUnavailable(
+                  'ValidationResourceLimit',
+                  'SHACL worker heap limit exceeded',
+                ),
+              );
+            } else
+              reject(
+                failure !== undefined
+                  ? this.engineFailure(failure)
+                  : this.engineFailure(
+                      'Validation worker exited: ' + (signal ?? code),
+                      stoppedFromOutside(code, signal),
+                    ),
+              );
+          },
         };
-        // Before the listeners of startWorker, which then see that this validation has handled the
-        // end.
-        worker.once('message', onMessage);
-        worker.prependOnceListener('error', onError);
-        worker.prependOnceListener('close', onClose);
+        state.run = current;
         // A process that could not start for lack of file descriptors has no channel, and its
         // `error` event follows; one whose channel has closed ends, and `close` follows.
         if (!worker.connected) return;
@@ -449,7 +527,7 @@ export class CoreValidationService implements OnModuleDestroy {
           ...(change ? { change } : {}),
         };
         worker.send(request, (error) => {
-          if (error) onError(error, true);
+          if (error) current.error(error, true);
         });
       });
     const result = this.queue.then(run, run);
@@ -458,11 +536,13 @@ export class CoreValidationService implements OnModuleDestroy {
   }
 
   /**
-   * Starts the validation process and forgets it when it fails or ends between two validations, so
-   * that the next one starts another instead of waiting for an answer until its time limit (#216).
-   * It is a child process, not a worker thread, so that running out of its heap ends only it
-   * (ADR 0012). It runs the program of `workerProgram`, and gets none of HD's settings. An `error`
-   * without a listener would end HD.
+   * Starts the validation process. It is a child process, not a worker thread, so that running out
+   * of its heap ends only it (ADR 0012). It runs the program of `workerProgram`, and gets none of
+   * HD's settings. It has one listener for each of its events, `message`, `error` and `close`, for
+   * as long as it lives: they hand the event to the validation it runs, and otherwise forget the
+   * process when it fails or ends between two validations, so that the next one starts another
+   * instead of waiting for an answer until its time limit (#216). An `error` without a listener
+   * would end HD. A listener for `spawn` logs its start once.
    */
   private startWorker(): ChildProcess {
     const worker = spawn(
@@ -478,26 +558,62 @@ export class CoreValidationService implements OnModuleDestroy {
         env: workerEnvironment(process.env),
       },
     );
-    const output = new ProcessErrorOutput();
-    this.errorOutput.set(worker, output);
+    let closed!: () => void;
+    const state: WorkerState = {
+      output: new ProcessErrorOutput(),
+      run: undefined,
+      closed: new Promise<void>((resolve) => (closed = resolve)),
+    };
+    this.processes.set(worker, state);
     worker.stderr?.setEncoding('utf8');
-    worker.stderr?.on('data', (chunk: string) => output.add(chunk));
+    worker.stderr?.on('data', (chunk: string) => state.output.add(chunk));
     const ended = (reason: string) => {
-      if (this.worker !== worker) return;
-      this.worker = undefined;
+      if (!this.forget(worker, reason)) return;
       this.logger.warn(
         `SHACL validation worker ended between validations: ${escapeLogText(boundedText(reason))}`,
       );
     };
-    worker.on('error', (error: Error) => ended(error.message));
-    worker.on('close', (code, signal) =>
-      ended(output.failure() ?? (signal ? 'signal ' + signal : 'exit code ' + code)),
-    );
+    worker.on('message', (response: WorkerResponse) => state.run?.message(response));
+    worker.on('error', (error: Error) => {
+      // A process that did not start has no pid. Node may close it after the error, as it does
+      // for a missing program; `closed` settles here so as not to rely on that, and settling it
+      // again on `close` does nothing.
+      if (worker.pid === undefined) closed();
+      if (state.run) state.run.error(error);
+      else ended(error.message);
+    });
+    worker.on('close', (code: number | null, signal: NodeJS.Signals | null) => {
+      closed();
+      if (state.run) state.run.close(code, signal);
+      else ended(state.output.failure() ?? endOf(code, signal));
+    });
+    // Logged once the process has started, with its pid. A start that fails (a missing program, no
+    // processes or file descriptors left) has an `error` instead, which is reported as such.
+    const previous = this.lastEnd;
+    worker.once('spawn', () => {
+      if (previous === undefined)
+        this.logger.debug(`SHACL validation worker started (pid ${worker.pid})`);
+      else
+        this.logger.log(
+          `SHACL validation worker restarted (pid ${worker.pid}); the previous one ended: ${escapeLogText(boundedText(previous))}`,
+        );
+    });
     return worker;
   }
 
-  /** What each validation process wrote to its standard error, at most its last characters. */
-  private readonly errorOutput = new WeakMap<ChildProcess, ProcessErrorOutput>();
+  /**
+   * Forgets the validation process if it is the current one, so that the next validation starts
+   * another; whether it was.
+   */
+  private forget(worker: ChildProcess, reason: string): boolean {
+    if (this.worker !== worker) return false;
+    this.worker = undefined;
+    this.lastEnd = reason;
+    return true;
+  }
+
+  /** Each validation process: what it wrote to its standard error, and the validation it runs. */
+  private readonly processes = new WeakMap<ChildProcess, WorkerState>();
 
   /** A 503 with a fixed message; the engine's own goes to the log. */
   private engineFailure(message: string, retryable?: boolean) {
@@ -505,12 +621,110 @@ export class CoreValidationService implements OnModuleDestroy {
     return validationUnavailable('ValidationEngineFailure', ENGINE_FAILURE_MESSAGE, retryable);
   }
 
+  /**
+   * Stops the validation process. A validation that waits in the queue, or that comes later, gets
+   * the retryable `503` rather than a process that nothing would stop.
+   */
   async onModuleDestroy() {
     this.stopped = true;
     const worker = this.worker;
     this.worker = undefined;
-    if (worker) await stopProcess(worker);
+    if (worker) await stopProcess(worker, this.processes.get(worker)!.closed);
   }
+}
+
+/**
+ * The shapes of the store as of `fingerprint` (`CoreDatasetRepository.shapeFingerprint`). Its
+ * premise, that the API only inserts and deletes triples and that new ones get higher IDs, makes
+ * two committed states with the same fingerprint have the same triples with SHACL terms, lists,
+ * `rdfs:subClassOf` and `owl:imports`, which decide the shapes, for every HD process that writes
+ * through the API. A state that a write left and did not commit can share the fingerprint of a
+ * later committed one, so a write's shapes are kept only once it has committed (#145).
+ */
+interface KnownShapes {
+  readonly fingerprint: string;
+  readonly triples: CoreTriple[];
+  readonly model: ReadModel;
+}
+
+/** A verdict, with the shapes that a full validation found, if it may keep them. */
+interface Verdict {
+  readonly result: ShapeValidationResult;
+  readonly shapes: KnownShapes | undefined;
+}
+
+/**
+ * Whether the stored shapes let a write validate incrementally, as `GET /validation/capabilities`
+ * reports it under `storedShapes`.
+ */
+export interface StoredShapesCapability {
+  /**
+   * `incremental`: a write that does not touch the shapes validates only what it can affect.
+   * `full`: every write validates in full. `unknown`: this process has not read the shapes since
+   * it started or since they last changed, until the next full validation of a write that commits,
+   * or a dry run or an audit, reads them.
+   */
+  readonly validation: 'incremental' | 'full' | 'unknown';
+  /** Why not `incremental`. */
+  readonly reason?: string;
+}
+
+const NOT_KNOWN = 'the shapes are not known yet';
+const CHANGED = 'the stored shapes have changed since they were read';
+const UNREADABLE = 'a literal node cannot be looked up by its stored form';
+
+/**
+ * Why a change is validated in full under the known shapes, or nothing when it need not be. A
+ * change that touches the shapes says so before the fingerprint is compared: its commit changes the
+ * fingerprint that its dry run read, and both give the same reason, which `logFallback` logs once.
+ */
+function fullValidationReason(
+  shapes: KnownShapes,
+  fingerprint: string,
+  changed: readonly CoreTriple[],
+): string | undefined {
+  if (changed.some((triple) => isShapeChange(triple, shapes.model)))
+    return 'the change touches the shapes';
+  if (shapes.fingerprint !== fingerprint) return CHANGED;
+  if (!shapes.model.incremental)
+    return `the stored shapes do not validate incrementally: ${shapes.model.reason ?? 'unknown'}`;
+  return undefined;
+}
+
+/**
+ * The result of a full validation without its shape triples, and the shapes they make with
+ * `fingerprint`, unless the validated change touched them.
+ */
+function foundShapes(
+  result: ShapeValidationResult,
+  fingerprint: string | undefined,
+  changed: readonly CoreTriple[],
+): Verdict {
+  const { shapeTriples, ...rest } = result;
+  if (fingerprint === undefined || !shapeTriples) return { result: rest, shapes: undefined };
+  const model = analyzeShapes(shapeTriples);
+  return {
+    result: rest,
+    shapes: changed.some((triple) => isShapeChange(triple, model))
+      ? undefined
+      : { fingerprint, triples: shapeTriples, model },
+  };
+}
+
+/** How the events of a validation process end the validation that it runs. */
+interface WorkerRun {
+  message(response: WorkerResponse): void;
+  error(error: Error, retryable?: boolean): void;
+  close(code: number | null, signal: NodeJS.Signals | null): void;
+}
+
+/** A validation process, as its listeners see it. */
+interface WorkerState {
+  readonly output: ProcessErrorOutput;
+  /** The validation it runs, between its start and its end. */
+  run: WorkerRun | undefined;
+  /** Settles when the process has ended and its output has closed, or when it did not start. */
+  readonly closed: Promise<void>;
 }
 
 /** What a validation is, beside its triples. */
@@ -631,11 +845,14 @@ const STOP_SIGNALS: ReadonlySet<NodeJS.Signals> = new Set([
   'SIGHUP',
 ]);
 
-/** Ends a validation process and waits until it has. */
-function stopProcess(worker: ChildProcess): Promise<void> {
+/** Ends a validation process and waits until it has, by the promise that its end settles. */
+function stopProcess(worker: ChildProcess, closed: Promise<void>): Promise<void> {
   if (worker.exitCode !== null || worker.signalCode !== null) return Promise.resolve();
-  return new Promise((resolve) => {
-    worker.once('exit', () => resolve());
-    worker.kill('SIGKILL');
-  });
+  worker.kill('SIGKILL');
+  return closed;
+}
+
+/** How a validation process ended without an error of its own. */
+function endOf(code: number | null, signal: NodeJS.Signals | null): string {
+  return signal ? 'signal ' + signal : 'exit code ' + code;
 }

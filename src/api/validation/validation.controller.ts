@@ -57,13 +57,14 @@ export class ValidationController {
   @ApiOperation({
     summary: 'Report the SHACL validation engine, profile and limits',
     description:
-      'Returns the engine and its version, the supported profile, the unsupported features, whether incremental validation is on (incrementalValidation) and the runtime limits (mutationTimeoutMs, auditTimeoutMs, maxDataTriples, maxReportResults, workerMaxOldGenerationMb).',
+      'Returns the engine and its version, the supported profile, the unsupported features, whether incremental validation is on (incrementalValidation), the runtime limits (mutationTimeoutMs, auditTimeoutMs, maxDataTriples, maxReportResults, workerMaxOldGenerationMb), and whether the stored shapes let a write validate incrementally, as this instance last read them (storedShapes: validation is incremental, full or unknown, with a reason when it is not incremental).',
   })
   @ApiOkResponse({
-    description: 'The validation engine, profile, unsupported features and limits.',
+    description:
+      'The validation engine, profile, unsupported features, limits and the state of the stored shapes.',
   })
-  capabilities() {
-    return this.core.capabilities();
+  async capabilities() {
+    return { ...this.core.capabilities(), storedShapes: await this.core.storedShapes() };
   }
 
   @Post('dataset')

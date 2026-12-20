@@ -144,6 +144,9 @@ describe('the shapes:write scope in TripleService', () => {
     const core = {
       config: { SHACL_INCREMENTAL_VALIDATION: false, SHACL_MAX_DATA_TRIPLES: 1000 },
       datasets,
+      // As CoreValidationService.underValidationLock, which the writes take the lock through.
+      underValidationLock: (work: (executor: QueryExecutor) => Promise<unknown>) =>
+        exclusiveTransaction(validationLock, work),
       validatePlanned: vi.fn().mockRejectedValue(new Error('validation reached')),
     } as unknown as CoreValidationService;
     const writes = {

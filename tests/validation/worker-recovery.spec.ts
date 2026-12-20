@@ -215,7 +215,11 @@ describe('the validation worker that ends between two validations', () => {
     // The exit of the worker that the timeout stopped may come while the next one exists.
     await ended(first);
     expect(workerOf(service)).toBe(second);
-    expect(warn).not.toHaveBeenCalled();
+    // The timeout's own line, and none for the end of the worker it stopped.
+    const timedOut = [
+      'SHACL validation exceeded its time limit of 1500 ms; its worker was stopped',
+    ];
+    expect(warn.mock.calls).toEqual([timedOut]);
 
     const interrupted = service.validate(endless);
     await new Promise((resolve) => setImmediate(resolve));
@@ -225,6 +229,7 @@ describe('the validation worker that ends between two validations', () => {
       reason: { response: { code: 'ValidationEngineFailure', retryable: true } },
     });
     expect(warn.mock.calls).toEqual([
+      timedOut,
       ['SHACL validation engine failure: Validation worker exited: SIGTERM'],
     ]);
   });

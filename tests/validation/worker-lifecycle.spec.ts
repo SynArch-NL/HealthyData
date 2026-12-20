@@ -115,6 +115,17 @@ describe('the validation process', () => {
     await app.close();
     await expect(running).rejects.toMatchObject({ status: 503 });
   });
+
+  it('has ended when onModuleDestroy returns', async () => {
+    const app = await application();
+    const service = app.get(CoreValidationService);
+    expect((await service.validate(conforming)).valid).toBe(true);
+    const [worker] = spawned;
+    await service.onModuleDestroy();
+    // No other wait: onModuleDestroy waits for the end of the process itself.
+    expect(ended(worker!)).toBe(true);
+    await app.close();
+  });
 });
 
 describe('the application with validations in its queue', () => {

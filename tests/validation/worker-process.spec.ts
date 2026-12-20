@@ -121,6 +121,7 @@ const workerOf = (service: CoreValidationService) =>
 
 describe('the validation process', () => {
   it('answers 503 ValidationResourceLimit when it runs out of its heap, and HD goes on', async () => {
+    const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     const service = engine({ SHACL_WORKER_MAX_OLD_GENERATION_MB: '64' });
     expect((await service.validate(dataset(10))).valid).toBe(true);
     const first = workerOf(service)!;
@@ -131,6 +132,7 @@ describe('the validation process', () => {
       response: { code: 'ValidationResourceLimit', retryable: false },
     });
     expect(first.signalCode ?? first.exitCode).not.toBeNull();
+    expect(warn.mock.calls).toEqual([['SHACL validation worker ran out of its heap of 64 MiB']]);
     expect((await service.validate(dataset(10))).valid).toBe(true);
     expect(workerOf(service)).not.toBe(first);
   }, 60_000);
@@ -179,16 +181,27 @@ describe('the validation process', () => {
 
   it('answers 503 once when it does not start, and the next validation starts one', async () => {
     const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const debug = vi.spyOn(Logger.prototype, 'debug').mockImplementation(() => undefined);
+    const log = vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    const starts = () =>
+      [...debug.mock.calls, ...log.mock.calls]
+        .map(([line]) => String(line))
+        .filter((line) => /^SHACL validation worker (re)?started/.test(line));
     const service = engine();
     missing.command = '/nonexistent/node';
     await expect(service.validate(dataset(1))).rejects.toMatchObject({
       status: 503,
       response: { code: 'ValidationEngineFailure', retryable: false },
     });
+    // Nothing started, so no line says that it did.
+    expect(starts()).toEqual([]);
     expect((await service.validate(dataset(1))).valid).toBe(true);
     // The failed start also fails the sending of the validation, which adds no second line.
     expect(warn.mock.calls).toEqual([
       ['SHACL validation engine failure: spawn /nonexistent/node ENOENT'],
+    ]);
+    expect(starts()).toEqual([
+      `SHACL validation worker restarted (pid ${workerOf(service)!.pid}); the previous one ended: spawn /nonexistent/node ENOENT`,
     ]);
   });
 

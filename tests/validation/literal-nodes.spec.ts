@@ -129,6 +129,7 @@ describe('incremental validation with a node that cannot be looked up', () => {
     expect((await service.validatePlanned(executor, { deleted: [], inserted: [] })).valid).toBe(
       true,
     );
+    expect(await service.storedShapes()).toEqual({ validation: 'incremental' });
     stored.push(invalid);
     await expect(
       service.assertWritten(executor, { deleted: [], insertedIds: [invalid.id], since: '0' }),
@@ -142,6 +143,7 @@ describe('incremental validation with a node that cannot be looked up', () => {
     expect((await service.validatePlanned(executor, { deleted: [], inserted: [] })).valid).toBe(
       true,
     );
+    expect(await service.storedShapes()).toEqual({ validation: 'incremental' });
     expect(
       await service.validatePlanned(executor, { deleted: [], inserted: [invalid] }),
     ).toMatchObject({

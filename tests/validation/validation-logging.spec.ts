@@ -13,6 +13,7 @@ import { InMemoryOneDb } from '../onedb-triples/in-memory-onedb.helper';
 const EX = 'https://validation-logging.test/';
 const SH = 'http://www.w3.org/ns/shacl#';
 const RDF_TYPE = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type';
+const RDFS_SUBCLASS_OF = 'http://www.w3.org/2000/01/rdf-schema#subClassOf';
 
 const iri = (value: string): TripleValueInput => ({ type: 'uri', value, rdfTermType: 'iri' });
 const t = (subject: string, predicate: string, object: string): TripleCreateInput => ({
@@ -74,6 +75,39 @@ describe('the log of the validation layer', () => {
       unbounded,
     ]);
     expect(logged('debug', FALLBACK)).toEqual([unbounded]);
+  });
+
+  // A class hierarchy decides what the shapes target, so a change of it validates in full. Its commit
+  // changes the fingerprint that its dry run read: both name the change, not the fingerprint.
+  it('logs the fallback of a transaction that touches the shapes once, for its dry run and its commit', async () => {
+    const { store, write, logged } = storeWithLog(true);
+    await write([t('S', RDF_TYPE, SH + 'NodeShape'), t('S', SH + 'targetClass', 'A')]);
+    for (const subclass of ['B', 'C']) {
+      const insert = [t(subclass, RDFS_SUBCLASS_OF, 'A')];
+      const { expectedStateHash } = await runAsSystem(() =>
+        store.service.mutateTriples({ deleteTripleIds: [], insert, dryRun: true }),
+      );
+      await runAsSystem(() =>
+        store.service.mutateTriples({
+          deleteTripleIds: [],
+          insert,
+          dryRun: false,
+          expectedStateHash,
+        }),
+      );
+    }
+
+    const touches = (of: string) =>
+      `SHACL validation of a ${of} falls back to a full validation: the change touches the shapes`;
+    expect(logged('log', FALLBACK)).toEqual([
+      'SHACL validation of a write falls back to a full validation: the shapes are not known yet',
+      touches('dry run'),
+    ]);
+    expect(logged('debug', FALLBACK)).toEqual([
+      touches('write'),
+      touches('dry run'),
+      touches('write'),
+    ]);
   });
 
   it('logs no fallback for a write that validates incrementally, nor in full mode', async () => {

@@ -59,6 +59,12 @@ describe('Incremental validation decides against the stored shapes', () => {
   });
   beforeEach(async () => {
     await resetOneDbTestData(db);
+    // The instances live for the whole file. An audit of the empty store makes each keep its
+    // shapes, none, so that no shapes kept in an earlier test match a fingerprint in this one.
+    for (const app of apps) {
+      const audit = await app.inject({ method: 'POST', url: '/validation/dataset' });
+      expect(audit.statusCode, audit.body).toBe(200);
+    }
   });
   afterAll(async () => {
     for (const app of apps) await app.close();

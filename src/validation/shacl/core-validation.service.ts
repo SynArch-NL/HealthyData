@@ -89,7 +89,9 @@ export class CoreValidationService implements OnModuleDestroy {
   /**
    * Whether the stored shapes let a write validate incrementally, as this process last read them
    * (`GET /validation/capabilities`). It knows them only from a full validation since they last
-   * changed.
+   * changed. With incremental validation on, it reads the stored shapes' fingerprint: a scan of
+   * `Triples` like the one that every incremental write runs, so the route is not a liveness probe
+   * (`/health` is).
    */
   async storedShapes(): Promise<StoredShapesCapability> {
     if (!this.config.SHACL_INCREMENTAL_VALIDATION)
@@ -540,7 +542,7 @@ export class CoreValidationService implements OnModuleDestroy {
    * as long as it lives: they hand the event to the validation it runs, and otherwise forget the
    * process when it fails or ends between two validations, so that the next one starts another
    * instead of waiting for an answer until its time limit (#216). An `error` without a listener
-   * would end HD.
+   * would end HD. A listener for `spawn` logs its start once.
    */
   private startWorker(): ChildProcess {
     const worker = spawn(
@@ -573,7 +575,9 @@ export class CoreValidationService implements OnModuleDestroy {
     };
     worker.on('message', (response: WorkerResponse) => state.run?.message(response));
     worker.on('error', (error: Error) => {
-      // A process that did not start does not close.
+      // A process that did not start has no pid. Node may close it after the error, as it does
+      // for a missing program; `closed` settles here so as not to rely on that, and settling it
+      // again on `close` does nothing.
       if (worker.pid === undefined) closed();
       if (state.run) state.run.error(error);
       else ended(error.message);
@@ -583,12 +587,17 @@ export class CoreValidationService implements OnModuleDestroy {
       if (state.run) state.run.close(code, signal);
       else ended(state.output.failure() ?? endOf(code, signal));
     });
-    const pid = worker.pid === undefined ? '' : ` (pid ${worker.pid})`;
-    if (this.lastEnd === undefined) this.logger.debug(`SHACL validation worker started${pid}`);
-    else
-      this.logger.log(
-        `SHACL validation worker restarted${pid}; the previous one ended: ${escapeLogText(boundedText(this.lastEnd))}`,
-      );
+    // Logged once the process has started, with its pid. A start that fails (a missing program, no
+    // processes or file descriptors left) has an `error` instead, which is reported as such.
+    const previous = this.lastEnd;
+    worker.once('spawn', () => {
+      if (previous === undefined)
+        this.logger.debug(`SHACL validation worker started (pid ${worker.pid})`);
+      else
+        this.logger.log(
+          `SHACL validation worker restarted (pid ${worker.pid}); the previous one ended: ${escapeLogText(boundedText(previous))}`,
+        );
+    });
     return worker;
   }
 
@@ -627,9 +636,10 @@ export class CoreValidationService implements OnModuleDestroy {
 /**
  * The shapes of the store as of `fingerprint` (`CoreDatasetRepository.shapeFingerprint`). Its
  * premise, that the API only inserts and deletes triples and that new ones get higher IDs, makes
- * two committed states with the same fingerprint have the same shapes, for every HD process that
- * writes through the API. A state that a write left and did not commit can share the fingerprint
- * of a later committed one, so a write's shapes are kept only once it has committed (#145).
+ * two committed states with the same fingerprint have the same triples with SHACL terms, lists,
+ * `rdfs:subClassOf` and `owl:imports`, which decide the shapes, for every HD process that writes
+ * through the API. A state that a write left and did not commit can share the fingerprint of a
+ * later committed one, so a write's shapes are kept only once it has committed (#145).
  */
 interface KnownShapes {
   readonly fingerprint: string;
@@ -651,7 +661,8 @@ export interface StoredShapesCapability {
   /**
    * `incremental`: a write that does not touch the shapes validates only what it can affect.
    * `full`: every write validates in full. `unknown`: this process has not read the shapes since
-   * it started or since they last changed; its next write validates in full and reads them.
+   * it started or since they last changed, until the next full validation of a write that commits,
+   * or a dry run or an audit, reads them.
    */
   readonly validation: 'incremental' | 'full' | 'unknown';
   /** Why not `incremental`. */
@@ -662,17 +673,21 @@ const NOT_KNOWN = 'the shapes are not known yet';
 const CHANGED = 'the stored shapes have changed since they were read';
 const UNREADABLE = 'a literal node cannot be looked up by its stored form';
 
-/** Why a change is validated in full under the known shapes, or nothing when it need not be. */
+/**
+ * Why a change is validated in full under the known shapes, or nothing when it need not be. A
+ * change that touches the shapes says so before the fingerprint is compared: its commit changes the
+ * fingerprint that its dry run read, and both give the same reason, which `logFallback` logs once.
+ */
 function fullValidationReason(
   shapes: KnownShapes,
   fingerprint: string,
   changed: readonly CoreTriple[],
 ): string | undefined {
+  if (changed.some((triple) => isShapeChange(triple, shapes.model)))
+    return 'the change touches the shapes';
   if (shapes.fingerprint !== fingerprint) return CHANGED;
   if (!shapes.model.incremental)
     return `the stored shapes do not validate incrementally: ${shapes.model.reason ?? 'unknown'}`;
-  if (changed.some((triple) => isShapeChange(triple, shapes.model)))
-    return 'the change touches the shapes';
   return undefined;
 }
 

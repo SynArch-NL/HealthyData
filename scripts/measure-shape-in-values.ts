@@ -1,6 +1,6 @@
 // Measures what the `in` values of the JSON shape of POST /validation/subjects/:subjectValueListId
 // cost the validation worker (#259): a shape with as many values as VALIDATION_SHAPE_MAX_IN_VALUES
-// takes at most must validate on the worker heap, in each layout of the shape.
+// takes at most must validate on the worker heap, in each layout below.
 //
 //   npx tsx scripts/measure-shape-in-values.ts            # each layout at the largest maximum
 //   npx tsx scripts/measure-shape-in-values.ts 12000      # each layout at 12,000 values
@@ -79,8 +79,12 @@ interface Layout {
   readonly kind: 'iri' | 'literal';
   /** Long values fill the body limit; short ones have about 45 characters. */
   readonly long?: boolean;
-  /** The shape's id, target class and paths as long as SHAPE_IRI_MAX_LENGTH allows. */
+  /** The shape's id, target class, paths and classes as long as SHAPE_IRI_MAX_LENGTH allows. */
   readonly longShapeIris?: boolean;
+  /** With long IRIs: the shape's id of U+4E2D, a character of one UTF-16 code unit outside ASCII. */
+  readonly wideId?: boolean;
+  /** Each property also has a class, a node kind, a minimum and a maximum count. */
+  readonly constraints?: boolean;
   /** Whether the subject's value of each property is in its list; otherwise it is a violation. */
   readonly conforms?: boolean;
 }
@@ -102,6 +106,27 @@ const LAYOUTS: readonly Layout[] = [
   { name: '100 properties, IRIs', properties: 100, kind: 'iri' },
   { name: `${defaultProperties} properties, IRIs`, properties: defaultProperties, kind: 'iri' },
   { name: `${largestProperties} properties, IRIs`, properties: largestProperties, kind: 'iri' },
+  {
+    name: `${defaultProperties} properties, IRIs, each with class, nodeKind, minCount and maxCount`,
+    properties: defaultProperties,
+    kind: 'iri',
+    constraints: true,
+  },
+  {
+    name: `${defaultProperties} properties, IRIs, each with class, nodeKind, minCount and maxCount, the shape's IRIs of ${SHAPE_IRI_MAX_LENGTH} characters`,
+    properties: defaultProperties,
+    kind: 'iri',
+    constraints: true,
+    longShapeIris: true,
+  },
+  {
+    name: `${defaultProperties} properties, IRIs, each with class, nodeKind, minCount and maxCount, the shape's IRIs of ${SHAPE_IRI_MAX_LENGTH} characters, its id of U+4E2D`,
+    properties: defaultProperties,
+    kind: 'iri',
+    constraints: true,
+    longShapeIris: true,
+    wideId: true,
+  },
 ];
 
 type Shape = ValidateSubjectAgainstShapeDto['shape'];
@@ -109,13 +134,16 @@ type Shape = ValidateSubjectAgainstShapeDto['shape'];
 /** The shape of a request with `values` values in `layout`, and the length of its body in bytes. */
 function shapeOf(layout: Layout, values: number): { shape: Shape; bytes: number } {
   const properties = Math.min(layout.properties, values);
-  const iri = (text: string) =>
-    layout.longShapeIris ? `${EX}${text}/`.padEnd(SHAPE_IRI_MAX_LENGTH, 'x') : `${EX}${text}`;
+  const iri = (text: string, fill = 'x') =>
+    layout.longShapeIris ? `${EX}${text}/`.padEnd(SHAPE_IRI_MAX_LENGTH, fill) : `${EX}${text}`;
   const build = (padding: string): Shape => ({
-    id: iri('Shape'),
+    id: iri('Shape', layout.wideId ? '\u4E2D' : 'x'),
     targetClass: iri('Class'),
     properties: Array.from({ length: properties }, (_, p) => ({
       path: iri(`property/${p}`),
+      ...(layout.constraints
+        ? { class: iri(`Class/${p}`), nodeKind: 'sh:IRI', minCount: 1, maxCount: 1 }
+        : {}),
       in: Array.from(
         { length: Math.floor(values / properties) + (p < values % properties ? 1 : 0) },
         (_, v) => {

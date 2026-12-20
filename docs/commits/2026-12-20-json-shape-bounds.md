@@ -17,7 +17,7 @@
   - `tests/request-bounds.e2e-spec.ts`: each of the four IRIs at 2,048 characters answers `200`, and at 2,049 `400` with the message that names the field and the maximum.
   - `tests/validation/explicit-shapes.spec.ts`: 8,000 `in` values of one property validate on a worker heap of 256 MiB.
   - `tests/request-bounds-config.spec.ts`: `VALIDATION_SHAPE_MAX_IN_VALUES` takes at most 15,000; for every maximum of a request, a value above it fails with the maximum in the message.
-- Documents: the README (a paragraph after the table of the maxima with the measurement and the script, and the maximum of the IRIs under "Legacy JSON shape adapters"), `docs/api/api-layer.md` (the maximum of the `in` values and of the IRIs), `.env.example` (the maximum).
+- Documents: the README (a paragraph after the table of the maxima with the measurement and the script, and the maximum of the IRIs under "Legacy JSON shape adapters"), `docs/api/api-layer.md` (the maximum of the `in` values and of the IRIs), `.env.example` (the maximum); and in the decision index (`docs/architecture/README.md`), the row of the legacy JSON shape routes, which records the owner's decision that they stay and are bounded.
 
 ## Verification
 

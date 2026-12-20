@@ -75,7 +75,7 @@ export class ShapePropertyDefinitionDto {
     type: () => ShapeAllowedValueDto,
     isArray: true,
     description:
-      'Optional sh:in value list. The values of all properties together are at most VALIDATION_SHAPE_MAX_IN_VALUES (default 8,000, also the most it takes). It uses the same generic RDF term input form as the triple API.',
+      'Optional sh:in value list. The values of all properties together are at most VALIDATION_SHAPE_MAX_IN_VALUES (default 10,000; the setting takes at most 15,000). It uses the same generic RDF term input form as the triple API.',
   })
   @IsOptional()
   @IsArray()

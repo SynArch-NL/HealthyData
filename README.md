@@ -144,11 +144,11 @@ The arrays of a request and the `offset` of `GET /triples` have maxima of their 
 | `TRIPLE_QUERY_MAX_OFFSET` | the `offset` of `GET /triples`; a deeper page follows `nextCursor` | `100000` |
 | `TRIPLE_SUBJECT_PAGE_SIZE` | the triples in one response of `GET /triples/subjects/:subjectValueListId` and its predicate route | `10000` |
 | `VALIDATION_SHAPE_MAX_PROPERTIES` | the `properties` of the JSON shape of `POST /validation/subjects/:subjectValueListId` | `1000` |
-| `VALIDATION_SHAPE_MAX_IN_VALUES` | the `in` values of all those properties together | `8000` |
+| `VALIDATION_SHAPE_MAX_IN_VALUES` | the `in` values of all those properties together | `10000` |
 
 The defaults of the batch and the transaction are those of `SHACL_MAX_DATA_TRIPLES`: a client may write or replace a whole dataset in one request.
 
-`VALIDATION_SHAPE_MAX_IN_VALUES` takes at most `8000`, which the default worker heap holds in every layout of a shape. The values cost the most on one property, where their memory grows faster than their number: on the default heap 11,000 values on one property validated and 12,000 ran out of the heap, and 8,000 validated on a heap of 640 MiB ([#259](https://github.com/SynArch-NL/HealthyData/issues/259)). `npx tsx scripts/measure-shape-in-values.ts` repeats the measurement on the heap that `SHACL_WORKER_MAX_OLD_GENERATION_MB` sets, and with `--search` finds the most values that validate in each layout.
+`VALIDATION_SHAPE_MAX_IN_VALUES` takes at most `15000`, which the default worker heap holds in every layout of a shape with a margin of a quarter. The values cost the most spread over 1,000 properties: on the default heap 21,000 values validated there and 22,000 ran out of the heap. 15,000 validated in every layout on a heap of 768 MiB, each in under 4 seconds, the time the route holds the validation lock ([#259](https://github.com/SynArch-NL/HealthyData/issues/259)). `npx tsx scripts/measure-shape-in-values.ts` repeats the measurement on the heap that `SHACL_WORKER_MAX_OLD_GENERATION_MB` sets, and with `--search` finds the most values that validate in each layout.
 
 All triple storage uses only:
 

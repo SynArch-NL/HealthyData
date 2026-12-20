@@ -8,7 +8,7 @@ import { toShapeDefinition as toShapeDefinitionWithin } from '../src/api/validat
 
 /** The mapper with the default maxima of `VALIDATION_SHAPE_MAX_PROPERTIES` and `..._IN_VALUES`. */
 const toShapeDefinition = (shape: Parameters<typeof toShapeDefinitionWithin>[0]) =>
-  toShapeDefinitionWithin(shape, { maxProperties: 1000, maxInValues: 8000 });
+  toShapeDefinitionWithin(shape, { maxProperties: 1000, maxInValues: 10000 });
 
 describe('validation request mapper', () => {
   // The domain refuses the value with its own error (#143); the mapper answers it as the 400 that names

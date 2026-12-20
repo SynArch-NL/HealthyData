@@ -11,7 +11,7 @@ const BOUNDS = {
   TRIPLE_TRANSACTION_MAX_DELETES: [250_000, 1_000_000],
   TRIPLE_SUBJECT_PAGE_SIZE: [10_000, 100_000],
   VALIDATION_SHAPE_MAX_PROPERTIES: [1_000, 10_000],
-  VALIDATION_SHAPE_MAX_IN_VALUES: [10_000, 50_000],
+  VALIDATION_SHAPE_MAX_IN_VALUES: [8_000, 8_000],
 } as const;
 
 describe('The maxima of a request', () => {
@@ -31,7 +31,10 @@ describe('The maxima of a request', () => {
       largest,
     );
     expect(() => parseEnv({ ...TEST_ENV, [name]: '0' })).toThrow(name);
-    expect(() => parseEnv({ ...TEST_ENV, [name]: String(largest + 1) })).toThrow(name);
+    // An installation that sets more fails at startup, with the maximum in the message.
+    expect(() => parseEnv({ ...TEST_ENV, [name]: String(largest + 1) })).toThrow(
+      `${name}: Too big: expected number to be <=${largest}`,
+    );
   });
 
   it('take an offset maximum from 0, which allows only the first page, to the largest safe integer', () => {

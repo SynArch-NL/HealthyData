@@ -142,6 +142,7 @@ Persistence is limited to `dataTypes`, `valueList`, `Triples`, the `dt*` typed v
 
 - A pull request with code gets an independent review before it is marked ready or put forward for merging, also when it is small and also when a background agent built it. Reviewer agents each take one lens: correctness and edge cases, security, tests and documentation. A second agent then tries to refute every finding before anything is changed for it.
 - Fix what survives the check, or record why it stays, and name the review and its outcome in the commit note (Verification or Remarks). A finding that stays and is still work later becomes an issue, and the note links to it.
+- A finding outside the diff, in code or documents the change did not introduce, is still work later only when it is P2 or higher: a failure that a client or an operator can realistically meet, a wrong or misleading contract or document, or a security weakness with a plausible path. Then it becomes an issue as above. A P3, a minor edge case that needs an input or a setup no client or operator will meet, is named in the review text as seen and left, and gets no issue.
 - A documentation change that makes design decisions (security choices, configuration or API contracts) gets one lighter review of the same kind. A correction, as "Work and decisions" defines it, needs none.
 
 ## Parallel pull requests

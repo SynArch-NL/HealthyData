@@ -531,7 +531,7 @@ Database connection (TLS to PostgreSQL, phase 1b.1):
 
 `GET /health` reports `authentication.mode` (`enforced` or `disabled`), `tls` (`mode`, `clientCertificates`, and `notAfter` of the certificate it serves) and `database.ssl` (`mode`, and `serverCertificateNotAfter` and `clientCertificateNotAfter` of PostgreSQL's and HD's certificates).
 
-Every log line that names a certificate gives its SHA-256 fingerprint in one form, lowercase hex without colons, as `step certificate fingerprint <file>` prints it: the audit lines, and the lines about HD's server certificate and its client certificate for PostgreSQL (at startup, after a renewal, and when a replacement cannot be loaded). Until 2026-12-20 the lines about HD's own certificates printed Node's `AB:CD:…` form.
+Every log line that names a certificate gives its SHA-256 fingerprint in one form, lowercase hex without colons, as `step certificate fingerprint <file>` prints it: the audit lines; the listener's lines about HD's server certificate, after a renewal and when a replacement cannot be loaded; and the database's lines about HD's client certificate for PostgreSQL, at startup, after a renewal, when a replacement cannot be loaded and when HD cannot connect with the replaced files. Until 2026-12-20 the lines about HD's own certificates printed Node's `AB:CD:…` form.
 
 The `x-triple-mutation-token` header and `TRIPLE_MUTATION_TOKEN` were removed on 2026-10-22: the header grants nothing, and HD refuses to start while `TRIPLE_MUTATION_TOKEN` has a value (`Invalid environment configuration: TRIPLE_MUTATION_TOKEN: removed: …`). Unset it and give the caller a client with `triples:transaction`, plus `shapes:write` to change shapes.
 

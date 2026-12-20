@@ -5,8 +5,14 @@ import { join } from 'node:path';
 import { Logger } from '@nestjs/common';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { fingerprintForLog } from '../../src/common/log-text';
 import { DatabaseService } from '../../src/infrastructure/db/database.service';
-import { certificateFiles, opensslNotAfter, selfSigned } from '../test-certificates.helper';
+import {
+  certificateFiles,
+  opensslFingerprint,
+  opensslNotAfter,
+  selfSigned,
+} from '../test-certificates.helper';
 import { testConfig } from '../test-config.helper';
 
 /** A stand-in for pg's Pool that records what DatabaseService does with it. */
@@ -256,6 +262,10 @@ describe('database pool rotation on a renewed client certificate', () => {
     expect(fake.pools).toHaveLength(1);
     expect(errors).toHaveBeenCalledTimes(1);
     expect(String(errors.mock.calls[0]![0])).toContain('does not belong to the certificate');
+    // The certificate in use, its fingerprint in the form of the log (lowercase hex, no colons).
+    expect(String(errors.mock.calls[0]![0])).toContain(
+      `(${fingerprintForLog(opensslFingerprint(first.cert))})`,
+    );
     await service.query('SELECT 2');
     expect(fake.pools[0]!.queries).toContain('SELECT 2');
 
@@ -275,6 +285,9 @@ describe('database pool rotation on a renewed client certificate', () => {
     expect(fake.pools[0]!.ended).toBe(false);
     expect(errors).toHaveBeenCalledTimes(1);
     expect(String(errors.mock.calls[0]![0])).toContain('certificate authentication failed');
+    expect(String(errors.mock.calls[0]![0])).toContain(
+      `(${fingerprintForLog(opensslFingerprint(renewed.cert))})`,
+    );
     expect(service.sslStatus().clientCertificateNotAfter).toBe(notAfter(first));
 
     // The next check tries again and succeeds.

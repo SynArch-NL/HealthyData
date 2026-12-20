@@ -579,15 +579,19 @@ describe('The spec files and the shared test helpers', () => {
   const offending = (test: (text: string) => boolean) =>
     specFiles.filter((file) => test(readFileSync(file, 'utf8')));
 
+  // The command as a string of its own, at the start of a command line or after a path, and the
+  // option of a self-signed certificate.
+  const OPENSSL = /['"`](?:[^'"`\n]*[/\\])?openssl(?:\.exe)?(?:\s|['"`])|['"`]-x509['"`]/;
+
   it('no spec file runs openssl itself', () => {
-    expect(offending((text) => /['"`](?:openssl|-x509)['"`]/.test(text))).toEqual([]);
+    expect(offending((text) => OPENSSL.test(text))).toEqual([]);
   });
 
   it('no spec file creates an application on the test database itself', () => {
     expect(
       offending(
         (text) =>
-          /\bcreateNestApplication[<(]/.test(text) &&
+          /\b(?:createNestApplication[<(]|NestFactory\.create\b)/.test(text) &&
           /\b(?:ensureOneDbTestDatabase|configureOneDbTestEnv)\(\)/.test(text),
       ),
     ).toEqual([]);

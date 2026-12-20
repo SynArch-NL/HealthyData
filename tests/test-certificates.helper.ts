@@ -20,7 +20,7 @@ const EC_KEY = ['-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes'
  * its arguments in the ANSI code page unless told to take UTF-8, which a subject with characters
  * beyond ASCII needs; other platforms ignore the variable.
  */
-export function openssl(...args: string[]): string {
+function openssl(...args: string[]): string {
   return execFileSync('openssl', args, {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'ignore'],
@@ -42,7 +42,8 @@ export interface SelfSignedOptions {
 
 /**
  * A self-signed certificate with the CN given and a new key (`openssl req -x509`), written to
- * `files`. A certificate is its own trust anchor, a root CA with the extensions of `rootCa`.
+ * `files`. It is its own trust anchor: a CA by OpenSSL's default (`CA:TRUE`), without the key usage
+ * that `rootCa` adds.
  */
 export function selfSigned(
   files: CertificateFiles,

@@ -48,7 +48,8 @@ export interface TestApp {
  * (`ensureOneDbTestDatabase`), `AppModule` with the HTTP setup of `main.ts` but without the Swagger
  * UI, ready for `app.inject()`, and the check that its connections reach the disposable database as
  * `onedb_api` (`ensureOneDbTestSchema`). A suite's own settings go into `process.env` before the
- * call. The caller closes the application.
+ * call. The caller closes the application; when a start or that check fails, the helper closes
+ * what it started and rethrows.
  */
 export async function startTestApp(options: TestAppOptions = {}): Promise<TestApp> {
   const [started] = await startTestApps(1, options);
@@ -71,21 +72,28 @@ export async function startTestApps(
   await ensureOneDbTestDatabase();
 
   const started: TestApp[] = [];
-  for (let instance = 0; instance < count; instance += 1) {
-    const module = await Test.createTestingModule({ imports: [AppModule.forRoot()] }).compile();
-    const app = module.createNestApplication<NestFastifyApplication>(
-      options.bodyLimit === undefined
-        ? new FastifyAdapter()
-        : createHttpAdapter({ HTTP_BODY_LIMIT_BYTES: options.bodyLimit }),
-    );
-    configureHttpApp(app, { enableSwagger: false });
-    if (options.authenticate !== false) {
-      authenticateAsTestClient(app);
+  try {
+    for (let instance = 0; instance < count; instance += 1) {
+      const module = await Test.createTestingModule({ imports: [AppModule.forRoot()] }).compile();
+      const app = module.createNestApplication<NestFastifyApplication>(
+        options.bodyLimit === undefined
+          ? new FastifyAdapter()
+          : createHttpAdapter({ HTTP_BODY_LIMIT_BYTES: options.bodyLimit }),
+      );
+      // Listed before it starts, so that a start that fails closes its connection pool too.
+      started.push({ app, module, db: module.get(DatabaseService) });
+      configureHttpApp(app, { enableSwagger: false });
+      if (options.authenticate !== false) {
+        authenticateAsTestClient(app);
+      }
+      await app.init();
+      await app.getHttpAdapter().getInstance().ready();
     }
-    await app.init();
-    await app.getHttpAdapter().getInstance().ready();
-    started.push({ app, module, db: module.get(DatabaseService) });
+    await ensureOneDbTestSchema(started[0]!.db);
+  } catch (error: unknown) {
+    // The suite gets no instance to close in its afterAll: close the ones started here.
+    await Promise.allSettled(started.map(({ app }) => app.close()));
+    throw error;
   }
-  await ensureOneDbTestSchema(started[0]!.db);
   return started;
 }

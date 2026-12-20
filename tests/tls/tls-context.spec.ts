@@ -8,6 +8,7 @@ import { connect, type TLSSocket } from 'node:tls';
 import { Logger } from '@nestjs/common';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
+import { fingerprintForLog } from '../../src/common/log-text';
 import { createHttpAdapter } from '../../src/http-adapter';
 import {
   httpsServerOptions,
@@ -177,6 +178,10 @@ describe('TLS listener and certificate reload', () => {
     // The same broken files once more, as the periodic check finds them.
     expect(service.reload()).toBe(false);
     expect(errors).toHaveBeenCalledTimes(1);
+    // The fingerprint of the served certificate, in the form of the log (lowercase hex, no colons).
+    expect(String(errors.mock.calls[0]![0])).toContain(
+      `still serving ${fingerprintForLog(second.fingerprint)} `,
+    );
     expect(await get(port, second.cert, false)).toMatchObject({
       status: 200,
       fingerprint: second.fingerprint,
@@ -195,7 +200,11 @@ describe('TLS listener and certificate reload', () => {
     });
 
     // Repaired: the files belong together again and are served.
+    const logs = vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
     await serve(first);
+    const renewal = String(logs.mock.calls.at(-1)?.[0]);
+    expect(renewal).toContain('Serving the renewed TLS certificate for CN=first');
+    expect(renewal).toContain(`(${fingerprintForLog(first.fingerprint)})`);
     expect(await get(port, first.cert, false)).toMatchObject({
       status: 200,
       fingerprint: first.fingerprint,

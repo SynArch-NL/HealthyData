@@ -130,7 +130,7 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
   private readonly logger = new Logger(DatabaseService.name);
   private active: PoolGeneration;
   private readonly retiring = new Set<PoolGeneration>();
-  /** The TLS files; a replacement that failed to load is tried again only when they change. */
+  /** The TLS files and their reload; a replacement that fails to load is reported once. */
   private readonly files: WatchedPemMaterial<PgSslMaterial>;
   private readonly fileWatch: FileWatch | undefined;
   private serverCertificateNotAfter: string | null = null;

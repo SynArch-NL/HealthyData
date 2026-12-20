@@ -88,9 +88,9 @@ export type PemReplacement<T> =
   | { status: 'loaded'; material: T };
 
 /**
- * Watched PEM files and their reload. A replacement that fails to load is reported once and tried
- * again only when the files change, so a periodic check of broken files costs a hash and nothing
- * more.
+ * Watched PEM files and their reload. A replacement that fails to load is reported once, and the
+ * same content is not tried again until another replacement loads, so a periodic check of broken
+ * files costs a hash and nothing more.
  */
 export class WatchedPemMaterial<T extends { readonly digest: string }> {
   /** Content of the last replacement that failed to load. */

@@ -9,7 +9,6 @@ import {
   type CertificateSummary,
   checkCertificatePair,
   contentDigest,
-  currentDigest,
   WatchedPemMaterial,
 } from '../tls/watched-pem-material';
 
@@ -76,9 +75,9 @@ export function pgSslWatchedFiles(settings: PgSslSettings): string[] {
   ];
 }
 
-/** SHA-256 over the files as they are now; a cheap check for the watcher. */
+/** SHA-256 over the files as they are now, as the watcher of `DatabaseService` computes it. */
 export function pgSslDigest(settings: PgSslSettings): string {
-  return currentDigest(() => digestedParts(readContent(settings)));
+  return watchedPgSslMaterial(settings).digest();
 }
 
 /** The files of the database's TLS as `DatabaseService` watches and reloads them. */

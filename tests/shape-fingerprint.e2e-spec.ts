@@ -1,9 +1,14 @@
 import { type NestFastifyApplication } from '@nestjs/platform-fastify';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DatabaseService, type QueryExecutor } from '../src/infrastructure/db/database.service';
 import { resolveOneDbWriteMapping } from '../src/infrastructure/onedb-values/one-db-value.mapping';
 import { CoreDatasetRepository } from '../src/validation/shacl/core-dataset';
+import {
+  SHACL_CORE_PARAMETERS,
+  SHACL_EXTENSION_ROOTS,
+  SHACL_REFUSED_CLASSES,
+} from '../src/validation/shacl/shacl-constructs';
 import { asRole, resetOneDbTestData } from './onedb-test-db';
 import { startTestApp } from './test-app.helper';
 import { iri } from './triple-terms.helper';
@@ -12,7 +17,8 @@ import { iri } from './triple-terms.helper';
  * The fingerprint of the stored shapes (`CoreDatasetRepository.shapeFingerprint`), which every
  * incremental write and every `GET /validation/capabilities` reads (#271). It finds the terms of
  * the shapes by their IRIs and their triples through the indexes of `Triples`, and gives the
- * fingerprint that the query before it gave, which scanned `Triples`, for the shapes HD accepts.
+ * fingerprint that the query before it gave, which scanned `Triples`, for every store whose IRIs of
+ * the SHACL namespace are all terms of the shapes.
  */
 
 const EX = 'https://shape-fingerprint.test/';
@@ -113,6 +119,7 @@ type PlanNode = {
   'Node Type': string;
   'Relation Name'?: string;
   'Index Name'?: string;
+  'Plan Rows': number;
   Plans?: PlanNode[];
 };
 const planNodes = (plan: PlanNode): PlanNode[] => [
@@ -133,9 +140,18 @@ describe('The fingerprint of the stored shapes', () => {
   });
   afterAll(async () => {
     if (db) {
-      // The statistics of the many triples below would otherwise stay with the emptied tables.
+      // The statistics of the many triples below would otherwise stay with the emptied tables:
+      // TRUNCATE and ANALYZE keep the column statistics of an emptied table (ANALYZE resets only its
+      // size), and only the superuser can delete them.
       await resetOneDbTestData(db);
       await db.query(asRole('onedb_owner', 'ANALYZE "dtIri", "valueList", "Triples"'));
+      await db.query(
+        asRole(
+          'none',
+          `DELETE FROM pg_statistic
+           WHERE starelid IN ('"dtIri"'::regclass, '"valueList"'::regclass, '"Triples"'::regclass)`,
+        ),
+      );
     }
     await app?.close();
   });
@@ -161,6 +177,20 @@ describe('The fingerprint of the stored shapes', () => {
     await datasets.shapeFingerprint(),
     await db.transaction((executor) => datasets.shapeFingerprint(executor)),
   ];
+  /** Stores new IRIs by SQL, and gives the `valueList` ID of each. */
+  const storeIris = async (iris: string[]): Promise<Map<string, string>> => {
+    const values = await db.query<{ id: string; value: string }>(
+      'INSERT INTO "dtIri" ("value") SELECT unnest($1::text[]) RETURNING "id"::text, "value"',
+      [iris],
+    );
+    const listed = await db.query<{ id: string; valueId: string }>(
+      `INSERT INTO "valueList" ("dataTypeId", "valueId") SELECT $1, unnest($2::bigint[])
+       RETURNING "id"::text, "valueId"::text`,
+      [IRI_DATA_TYPE, values.rows.map((row) => row.id)],
+    );
+    const ofValue = new Map(listed.rows.map((row) => [row.valueId, row.id]));
+    return new Map(values.rows.map((row) => [row.value, ofValue.get(row.id)!]));
+  };
   /** Deletes the triples of a subject with a predicate, as the API deletes a triple. */
   const deleteTriples = (subject: string, predicate: string) =>
     db.query(
@@ -196,6 +226,51 @@ describe('The fingerprint of the stored shapes', () => {
     expect(new Set(states).size).toBe(states.length);
   });
 
+  // The terms from the constants that decide the shapes for the worker, not from
+  // SHAPE_FINGERPRINT_TERMS, one triple of each by SQL: a class as the object of `rdf:type`, the
+  // others as predicates.
+  it('counts a triple of each term that decides the shapes', async () => {
+    const classes = [
+      `${SH}NodeShape`,
+      `${SH}PropertyShape`,
+      ...SHACL_REFUSED_CLASSES.map((name) => SH + name),
+    ];
+    const terms = [
+      ...classes,
+      ...[...SHACL_CORE_PARAMETERS, ...SHACL_EXTENSION_ROOTS].map((name) => SH + name),
+      `${RDF}first`,
+      `${RDF}rest`,
+      `${RDFS}subClassOf`,
+      OWL_IMPORTS,
+    ];
+    const subjects = terms.map((_, i) => `${EX}probe/${i}`);
+    const id = await storeIris([...terms, ...subjects, `${RDF}type`, `${EX}object`]);
+    const uncounted: string[] = [];
+    let before = await datasets.shapeFingerprint();
+    for (const [i, term] of terms.entries()) {
+      const [predicate, object] = classes.includes(term)
+        ? [`${RDF}type`, term]
+        : [term, `${EX}object`];
+      await db.query(
+        'INSERT INTO "Triples" ("subjectId", "predicateId", "objectId") VALUES ($1, $2, $3)',
+        [id.get(subjects[i]!), id.get(predicate), id.get(object)],
+      );
+      const after = await datasets.shapeFingerprint();
+      if (after === before) uncounted.push(term);
+      before = after;
+    }
+    expect(uncounted).toEqual([]);
+    expect(before).toBe(await earlier());
+  });
+
+  it('reads in one read-only snapshot when it is called without an executor', async () => {
+    await write(SHAPES[0]!);
+    const transactions = vi.spyOn(db, 'transaction');
+    expect(await datasets.shapeFingerprint()).toBe(await earlier());
+    expect(transactions).toHaveBeenCalledWith(expect.any(Function), { readOnlySnapshot: true });
+    transactions.mockRestore();
+  });
+
   // The earlier query counted every IRI of the SHACL namespace. A term that decides no shape, such
   // as those of a validation report stored as data, no longer changes the fingerprint, so another
   // instance does not read the shapes again for it.
@@ -217,21 +292,10 @@ describe('The fingerprint of the stored shapes', () => {
     await write(DATA);
     // 50,000 triples that are not shapes, between 50,001 nodes over five predicates. The checks of
     // their foreign keys take most of the time of this test.
-    const iris = [
+    const id = await storeIris([
       ...Array.from({ length: 50_001 }, (_, i) => `${EX}node/${i}`),
       ...Array.from({ length: 5 }, (_, i) => `${EX}predicate/${i}`),
-    ];
-    const values = await db.query<{ id: string; value: string }>(
-      'INSERT INTO "dtIri" ("value") SELECT unnest($1::text[]) RETURNING "id"::text, "value"',
-      [iris],
-    );
-    const listed = await db.query<{ id: string; valueId: string }>(
-      `INSERT INTO "valueList" ("dataTypeId", "valueId") SELECT $1, unnest($2::bigint[])
-       RETURNING "id"::text, "valueId"::text`,
-      [IRI_DATA_TYPE, values.rows.map((row) => row.id)],
-    );
-    const ofValue = new Map(listed.rows.map((row) => [row.valueId, row.id]));
-    const id = new Map(values.rows.map((row) => [row.value, ofValue.get(row.id)!]));
+    ]);
     const rows = Array.from({ length: 50_000 }, (_, i) => i);
     await db.query(
       `INSERT INTO "Triples" ("subjectId", "predicateId", "objectId")
@@ -265,5 +329,11 @@ describe('The fingerprint of the stored shapes', () => {
     expect(nodes.map((plan) => plan['Index Name'])).toEqual(
       expect.arrayContaining(['ex_dtiri_value', 'idx_triples_predicateid', 'idx_triples_objectid']),
     );
+    // The planner sees how few triples the terms have. A form that hides their IDs from it, such as
+    // `= ANY(ARRAY(SELECT …))` in one statement, estimates a large part of the store, and scans it
+    // once the store is large enough.
+    const scans = nodes.filter((plan) => plan['Relation Name'] === 'Triples');
+    expect(scans.length).toBeGreaterThan(0);
+    expect(Math.max(...scans.map((plan) => plan['Plan Rows']))).toBeLessThan(500);
   }, 60_000);
 });

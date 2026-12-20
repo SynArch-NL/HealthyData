@@ -160,6 +160,28 @@ describe('a legacy JSON shape', () => {
     ).toEqual([expect.objectContaining({ code: 'ClassMismatch' })]);
   });
 
+  // #259: the worker reads the members of an sh:in list one at a time. Kept all at once, each of
+  // grapoi's items holds the path to it from the shape, and 8,000 values on one property needed
+  // more than 512 MiB of the heap; read one at a time, they need less than 192 MiB.
+  it('validates 8,000 in values of one property on a worker heap of 256 MiB (#259)', async () => {
+    const small = new CoreValidationService(
+      { read: async () => stored } as unknown as CoreDatasetRepository,
+      {} as DatabaseService,
+      testConfig({ SHACL_WORKER_MAX_OLD_GENERATION_MB: '256' }),
+    );
+    stored = parse('ex:o1 a ex:Observation; ex:code ex:absent.');
+    const codes = Array.from({ length: 8000 }, (_, i) => ({
+      rdfTermType: 'iri' as const,
+      rawValue: `${EX}code/${i}`,
+    }));
+    try {
+      const result = await small.explicit(`${EX}o1`, shape({ path: `${EX}code`, in: codes }));
+      expect(result.errors.map((error) => error.code)).toEqual(['InViolation']);
+    } finally {
+      await small.onModuleDestroy();
+    }
+  }, 30_000);
+
   it('is not applied to a subject of another class, nor to another subject of its class', async () => {
     const definition = shape({ path: `${EX}status`, minCount: 1 });
     expect((await validate('ex:o1 a ex:Encounter.', definition)).errors).toEqual([

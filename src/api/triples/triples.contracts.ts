@@ -1,4 +1,4 @@
-import { ApiHideProperty, ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiHideProperty, ApiProperty, ApiPropertyOptional, getSchemaPath } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
   ArrayMinSize,
@@ -22,15 +22,18 @@ import type {
   ExpandedTriple,
   TripleBatchCreateResult,
   TripleBatchResultItem,
+  TripleTransactionResult,
 } from '../../infrastructure/onedb-triples/triple.types';
 import type { TripleRawDatatype } from '../../domain/triples/triple-values';
 import {
   TRIPLE_BATCH_MODES,
+  TRIPLE_DEFAULT_INCLUDE_METADATA,
   TRIPLE_DEFAULT_LIMIT,
   TRIPLE_MAX_LIMIT,
   TRIPLE_MAX_OFFSET,
 } from '../../infrastructure/onedb-triples/triple.types';
 import { TRIPLE_RAW_DATATYPES } from '../../domain/triples/triple-values';
+import { XSD_NAMESPACE } from '../../domain/rdf/rdf-namespaces';
 import { ONE_DB_VALUE_MAPPINGS } from '../../infrastructure/onedb-values/one-db-value.mapping';
 import type {
   OneDbDataTypeName,
@@ -38,6 +41,7 @@ import type {
 } from '../../infrastructure/onedb-values/one-db-value.types';
 import { IsDatabaseId, IsScalar } from '../../validation/database-id.validator';
 import { decimalDigits } from '../../validation/decimal-digits.transform';
+import { queryBoolean } from '../../validation/query-boolean.transform';
 import { AreFieldsMutuallyExclusive } from '../../validation/mutually-exclusive-fields.validator';
 import { IsOptionalFieldPairComplete } from '../../validation/optional-field-pair.validator';
 import {
@@ -45,12 +49,21 @@ import {
   SUPPORTED_RDF_LITERAL_DATATYPES,
   type RdfTermType,
 } from './triple-rdf-term';
+import {
+  ShapeValidationResponseDto,
+  toShapeValidationResponseDto,
+} from '../validation/validation.contracts';
 
 /**
  * An absent field is fine, a `null` is not: `@IsOptional()` would let `null` through to the mapper,
  * where a string method on it would be an internal error instead of a `400`.
  */
 const IfPresent = () => ValidateIf((_, value: unknown) => value !== undefined);
+
+/** `includeMetadata`, with the same default on every route that reads triples (#130). */
+const INCLUDE_METADATA =
+  'Whether the values carry rdfTermType, rdfDatatype and rdfTerm: true by default, on every route that reads triples; false leaves them out.';
+const INCLUDE_METADATA_QUERY = `${INCLUDE_METADATA} The query takes true or false, in any case.`;
 
 export class TripleComponentDto {
   @ApiPropertyOptional({
@@ -212,7 +225,8 @@ export class SubjectGraphSearchDto {
     default: TRIPLE_DEFAULT_LIMIT,
     minimum: 1,
     maximum: TRIPLE_MAX_LIMIT,
-    description: 'Subjects per page: a JSON integer, or a string of decimal digits such as "10".',
+    description:
+      'The number of items per page: subjects, each with all of its triples, not triples. A JSON integer, or a string of decimal digits such as "10".',
   })
   @IsOptional()
   // A JSON integer, or a string of decimal digits as GET /triples takes it (#193): a boolean, a
@@ -229,8 +243,8 @@ export class SubjectGraphSearchDto {
   cursor?: string;
 
   @ApiPropertyOptional({
-    default: false,
-    description: 'Include RDF term metadata when the client needs it.',
+    default: TRIPLE_DEFAULT_INCLUDE_METADATA,
+    description: `${INCLUDE_METADATA} A JSON boolean. The default was false until 2026-12-20.`,
   })
   @IsOptional()
   @IsBoolean()
@@ -311,6 +325,7 @@ export class TripleQueryDto {
     default: TRIPLE_DEFAULT_LIMIT,
     minimum: 1,
     maximum: TRIPLE_MAX_LIMIT,
+    description: 'The page size: the most triples a page holds.',
   })
   @IsOptional()
   @Transform(decimalDigits)
@@ -343,30 +358,11 @@ export class TripleQueryDto {
   cursor?: string;
 
   @ApiPropertyOptional({
-    default: true,
-    description:
-      'When false, rdfTermType, rdfDatatype and rdfTerm are left out of the collection response.',
+    default: TRIPLE_DEFAULT_INCLUDE_METADATA,
+    description: INCLUDE_METADATA_QUERY,
   })
   @IsOptional()
-  @Transform(({ value }) => {
-    if (value === undefined || typeof value === 'boolean') {
-      return value;
-    }
-
-    if (typeof value === 'string') {
-      const normalizedValue = value.trim().toLowerCase();
-
-      if (normalizedValue === 'true') {
-        return true;
-      }
-
-      if (normalizedValue === 'false') {
-        return false;
-      }
-    }
-
-    return value;
-  })
+  @Transform(queryBoolean)
   @IsBoolean()
   includeMetadata?: boolean;
 
@@ -433,6 +429,12 @@ export class TripleValueResponseDto {
   language?: string;
 
   @ApiPropertyOptional({
+    description: `The absolute IRI of the datatype of a value in dtTypedLiteral, such as ${XSD_NAMESPACE}anyURI; present on such a value only. Part of the stored value, so present with includeMetadata=false too; rdfDatatype gives the prefixed name where the API has one.`,
+    example: `${XSD_NAMESPACE}anyURI`,
+  })
+  datatype?: string;
+
+  @ApiPropertyOptional({
     description: 'Canonical RDF term representation of the component in Turtle-like notation.',
   })
   rdfTerm?: string;
@@ -465,7 +467,11 @@ export class TripleCollectionResponseDto {
   @ApiProperty({ type: TripleResponseDto, isArray: true })
   items!: TripleResponseDto[];
 
-  @ApiProperty()
+  @ApiProperty({
+    type: 'integer',
+    description:
+      'The page size: the most triples (items) a page holds. On GET /triples the limit of the request; on GET /triples/subjects/{subjectValueListId} and its predicate route TRIPLE_SUBJECT_PAGE_SIZE.',
+  })
   limit!: number;
 
   @ApiProperty()
@@ -493,7 +499,11 @@ export class SubjectGraphCollectionResponseDto {
   @ApiProperty({ type: SubjectGraphResponseDto, isArray: true })
   items!: SubjectGraphResponseDto[];
 
-  @ApiProperty()
+  @ApiProperty({
+    type: 'integer',
+    description:
+      'The number of items a page holds at most: subjects, each with all of its triples, not triples. The limit of the request.',
+  })
   limit!: number;
 
   @ApiPropertyOptional({
@@ -504,29 +514,11 @@ export class SubjectGraphCollectionResponseDto {
 
 export class ExpandedTripleRetrievalQueryDto {
   @ApiPropertyOptional({
-    default: true,
-    description: 'When false, rdfTermType, rdfDatatype and rdfTerm are left out of the response.',
+    default: TRIPLE_DEFAULT_INCLUDE_METADATA,
+    description: INCLUDE_METADATA_QUERY,
   })
   @IsOptional()
-  @Transform(({ value }) => {
-    if (value === undefined || typeof value === 'boolean') {
-      return value;
-    }
-
-    if (typeof value === 'string') {
-      const normalizedValue = value.trim().toLowerCase();
-
-      if (normalizedValue === 'true') {
-        return true;
-      }
-
-      if (normalizedValue === 'false') {
-        return false;
-      }
-    }
-
-    return value;
-  })
+  @Transform(queryBoolean)
   @IsBoolean()
   includeMetadata?: boolean;
 
@@ -549,8 +541,8 @@ export class TripleBatchItemErrorResponseDto {
   @ApiPropertyOptional({
     description:
       'The violations of an item that fails validation, as in the 400 of a write (docs/api/api-layer.md, "Validation reports").',
-    isArray: true,
-    type: Object,
+    type: 'array',
+    items: { $ref: getSchemaPath('ValidationErrorDto') },
   })
   errors?: unknown;
 
@@ -673,4 +665,63 @@ export class TripleTransactionDto {
   @IsOptional()
   @IsBoolean()
   dryRun?: boolean;
+}
+
+/** The answer of `POST /triples/transaction`, to a dry run and to a commit (#130). */
+export class TripleTransactionResponseDto {
+  @ApiProperty({ description: 'Whether this was a dry run, which writes nothing.' })
+  dryRun!: boolean;
+
+  @ApiProperty({
+    pattern: '^[a-f0-9]{64}$',
+    description:
+      'The SHA-256 of the touched subject graphs that was checked: on a dry run, the hash to send back as expectedStateHash with the commit; on a commit, the expectedStateHash that the request sent.',
+  })
+  expectedStateHash!: string;
+
+  @ApiProperty({ type: 'integer', description: 'The number of triples deleted, or to delete.' })
+  deletedCount!: number;
+
+  @ApiProperty({
+    type: 'integer',
+    description: 'The number of inserts, or of inserts to make, as the request lists them.',
+  })
+  insertedCount!: number;
+
+  @ApiProperty({
+    type: ShapeValidationResponseDto,
+    description:
+      'The validation report: of the intended end state on a dry run, of the dataset as written on a commit.',
+  })
+  validation!: ShapeValidationResponseDto;
+
+  @ApiPropertyOptional({
+    type: [String],
+    description:
+      'On a commit only: the id of the triple of each insert, in the order of insert. An insert of a triple that was stored already, or that the request lists twice, gets the id of the stored triple.',
+  })
+  insertedTripleIds?: string[];
+
+  @ApiPropertyOptional({
+    pattern: '^[a-f0-9]{64}$',
+    description:
+      'On a commit only: the SHA-256 of the touched subject graphs after the commit, computed as a dry run computes expectedStateHash. A dry run of a next change that touches the same subjects returns it while their graphs stay unchanged.',
+  })
+  stateHash?: string;
+}
+
+export function toTripleTransactionResponseDto(
+  result: TripleTransactionResult,
+): TripleTransactionResponseDto {
+  const answer = {
+    dryRun: result.dryRun,
+    expectedStateHash: result.expectedStateHash,
+    deletedCount: result.deletedCount,
+    insertedCount: result.insertedCount,
+    // The report in the validation report's one contract, as the validation routes give it.
+    validation: toShapeValidationResponseDto(result.validation),
+  };
+  return result.dryRun
+    ? answer
+    : { ...answer, insertedTripleIds: [...result.insertedTripleIds], stateHash: result.stateHash };
 }

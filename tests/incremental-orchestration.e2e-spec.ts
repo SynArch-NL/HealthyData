@@ -294,7 +294,7 @@ describe('Incremental validation decides against the stored shapes', () => {
     ]);
     expect(created.statusCode).toBe(201);
     expect(await stored(first!)).toEqual(unbounded);
-    expect(await stored(second!)).toMatchObject({ validation: 'unknown' });
+    expect(await stored(second!)).toEqual({ validation: 'unknown', reason: expect.any(String) });
 
     expect((await write(second!, [triple('b', RDF + 'type', node('B'))])).statusCode).toBe(201);
     expect(await stored(second!)).toEqual(unbounded);

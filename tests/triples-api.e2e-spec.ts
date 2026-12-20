@@ -1,9 +1,12 @@
 import { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { LITERAL_DATATYPES } from '../src/domain/datatypes/literal-datatypes';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
+import { RESERVED_NAMESPACE_MESSAGE } from '../src/infrastructure/onedb-triples/triple-rdf-metadata';
 import { storeTripleBelowTheApi } from './stored-triples.helper';
 import { resetOneDbTestData } from './onedb-test-db';
+import { openApiSchemas, undeclaredFields } from './openapi-document.helper';
 import { startTestApp } from './test-app.helper';
 
 describe('Triples API', () => {
@@ -579,11 +582,14 @@ describe('Triples API', () => {
     });
 
     expect(response.statusCode).toBe(400);
-    expect(response.json()).toMatchObject({
+    // The message of the item that failed, and its position (#130).
+    expect(response.json()).toEqual({
       statusCode: 400,
       message: 'object.value must be a valid xsd:time lexical form',
       path: '/triples/batch',
       method: 'POST',
+      timestamp: expect.any(String),
+      index: 1,
     });
 
     const queryResponse = await app.inject({
@@ -600,6 +606,105 @@ describe('Triples API', () => {
       items: [],
       limit: 50,
       offset: 0,
+    });
+  });
+
+  it('names the item that refuses an all-or-nothing /triples/batch by its index', async () => {
+    const item = (name: string, object: object = { type: 'string', value: 'final' }) => ({
+      subject: { type: 'uri', value: `https://example.org/Observation/${name}` },
+      predicate: { type: 'uri', value: 'https://example.org/hasStatus' },
+      object,
+    });
+    const refusal = async (items: object[]) => {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/triples/batch',
+        payload: { mode: 'all-or-nothing', items },
+      });
+      expect(response.statusCode).toBe(400);
+      return response.json();
+    };
+    const payload = (index: number, message: string) => ({
+      statusCode: 400,
+      message,
+      method: 'POST',
+      path: '/triples/batch',
+      timestamp: expect.any(String),
+      index,
+    });
+
+    // An invalid value, which the parse of its datatype refuses.
+    expect(
+      await refusal([item('a'), item('b', { type: 'integer', value: 'twelve' }), item('c')]),
+    ).toEqual(payload(1, 'object must be a whole-number string'));
+    // Triples that may not be written: a literal subject, and one in HD's reserved namespace.
+    expect(
+      await refusal([
+        item('a'),
+        item('b'),
+        { ...item('c'), subject: { type: 'string', value: 'a literal' } },
+      ]),
+    ).toEqual(payload(2, 'subject must be an IRI; only the object of a triple can be a literal'));
+    expect(
+      await refusal([
+        { ...item('a'), predicate: { type: 'uri', value: 'urn:healthydata:onedb:meta:note' } },
+        item('b'),
+      ]),
+    ).toEqual(payload(0, RESERVED_NAMESPACE_MESSAGE));
+    // Of two items that fail, the first.
+    expect(
+      await refusal([
+        item('a'),
+        item('b', { type: 'integer', value: 'twelve' }),
+        item('c', { type: 'integer', value: 'thirteen' }),
+      ]),
+    ).toMatchObject({ index: 1 });
+    const stored = await databaseService.query<{ count: string }>(
+      'SELECT count(*)::text AS "count" FROM "Triples"',
+    );
+    expect(stored.rows[0]?.count).toBe('0');
+  });
+
+  it('returns the RDF term fields of a subject search by default, as every read of triples does', async () => {
+    const subject = { type: 'uri', value: 'https://example.org/Observation/search-default' };
+    const predicate = { type: 'uri', value: 'https://example.org/hasStatus' };
+    const object = { type: 'string', value: 'final' };
+    const created = await app.inject({
+      method: 'POST',
+      url: '/triples',
+      payload: { subject, predicate, object },
+    });
+    expect(created.statusCode).toBe(201);
+    const search = async (includeMetadata?: boolean) =>
+      (
+        await app.inject({
+          method: 'POST',
+          url: '/triples/subjects/search',
+          payload: {
+            patterns: [{ predicate, objects: [object] }],
+            ...(includeMetadata === undefined ? {} : { includeMetadata }),
+          },
+        })
+      ).json();
+
+    // The default is true since #130, as on the GET /triples routes.
+    expect(await search()).toEqual({
+      items: [
+        {
+          subjectValueListId: created.json().subjectValueListId,
+          subject: created.json().subject,
+          triples: [created.json()],
+        },
+      ],
+      limit: 50,
+    });
+    expect(await search(true)).toEqual(await search());
+    const [light] = (await search(false)).items[0].triples;
+    expect(light.object).toEqual({
+      valueListId: created.json().objectValueListId,
+      dataTypeId: 11,
+      dataType: 'dtString',
+      rawValue: 'final',
     });
   });
 
@@ -704,7 +809,9 @@ describe('Triples API', () => {
 
     const createdTriple = createResponse.json();
 
-    expect(createdTriple.object).toMatchObject({
+    // Only what TripleValueResponseDto declares (#130).
+    expect(createdTriple.object).toEqual({
+      valueListId: createdTriple.objectValueListId,
       dataTypeId: 5,
       dataType: 'dtInteger',
       rawValue: '2',
@@ -735,7 +842,9 @@ describe('Triples API', () => {
 
     const createdTriple = createResponse.json();
 
-    expect(createdTriple.object).toMatchObject({
+    // Only what TripleValueResponseDto declares (#130).
+    expect(createdTriple.object).toEqual({
+      valueListId: createdTriple.objectValueListId,
       dataTypeId: 10,
       dataType: 'dtDateTime',
       rawValue: '2026-04-15T13:45:00.000Z',
@@ -766,7 +875,9 @@ describe('Triples API', () => {
 
     const createdTriple = createResponse.json();
 
-    expect(createdTriple.object).toMatchObject({
+    // Only what TripleValueResponseDto declares (#130).
+    expect(createdTriple.object).toEqual({
+      valueListId: createdTriple.objectValueListId,
       dataTypeId: 9,
       dataType: 'dtTime',
       rawValue: '13:45:00.123',
@@ -797,7 +908,9 @@ describe('Triples API', () => {
 
     const createdTriple = createResponse.json();
 
-    expect(createdTriple.object).toMatchObject({
+    // Only what TripleValueResponseDto declares (#130).
+    expect(createdTriple.object).toEqual({
+      valueListId: createdTriple.objectValueListId,
       dataTypeId: 13,
       dataType: 'dtBinary',
       rawValue: '0A0B',
@@ -828,10 +941,13 @@ describe('Triples API', () => {
 
     const createdTriple = createResponse.json();
 
-    expect(createdTriple.object).toMatchObject({
+    // Only what TripleValueResponseDto declares (#130).
+    expect(createdTriple.object).toEqual({
+      valueListId: createdTriple.objectValueListId,
       dataTypeId: 15,
       dataType: 'dtTypedLiteral',
       rawValue: 'https://example.org/not-an-iri-resource',
+      datatype: 'http://www.w3.org/2001/XMLSchema#anyURI',
       rdfTermType: 'literal',
       rdfDatatype: 'xsd:anyURI',
       rdfTerm: '"https://example.org/not-an-iri-resource"^^xsd:anyURI',
@@ -856,6 +972,68 @@ describe('Triples API', () => {
     ]);
   });
 
+  it('returns only the fields that the OpenAPI document declares, for a value of every datatype, with and without metadata (#130)', async () => {
+    // A lexical form of each row of the registry, as its specs have them; xsd:anyURI is one.
+    const samples: Record<string, string> = {
+      'xsd:string': 'text',
+      'xsd:boolean': '1',
+      'xsd:short': '7',
+      'xsd:int': '7',
+      'xsd:long': '7',
+      'xsd:integer': '7',
+      'xsd:decimal': '1.50',
+      'xsd:double': '1.5',
+      'xsd:float': '1.5',
+      'xsd:date': '2026-04-15',
+      'xsd:time': '13:45:00.10',
+      'xsd:anyURI': '../a',
+      'xsd:dateTime': '2026-04-15T15:45:00+02:00',
+      'xsd:hexBinary': '0a',
+    };
+    expect(Object.keys(samples)).toEqual(LITERAL_DATATYPES.map((row) => row.prefixed));
+    const objects = [
+      ...LITERAL_DATATYPES.map((row) => `${JSON.stringify(samples[row.prefixed])}^^<${row.iri}>`),
+      '<https://example.org/every-datatype/object>',
+      '"tekst"@nl',
+    ];
+    const created = await app.inject({
+      method: 'POST',
+      url: '/triples/batch',
+      payload: {
+        mode: 'all-or-nothing',
+        includeItems: true,
+        items: objects.map((object, index) => ({
+          subject: { term: '<https://example.org/every-datatype>' },
+          predicate: { term: `<https://example.org/every-datatype/p${index}>` },
+          object: { term: object },
+        })),
+      },
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    const subjectValueListId = created.json().items[0].triple.subjectValueListId;
+    const schemas = openApiSchemas(app);
+
+    for (const includeMetadata of [true, false]) {
+      const read = await app.inject({
+        method: 'GET',
+        url: `/triples/subjects/${subjectValueListId}?includeMetadata=${includeMetadata}`,
+      });
+      expect(read.statusCode, read.body).toBe(200);
+      // A value of every typed value table, so of every read field of a table.
+      expect(
+        new Set(
+          read
+            .json()
+            .items.map((triple: { object: { dataType: string } }) => triple.object.dataType),
+        ),
+      ).toEqual(new Set(schemas.TripleValueResponseDto!.properties!.dataType!.enum));
+      expect(
+        undeclaredFields(schemas, 'TripleCollectionResponseDto', read.json()),
+        `includeMetadata=${includeMetadata}`,
+      ).toEqual([]);
+    }
+  });
+
   // #140: the API stores typed literals of xsd:anyURI only; SQL outside the API can store one of
   // another datatype. Its reads name that datatype by its IRI, as the validator does, not xsd:string.
   it('names the datatype of a typed literal that SQL outside the API stored by its IRI', async () => {
@@ -875,18 +1053,40 @@ describe('Triples API', () => {
       );
 
     const read = (await app.inject({ method: 'GET', url: `/triples/${tripleIds[0]}` })).json();
-    expect(read.object).toMatchObject({
+    // The stored datatype IRI is declared too (#130).
+    expect(read.object).toEqual({
+      valueListId: read.objectValueListId,
+      dataTypeId: 15,
       dataType: 'dtTypedLiteral',
       rawValue: '5',
+      datatype: 'https://example.org/units#kg',
       rdfTermType: 'literal',
       rdfDatatype: 'https://example.org/units#kg',
       rdfTerm: '"5"^^<https://example.org/units#kg>',
     });
     // A datatype IRI outside the IRI grammar is one term in rdfTerm, percent-encoded as an IRI is.
     const outside = (await app.inject({ method: 'GET', url: `/triples/${tripleIds[1]}` })).json();
-    expect(outside.object).toMatchObject({
+    expect(outside.object).toEqual({
+      valueListId: outside.objectValueListId,
+      dataTypeId: 15,
+      dataType: 'dtTypedLiteral',
+      rawValue: '5',
+      datatype: 'urn:example:unit cm>',
+      rdfTermType: 'literal',
       rdfDatatype: 'urn:example:unit cm>',
       rdfTerm: '"5"^^<urn:example:unit%20cm%3E>',
+    });
+    // With includeMetadata=false the stored datatype IRI stays, as a language tag does.
+    const light = await app.inject({
+      method: 'GET',
+      url: `/triples?tripleId=${tripleIds[0]}&includeMetadata=false`,
+    });
+    expect(light.json().items[0].object).toEqual({
+      valueListId: read.objectValueListId,
+      dataTypeId: 15,
+      dataType: 'dtTypedLiteral',
+      rawValue: '5',
+      datatype: 'https://example.org/units#kg',
     });
 
     // The subject's triples, GET /triples/subjects/:id.
@@ -1403,7 +1603,8 @@ describe('Triples API', () => {
     });
 
     expect(response.statusCode, response.body).toBe(201);
-    expect(response.json().object).toMatchObject({
+    expect(response.json().object).toEqual({
+      valueListId: response.json().objectValueListId,
       dataTypeId: 11,
       dataType: 'dtString',
       rawValue: '13:45:00',

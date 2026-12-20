@@ -233,13 +233,24 @@ describe.each([false, true])('Literals as nodes, with incremental validation %s'
     );
     const read = await app.inject({ method: 'GET', url: `/triples/${asSubject}` });
     expect(read.statusCode, read.body).toBe(200);
-    expect(read.json().subject).toMatchObject({
+    expect(read.json().subject).toEqual({
+      valueListId: read.json().subjectValueListId,
+      dataTypeId: 14,
+      dataType: 'dtIri',
       rawValue: stored,
       rdfTermType: 'iri',
       rdfTerm: '<http://a/%3E%20%3Chttp://p%3E%20?o%20.%20?s%20?q%20?r%20%7D%20#>',
     });
     const predicate = await app.inject({ method: 'GET', url: `/triples/${literalPredicate}` });
-    expect(predicate.json().predicate).toMatchObject({ rawValue: '5', rdfTerm: '5' });
+    expect(predicate.json().predicate).toEqual({
+      valueListId: predicate.json().predicateValueListId,
+      dataTypeId: 5,
+      dataType: 'dtInteger',
+      rawValue: '5',
+      rdfTermType: 'literal',
+      rdfDatatype: 'xsd:integer',
+      rdfTerm: '5',
+    });
     expect(await audit()).toMatchObject({ valid: true });
     const deletion = { deleteTripleIds: [asSubject, asObject, literalPredicate], insert: [] };
     const dryRun = await transaction({ ...deletion, dryRun: true });
@@ -331,6 +342,39 @@ describe.each([false, true])('Literals as nodes, with incremental validation %s'
         })
       ).statusCode,
     ).toBe(409);
+  });
+
+  it('hashes a literal subject without a form its parse takes after a commit from the whole dataset too, as the next dry run does (#130)', async () => {
+    // Two triples of a literal subject stored before ADR 0009, whose float an earlier version
+    // stored as infinity: it reads back as "INF", which the parse of xsd:float refuses.
+    const subject = { type: 'float', value: 1.5 } as const;
+    const first = await storeTripleBelowTheApi(
+      app,
+      subject,
+      { type: 'uri', value: `${EX}p` },
+      { type: 'string', value: 'a' },
+    );
+    const second = await storeTripleBelowTheApi(
+      app,
+      subject,
+      { type: 'uri', value: `${EX}q` },
+      { type: 'string', value: 'b' },
+    );
+    await db.query(asRole('onedb_owner', `UPDATE "dtFloat" SET "value" = 'Infinity'::real`));
+    const deletion = { deleteTripleIds: [first], insert: [] };
+    const dryRun = await transaction({ ...deletion, dryRun: true });
+    expect(dryRun.statusCode, dryRun.body).toBe(200);
+    const commit = await transaction({
+      ...deletion,
+      dryRun: false,
+      expectedStateHash: dryRun.json().expectedStateHash,
+    });
+    expect(commit.statusCode, commit.body).toBe(200);
+    // The commit's hash of the graph as committed is the one the next dry run checks.
+    const next = await transaction({ deleteTripleIds: [second], insert: [], dryRun: true });
+    expect(next.statusCode, next.body).toBe(200);
+    expect(commit.json().stateHash).toBe(next.json().expectedStateHash);
+    expect(commit.json().stateHash).not.toBe(dryRun.json().expectedStateHash);
   });
 
   it('reads a stored literal of every datatype back by its term, and not an IRI of its spelling', async () => {

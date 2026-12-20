@@ -514,10 +514,14 @@ describe('Client authentication and scopes against PostgreSQL', () => {
       '/triples',
       t(base + 'b', base + 'homepage', 'https://example.org/', true),
     );
-    expect(literal.json().object).toMatchObject({
+    expect(literal.json().object).toEqual({
+      valueListId: literal.json().objectValueListId,
+      dataTypeId: 11,
       dataType: 'dtString',
+      rawValue: 'https://example.org/',
       rdfTermType: 'literal',
       rdfDatatype: 'xsd:string',
+      rdfTerm: '"https://example.org/"',
     });
     expect(
       (

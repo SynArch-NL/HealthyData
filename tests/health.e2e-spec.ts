@@ -57,9 +57,11 @@ describe('GET /health', () => {
     });
 
     expect(response.statusCode).toBe(200);
-    expect(response.json()).toMatchObject({
+    // Only what HealthResponseDto declares (#130).
+    expect(response.json()).toEqual({
       status: 'ok',
       service: 'onedb-epd-api',
+      timestamp: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/),
       database: {
         status: 'ok',
         latencyMs: 4,
@@ -85,11 +87,13 @@ describe('GET /health', () => {
     });
 
     expect(response.statusCode).toBe(503);
-    expect(response.json()).toMatchObject({
+    // Only what ErrorResponseDto declares.
+    expect(response.json()).toEqual({
       statusCode: 503,
       message: 'Database is unavailable',
       method: 'GET',
       path: '/health',
+      timestamp: expect.any(String),
     });
   });
 });

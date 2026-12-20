@@ -84,17 +84,29 @@ describe.each([
     });
     expect(
       (await app.inject({ method: 'GET', url: `/triples/${en.tripleId}` })).json().object,
-    ).toMatchObject({ rawValue: 'Alert', language: 'en', rdfTerm: '"Alert"@en' });
+    ).toEqual({
+      valueListId: en.objectValueListId,
+      dataTypeId: 16,
+      dataType: 'dtLangString',
+      rawValue: 'Alert',
+      language: 'en',
+      rdfTermType: 'literal',
+      rdfDatatype: 'rdf:langString',
+      rdfTerm: '"Alert"@en',
+    });
     const plainObject = (
       await app.inject({ method: 'GET', url: `/triples/${plain.tripleId}` })
     ).json().object;
-    expect(plainObject).toMatchObject({
+    // Without a language property.
+    expect(plainObject).toEqual({
+      valueListId: plain.objectValueListId,
+      dataTypeId: 11,
       dataType: 'dtString',
       rawValue: 'Alert',
+      rdfTermType: 'literal',
       rdfDatatype: 'xsd:string',
       rdfTerm: '"Alert"',
     });
-    expect(plainObject).not.toHaveProperty('language');
     // The text is stored once per language, the tags once; no annotation triples.
     expect(await count('SELECT count(*)::text AS "count" FROM "dtLangString"')).toBe('2');
     expect(
@@ -165,10 +177,14 @@ describe.each([
     ]);
 
     const graph = (await search([{ term: '"Alert"@nl' }], true)).json().items[0].triples[0].object;
-    expect(graph).toMatchObject({
+    expect(graph).toEqual({
+      valueListId: expect.any(String),
+      dataTypeId: 16,
+      dataType: 'dtLangString',
       rawValue: 'Alert',
-      rdfDatatype: 'rdf:langString',
       language: 'nl',
+      rdfTermType: 'literal',
+      rdfDatatype: 'rdf:langString',
       rdfTerm: '"Alert"@nl',
     });
   });

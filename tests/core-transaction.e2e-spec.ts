@@ -66,7 +66,21 @@ describe('Core validation and atomic triple transactions', () => {
     };
     const preview = await mutate({ ...request, dryRun: true });
     expect(preview.statusCode).toBe(200);
-    expect(preview.json().validation.valid).toBe(true);
+    const report = {
+      valid: true,
+      conforms: true,
+      appliedShapeIds: [base + 'S'],
+      errors: [],
+      warnings: [],
+    };
+    // Only what TripleTransactionResponseDto declares (#130).
+    expect(preview.json()).toEqual({
+      dryRun: true,
+      expectedStateHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+      deletedCount: 1,
+      insertedCount: 1,
+      validation: report,
+    });
     expect((await app.inject({ method: 'GET', url: '/triples/' + old })).statusCode).toBe(200);
     expect(
       (await mutate({ ...request, dryRun: false, expectedStateHash: '0'.repeat(64) })).statusCode,
@@ -77,6 +91,30 @@ describe('Core validation and atomic triple transactions', () => {
       expectedStateHash: preview.json().expectedStateHash,
     });
     expect(result.statusCode).toBe(200);
+    // A commit also returns the ids of its inserts and the hash of the graphs as committed.
+    const committed = result.json();
+    expect(committed).toEqual({
+      dryRun: false,
+      expectedStateHash: preview.json().expectedStateHash,
+      deletedCount: 1,
+      insertedCount: 1,
+      validation: report,
+      insertedTripleIds: [expect.stringMatching(/^[1-9][0-9]*$/)],
+      stateHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+    });
+    expect(committed.stateHash).not.toBe(committed.expectedStateHash);
+    const inserted = await app.inject({
+      method: 'GET',
+      url: '/triples/' + committed.insertedTripleIds[0],
+    });
+    expect(inserted.json().object.rawValue).toBe('new');
+    // The hash after the commit is the one that a dry run of the next change to the subject checks.
+    const next = await mutate({
+      deleteTripleIds: committed.insertedTripleIds,
+      insert: [t(base + 'a', base + 'value', 'newer', true)],
+      dryRun: true,
+    });
+    expect(next.json().expectedStateHash).toBe(committed.stateHash);
     expect((await app.inject({ method: 'GET', url: '/triples/' + old })).statusCode).toBe(404);
     expect(
       (
@@ -131,9 +169,43 @@ describe('Core validation and atomic triple transactions', () => {
       expectedStateHash: preview.json().expectedStateHash,
     });
     expect(commit.statusCode).toBe(200);
-    expect(commit.json()).toMatchObject({ insertedCount: 2, validation: { valid: true } });
-    const stored = await db.query('SELECT count(*)::int AS "count" FROM "Triples"');
-    expect(stored.rows).toEqual([{ count: 1 }]);
+    const stored = await db.query<{ id: string }>('SELECT "id"::text AS "id" FROM "Triples"');
+    expect(stored.rows).toHaveLength(1);
+    // Both inserts name the one stored triple.
+    expect(commit.json()).toEqual({
+      dryRun: false,
+      expectedStateHash: preview.json().expectedStateHash,
+      deletedCount: 0,
+      insertedCount: 2,
+      validation: { valid: true, conforms: true, appliedShapeIds: [], errors: [], warnings: [] },
+      insertedTripleIds: [stored.rows[0]!.id, stored.rows[0]!.id],
+      stateHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+    });
+  });
+  it('returns the ids of the inserts in the order of insert, a stored triple among them (#130)', async () => {
+    const existing = t(base + 'c', base + 'value', 'existing', true);
+    expect((await batch([existing])).statusCode).toBe(201);
+    // The stored triple has the lowest id and sits between two new ones, so a reversed or a
+    // sorted list names another triple at some position.
+    const insert = [
+      t(base + 'c', base + 'value', 'first', true),
+      existing,
+      t(base + 'c', base + 'value', 'last', true),
+    ];
+    const preview = await mutate({ deleteTripleIds: [], insert, dryRun: true });
+    const commit = await mutate({
+      deleteTripleIds: [],
+      insert,
+      dryRun: false,
+      expectedStateHash: preview.json().expectedStateHash,
+    });
+    expect(commit.statusCode, commit.body).toBe(200);
+    const objects: unknown[] = [];
+    for (const id of commit.json().insertedTripleIds as string[])
+      objects.push(
+        (await app.inject({ method: 'GET', url: '/triples/' + id })).json().object.rawValue,
+      );
+    expect(objects).toEqual(['first', 'existing', 'last']);
   });
   it('rejects invalid candidates and rolls back all-or-nothing writes', async () => {
     await maxOne();
@@ -161,7 +233,18 @@ describe('Core validation and atomic triple transactions', () => {
       ).statusCode,
     ).toBe(400);
     expect(await count()).toBe(before);
-    expect((await batch(request.insert)).statusCode).toBe(400);
+    const refused = await batch(request.insert);
+    expect(refused.statusCode).toBe(400);
+    // A violation is a verdict on the whole batch, not on one of its items: no index (#130).
+    expect(refused.json()).toEqual({
+      statusCode: 400,
+      message: 'SHACL validation failed',
+      method: 'POST',
+      path: '/triples/batch',
+      timestamp: expect.any(String),
+      errors: [expect.objectContaining({ code: 'MaxCountViolation', focusNode: base + 'a' })],
+      appliedShapeIds: [base + 'S'],
+    });
     expect(await count()).toBe(before);
     const audit = await app.inject({ method: 'POST', url: '/validation/dataset' });
     expect(audit.json().valid).toBe(true);

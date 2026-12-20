@@ -119,13 +119,13 @@ Key choices:
 The core API deliberately exposes triples only through generic routes:
 
 - `POST /triples`: store one triple
-- `POST /triples/batch`: store several triples, `all-or-nothing` or `best-effort`
+- `POST /triples/batch`: store several triples, `all-or-nothing` or `best-effort`; an `all-or-nothing` batch with an item that passes the request's schema check and fails before anything is written answers `400` with that item's message and its position (`index`); a request that the schema check refuses has none, and its message names the item by its path (`items.<n>.…`)
 - `POST /triples/transaction`: delete and insert exact triples atomically (see SHACL Core validation)
 - `GET /triples`: query by IDs or exact values, with `limit` (`1` to `1000`, default `50`) and `cursor` or `offset`, each in decimal digits
 - `GET /triples/:tripleId`
 - `GET /triples/subjects/:subjectValueListId`: the triples of one subject, in pages of `TRIPLE_SUBJECT_PAGE_SIZE` (default `10000`) with `nextCursor`
 - `GET /triples/subjects/:subjectValueListId/predicates/:predicateValueListId`: paged the same way
-- `POST /triples/subjects/search`: subjects matching all given predicate/object patterns, each with its complete graph, paged by `cursor` and `limit` (`1` to `1000` subjects, default `50`, a JSON integer or a string of decimal digits); at most `TRIPLE_SEARCH_MAX_PATTERNS` patterns (default `20`, at most `50`) and `TRIPLE_SEARCH_MAX_OBJECTS` objects over all patterns (default `10000`), above which it answers `400`
+- `POST /triples/subjects/search`: subjects matching all given predicate/object patterns, each with its complete graph, paged by `cursor` and `limit` (`1` to `1000` subjects, default `50`, a JSON integer or a string of decimal digits); with the RDF term fields unless `includeMetadata` is `false`, the default of every read of triples (`true`; until 2026-12-20 this route's was `false`); at most `TRIPLE_SEARCH_MAX_PATTERNS` patterns (default `20`, at most `50`) and `TRIPLE_SEARCH_MAX_OBJECTS` objects over all patterns (default `10000`), above which it answers `400`
 
 [docs/api/api-layer.md](./docs/api/api-layer.md) describes the input forms, filters and responses.
 
@@ -184,7 +184,9 @@ Routes:
   deletes shape triples (a dry run too). Start with `dryRun: true`: the response contains the
   SHA-256 hash of the exactly affected subject graphs, counts and the validation report.
   Use that hash for the commit. Missing delete IDs or a stale hash
-  return 409. A commit writes within the transaction and then validates
+  return 409. A commit also returns the ids of the inserted triples (`insertedTripleIds`, in the
+  order of `insert`) and the hash of the affected subject graphs after it (`stateHash`), which a dry
+  run of a next change to the same subjects returns. A commit writes within the transaction and then validates
   the dataset as written once; a violation returns 400 and rolls back the whole
   transaction. A dry run validates the intended end state in memory, with the inserted values as
   storage will hold them, so it gives the verdict of the commit. Only exactly designated triples are
@@ -626,6 +628,8 @@ Swagger:
 
 - UI: `/docs`
 - OpenAPI JSON: `/docs/openapi.json`
+
+Every operation of the document declares its success response and the error statuses HD answers with its error payload (not 408, 431 or a 500), each with that one payload ([docs/api/api-layer.md](docs/api/api-layer.md#swagger-and-openapi)).
 
 ### Files in `sql/` and `scripts/`
 

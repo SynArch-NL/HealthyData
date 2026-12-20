@@ -4,11 +4,15 @@ import type {
   TripleValueInput,
 } from '../../domain/triples/triple-values';
 import type { ValueReadResult } from '../onedb-values/one-db-value.types';
+import type { ShapeValidationResult } from '../../validation/shacl/validation.types';
 
 export const TRIPLE_DEFAULT_LIMIT = 50;
 // The largest page a client may ask for; without a limit, a page holds TRIPLE_DEFAULT_LIMIT items.
 export const TRIPLE_MAX_LIMIT = 1000;
 export const TRIPLE_DEFAULT_OFFSET = 0;
+// Every read of triples returns the RDF term fields unless the request says includeMetadata=false
+// (#130).
+export const TRIPLE_DEFAULT_INCLUDE_METADATA = true;
 // The largest offset: above it JavaScript rounds an integer, writes it in exponent notation from
 // 1e21 on, and PostgreSQL's bigint ends at 2^63 - 1.
 export const TRIPLE_MAX_OFFSET = Number.MAX_SAFE_INTEGER;
@@ -103,6 +107,26 @@ export interface TripleBatchCreateResult {
   failed: number;
   items: TripleBatchResultItem[];
 }
+
+/** The counts of `POST /triples/transaction` and the state hash it checked. */
+interface TripleTransactionCounts {
+  /** The hash of the touched subject graphs that was checked: a dry run's, or the one sent. */
+  expectedStateHash: string;
+  deletedCount: number;
+  insertedCount: number;
+  validation: ShapeValidationResult;
+}
+
+/** What `POST /triples/transaction` returns: a dry run's verdict, or a commit's (#130). */
+export type TripleTransactionResult =
+  | (TripleTransactionCounts & { dryRun: true })
+  | (TripleTransactionCounts & {
+      dryRun: false;
+      /** The id of each inserted triple, in the order of the request's inserts. */
+      insertedTripleIds: string[];
+      /** The hash of the touched subject graphs after the commit. */
+      stateHash: string;
+    });
 
 export interface TripleFilterInput {
   tripleId?: string;

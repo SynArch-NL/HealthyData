@@ -15,6 +15,7 @@ import {
 } from '../errors/http-error.util';
 import { boundedText, escapeLogText, routeForLog, stackForLog } from '../log-text';
 
+/** The payload, as `ErrorResponseDto` declares it for the OpenAPI document. */
 interface ErrorPayload {
   statusCode: number;
   message: string;
@@ -26,6 +27,7 @@ interface ErrorPayload {
   truncated?: true;
   code?: string;
   retryable?: boolean;
+  index?: number;
 }
 
 @Catch()

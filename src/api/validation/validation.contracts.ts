@@ -15,6 +15,7 @@ import {
 } from 'class-validator';
 
 import { SUPPORTED_RDF_LITERAL_DATATYPES } from '../../domain/rdf/rdf-datatype-registry';
+import { XSD_NAMESPACE } from '../../domain/rdf/rdf-namespaces';
 import {
   RDF_TERM_TYPES,
   TRIPLE_RAW_DATATYPES,
@@ -22,6 +23,7 @@ import {
   type TripleRawDatatype,
 } from '../../domain/triples/triple-values';
 import { decimalDigits } from '../../validation/decimal-digits.transform';
+import type { CoreTerm, CoreTriple } from '../../validation/shacl/core-dataset';
 import type { ShapeDefinition } from '../../validation/shacl/shape-definition';
 import { SUPPORTED_SHACL_NODE_KINDS } from '../../validation/shacl/shacl-node-kind';
 import type {
@@ -187,7 +189,12 @@ export class ValidateSubjectAgainstShapeDto {
 }
 
 export class ValidationErrorDto {
-  @ApiProperty()
+  @ApiProperty({
+    type: String,
+    description:
+      'The result code, which names the SHACL constraint component of the result, such as MinCountViolation, or <Name>Violation for a component without a code of its own (PatternViolation). TargetClassMismatch, of POST /validation/subjects/{subjectValueListId} only: the subject lacks the JSON shape\'s targetClass. docs/api/api-layer.md, "Validation reports", lists the codes.',
+    example: 'MinCountViolation',
+  })
   code!: ShapeValidationError['code'];
 
   @ApiProperty()
@@ -245,7 +252,7 @@ export class ShapeValidationResponseDto {
   @ApiProperty()
   valid!: boolean;
 
-  @ApiProperty({ isArray: true })
+  @ApiProperty({ type: [String] })
   appliedShapeIds!: string[];
 
   @ApiProperty({ type: ValidationErrorDto, isArray: true })
@@ -367,7 +374,9 @@ export class SubjectValidationGraphValueDto {
   @ApiProperty()
   dataType!: string;
 
-  @ApiProperty()
+  @ApiProperty({
+    oneOf: [{ type: 'boolean' }, { type: 'number' }, { type: 'string' }],
+  })
   rawValue!: boolean | number | string;
 
   @ApiProperty()
@@ -378,6 +387,12 @@ export class SubjectValidationGraphValueDto {
 
   @ApiPropertyOptional({ description: 'Lower-case tag of a language-tagged literal.' })
   language?: string;
+
+  @ApiPropertyOptional({
+    description: `The absolute IRI of the datatype of a value in dtTypedLiteral, such as ${XSD_NAMESPACE}anyURI; present on such a value only. rdfDatatype gives the prefixed name where the API has one.`,
+    example: `${XSD_NAMESPACE}anyURI`,
+  })
+  datatype?: string;
 }
 
 export class SubjectValidationGraphTripleDto {
@@ -403,6 +418,38 @@ export class SubjectValidationGraphTripleDto {
   object!: SubjectValidationGraphValueDto;
 }
 
+/** A term of a stored shape triple, as the validator reads it (`CoreTerm`). */
+export class ShapeTermResponseDto implements CoreTerm {
+  @ApiProperty({ enum: ['iri', 'literal'], description: 'The kind of RDF term.' })
+  type!: 'iri' | 'literal';
+
+  @ApiProperty({ description: 'The IRI, or the lexical form of a literal.' })
+  value!: string;
+
+  @ApiPropertyOptional({
+    description: `The absolute IRI of the datatype of a literal, such as ${XSD_NAMESPACE}integer.`,
+  })
+  datatype?: string;
+
+  @ApiPropertyOptional({ description: 'Lower-case tag of a language-tagged literal.' })
+  language?: string;
+}
+
+/** A stored shape triple, as the validator reads it (`CoreTriple`). */
+export class ShapeTripleResponseDto implements CoreTriple {
+  @ApiProperty({ description: 'The id of the triple.' })
+  id!: string;
+
+  @ApiProperty({ type: ShapeTermResponseDto })
+  subject!: ShapeTermResponseDto;
+
+  @ApiProperty({ type: ShapeTermResponseDto })
+  predicate!: ShapeTermResponseDto;
+
+  @ApiProperty({ type: ShapeTermResponseDto })
+  object!: ShapeTermResponseDto;
+}
+
 export class ResolvedShapeCollectionResponseDto {
   @ApiProperty({ type: ResolvedShapeSummaryDto, isArray: true })
   shapes!: ResolvedShapeSummaryDto[];
@@ -414,10 +461,12 @@ export class ResolvedShapeCollectionResponseDto {
   triples?: SubjectValidationGraphTripleDto[];
 
   @ApiPropertyOptional({
+    type: ShapeTripleResponseDto,
+    isArray: true,
     description:
       'Complete stored RDF shape graph, including nested shapes, lists and paths; legacy summaries are not authoritative.',
   })
-  shapeTriples?: import('../../validation/shacl/core-dataset').CoreTriple[];
+  shapeTriples?: ShapeTripleResponseDto[];
 }
 
 export function toShapeValidationResponseDto(
@@ -431,4 +480,94 @@ export function toShapeValidationResponseDto(
     ...(result.conforms !== undefined ? { conforms: result.conforms } : {}),
     ...(result.truncated ? { truncated: true as const } : {}),
   };
+}
+
+/** The runtime limits of `GET /validation/capabilities`, from the settings of the same names. */
+export class ValidationLimitsResponseDto {
+  @ApiProperty({
+    type: 'integer',
+    description:
+      "SHACL_MUTATION_TIMEOUT_MS: how long the engine may run for a write's validation, in milliseconds.",
+  })
+  mutationTimeoutMs!: number;
+
+  @ApiProperty({
+    type: 'integer',
+    description:
+      'SHACL_AUDIT_TIMEOUT_MS: how long the engine may run for POST /validation/dataset and the subject routes, in milliseconds.',
+  })
+  auditTimeoutMs!: number;
+
+  @ApiProperty({
+    type: 'integer',
+    description:
+      'SHACL_MAX_DATA_TRIPLES: the most triples a validation reads; above it, 503 ValidationResourceLimit.',
+  })
+  maxDataTriples!: number;
+
+  @ApiProperty({
+    type: 'integer',
+    description: 'SHACL_MAX_REPORT_RESULTS: the most results a report holds before it is cut.',
+  })
+  maxReportResults!: number;
+
+  @ApiProperty({
+    type: 'integer',
+    description:
+      'SHACL_WORKER_MAX_OLD_GENERATION_MB: the heap limit of the validation process, in MiB.',
+  })
+  workerMaxOldGenerationMb!: number;
+}
+
+/** `storedShapes` of `GET /validation/capabilities` (#145). */
+export class StoredShapesResponseDto {
+  @ApiProperty({
+    enum: ['incremental', 'full', 'unknown'],
+    description:
+      'As this instance last read the stored shapes. incremental: a write that does not touch the shapes validates only what it can affect. full: every write validates in full. unknown: this instance has not read the shapes since it started or since they last changed.',
+  })
+  validation!: 'incremental' | 'full' | 'unknown';
+
+  @ApiPropertyOptional({
+    description:
+      'Present unless validation is incremental: why not, such as `incremental validation is off`. A text for people; its wording may change.',
+  })
+  reason?: string;
+}
+
+/** The answer of `GET /validation/capabilities`; fields may be added to it. */
+export class ValidationCapabilitiesResponseDto {
+  @ApiProperty({ description: 'The SHACL engine.', example: 'shacl-engine' })
+  engine!: string;
+
+  @ApiProperty({ description: 'The version of the engine.', example: '1.1.3' })
+  engineVersion!: string;
+
+  @ApiProperty({ description: 'The supported profile.', example: 'SHACL Core 1.0' })
+  profile!: string;
+
+  @ApiProperty({ description: 'Where data and shapes are stored.', example: 'OneDB triples' })
+  storage!: string;
+
+  @ApiProperty({
+    type: [String],
+    description:
+      'What the validator refuses: SHACL extensions, recursive shapes, and the SHACL Core parameters or uses of them that it does not support.',
+  })
+  unsupported!: string[];
+
+  @ApiProperty({
+    description: 'SHACL_INCREMENTAL_VALIDATION: whether incremental validation is on.',
+  })
+  incrementalValidation!: boolean;
+
+  @ApiProperty({ type: ValidationLimitsResponseDto })
+  limits!: ValidationLimitsResponseDto;
+
+  @ApiProperty({
+    type: StoredShapesResponseDto,
+    description:
+      'Whether the stored shapes let a write validate incrementally, as this instance last read them.',
+  })
+  storedShapes!: StoredShapesResponseDto;
 }

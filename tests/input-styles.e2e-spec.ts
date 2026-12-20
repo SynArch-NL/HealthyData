@@ -57,7 +57,16 @@ describe('The input styles of a value through POST /triples', () => {
   ])('stores %s', async (_case, object, dataType, rdfTerm) => {
     const response = await post(object);
     expect(response.statusCode, response.body).toBe(201);
-    expect(response.json().object).toMatchObject({ dataType, rdfTerm });
+    // Only what TripleValueResponseDto declares (#130).
+    expect(response.json().object).toEqual({
+      valueListId: response.json().objectValueListId,
+      dataTypeId: expect.any(Number),
+      dataType,
+      rawValue: expect.anything(),
+      rdfTermType: 'literal',
+      rdfDatatype: expect.any(String),
+      rdfTerm,
+    });
   });
 
   it.each<[string, object, string]>([

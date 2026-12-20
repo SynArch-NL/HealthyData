@@ -7,8 +7,8 @@ import { errorMessage } from './error-message';
 const unexpectedErrorLogger = new Logger('BatchItem');
 
 /**
- * The fields of an error response beside its status and message: a validation report, and the
- * reason of a `503`.
+ * The fields of an error response beside its status and message: a validation report, the reason
+ * of a `503`, and the item of an all-or-nothing batch that failed (`ErrorResponseDto`).
  */
 export interface HttpErrorDetails {
   errors?: unknown;
@@ -16,6 +16,7 @@ export interface HttpErrorDetails {
   truncated?: true;
   code?: string;
   retryable?: boolean;
+  index?: number;
 }
 
 export interface HttpErrorSummary extends HttpErrorDetails {
@@ -38,13 +39,8 @@ export function resolveErrorDetails(exception: unknown): HttpErrorDetails {
   if (!(exception instanceof HttpException)) return {};
   const response = exception.getResponse();
   if (typeof response !== 'object' || response === null) return {};
-  const payload = response as {
-    errors?: unknown;
-    appliedShapeIds?: unknown;
-    truncated?: unknown;
-    code?: unknown;
-    retryable?: unknown;
-  };
+  // Only the fields of HttpErrorDetails: tests/auth/openapi-security.spec.ts sets each of them.
+  const payload = response as { [K in keyof HttpErrorDetails]?: unknown };
   return {
     ...(payload.errors !== undefined ? { errors: payload.errors } : {}),
     ...(payload.appliedShapeIds !== undefined ? { appliedShapeIds: payload.appliedShapeIds } : {}),
@@ -54,6 +50,8 @@ export function resolveErrorDetails(exception: unknown): HttpErrorDetails {
     // ValidationTimeout.
     ...(typeof payload.code === 'string' ? { code: payload.code } : {}),
     ...(typeof payload.retryable === 'boolean' ? { retryable: payload.retryable } : {}),
+    // The position of the item that failed an all-or-nothing batch.
+    ...(Number.isSafeInteger(payload.index) ? { index: payload.index as number } : {}),
   };
 }
 

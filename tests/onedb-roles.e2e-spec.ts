@@ -34,8 +34,6 @@ const LARGE_OBJECT_WRITERS = [
   'lo_creat(integer)',
   'lo_create(oid)',
   'lo_from_bytea(oid,bytea)',
-  'lo_import(text)',
-  'lo_import(text,oid)',
   'lo_put(oid,bigint,bytea)',
   'lowrite(integer,bytea)',
   'lo_truncate(integer,integer)',
@@ -45,7 +43,8 @@ const LARGE_OBJECT_WRITERS = [
 /**
  * The other large-object functions of PostgreSQL 16, which open, read, close or remove an object
  * that a role owns or may read: of the large-object functions, the only ones onedb_api may run.
- * lo_export writes a file on the server, and PostgreSQL itself keeps it for the superuser.
+ * lo_import and lo_export read and write files on the server, and PostgreSQL itself keeps them for
+ * the superuser.
  */
 const LARGE_OBJECT_READERS = [
   'lo_close(integer)',
@@ -330,24 +329,25 @@ describe('database roles onedb_owner and onedb_api', () => {
   ])(
     'keeps onedb_api from creating temporary tables and large objects on $database',
     async ({ newDatabase }) => {
-      if (newDatabase) {
+      try {
+        if (newDatabase) {
+          await client!.query(
+            `DO $$ BEGIN EXECUTE format('ALTER DATABASE %I OWNER TO %I', current_database(), session_user); END $$`,
+          );
+        }
+        // What PostgreSQL gives PUBLIC in a new database, and what one from before the change still
+        // has.
+        await client!.query(onDatabase('GRANT TEMPORARY ON DATABASE %I TO PUBLIC'));
         await client!.query(
-          `DO $$ BEGIN EXECUTE format('ALTER DATABASE %I OWNER TO %I', current_database(), session_user); END $$`,
+          `GRANT EXECUTE ON FUNCTION ${LARGE_OBJECT_WRITERS.join(', ')} TO PUBLIC`,
         );
-      }
-      // What PostgreSQL gives PUBLIC in a new database, and what one from before the change still
-      // has. PostgreSQL itself keeps lo_import from PUBLIC.
-      await client!.query(onDatabase('GRANT TEMPORARY ON DATABASE %I TO PUBLIC'));
-      await client!.query(
-        `GRANT EXECUTE ON FUNCTION ${LARGE_OBJECT_WRITERS.filter(
-          (signature) => !signature.startsWith('lo_import('),
-        ).join(', ')} TO PUBLIC`,
-      );
-      expect(await attempt(client!, 'onedb_api', CREATE_TEMP_TABLE)).toBe('ok');
-      expect(await attempt(client!, 'onedb_api', CREATE_LARGE_OBJECT)).toBe('ok');
-
-      for (const file of BOOTSTRAP_FILES) {
-        await client!.query(sql(file));
+        expect(await attempt(client!, 'onedb_api', CREATE_TEMP_TABLE)).toBe('ok');
+        expect(await attempt(client!, 'onedb_api', CREATE_LARGE_OBJECT)).toBe('ok');
+      } finally {
+        // As the bootstrap does; also hands the database back to onedb_owner when a step above fails.
+        for (const file of BOOTSTRAP_FILES) {
+          await client!.query(sql(file));
+        }
       }
 
       // 42501: insufficient privilege.

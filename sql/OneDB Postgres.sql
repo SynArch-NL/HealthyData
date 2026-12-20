@@ -293,12 +293,11 @@ CREATE INDEX IF NOT EXISTS idx_valuelist_datatypeid ON "valueList" ("dataTypeId"
 
 REVOKE INSERT, UPDATE, DELETE ON TABLE "dataTypes" FROM PUBLIC;
 
--- PostgreSQL lets every role create temporary tables in a new database (TEMPORARY for PUBLIC), and so
--- onedb_api, whose credentials must not keep data outside the tables of this file (ADR 0008, decision
--- 4). The owner of the database keeps the privilege as its owner, and may take it back from PUBLIC:
--- so this runs as onedb_owner on every start of a stack, as on a new volume as the superuser. The
--- large-object functions that PostgreSQL lets PUBLIC run belong to the bootstrap superuser, so
--- "OneDB API Role.sql" takes those back.
+-- PostgreSQL lets every role create temporary tables in a new database (TEMPORARY for PUBLIC), and
+-- so onedb_api, which ADR 0008, decision 4, keeps from creating them. The owner of the database
+-- keeps the privilege as its owner, and may take it back from PUBLIC: so this runs as onedb_owner on
+-- every start of a stack, as on a new volume as the superuser. Only a superuser may take back the
+-- large-object functions that PostgreSQL lets PUBLIC run, so "OneDB API Role.sql" takes those back.
 DO $$
 BEGIN
   EXECUTE format('REVOKE TEMPORARY ON DATABASE %I FROM PUBLIC', current_database());

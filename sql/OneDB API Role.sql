@@ -2,15 +2,18 @@
 -- with only the privileges of HD's statements on the tables of the schema (ADR 0008): it reads rows,
 -- adds rows, and deletes triples. It cannot change a stored row, delete a value, write the datatype
 -- catalog "dataTypes" (which the schema file fills), or alter, drop or truncate tables, nor create
--- them in the schema. Nor can it keep data outside those tables: the schema file takes from PUBLIC
--- the temporary tables that PostgreSQL gives it, and this file the large-object functions that
--- create or write an object. Values are erased by the database owner
+-- them in the schema, nor create temporary tables or large objects: the schema file takes back the
+-- TEMPORARY that PostgreSQL gives PUBLIC, and this file the large-object functions that create or
+-- write an object (ADR 0008, decision 4). Values are erased by the database owner
 -- (docs/operations/erasing-values.md).
 --
 -- Run as a superuser (the bootstrap user of the image, over the local socket), in the OneDB
--- database, after "OneDB Owner Role.sql". Idempotent: it creates the role when missing, takes back
--- what an earlier version of this file granted, and grants again; the default privileges give it
--- the same rights on tables and sequences that a later schema version creates as onedb_owner.
+-- database, after "OneDB Owner Role.sql". Only a superuser can take the large-object functions back
+-- from PUBLIC: run as another role, such as a managed PostgreSQL's administrator that is not one,
+-- that REVOKE only warns ("no privileges could be revoked"), the file still succeeds, and onedb_api
+-- keeps them. Idempotent: it creates the role when missing, takes back what an earlier version of
+-- this file granted, and grants again; the default privileges give it the same rights on tables and
+-- sequences that a later schema version creates as onedb_owner.
 --
 -- The role logs in with a client certificate whose CN is its name (pg_hba method cert), so it has
 -- no password.
@@ -56,18 +59,17 @@ ALTER DEFAULT PRIVILEGES FOR ROLE onedb_owner IN SCHEMA public
 ALTER DEFAULT PRIVILEGES FOR ROLE onedb_owner IN SCHEMA public
   GRANT USAGE, SELECT ON SEQUENCES TO onedb_api;
 
--- The large-object functions that create an object or write to one, which PostgreSQL lets PUBLIC run
--- (ADR 0008, decision 4): a large object is kept outside the tables of the schema, where neither
--- HD's reads nor the erasure procedure reach it. Only their owner, the bootstrap superuser, may take
--- them back, so this file does it and not the schema file, which a stack applies as onedb_owner.
--- PostgreSQL itself keeps lo_import for the superuser. No role gets them back: HD, the schema file,
--- the fixtures and the erasure procedure use none. Opening, reading and removing an object stay.
+-- The large-object functions that create an object or write to one, which PostgreSQL lets PUBLIC
+-- run (ADR 0008, decision 4): a large object is kept outside the tables of the schema, where
+-- neither HD's reads nor the erasure procedure reach it. Only a superuser may take them back, so
+-- this file does it and not the schema file, which a stack applies as onedb_owner. PostgreSQL
+-- itself keeps lo_import and lo_export, which read and write files on the server, for the
+-- superuser. No role gets them back: HD, the schema file, the fixtures and the erasure procedure
+-- use none. Opening, reading and removing an object stay.
 REVOKE EXECUTE ON FUNCTION
   pg_catalog.lo_creat(integer),
   pg_catalog.lo_create(oid),
   pg_catalog.lo_from_bytea(oid, bytea),
-  pg_catalog.lo_import(text),
-  pg_catalog.lo_import(text, oid),
   pg_catalog.lo_put(oid, bigint, bytea),
   pg_catalog.lowrite(integer, bytea),
   pg_catalog.lo_truncate(integer, integer),

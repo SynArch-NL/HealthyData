@@ -83,6 +83,7 @@ describe('The rules for the code of src/', () => {
       `${SHACL}/shacl.constants.ts`,
       `${SHACL}/worker/engine.ts`,
       WORKER,
+      `${SHACL}/worker/paths.ts`,
       `${SHACL}/worker/report.ts`,
       `${SHACL}/worker/shapes.ts`,
       `${SHACL}/worker/validate.ts`,

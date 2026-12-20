@@ -8,10 +8,12 @@ import {
   factory,
   identifyContexts,
   PathList,
+  replaceStep,
   type Term,
   toNT,
   Validator,
 } from './engine';
+import { takeStep } from './paths';
 import type { WorkerRequest, WorkerResponse } from './protocol';
 import { beginReport, budgetOf, contextId, endReport, keep, nameOf, sha256 } from './report';
 import { checkShapes, InvalidShapesGraph, refuseTakeover, shapeStructure } from './shapes';
@@ -21,6 +23,7 @@ import { checkShapes, InvalidShapesGraph, refuseTakeover, shapeStructure } from 
 // incremental validation.
 
 identifyContexts(contextId);
+replaceStep(takeStep);
 
 // The validator of the shapes of the last validation, by a hash of their triples.
 let cachedHash: string | undefined, cachedValidator: EngineValidator | undefined;

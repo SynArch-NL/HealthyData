@@ -344,6 +344,39 @@ describe.each([false, true])('Literals as nodes, with incremental validation %s'
     ).toBe(409);
   });
 
+  it('hashes a literal subject without a form its parse takes after a commit from the whole dataset too, as the next dry run does (#130)', async () => {
+    // Two triples of a literal subject stored before ADR 0009, whose float an earlier version
+    // stored as infinity: it reads back as "INF", which the parse of xsd:float refuses.
+    const subject = { type: 'float', value: 1.5 } as const;
+    const first = await storeTripleBelowTheApi(
+      app,
+      subject,
+      { type: 'uri', value: `${EX}p` },
+      { type: 'string', value: 'a' },
+    );
+    const second = await storeTripleBelowTheApi(
+      app,
+      subject,
+      { type: 'uri', value: `${EX}q` },
+      { type: 'string', value: 'b' },
+    );
+    await db.query(asRole('onedb_owner', `UPDATE "dtFloat" SET "value" = 'Infinity'::real`));
+    const deletion = { deleteTripleIds: [first], insert: [] };
+    const dryRun = await transaction({ ...deletion, dryRun: true });
+    expect(dryRun.statusCode, dryRun.body).toBe(200);
+    const commit = await transaction({
+      ...deletion,
+      dryRun: false,
+      expectedStateHash: dryRun.json().expectedStateHash,
+    });
+    expect(commit.statusCode, commit.body).toBe(200);
+    // The commit's hash of the graph as committed is the one the next dry run checks.
+    const next = await transaction({ deleteTripleIds: [second], insert: [], dryRun: true });
+    expect(next.statusCode, next.body).toBe(200);
+    expect(commit.json().stateHash).toBe(next.json().expectedStateHash);
+    expect(commit.json().stateHash).not.toBe(dryRun.json().expectedStateHash);
+  });
+
   it('reads a stored literal of every datatype back by its term, and not an IRI of its spelling', async () => {
     const objects = [
       '"true"^^xsd:boolean',

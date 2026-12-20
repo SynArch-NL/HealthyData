@@ -71,7 +71,7 @@ export class ErrorResponseDto {
     type: 'integer',
     minimum: 0,
     description:
-      "On the 400 of an all-or-nothing POST /triples/batch that one of its items fails before anything is written (an invalid value or term, or a triple that may not be written): the 0-based position of that item in the request's items, as the index of an item of a best-effort batch. The message is that item's. A SHACL violation is a verdict on the whole batch and has no index.",
+      "On the 400 of an all-or-nothing POST /triples/batch with an item that passes the request's schema check and then fails before anything is written (an invalid value or term, or a triple that may not be written): the 0-based position of that item in the request's items, as the index of an item of a best-effort batch. The message is that item's. A request that the schema check refuses has no index: its message names the item by its path (items.<n>.…). A SHACL violation is a verdict on the whole batch and has no index. An unexpected error of HD while it maps an item answers 500 (Unexpected batch mapping error) with that item's index as well.",
     example: 2,
   })
   index?: number;

@@ -39,14 +39,8 @@ export function resolveErrorDetails(exception: unknown): HttpErrorDetails {
   if (!(exception instanceof HttpException)) return {};
   const response = exception.getResponse();
   if (typeof response !== 'object' || response === null) return {};
-  const payload = response as {
-    errors?: unknown;
-    appliedShapeIds?: unknown;
-    truncated?: unknown;
-    code?: unknown;
-    retryable?: unknown;
-    index?: unknown;
-  };
+  // Only the fields of HttpErrorDetails: tests/auth/openapi-security.spec.ts sets each of them.
+  const payload = response as { [K in keyof HttpErrorDetails]?: unknown };
   return {
     ...(payload.errors !== undefined ? { errors: payload.errors } : {}),
     ...(payload.appliedShapeIds !== undefined ? { appliedShapeIds: payload.appliedShapeIds } : {}),

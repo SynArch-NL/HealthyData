@@ -182,6 +182,31 @@ describe('Core validation and atomic triple transactions', () => {
       stateHash: expect.stringMatching(/^[a-f0-9]{64}$/),
     });
   });
+  it('returns the ids of the inserts in the order of insert, a stored triple among them (#130)', async () => {
+    const existing = t(base + 'c', base + 'value', 'existing', true);
+    expect((await batch([existing])).statusCode).toBe(201);
+    // The stored triple has the lowest id and sits between two new ones, so a reversed or a
+    // sorted list names another triple at some position.
+    const insert = [
+      t(base + 'c', base + 'value', 'first', true),
+      existing,
+      t(base + 'c', base + 'value', 'last', true),
+    ];
+    const preview = await mutate({ deleteTripleIds: [], insert, dryRun: true });
+    const commit = await mutate({
+      deleteTripleIds: [],
+      insert,
+      dryRun: false,
+      expectedStateHash: preview.json().expectedStateHash,
+    });
+    expect(commit.statusCode, commit.body).toBe(200);
+    const objects: unknown[] = [];
+    for (const id of commit.json().insertedTripleIds as string[])
+      objects.push(
+        (await app.inject({ method: 'GET', url: '/triples/' + id })).json().object.rawValue,
+      );
+    expect(objects).toEqual(['first', 'existing', 'last']);
+  });
   it('rejects invalid candidates and rolls back all-or-nothing writes', async () => {
     await maxOne();
     const request = {

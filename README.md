@@ -119,7 +119,7 @@ Key choices:
 The core API deliberately exposes triples only through generic routes:
 
 - `POST /triples`: store one triple
-- `POST /triples/batch`: store several triples, `all-or-nothing` or `best-effort`; an `all-or-nothing` batch that one of its items fails answers `400` with that item's message and its position (`index`)
+- `POST /triples/batch`: store several triples, `all-or-nothing` or `best-effort`; an `all-or-nothing` batch with an item that passes the request's schema check and fails before anything is written answers `400` with that item's message and its position (`index`); a request that the schema check refuses has none, and its message names the item by its path (`items.<n>.…`)
 - `POST /triples/transaction`: delete and insert exact triples atomically (see SHACL Core validation)
 - `GET /triples`: query by IDs or exact values, with `limit` (`1` to `1000`, default `50`) and `cursor` or `offset`, each in decimal digits
 - `GET /triples/:tripleId`
@@ -629,7 +629,7 @@ Swagger:
 - UI: `/docs`
 - OpenAPI JSON: `/docs/openapi.json`
 
-Every operation of the document declares its success response and the error statuses it can answer, each with the one error payload ([docs/api/api-layer.md](docs/api/api-layer.md#swagger-and-openapi)).
+Every operation of the document declares its success response and the error statuses HD answers with its error payload (not 408, 431 or a 500), each with that one payload ([docs/api/api-layer.md](docs/api/api-layer.md#swagger-and-openapi)).
 
 ### Files in `sql/` and `scripts/`
 

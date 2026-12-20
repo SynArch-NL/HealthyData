@@ -5,6 +5,7 @@ import { APP_CONFIG } from '../src/config/config.constants';
 import type { AppConfig } from '../src/config/env.schema';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
 import { CoreDatasetRepository } from '../src/validation/shacl/core-dataset';
+import { CoreValidationService } from '../src/validation/shacl/core-validation.service';
 import { UNSUPPORTED_CONSTRUCTS } from '../src/validation/shacl/shacl-constructs';
 import { resetOneDbTestData } from './onedb-test-db';
 import { startTestApp } from './test-app.helper';
@@ -53,7 +54,9 @@ describe('Incremental validation of writes', () => {
 
   it('reports itself in the capabilities', async () => {
     const config = app.get<AppConfig>(APP_CONFIG);
-    // Only what ValidationCapabilitiesResponseDto declares (#130).
+    // Only what ValidationCapabilitiesResponseDto declares (#130). storedShapes depends on the
+    // shapes that earlier tests left to this instance; tests/incremental-orchestration.e2e-spec.ts
+    // tests its values.
     expect((await app.inject({ method: 'GET', url: '/validation/capabilities' })).json()).toEqual({
       engine: 'shacl-engine',
       engineVersion: '1.1.3',
@@ -68,7 +71,7 @@ describe('Incremental validation of writes', () => {
         maxReportResults: config.SHACL_MAX_REPORT_RESULTS,
         workerMaxOldGenerationMb: config.SHACL_WORKER_MAX_OLD_GENERATION_MB,
       },
-      storedShapes: { validation: 'unknown', reason: 'the shapes are not known yet' },
+      storedShapes: await app.get(CoreValidationService).storedShapes(),
     });
   });
 

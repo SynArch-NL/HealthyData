@@ -15,6 +15,7 @@ import {
 } from 'class-validator';
 
 import { SUPPORTED_RDF_LITERAL_DATATYPES } from '../../domain/rdf/rdf-datatype-registry';
+import { XSD_NAMESPACE } from '../../domain/rdf/rdf-namespaces';
 import {
   RDF_TERM_TYPES,
   TRIPLE_RAW_DATATYPES,
@@ -22,6 +23,7 @@ import {
   type TripleRawDatatype,
 } from '../../domain/triples/triple-values';
 import { decimalDigits } from '../../validation/decimal-digits.transform';
+import type { CoreTerm, CoreTriple } from '../../validation/shacl/core-dataset';
 import type { ShapeDefinition } from '../../validation/shacl/shape-definition';
 import { SUPPORTED_SHACL_NODE_KINDS } from '../../validation/shacl/shacl-node-kind';
 import type {
@@ -187,7 +189,12 @@ export class ValidateSubjectAgainstShapeDto {
 }
 
 export class ValidationErrorDto {
-  @ApiProperty()
+  @ApiProperty({
+    type: String,
+    description:
+      'The result code, which names the SHACL constraint component of the result, such as MinCountViolation, or <Name>Violation for a component without a code of its own (PatternViolation). TargetClassMismatch, of POST /validation/subjects/{subjectValueListId} only: the subject lacks the JSON shape\'s targetClass. docs/api/api-layer.md, "Validation reports", lists the codes.',
+    example: 'MinCountViolation',
+  })
   code!: ShapeValidationError['code'];
 
   @ApiProperty()
@@ -245,7 +252,7 @@ export class ShapeValidationResponseDto {
   @ApiProperty()
   valid!: boolean;
 
-  @ApiProperty({ isArray: true })
+  @ApiProperty({ type: [String] })
   appliedShapeIds!: string[];
 
   @ApiProperty({ type: ValidationErrorDto, isArray: true })
@@ -367,7 +374,9 @@ export class SubjectValidationGraphValueDto {
   @ApiProperty()
   dataType!: string;
 
-  @ApiProperty()
+  @ApiProperty({
+    oneOf: [{ type: 'boolean' }, { type: 'number' }, { type: 'string' }],
+  })
   rawValue!: boolean | number | string;
 
   @ApiProperty()
@@ -378,6 +387,12 @@ export class SubjectValidationGraphValueDto {
 
   @ApiPropertyOptional({ description: 'Lower-case tag of a language-tagged literal.' })
   language?: string;
+
+  @ApiPropertyOptional({
+    description: `The absolute IRI of the datatype of a value in dtTypedLiteral, such as ${XSD_NAMESPACE}anyURI; present on such a value only. rdfDatatype gives the prefixed name where the API has one.`,
+    example: `${XSD_NAMESPACE}anyURI`,
+  })
+  datatype?: string;
 }
 
 export class SubjectValidationGraphTripleDto {
@@ -403,6 +418,38 @@ export class SubjectValidationGraphTripleDto {
   object!: SubjectValidationGraphValueDto;
 }
 
+/** A term of a stored shape triple, as the validator reads it (`CoreTerm`). */
+export class ShapeTermResponseDto implements CoreTerm {
+  @ApiProperty({ enum: ['iri', 'literal'], description: 'The kind of RDF term.' })
+  type!: 'iri' | 'literal';
+
+  @ApiProperty({ description: 'The IRI, or the lexical form of a literal.' })
+  value!: string;
+
+  @ApiPropertyOptional({
+    description: `The absolute IRI of the datatype of a literal, such as ${XSD_NAMESPACE}integer.`,
+  })
+  datatype?: string;
+
+  @ApiPropertyOptional({ description: 'Lower-case tag of a language-tagged literal.' })
+  language?: string;
+}
+
+/** A stored shape triple, as the validator reads it (`CoreTriple`). */
+export class ShapeTripleResponseDto implements CoreTriple {
+  @ApiProperty({ description: 'The id of the triple.' })
+  id!: string;
+
+  @ApiProperty({ type: ShapeTermResponseDto })
+  subject!: ShapeTermResponseDto;
+
+  @ApiProperty({ type: ShapeTermResponseDto })
+  predicate!: ShapeTermResponseDto;
+
+  @ApiProperty({ type: ShapeTermResponseDto })
+  object!: ShapeTermResponseDto;
+}
+
 export class ResolvedShapeCollectionResponseDto {
   @ApiProperty({ type: ResolvedShapeSummaryDto, isArray: true })
   shapes!: ResolvedShapeSummaryDto[];
@@ -414,10 +461,12 @@ export class ResolvedShapeCollectionResponseDto {
   triples?: SubjectValidationGraphTripleDto[];
 
   @ApiPropertyOptional({
+    type: ShapeTripleResponseDto,
+    isArray: true,
     description:
       'Complete stored RDF shape graph, including nested shapes, lists and paths; legacy summaries are not authoritative.',
   })
-  shapeTriples?: import('../../validation/shacl/core-dataset').CoreTriple[];
+  shapeTriples?: ShapeTripleResponseDto[];
 }
 
 export function toShapeValidationResponseDto(

@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { schemaTables } from '../../scripts/check-documents.mjs';
 import { AppModule } from '../../src/app.module';
 import { configureHttpApp } from '../../src/app.setup';
+import type { HttpErrorDetails } from '../../src/common/errors/http-error.util';
 import { AllExceptionsFilter } from '../../src/common/filters/all-exceptions.filter';
 import { DatabaseService } from '../../src/infrastructure/db/database.service';
 import { bearer, configureTestAuthEnv } from './test-client.helper';
@@ -22,6 +23,15 @@ type Operation = {
   }[];
   responses: Record<string, { content?: Record<string, { schema?: object }> }>;
   'x-required-scopes'?: string[];
+};
+
+type Schema = {
+  type?: string;
+  enum?: string[];
+  properties?: Record<string, Schema>;
+  items?: Schema;
+  oneOf?: Schema[];
+  $ref?: string;
 };
 
 /**
@@ -74,10 +84,7 @@ describe('OpenAPI document', () => {
   let document: {
     components: {
       securitySchemes: Record<string, unknown>;
-      schemas: Record<
-        string,
-        { properties?: Record<string, { enum?: string[]; type?: string }>; required?: string[] }
-      >;
+      schemas: Record<string, { properties?: Record<string, Schema>; required?: string[] }>;
     };
     paths: Record<string, Record<string, Operation>>;
   };
@@ -180,16 +187,18 @@ describe('OpenAPI document', () => {
       }),
     } as unknown as ArgumentsHost;
     // Every detail an exception can carry at once: a report, a reason and the index of an item.
+    // Required<>: a detail added to HttpErrorDetails, which resolveErrorDetails reads, fails the
+    // typecheck until it is set here.
+    const details: Required<HttpErrorDetails> = {
+      errors: [],
+      appliedShapeIds: [],
+      truncated: true,
+      code: 'InvalidShapesGraph',
+      retryable: false,
+      index: 0,
+    };
     new AllExceptionsFilter().catch(
-      new BadRequestException({
-        message: 'SHACL validation failed',
-        errors: [],
-        appliedShapeIds: [],
-        truncated: true,
-        code: 'InvalidShapesGraph',
-        retryable: false,
-        index: 0,
-      }),
+      new BadRequestException({ message: 'SHACL validation failed', ...details }),
       host,
     );
     const schema = document.components.schemas.ErrorResponseDto!;
@@ -197,6 +206,37 @@ describe('OpenAPI document', () => {
     expect([...schema.required!].sort()).toEqual(
       ['message', 'method', 'path', 'statusCode', 'timestamp'].sort(),
     );
+  });
+
+  it('describes every property of the schemas that responses reach: no bare object, no array of arrays (#130)', () => {
+    // The schemas the responses refer to, directly and through other schemas.
+    const reached = new Set<string>();
+    const visit = (node: unknown): void => {
+      if (typeof node !== 'object' || node === null) return;
+      for (const [key, value] of Object.entries(node)) {
+        if (key !== '$ref' || typeof value !== 'string') {
+          visit(value);
+          continue;
+        }
+        const name = value.replace('#/components/schemas/', '');
+        if (reached.has(name)) continue;
+        reached.add(name);
+        visit(document.components.schemas[name]);
+      }
+    };
+    for (const { operation } of operations()) visit(operation.responses);
+    expect(reached).toContain('ShapeTripleResponseDto');
+    // `{ type: 'object' }` alone says nothing of its fields, and an array of arrays is no list of
+    // strings or objects.
+    const bare = (schema: Schema) =>
+      schema.type === 'object' && !schema.properties && !schema.oneOf && !schema.$ref;
+    expect(
+      [...reached].flatMap((name) =>
+        Object.entries(document.components.schemas[name]!.properties ?? {})
+          .filter(([, schema]) => bare(schema) || schema.items?.type === 'array')
+          .map(([property]) => `${name}.${property}`),
+      ),
+    ).toEqual([]);
   });
 
   it('refers only to schemas that it declares', () => {

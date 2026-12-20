@@ -31,9 +31,15 @@ export const BODY_REFUSALS = {
 /** The `400` that every protected route can answer, before its handler. */
 export const INVALID_ON_BEHALF_OF = 'an invalid x-on-behalf-of header';
 
-/** The `503` of a route that reads or writes the database. */
+/** The `503` of a route that uses the database. */
 export const DATABASE_UNAVAILABLE =
-  'A limit on waiting was exceeded (code DatabaseUnavailable or LockTimeout, retryable true; StatementTimeout, retryable false), or the connection to PostgreSQL was lost (message `Database connection lost`, without a code). A write that answers 503 is not committed.';
+  'A limit on waiting was exceeded (code DatabaseUnavailable or LockTimeout, retryable true; StatementTimeout, retryable false), or the connection to PostgreSQL was lost (message `Database connection lost`, without a code).';
 
 /** The `503` of a route that validates: the validation layer's, and those of the database. */
 export const VALIDATION_UNAVAILABLE = `Validation could not complete (code ValidationTimeout, ValidationResourceLimit or ValidationEngineFailure, with retryable), or: ${DATABASE_UNAVAILABLE}`;
+
+/**
+ * The `503` of a route that writes, and what it means for its transaction. A route that reads the
+ * written triples after the commit says so beside it.
+ */
+export const WRITE_UNAVAILABLE = `${VALIDATION_UNAVAILABLE} A transaction that answers 503 is rolled back, unless the connection ended during its COMMIT, which the client cannot tell.`;

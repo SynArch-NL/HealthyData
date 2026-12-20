@@ -4,7 +4,10 @@ import { Parser } from 'n3';
 
 import { DatabaseService } from '../src/infrastructure/db/database.service';
 import { resetOneDbTestData } from './onedb-test-db';
+import { openApiSchemas, undeclaredFields } from './openapi-document.helper';
 import { startTestApp } from './test-app.helper';
+
+const XSD = 'http://www.w3.org/2001/XMLSchema#';
 
 describe('Triples API SHACL validation', () => {
   let app!: NestFastifyApplication;
@@ -307,5 +310,53 @@ describe('Triples API SHACL validation', () => {
       appliedShapeIds: expect.arrayContaining(['https://example.org/shapes/ObservationShape']),
       errors: [],
     });
+  });
+
+  it('returns only fields that the OpenAPI document declares, for the subject graph and the shape triples (#130)', async () => {
+    const subject = { term: '<https://example.org/Observation/declared>' };
+    const created = await app.inject({
+      method: 'POST',
+      url: '/triples/batch',
+      payload: {
+        mode: 'all-or-nothing',
+        items: [
+          {
+            subject,
+            predicate: { term: '<http://www.w3.org/1999/02/22-rdf-syntax-ns#type>' },
+            object: { term: '<https://example.org/Observation>' },
+          },
+          {
+            subject,
+            predicate: { term: '<https://example.org/hasStatus>' },
+            object: { term: '"final"' },
+          },
+          {
+            subject,
+            predicate: { term: '<https://example.org/source>' },
+            object: { term: `"https://example.org/report"^^<${XSD}anyURI>` },
+          },
+        ],
+      },
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    const subjectValueListId = created.json().items[0].triple.subjectValueListId;
+
+    const response = await app.inject({
+      method: 'GET',
+      url: `/validation/subjects/${subjectValueListId}/shapes?includeGraph=true`,
+    });
+    expect(response.statusCode, response.body).toBe(200);
+    const body = response.json();
+    // The typed literal carries its datatype IRI, and the shape triples hold typed literals.
+    expect(body.triples.map((triple: { object: object }) => triple.object)).toContainEqual(
+      expect.objectContaining({ dataType: 'dtTypedLiteral', datatype: `${XSD}anyURI` }),
+    );
+    expect(body.shapeTriples.map((triple: { object: object }) => triple.object)).toContainEqual(
+      expect.objectContaining({ type: 'literal', value: '1', datatype: `${XSD}integer` }),
+    );
+    expect(body.shapes).toHaveLength(1);
+    expect(
+      undeclaredFields(openApiSchemas(app), 'ResolvedShapeCollectionResponseDto', body),
+    ).toEqual([]);
   });
 });

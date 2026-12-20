@@ -47,7 +47,7 @@ import {
   BODY_REFUSALS,
   DATABASE_UNAVAILABLE,
   INVALID_ON_BEHALF_OF,
-  VALIDATION_UNAVAILABLE,
+  WRITE_UNAVAILABLE,
 } from '../error-responses';
 
 @ApiTags('triples')
@@ -71,7 +71,7 @@ export class TriplesController {
   @ApiErrorResponses({
     400: `Invalid datatype, invalid value, disallowed extra fields, a SHACL violation (errors, appliedShapeIds, truncated), an invalid shapes graph (code InvalidShapesGraph) or ${INVALID_ON_BEHALF_OF}.`,
     ...BODY_REFUSALS,
-    503: VALIDATION_UNAVAILABLE,
+    503: `${WRITE_UNAVAILABLE} The triple is read after the commit, so a 503 can follow a committed write; sending the same request again stores the triple once.`,
   })
   async createTriple(@Body() body: CreateTripleDto): Promise<TripleResponseDto> {
     const createdTriple = await this.tripleService.createTriple(toCreateTripleInput(body));
@@ -88,9 +88,9 @@ export class TriplesController {
   })
   @ApiCreatedResponse({ type: TripleBatchResponseDto })
   @ApiErrorResponses({
-    400: `Invalid batch mode, an empty items list or one above its maximum, faulty triple input, a SHACL violation (errors, appliedShapeIds, truncated), an invalid shapes graph (code InvalidShapesGraph) or ${INVALID_ON_BEHALF_OF}. In all-or-nothing mode an item that fails before anything is written refuses the batch with its message and its index.`,
+    400: `Invalid batch mode, an empty items list or one above its maximum, faulty triple input, a SHACL violation (errors, appliedShapeIds, truncated), an invalid shapes graph (code InvalidShapesGraph) or ${INVALID_ON_BEHALF_OF}. In all-or-nothing mode an item that passes the request's schema check and fails before anything is written refuses the batch with its message and its index; a request that the schema check refuses has no index, and its message names the item by its path (items.<n>.…).`,
     ...BODY_REFUSALS,
-    503: VALIDATION_UNAVAILABLE,
+    503: `${WRITE_UNAVAILABLE} An all-or-nothing batch with includeItems reads the written triples after the commit, so its 503 can follow a committed write; sending the same request again stores each triple once.`,
   })
   async createTripleBatch(@Body() body: CreateTripleBatchDto): Promise<TripleBatchResponseDto> {
     const result = await this.tripleService.createTripleBatch(

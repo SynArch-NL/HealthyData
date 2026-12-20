@@ -1,10 +1,12 @@
 import { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { LITERAL_DATATYPES } from '../src/domain/datatypes/literal-datatypes';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
 import { RESERVED_NAMESPACE_MESSAGE } from '../src/infrastructure/onedb-triples/triple-rdf-metadata';
 import { storeTripleBelowTheApi } from './stored-triples.helper';
 import { resetOneDbTestData } from './onedb-test-db';
+import { openApiSchemas, undeclaredFields } from './openapi-document.helper';
 import { startTestApp } from './test-app.helper';
 
 describe('Triples API', () => {
@@ -968,6 +970,68 @@ describe('Triples API', () => {
     expect(typed.rows.map((row) => row.datatype)).toEqual([
       'http://www.w3.org/2001/XMLSchema#anyURI',
     ]);
+  });
+
+  it('returns only the fields that the OpenAPI document declares, for a value of every datatype, with and without metadata (#130)', async () => {
+    // A lexical form of each row of the registry, as its specs have them; xsd:anyURI is one.
+    const samples: Record<string, string> = {
+      'xsd:string': 'text',
+      'xsd:boolean': '1',
+      'xsd:short': '7',
+      'xsd:int': '7',
+      'xsd:long': '7',
+      'xsd:integer': '7',
+      'xsd:decimal': '1.50',
+      'xsd:double': '1.5',
+      'xsd:float': '1.5',
+      'xsd:date': '2026-04-15',
+      'xsd:time': '13:45:00.10',
+      'xsd:anyURI': '../a',
+      'xsd:dateTime': '2026-04-15T15:45:00+02:00',
+      'xsd:hexBinary': '0a',
+    };
+    expect(Object.keys(samples)).toEqual(LITERAL_DATATYPES.map((row) => row.prefixed));
+    const objects = [
+      ...LITERAL_DATATYPES.map((row) => `${JSON.stringify(samples[row.prefixed])}^^<${row.iri}>`),
+      '<https://example.org/every-datatype/object>',
+      '"tekst"@nl',
+    ];
+    const created = await app.inject({
+      method: 'POST',
+      url: '/triples/batch',
+      payload: {
+        mode: 'all-or-nothing',
+        includeItems: true,
+        items: objects.map((object, index) => ({
+          subject: { term: '<https://example.org/every-datatype>' },
+          predicate: { term: `<https://example.org/every-datatype/p${index}>` },
+          object: { term: object },
+        })),
+      },
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    const subjectValueListId = created.json().items[0].triple.subjectValueListId;
+    const schemas = openApiSchemas(app);
+
+    for (const includeMetadata of [true, false]) {
+      const read = await app.inject({
+        method: 'GET',
+        url: `/triples/subjects/${subjectValueListId}?includeMetadata=${includeMetadata}`,
+      });
+      expect(read.statusCode, read.body).toBe(200);
+      // A value of every typed value table, so of every read field of a table.
+      expect(
+        new Set(
+          read
+            .json()
+            .items.map((triple: { object: { dataType: string } }) => triple.object.dataType),
+        ),
+      ).toEqual(new Set(schemas.TripleValueResponseDto!.properties!.dataType!.enum));
+      expect(
+        undeclaredFields(schemas, 'TripleCollectionResponseDto', read.json()),
+        `includeMetadata=${includeMetadata}`,
+      ).toEqual([]);
+    }
   });
 
   // #140: the API stores typed literals of xsd:anyURI only; SQL outside the API can store one of

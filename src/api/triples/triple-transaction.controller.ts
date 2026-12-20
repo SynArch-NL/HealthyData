@@ -14,7 +14,7 @@ import {
   ApiErrorResponses,
   BODY_REFUSALS,
   INVALID_ON_BEHALF_OF,
-  VALIDATION_UNAVAILABLE,
+  WRITE_UNAVAILABLE,
 } from '../error-responses';
 
 @ApiTags('triples')
@@ -40,7 +40,7 @@ export class TripleTransactionController {
     400: `Invalid input, more inserts or deletions than their maximum, a commit without expectedStateHash, a triple that may not be written or deleted, a SHACL violation of a commit (errors, appliedShapeIds, truncated), an invalid shapes graph (code InvalidShapesGraph) or ${INVALID_ON_BEHALF_OF}.`,
     409: 'A triple id to delete does not exist or is listed twice (message `Deleted triples are missing or duplicated`), or the touched subject graphs no longer have the hash of expectedStateHash (message `Touched subject graphs have changed`).',
     ...BODY_REFUSALS,
-    503: VALIDATION_UNAVAILABLE,
+    503: WRITE_UNAVAILABLE,
   })
   async execute(@Body() body: TripleTransactionDto): Promise<TripleTransactionResponseDto> {
     assertAtMost(body.insert, this.config.TRIPLE_TRANSACTION_MAX_INSERTS, 'insert', 'triples');

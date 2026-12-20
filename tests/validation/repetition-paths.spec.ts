@@ -10,6 +10,7 @@ import { CoreValidationService } from '../../src/validation/shacl/core-validatio
 import {
   engineStep,
   factory,
+  identifyContexts,
   PathList,
   replaceStep,
   type StepPtr,
@@ -17,13 +18,14 @@ import {
 } from '../../src/validation/shacl/worker/engine';
 import { takeStep } from '../../src/validation/shacl/worker/paths';
 import type { WorkerResponse } from '../../src/validation/shacl/worker/protocol';
+import { contextId } from '../../src/validation/shacl/worker/report';
 import { validate } from '../../src/validation/shacl/worker/validate';
 import { testConfig } from '../test-config.helper';
 
 // HD evaluates sh:zeroOrMorePath and sh:oneOrMorePath itself, in the validation worker (#194):
 // grapoi, through which the engine follows a path, took time exponential in the diamonds of the data
-// and quadratic in the length of a chain. Its values must stay those of grapoi, and its reports
-// those of grapoi's evaluation, apart from results that the engine's cache replayed in part.
+// and quadratic in the length of a chain. Its values must stay those of grapoi, and its reports at
+// least as close to SHACL Core as those of grapoi's evaluation.
 
 const EX = 'https://repetition.test/';
 const SH = 'http://www.w3.org/ns/shacl#';
@@ -33,7 +35,11 @@ const prefixes = `@prefix ex: <${EX}>. @prefix sh: <${SH}>. @prefix rdfs: <http:
 function parse(turtle: string, firstId = 1): CoreTriple[] {
   const term = (value: N3Term) =>
     value.termType === 'Literal'
-      ? { type: 'literal' as const, value: value.value, datatype: value.datatype.value }
+      ? {
+          type: 'literal' as const,
+          value: value.value,
+          ...(value.language ? { language: value.language } : { datatype: value.datatype.value }),
+        }
       : {
           type: 'iri' as const,
           value: value.termType === 'BlankNode' ? 'urn:skolem:' + value.value : value.value,
@@ -77,7 +83,11 @@ afterAll(async () => service.onModuleDestroy());
 
 describe('a repetition path', () => {
   // The shape and the data of the issue, with a literal at the far end, which only a walk that
-  // reaches the end finds.
+  // reaches the end finds. Measured: the chains take 0.3 to 0.5 s on a free machine, about 0.2 s of
+  // it for the transfer and the dataset, and up to 1.4 s on four loaded cores; the other cases take
+  // less than 0.2 s. grapoi's step takes 63.5 s for a chain, past the time limit of 10 s; a step
+  // without its pointer of one dataset 8 s, and one without its set of followed nodes passes the
+  // time limit on the node that 3,000 routes reach.
   it.each([
     ['20 diamonds', `${diamonds(20)} ex:n20 ex:p "end".`, '[sh:zeroOrMorePath ex:p]'],
     [
@@ -91,8 +101,17 @@ describe('a repetition path', () => {
       `${chain(20_000)} ex:n20000 ex:p "end".`,
       '[sh:oneOrMorePath ex:p]',
     ],
+    // The step follows a node once for all paths of the pointer that are at it.
+    [
+      'a node that 3,000 routes reach, with 3,000 edges',
+      Array.from(
+        { length: 3000 },
+        (_, i) => `ex:n0 ex:a ex:m${i}. ex:m${i} ex:b ex:hub. ex:hub ex:p ex:t${i}.`,
+      ).join(' ') + ' ex:hub ex:p "end".',
+      '(ex:a ex:b [sh:zeroOrMorePath ex:p])',
+    ],
   ])(
-    'validates %s well within a second',
+    'validates %s in time linear in the data it reaches',
     async (_case, data, path) => {
       const triples = parse(
         `ex:S a sh:NodeShape; sh:targetNode ex:n0; sh:property [sh:path ${path}; sh:nodeKind sh:IRI]. ${data}`,
@@ -107,7 +126,7 @@ describe('a repetition path', () => {
       expect(result.errors).toEqual([
         expect.objectContaining({ code: 'NodeKindMismatch', actualNodeKind: 'literal' }),
       ]);
-      expect(seconds).toBeLessThan(1);
+      expect(seconds).toBeLessThan(3);
     },
     30_000,
   );
@@ -152,6 +171,13 @@ describe('a repetition path', () => {
       ),
     );
     expect(count.errors.map((error) => error.actualCount)).toEqual([10]);
+    // A value is a term: a literal of another datatype or language is another value.
+    const terms = await service.validate(
+      parse(
+        `ex:S a sh:NodeShape; sh:targetNode ex:x; sh:property [sh:path [sh:oneOrMorePath ex:p]; sh:maxCount 1]. ex:x ex:p "1", "1"^^<http://www.w3.org/2001/XMLSchema#integer>, "a"@en, "a"@de.`,
+      ),
+    );
+    expect(terms.errors.map((error) => error.actualCount)).toEqual([4]);
   });
 
   // The engine resolves subclasses with a zero-or-more step from the object to the subject.
@@ -276,30 +302,41 @@ describe('the step of a repetition path', () => {
 });
 
 describe('the reports with repetition paths', () => {
-  /** The worker's validation in this process, with grapoi's step (`engine`) or HD's. */
-  async function report(triples: CoreTriple[], engine: boolean): Promise<WorkerResponse> {
+  /**
+   * The worker's validation in this process: with grapoi's step, with HD's, or as SHACL Core has
+   * it, with grapoi's step and without the engine's replays of nested validations (#102).
+   */
+  async function report(
+    triples: CoreTriple[],
+    mode: 'grapoi' | 'hd' | 'shacl',
+  ): Promise<WorkerResponse> {
     replaceStep(
-      engine
+      mode !== 'hd'
         ? function (instruction, own) {
             return own.call(this, instruction);
           }
         : takeStep,
     );
+    // A text of its own for each validation, so that the engine replays none.
+    let validations = 0;
+    if (mode === 'shacl') identifyContexts(() => String(validations++));
+    const request = {
+      triples,
+      explicitShapes: undefined,
+      subject: undefined,
+      inspect: false,
+      focus: undefined,
+      maxResults: 1000,
+    };
     let response: WorkerResponse | undefined;
     try {
-      await validate(
-        {
-          triples,
-          explicitShapes: undefined,
-          subject: undefined,
-          inspect: false,
-          focus: undefined,
-          maxResults: 1000,
-        },
-        (answer) => (response = answer),
-      );
+      // A validator of its own for each run: the engine resolves the subclasses of sh:class and of
+      // class targets once for a validator, with the step that is installed then.
+      await validate({ ...request, triples: parse('ex:Other sh:targetNode ex:x.') }, () => {});
+      await validate(request, (answer) => (response = answer));
     } finally {
       replaceStep(takeStep);
+      identifyContexts(contextId);
     }
     return response!;
   }
@@ -327,13 +364,17 @@ describe('the reports with repetition paths', () => {
     'ex:S13 sh:targetClass ex:A; sh:property [sh:path [sh:oneOrMorePath ex:p]; sh:minCount 3; sh:maxCount 4].',
     // The step of ex:S3 from more paths than the focus node alone.
     'ex:S14 sh:targetClass ex:A; sh:property [sh:path ([sh:zeroOrOnePath ex:r] [sh:zeroOrMorePath ex:p]); sh:node ex:N].',
+    // Where grapoi's evaluation replayed ex:N as conforming, sh:not and sh:xone had a wrong result.
+    'ex:S15 sh:targetClass ex:A; sh:property [sh:path [sh:oneOrMorePath ex:p]; sh:not ex:N].',
+    'ex:S16 sh:targetClass ex:A; sh:property [sh:path [sh:oneOrMorePath ex:p]; sh:xone (ex:N [sh:class ex:B])].',
   ];
   const NODES = ['n0', 'n1', 'n2', 'n3', 'n4', 'n5', 'n6'];
 
-  it('have every result of grapoi’s evaluation, and more only where its cache replayed one in part', async () => {
+  it('are at least as close to SHACL Core as those of grapoi’s evaluation', async () => {
     let compared = 0,
       invalid = 0,
-      more = 0;
+      more = 0,
+      fewer = 0;
     for (let seed = 1; seed <= 3000; seed++) {
       const next = random(seed);
       const pick = <T>(items: readonly T[]): T => items[Math.floor(next() * items.length)]!;
@@ -348,36 +389,43 @@ describe('the reports with repetition paths', () => {
         return `${subject} ex:${pick(['p', 'p', 'r'])} ex:${pick(NODES)}.`;
       });
       const triples = [...parse(N + [...shapes].join(' ')), ...parse(data.join(' '), 1000)];
-      const grapoi = await report(triples, true);
-      const hd = await report(triples, false);
+      const grapoi = await report(triples, 'grapoi');
+      const hd = await report(triples, 'hd');
+      const shacl = await report(triples, 'shacl');
       if (grapoi.error) {
-        expect({ seed, hd }).toEqual({ seed, hd: grapoi });
+        expect({ seed, hd, shacl }).toEqual({ seed, hd: grapoi, shacl: grapoi });
         continue;
       }
       compared++;
       if (!grapoi.result!.valid) invalid++;
-      // A multiset: each result of grapoi's report, as often, in HD's report.
-      const left = results(hd);
-      for (const result of results(grapoi)) {
-        const index = left.indexOf(result);
-        expect({ seed, missing: index < 0 ? result : undefined }).toEqual({
-          seed,
-          missing: undefined,
-        });
-        left.splice(index, 1);
-      }
-      // A result more is of a nested shape at a value that two steps reach: one that grapoi's
-      // evaluation replayed from the other step, where HD validates it again.
-      for (const result of left)
+      // As multisets: a result of grapoi's report that HD's lacks is one that SHACL Core does not
+      // have, and a result of HD's report that grapoi's lacks is one that SHACL Core has. Each
+      // nested validation that HD's evaluation replays, grapoi's replayed as well.
+      const without = (from: string[], other: string[]) => {
+        const left = [...from];
+        for (const result of other) {
+          const index = left.indexOf(result);
+          if (index >= 0) left.splice(index, 1);
+        }
+        return left;
+      };
+      const [g, h, s] = [results(grapoi), results(hd), results(shacl)];
+      const lost = without(g, h),
+        gained = without(h, g);
+      expect({ seed, lost: without(lost, without(g, s)) }).toEqual({ seed, lost: [] });
+      expect({ seed, gained: without(gained, without(s, g)) }).toEqual({ seed, gained: [] });
+      // A result that differs is of a shape nested at a value that two steps reach.
+      for (const result of [...lost, ...gained])
         expect(JSON.parse(result).constraintComponent, `seed ${seed}`).toMatch(
-          /#(Node|Or|QualifiedMinCount|QualifiedMaxCount|Not)ConstraintComponent$/,
+          /#(Node|Or|Not|Xone)ConstraintComponent$/,
         );
-      if (left.length) more++;
-      if (hd.result!.valid) expect(grapoi.result!.valid, `seed ${seed}`).toBe(true);
+      if (gained.length) more++;
+      if (lost.length) fewer++;
     }
     expect(compared).toBeGreaterThan(2000);
     expect(invalid).toBeGreaterThan(800);
     expect(more).toBeGreaterThan(20);
+    expect(fewer).toBeGreaterThan(5);
   }, 120_000);
 
   // One of the cases above, by hand: ex:b lacks ex:q, so ex:N fails there, for both property shapes.
@@ -392,8 +440,8 @@ describe('the reports with repetition paths', () => {
       [...response.result!.errors, ...response.result!.warnings!].map(
         (result) => `${result.severity?.slice(SH.length)} ${result.path} ${result.focusNode}`,
       );
-    expect((await report(triples, true)).result!.valid).toBe(true);
-    const hd = await report(triples, false);
+    expect((await report(triples, 'grapoi')).result!.valid).toBe(true);
+    const hd = await report(triples, 'hd');
     expect(hd.result!.valid).toBe(false);
     expect(nested(hd).sort()).toEqual(
       [`Violation <${EX}p>+ ${EX}a`, `Warning <${EX}p>* ${EX}a`].sort(),

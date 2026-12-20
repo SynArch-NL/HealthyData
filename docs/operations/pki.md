@@ -1,12 +1,12 @@
 # PKI: certificate authority, certificates and trust
 
-Phase 0 of the [authentication plan](../architecture/authentication-implementation-plan.md) (ADR 0001, decision 8). This document is the reference for every environment that runs HD: HD's own development stack (`docker-compose.yml`), the Docker stacks of the consuming applications, and hosts in production. Consumers copy the pattern and the scripts in `scripts/pki/` rather than inventing their own (coordination rule 8).
+The certificate authority, the certificates and the database roles of [ADR 0001](../architecture/adr-0001-authentication-and-authorization.md) (decisions 5 to 8); the [authentication plan](../architecture/authentication-implementation-plan.md) records why they are as they are. This document is the reference for every environment that runs HD: HD's own development stack (`docker-compose.yml`), the Docker stacks of the consuming applications, and hosts in production. Consumers copy the pattern and the scripts in `scripts/pki/` rather than inventing their own (coordination rule 8).
 
 ## The pattern in short
 
 - **One CA per environment**, run as [step-ca](https://smallstep.com/docs/step-ca/). A development stack, a test stack, a preview and production never share a CA.
 - **Leaf certificates live 24 hours** (step-ca's default) and are renewed at two thirds of their lifetime. The short lifetime is the revocation mechanism; there is no CRL or OCSP.
-- **Server certificates** carry the DNS names their callers use as SANs. **Client certificates** carry the identity as CN: the HD client id for callers of HD, the database role for callers of PostgreSQL. Phase 0 issues server certificates; phase 1b.1 adds HD's client certificate for PostgreSQL, phase 1b.2 the client certificates of HD's callers.
+- **Server certificates** carry the DNS names their callers use as SANs. **Client certificates** carry the identity as CN: for a caller of HD the `certificateSubject` of its client in `AUTH_CLIENTS`, by convention the client id; for a caller of PostgreSQL the database role. HD holds both kinds: a server certificate for its listener and a client certificate for PostgreSQL. PostgreSQL holds a server certificate; the migration step and HD's callers hold client certificates.
 - **Trust is a file**, `root_ca.crt`, obtained over the network from the CA and checked against the root's **fingerprint**, which reaches every host out of band (pinned in configuration, or handed on by the CA's host group in a disposable stack). Never a bare URL, never a copied root.
 - **A companion per certificate** owns the files: a sidecar container in a Compose stack, the `step` CLI with systemd timers on a host.
 - **NTP on every host.** A 24-hour certificate renewed after 16 hours does not survive a clock that is hours off.
@@ -60,7 +60,7 @@ ca:
 
 On an empty volume the image runs `step ca init`: a root and an intermediate certificate, and one JWK provisioner whose password is the provisioner password. The image uses the same password for the intermediate key and stores it in the volume, so the CA restarts unattended.
 
-The provisioner password is the one secret of phase 0. It comes from a Compose secret, never from the compose file:
+The provisioner password is the one secret of the CA. It comes from a Compose secret, never from the compose file:
 
 ```yaml
 secrets:
@@ -142,7 +142,7 @@ What it does:
 
 The health check passes once the certificate has been issued in this run and while it verifies against `root_ca.crt`.
 
-HD needs no reload command: from phase 1 it watches its certificate files and swaps the TLS context of the running server, and from phase 1b it replaces its database pool when its client certificate changes. A consumer's client that reads its certificate per request or on change needs none either.
+HD needs no reload command: it watches its certificate files, swaps the TLS context of the running server, and replaces its database pool when its client certificate changes. A consumer's client that reads its certificate per request or on change needs none either.
 
 ### PostgreSQL
 
@@ -175,7 +175,7 @@ postgres-cert:
 - **`init: true`** puts Docker's init in front of PostgreSQL as PID 1 of the shared namespace. Without it PostgreSQL is PID 1 and adopts every process the sidecar leaves behind; when the sidecar stops, Docker kills those with SIGKILL, and PostgreSQL takes that for a crashed backend and restarts all connections. The init reaps them instead. (The sidecar also waits for its own children before it exits.)
 - **`RELOAD_PROCESS: postgres`** sends SIGHUP to the process named `postgres` whose parent is the init, which is the postmaster and not one of its backends. Before PostgreSQL has started there is no such process, and nothing is sent.
 - **`CERT_OWNER: "70:70"`**: the key belongs to the `postgres` user of the image with mode `0600`.
-- `ssl_ca_file` is the root that verifies client certificates in phase 1b.
+- `ssl_ca_file` is the root that verifies the client certificates of HD and the migration step.
 
 **`pg_hba.conf`.** `scripts/pki/pg-hba.sh` prints a `pg_hba.conf` that accepts TCP connections only over TLS (`hostssl`) from the given ranges and refuses every connection without TLS (`hostnossl … reject`), even when a client asks for one:
 
@@ -183,11 +183,11 @@ postgres-cert:
 | --- | --- |
 | `API_HOST_CIDR` | Address range HD connects from: the `net-db` subnet in a stack, the HD host on hosts (required) |
 | `PG_HBA_DATABASE` | Default `onedb` |
-| `PG_HBA_API_USER`, `PG_HBA_API_METHOD` | Role and method of HD's line; default `onedb_api` and `cert`. Until HD presents a client certificate (phase 1b): the current role and `scram-sha-256`, a password over TLS. |
-| `ADMIN_HOST_CIDR`, `PG_HBA_OWNER_USER`, `PG_HBA_OWNER_METHOD` | Optional line for the migration tooling; default role `onedb_owner`, method `cert` (phase 2) |
+| `PG_HBA_API_USER`, `PG_HBA_API_METHOD` | Role and method of HD's line; default `onedb_api` and `cert`, the client certificate whose CN is the role. `scram-sha-256` takes a password over TLS instead, for a role that has no client certificate yet. |
+| `ADMIN_HOST_CIDR`, `PG_HBA_OWNER_USER`, `PG_HBA_OWNER_METHOD` | The line for the migration tooling, written only when `ADMIN_HOST_CIDR` is set: the address range it connects from; default role `onedb_owner`, method `cert` |
 | `PG_HBA_LOCAL_METHOD` | The local socket; default `peer` on a host, `trust` in a container, where only `docker compose exec` reaches the socket |
 
-HD's development stack runs it from `docker/postgres/initdb/30-pg-hba.sh` with `PG_HBA_API_USER=onedb_api`, `PG_HBA_API_METHOD=cert`, `ADMIN_HOST_CIDR` (the `net-db` subnet, which the schema step shares with HD; the role in the certificate keeps them apart), `PG_HBA_OWNER_USER=onedb_owner` and `PG_HBA_DATABASE=onedb` (since phase 2; before it `onedb` with `cert` from phase 1b.1 and `scram-sha-256` before that, and the database `postgres` for the test bootstrap inside the stack, which `onedb_api` cannot run). Like every init script this runs only on an empty data volume. An existing volume keeps its `pg_hba.conf`; to apply a newer one without touching data:
+HD's development stack runs it from `docker/postgres/initdb/30-pg-hba.sh` with `PG_HBA_API_USER=onedb_api`, `PG_HBA_API_METHOD=cert`, `ADMIN_HOST_CIDR` (the `net-db` subnet, which the schema step shares with HD; the role in the certificate keeps them apart), `PG_HBA_OWNER_USER=onedb_owner` and `PG_HBA_DATABASE=onedb`. Like every init script this runs only on an empty data volume. An existing volume keeps its `pg_hba.conf`; to apply a newer one without touching data:
 
 ```bash
 docker compose exec postgres sh -c 'sh /pki/pg-hba.sh > "$PGDATA/pg_hba.conf"'
@@ -197,7 +197,7 @@ docker compose exec postgres psql -U onedb -d onedb -c 'SELECT * FROM pg_hba_fil
 
 The last query shows the rules PostgreSQL has loaded and an `error` column for a line it could not parse.
 
-### Database roles (phase 2)
+### Database roles
 
 HD connects as `onedb_api`, which reads rows, adds rows and deletes triples, and nothing else ([ADR 0008](../architecture/adr-0008-values-are-erased-by-the-database-owner.md)): no `UPDATE`, no `CREATE`, `ALTER`, `DROP` or `TRUNCATE`, and the datatype catalog `dataTypes` read-only. The schema file is applied as `onedb_owner`, which owns the database and every table in its public schema but cannot create roles or databases. The image's bootstrap superuser (`POSTGRES_USER`, `onedb` in the stacks) runs the init scripts and administration over the local socket only; `pg_hba.conf` has no TCP line for it. Both roles log in with a client certificate whose CN is the role (method `cert`) and have no password.
 
@@ -215,20 +215,20 @@ docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U onedb -d onedb \
 
 A PostgreSQL container without HD's `sql/` mounted (a consumer's) takes them over stdin instead: `docker exec -i <postgres> psql -v ON_ERROR_STOP=1 -U onedb -d onedb < "OneDB Owner Role.sql"`, then the same for `OneDB API Role.sql`.
 
-A volume from before the roles (27 October 2026) or from before client certificates (23 October 2026) has no place here any more: every one in use has been moved. This document at commit `ae4abce` has the steps. Such a volume first needs the conversion of [ADR 0002](../architecture/adr-0002-one-table-per-rdf-term-kind.md), rule 4, without which the schema step refuses it.
+A volume from before the roles takes the steps of the [appendix](#appendix-volumes-from-before-the-current-layout) first.
 
-- **The bootstrap superuser's password on an existing volume.** `POSTGRES_PASSWORD` is read by initdb only; an existing volume keeps the password it was created with (in older stacks the `change-me` of the compose file). Over TCP the superuser has no `pg_hba` line, so the password opens nothing; to replace it anyway, set it from the secret without putting it on a command line: interactively in `docker compose exec postgres psql -U onedb -d onedb` with `\password onedb`, or without a prompt from the container's environment with psql's `\getenv pw POSTGRES_PASSWORD` followed by `ALTER ROLE onedb PASSWORD :'pw';` (after the `.env` value reached the container).
+- **The bootstrap superuser's password on an existing volume.** `POSTGRES_PASSWORD` is read by initdb only; an existing volume keeps the password it was created with. Over TCP the superuser has no `pg_hba` line, so the password opens nothing; to replace it anyway, set it from the secret without putting it on a command line: interactively in `docker compose exec postgres psql -U onedb -d onedb` with `\password onedb`, or without a prompt from the container's environment with psql's `\getenv pw POSTGRES_PASSWORD` followed by `ALTER ROLE onedb PASSWORD :'pw';` (after the `.env` value reached the container).
 - **`ANALYZE` in a migration step.** `onedb_owner` owns the database, not the cluster's shared catalogs, so a database-wide `ANALYZE` (or `vacuumdb --analyze-only` without a schema) run as `onedb_owner` warns about every shared catalog it may not analyze. Restrict it to the public schema (`vacuumdb --analyze-only --schema=public`). HD's own schema step runs no `ANALYZE`.
 
 ### HD and other callers
 
-- HD mounts its host group's volume read-only at `/certs`. Phase 1 uses `/certs/tls.crt` and `/certs/tls.key` for its HTTPS listener; phase 1b.1 uses `/certs/root_ca.crt` to verify PostgreSQL and a second certificate of the same host group, `/certs/db-client.crt` and `.key`, as its database client certificate:
+- HD mounts its host group's volume read-only at `/certs`. It uses `/certs/tls.crt` and `/certs/tls.key` for its HTTPS listener, `/certs/root_ca.crt` to verify PostgreSQL, and a second certificate of the same host group, `/certs/db-client.crt` and `.key`, as its database client certificate:
 
   ```yaml
   api:
     environment:
       DB_HOST: postgres.<stack>.test        # a name in PostgreSQL's certificate
-      DB_USER: onedb_api                    # the CN of the client certificate (phase 2; onedb before)
+      DB_USER: onedb_api                    # the CN of the client certificate
       DB_PASSWORD: ""                       # pg_hba method cert; may stay set while the method is scram-sha-256
       DB_SSL_MODE: verify-full
       DB_SSL_CA: /certs/root_ca.crt
@@ -250,9 +250,9 @@ A volume from before the roles (27 October 2026) or from before client certifica
   ```
 
   HD watches the three files; after a renewal, new work goes to a new connection pool once it has connected, and the previous pool ends when its running queries and transactions are done. No reload command. `/health` reports `database.ssl.mode`, `serverCertificateNotAfter` and `clientCertificateNotAfter`.
-- Before phase 1b.1, HD's development stack connected with `DB_SSL=true`: encrypted, not verified. `DB_SSL` (`true` meant `DB_SSL_MODE=require`) was a deprecated alias during the switch and was removed on 2026-10-23: HD refuses to start while it has a value, so a stack sets `DB_SSL_MODE` only.
+- HD refuses to start while `DB_SSL`, the boolean that `DB_SSL_MODE` replaced (removed on 2026-10-23), has a value, so a stack sets `DB_SSL_MODE` only.
 - A caller of HD trusts the root its own sidecar bootstrapped: `NODE_EXTRA_CA_CERTS=/certs/root_ca.crt` for Node (including `fetch`), or an explicit `ca` option. Health checks verify the certificate instead of skipping verification.
-- **Client certificates of HD's callers (phase 1b.2).** HD asks for them with `TLS_CLIENT_CERT=optional` or `required` and verifies them against `TLS_CLIENT_CA_FILE`, in the stacks the same `/certs/root_ca.crt` that verifies PostgreSQL. Each caller gets a sidecar in its own host group, with the client id as CN, a DNS SAN the CA's policy allows, and a `CERT_NAME` of its own when it shares the volume with the caller's server certificate:
+- **Client certificates of HD's callers.** HD asks for them with `TLS_CLIENT_CERT=optional` or `required` and verifies them against `TLS_CLIENT_CA_FILE`, in the stacks the same `/certs/root_ca.crt` that verifies PostgreSQL. Each caller gets a sidecar in its own host group, with the client id as CN, a DNS SAN the CA's policy allows, and a `CERT_NAME` of its own when it shares the volume with the caller's server certificate:
 
   ```yaml
   app-api:
@@ -298,14 +298,15 @@ docker compose exec postgres psql -U onedb -d onedb \
   -c 'SELECT a.usename, a.client_addr, s.ssl, s.version, s.client_dn FROM pg_stat_activity a JOIN pg_stat_ssl s USING (pid) WHERE a.client_addr IS NOT NULL'
 ```
 
-`client_dn` shows the subject of the client certificate a connection presented (`/CN=onedb_api` for HD, `/CN=onedb_owner` for the schema step; `/CN=onedb` before phase 2).
+`client_dn` shows the subject of the client certificate a connection presented (`/CN=onedb_api` for HD, `/CN=onedb_owner` for the schema step).
 
-To verify PostgreSQL's certificate by name from inside the database host group:
+To verify PostgreSQL's certificate by name, run the database half of the TLS smoke test in HD's host group, with HD's settings and database certificate:
 
 ```bash
-docker compose exec postgres sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql \
-  "host=postgres.hd-dev.test dbname=onedb user=onedb sslmode=verify-full sslrootcert=/certs/root_ca.crt" -c "SELECT 1"'
+docker compose run --rm --no-deps -T tools npx tsx scripts/smoke-db-tls.ts
 ```
+
+It connects as HD does, with `verify-full` against `postgres.hd-dev.test` and HD's client certificate, and checks that PostgreSQL sees TLS and the certificate's subject, that the handshake fails without the stack's root and with PostgreSQL's IP address as `DB_HOST` unless `DB_SSL_SERVERNAME` names the certificate, that the role is refused without the client certificate and without TLS, and what HD's role may not do. The bootstrap superuser cannot check this over TCP: it has no `pg_hba` line there.
 
 ### Testing renewal
 
@@ -323,6 +324,8 @@ By hand: set `CERT_DURATION` for the sidecars (in HD's stack: `CERT_DURATION=4m 
 ## Hosts in production
 
 The same CA and the same certificates, with systemd instead of sidecars.
+
+*Not exercised:* the commands of this section are for hosts, and neither HD's stack nor its CI runs them as written. The stack's sidecars run the same `step ca bootstrap`, `step ca certificate` and `step ca renew` against the stack's CA (`scripts/pki/issue-and-renew.sh`), and its PostgreSQL takes its `pg_hba.conf` from the same `scripts/pki/pg-hba.sh`; the systemd units, the host paths, `sudo`, `timedatectl` and the reload of a step-ca on a host are not tried.
 
 **The CA.** step-ca runs on its own small host or on the HD host, never on the PostgreSQL host. Every host that renews reaches it on port 9000. Initialise it once with `step ca init` (name, DNS name of the CA host, provisioner, password), run it as a service, and back up its data directory. A certificate policy (below) restricts what it may issue.
 
@@ -354,21 +357,21 @@ Environment=CERT_LOCATION=/etc/step/certs/postgresql.crt \
 
 PostgreSQL's unit reloads (`systemctl reload postgresql`), which is what the template does. For HD, add an empty `ExecStartPost=` to the drop-in: HD reloads its certificate itself. The files must be readable by the service's user; for PostgreSQL the key belongs to `postgres` with mode `0600`, set once after issuing (renewal replaces only the certificate).
 
-**pg_hba.conf on the database host:** `API_HOST_CIDR=<HD host>/32 PG_HBA_LOCAL_METHOD=peer sh scripts/pki/pg-hba.sh > /etc/postgresql/16/main/pg_hba.conf`, then `systemctl reload postgresql`. The firewall allows 5432 only from the same address, so a mistake in one of the two does not open the database.
+**pg_hba.conf on the database host:** `API_HOST_CIDR=<HD host>/32 ADMIN_HOST_CIDR=<migration host>/32 PG_HBA_LOCAL_METHOD=peer sh scripts/pki/pg-hba.sh > /etc/postgresql/16/main/pg_hba.conf`, then `systemctl reload postgresql`. Without `ADMIN_HOST_CIDR` the file has no line for `onedb_owner`, and the migration step cannot log in. The firewall allows 5432 only from the same addresses, so a mistake in one of the two does not open the database.
 
 **Time.** NTP (`chrony` or `systemd-timesyncd`) on every host; `timedatectl` shows `System clock synchronized: yes`. Alert on a drift well below the renewal margin.
 
-**Client certificates of HD's callers on a host** (phase 1b.2): issue each once with the client id as subject and an allowed DNS name as SAN, `step ca certificate <client id> /etc/step/certs/hd-client.crt /etc/step/certs/hd-client.key --san <client id>.<domain> --provisioner <application> --provisioner-password-file <file>`, readable by the caller's service user, and renew it with `cert-renewer@hd-client.timer`; the drop-in's `ExecStartPost=` reloads the caller when it does not read the files itself. HD's own host needs `TLS_CLIENT_CA_FILE`, the environment's root.
+**Client certificates of HD's callers on a host:** issue each once with the client id as subject and an allowed DNS name as SAN, `step ca certificate <client id> /etc/step/certs/hd-client.crt /etc/step/certs/hd-client.key --san <client id>.<domain> --provisioner <application> --provisioner-password-file <file>`, readable by the caller's service user, and renew it with `cert-renewer@hd-client.timer`; the drop-in's `ExecStartPost=` reloads the caller when it does not read the files itself. HD's own host needs `TLS_CLIENT_CA_FILE`, the environment's root.
 
-**Database roles on the database host** (phase 2): once after the schema, as the superuser over the local socket, `sudo -u postgres psql -v ON_ERROR_STOP=1 -d onedb -f "OneDB Owner Role.sql" -f "OneDB API Role.sql"`, and again after the schema file was applied by any role other than `onedb_owner`. The migration host or pipeline applies the schema as `onedb_owner` with its own client certificate (`step ca certificate onedb_owner … --san onedb-owner.<domain>`) from `ADMIN_HOST_CIDR`; HD's certificate is `onedb_api`'s.
+**Database roles on the database host:** once after the schema, as the superuser over the local socket, `sudo -u postgres psql -v ON_ERROR_STOP=1 -d onedb -f "OneDB Owner Role.sql" -f "OneDB API Role.sql"`, and again after the schema file was applied by any role other than `onedb_owner`. The migration host or pipeline applies the schema as `onedb_owner` with its own client certificate (`step ca certificate onedb_owner … --san onedb-owner.<domain>`) from `ADMIN_HOST_CIDR`; HD's certificate is `onedb_api`'s.
 
-**HD's database client certificate on a host** (phase 1b.1): issue it once with the role as subject and an allowed DNS name as SAN, `step ca certificate onedb_api /etc/step/certs/hd-db-client.crt /etc/step/certs/hd-db-client.key --san onedb-api.<domain> --provisioner <application> --provisioner-password-file <file>`, readable by HD's service user, and renew it with `cert-renewer@hd-db-client.timer` and an empty `ExecStartPost=`: HD watches `DB_SSL_CERT` and `DB_SSL_KEY` and moves to a new connection pool by itself.
+**HD's database client certificate on a host:** issue it once with the role as subject and an allowed DNS name as SAN, `step ca certificate onedb_api /etc/step/certs/hd-db-client.crt /etc/step/certs/hd-db-client.key --san onedb-api.<domain> --provisioner <application> --provisioner-password-file <file>`, readable by HD's service user, and renew it with `cert-renewer@hd-db-client.timer` and an empty `ExecStartPost=`: HD watches `DB_SSL_CERT` and `DB_SSL_KEY` and moves to a new connection pool by itself.
 
-**Monitoring.** From phase 1, `/health` reports the expiry of HD's certificate (`tls.notAfter`) and, from phase 1b.1, of the database's (`database.ssl.serverCertificateNotAfter`) and of HD's database client certificate (`database.ssl.clientCertificateNotAfter`). Alert when a certificate has less than six hours left: renewal has then failed for at least two hours.
+**Monitoring.** `/health` reports the expiry of HD's certificate (`tls.notAfter`), of the database's (`database.ssl.serverCertificateNotAfter`) and of HD's database client certificate (`database.ssl.clientCertificateNotAfter`). Alert when a certificate has less than six hours left: renewal has then failed for at least two hours.
 
 ## Certificate policy
 
-A CA without a policy issues any name to anyone who has the provisioner password. Since phase 1b.2, when client certificates identify callers, each environment's CA has an X.509 policy that allows exactly the names of that environment, so nobody can obtain a certificate for a name of another environment from it, or for a name that no host group of the environment uses.
+A CA without a policy issues any name to anyone who has the provisioner password. Since client certificates identify HD's callers, each environment's CA has an X.509 policy that allows exactly the names of that environment, so nobody can obtain a certificate for a name of another environment from it, or for a name that no host group of the environment uses.
 
 **What the policy does not do** (a decision in the [index](../architecture/README.md)). It applies to the whole CA, not per requester. Whoever holds the provisioner password can request any name the policy allows, including another client's id of the same environment, for example an application API's host group a certificate for the installer client that holds `shapes:write`. On hosts this is closed by the procedure below: the operator issues each certificate once and removes the provisioner password from the host, and renewal needs only the current certificate, whose names it cannot change. In the Compose stacks every sidecar keeps the password, because it issues a fresh certificate on every start, so there a host group could mint another client's certificate of its own stack. For the disposable test stacks and the previews on one development machine that is accepted. Closing it would take one JWK provisioner per host group, each with its own password and an X.509 template that fixes the subject and SANs, which this pattern does not do yet. A self-hosted step-ca supports policies on the authority level only (provisioner-level policies are a feature of Smallstep's hosted product); with one CA and one provisioner per environment that is the same thing. Without remote management the policy goes into `config/ca.json`, under `authority`:
 
@@ -387,10 +390,10 @@ A CA without a policy issues any name to anyone who has the provisioner password
 }
 ```
 
-followed by a reload (on a host `systemctl reload step-ca` or SIGHUP to `step-ca`). In a Compose stack `scripts/pki/ca-entrypoint.sh` writes it on every start of the CA from two comma-separated lists, `CA_POLICY_ALLOW_CN` and `CA_POLICY_ALLOW_DNS` (the JSON above is what HD's development stack gets); a changed list takes effect when the `ca` container is recreated, which `docker compose up -d` does when its environment changed. With both lists empty the script leaves `ca.json` as it is, so a policy written by hand on a persistent CA stays; for the same reason, emptying the lists does not remove a policy. To remove it from a persistent CA, keep a copy of `ca.json` inside the CA's volume before the policy is first written (`docker compose exec -T ca cp -p config/ca.json config/ca.json.before-policy`; not on the host, the file holds the provisioner's encrypted key) and restore it, or delete the policy with `jq 'del(.authority.policy)'`, then restart the CA with empty lists. Remove the policy before returning to sidecars whose names it does not list, or the CA refuses them. The lists hold every CN and every DNS SAN the stack's sidecars request: server names, database roles with their SANs, and client ids with theirs. In HD's development stack and its CI copy:
+followed by a reload (on a host `systemctl reload step-ca` or SIGHUP to `step-ca`; not exercised). In a Compose stack `scripts/pki/ca-entrypoint.sh` writes it on every start of the CA from two comma-separated lists, `CA_POLICY_ALLOW_CN` and `CA_POLICY_ALLOW_DNS` (the JSON above is what HD's development stack gets); a changed list takes effect when the `ca` container is recreated, which `docker compose up -d` does when its environment changed. With both lists empty the script leaves `ca.json` as it is, so a policy written by hand on a persistent CA stays; for the same reason, emptying the lists does not remove a policy. To remove it from a persistent CA, delete the policy from `ca.json` inside the CA's volume with `jq 'del(.authority.policy)'` (not on the host: the file holds the provisioner's encrypted key), then restart the CA with empty lists; not exercised, since HD's stack has its lists in `docker-compose.yml`. A CA from before the policy may have kept the copy of the [appendix](#appendix-volumes-from-before-the-current-layout) instead. Remove the policy before returning to sidecars whose names it does not list, or the CA refuses them. The lists hold every CN and every DNS SAN the stack's sidecars request: server names, database roles with their SANs, and client ids with theirs. In HD's development stack and its CI copy:
 
 - A request with a CN or a DNS SAN outside the lists is refused (`cn name "…" not allowed`, `dns name "…" not allowed`; `step ca certificate` prints `The request was forbidden by the certificate authority: …`). step-ca checks the DNS SANs before the CN, so a request whose CN and SAN are both outside the lists only tests the DNS list; test the CN list with an allowed SAN (`--san`). step-ca checks the policy when it signs a certificate (`step ca certificate`, `/sign`), not when it renews one (`/renew`; in v0.30.2 `renewContext` checks only name constraints, with a TODO for policies). So renewals of every existing certificate continue, also of one whose names a new or narrowed policy no longer allows, and a renewal proves nothing about the policy. After introducing or narrowing a policy, let every sidecar issue afresh (restart them; a sidecar issues a new certificate on every start), so each name meets the policy; the next start of a sidecar whose names are missing from the lists fails at issuing. On hosts the same holds: issue each host's certificates once more as in "Issuing on a host" (with the provisioner password, removed again afterwards), and revoke a certificate whose names the policy no longer allows (`step ca revoke`, see "Recovery"), since its renewals would otherwise go on. `npm run smoke:tls` checks both refusals with `HD_CA_POLICY_REFUSAL_COMMAND`, one command per line.
-- A certificate's SANs default to its subject. A client id such as `webarchi-app-api` is a valid DNS name and could go into both lists, but give a client certificate an explicit SAN in the stack's domain instead (`webarchi-app-api.<stack>.test`), as HD's stack does for `hd-dev`, so the DNS list allows no bare single labels beyond service names. A database role such as `onedb_api` is not (the underscore), so its certificate needs an explicit SAN that the policy allows, for example `CERT_SUBJECT=onedb_api` with `CERT_SANS=onedb-api.<stack>.test`; without one the CA refuses it (`cannot parse dns domain`). The CN stays the role name that PostgreSQL's `cert` method compares. HD's development stack issues `CERT_SUBJECT=onedb_api` with `CERT_SANS=onedb-api.hd-dev.test` for HD and `CERT_SUBJECT=onedb_owner` with `CERT_SANS=onedb-owner.hd-dev.test` for the schema step (phase 2; before it HD connected as `onedb` with `onedb.hd-dev.test`, as an explicit SAN in the stack's domain avoids allowing a bare single label).
+- A certificate's SANs default to its subject. A client id such as `webarchi-app-api` is a valid DNS name and could go into both lists, but give a client certificate an explicit SAN in the stack's domain instead (`webarchi-app-api.<stack>.test`), as HD's stack does for `hd-dev`, so the DNS list allows no bare single labels beyond service names. A database role such as `onedb_api` is not (the underscore), so its certificate needs an explicit SAN that the policy allows, for example `CERT_SUBJECT=onedb_api` with `CERT_SANS=onedb-api.<stack>.test`; without one the CA refuses it (`cannot parse dns domain`). The CN stays the role name that PostgreSQL's `cert` method compares. HD's development stack issues `CERT_SUBJECT=onedb_api` with `CERT_SANS=onedb-api.hd-dev.test` for HD and `CERT_SUBJECT=onedb_owner` with `CERT_SANS=onedb-owner.hd-dev.test` for the schema step.
 
 Client ids are added to both lists as clients get certificates. HD's development client `hd-dev` has the SAN `hd-dev.hd-dev.test` for the same reason.
 
@@ -402,3 +405,17 @@ Client ids are added to both lists as clients get certificates. HD's development
 - **A certificate must be retired** (a host or client is decommissioned, a key may have leaked): `step ca revoke <serial>` blocks its renewal; it stops working at its expiry, within 24 hours.
 - **The CA was re-initialised in a stack** (its volume was removed): the sidecars stop on the fingerprint mismatch when `CA_FINGERPRINT` is pinned. Pin the new value and restart the stack. Without a pin they trust the new CA, and every certificate is issued again.
 - **The clock was wrong.** Correct it (NTP), then restart the sidecars or run the timers; a certificate issued under a wrong clock may be not yet valid or already expired elsewhere.
+
+## Appendix: volumes from before the current layout
+
+One-time steps for a data volume or a CA volume that was created before a change of the layout above. A step leaves this appendix once no volume from before its date is in use, as a conversion leaves the schema file once every database in use has had it (a decision in the [index](../architecture/README.md)); the known consumers confirm it in the pinned issue [#241](https://github.com/SynArch-NL/HealthyData/issues/241).
+
+- **A data volume from before client certificates (23 October 2026) or from before the database roles (27 October 2026).** Every one in use has been moved; this document at commit `ae4abce` has the steps. Such a volume first needs the conversion of [ADR 0002](../architecture/adr-0002-one-table-per-rdf-term-kind.md), rule 4, without which the schema step refuses it.
+- **A data volume from before 27 October 2026** may still have the bootstrap superuser's password of the compose file of its day, `change-me`. Replace it from the secret as in "Database roles", "The bootstrap superuser's password on an existing volume".
+- **A persistent CA from before the certificate policy (24 October 2026)** that has not yet started with a policy: before its first start with the lists, keep a copy of `ca.json` inside its volume, so that the policy can be removed again by restoring it:
+
+  ```bash
+  docker compose exec -T ca cp -p config/ca.json config/ca.json.before-policy
+  ```
+
+  Not on the host: the file holds the provisioner's encrypted key. Restoring the copy and restarting the CA with empty lists is not exercised. After the first start with the policy, let every sidecar issue afresh, as "Certificate policy" says.

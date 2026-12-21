@@ -118,6 +118,7 @@ describe('shared lexical helpers', () => {
     expect(normalizeAndValidateIriReference('  ', 'object.value')).toBe('');
     expect(percentEncodeRefused('urn:a> b%z%41\u0085')).toBe('urn:a%3E%20b%25z%41%C2%85');
     expect(percentEncodeRefused('urn:a\u202Eb')).toBe('urn:a%E2%80%AEb');
+    expect(percentEncodeRefused('urn:a\u061C\u2028b')).toBe('urn:a%D8%9C%E2%80%A8b');
     expect(() => normalizeAndValidateIriReference('a b', 'object.value')).toThrow(
       'object.value must be an IRI reference',
     );
@@ -158,6 +159,9 @@ describe('shared lexical helpers', () => {
     'urn:a\u202Fb',
     'urn:a\u2065b',
     'urn:a\u206Ab',
+    'urn:a\u061Bb',
+    'urn:a\u061Db',
+    'urn:a\u2027b',
   ])('takes %j as an absolute IRI', (candidate) => {
     expect(isAbsoluteIri(candidate)).toBe(true);
     expect(isIriReference(candidate)).toBe(true);
@@ -214,6 +218,10 @@ describe('shared lexical helpers', () => {
     'urn:a\u2067b',
     'urn:a\u2068b',
     'urn:a\u2069b',
+    // ALM, which Unicode added with the isolates, and the line and paragraph separators.
+    'urn:a\u061Cb',
+    'urn:a\u2028b',
+    'urn:a\u2029b',
   ])('refuses %j as an IRI', (candidate) => {
     expect(isAbsoluteIri(candidate)).toBe(false);
     expect(isIriReference(candidate)).toBe(false);

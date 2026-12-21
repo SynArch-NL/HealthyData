@@ -105,6 +105,7 @@ describe('shared RDF helpers', () => {
     ['https://example.org/\u202E1-tneitap', '<https://example.org/%E2%80%AE1-tneitap>'],
     ['urn:a\u200E\u200F\u202Ab', '<urn:a%E2%80%8E%E2%80%8F%E2%80%AAb>'],
     ['urn:a\u2066b\u2069', '<urn:a%E2%81%A6b%E2%81%A9>'],
+    ['urn:a\u061Cb\u2029', '<urn:a%D8%9Cb%E2%80%A9>'],
   ])('renders the stored IRI %j as one term, %s', (stored, term) => {
     const rendered = buildRdfTerm(stored, 'iri');
     expect(rendered).toBe(term);
@@ -115,7 +116,7 @@ describe('shared RDF helpers', () => {
   });
 
   it('renders an IRI that follows the grammar as it is stored', () => {
-    for (const iri of ['urn:a%41', 'http://é.org/ü?q=1#f', 'urn:emoji:\u{1F600}', 'urn:x\u2028y'])
+    for (const iri of ['urn:a%41', 'http://é.org/ü?q=1#f', 'urn:emoji:\u{1F600}', 'urn:x\u00A0y'])
       expect(buildRdfTerm(iri, 'iri')).toBe(`<${iri}>`);
   });
 

@@ -76,7 +76,9 @@ const CANDIDATES = [
   'http://a/%zz',
   // Each character from U+0001 to U+00FF, so that both sides of each refused range are compared.
   ...Array.from({ length: 0xff }, (_, index) => `urn:a${String.fromCharCode(index + 1)}b`),
-  // And each from U+2000 to U+206F, for the bidirectional formatting characters (#238).
+  // And each from U+2000 to U+206F and from U+0600 to U+061F, for the bidirectional formatting
+  // characters and the line and paragraph separators (#238).
+  ...Array.from({ length: 0x20 }, (_, index) => `urn:a${String.fromCharCode(0x600 + index)}b`),
   ...Array.from({ length: 0x70 }, (_, index) => `urn:a${String.fromCharCode(0x2000 + index)}b`),
 ];
 

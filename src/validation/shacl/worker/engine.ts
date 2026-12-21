@@ -4,6 +4,7 @@ import toNTriples from '@rdfjs/to-ntriples';
 import { Edge as GrapoiEdge, PathList as GrapoiPathList } from 'grapoi';
 import { Validator as ShaclValidator } from 'shacl-engine';
 import Context from 'shacl-engine/lib/Context.js';
+import Shape from 'shacl-engine/lib/Shape.js';
 
 // The engine and its RDF/JS packages, typed by what the validation worker reads of them. They ship
 // no types (untyped-modules.d.ts), so these interfaces are the worker's assumptions: the README of
@@ -116,7 +117,15 @@ export interface EngineShape {
   readonly deactivated: boolean | undefined;
   /** Its `sh:message` values. */
   readonly message: readonly Term[];
+  /** What validates it: its constraints, at the focus node of a context, into its report. */
+  readonly shapeValidator: EngineShapeValidator;
   resolveTargets(context: { readonly focusNode: Ptr }): Promise<Ptr>;
+}
+
+/** The validator of one shape (the engine's ShapeValidator). */
+export interface EngineShapeValidator {
+  /** Runs the constraints of the shape, nested shapes included, and adds their results. */
+  validate(context: EngineContext): Promise<unknown>;
 }
 
 /** A result of the validator, with the results of nested shapes. */
@@ -150,11 +159,27 @@ export interface CompiledConstraint {
   generic(context: ConstraintContext): void;
 }
 
-/** The context in which the engine tells validations apart (`Context.prototype.id`). */
+/** The results of a validation, or of the shapes that a constraint validates a node against. */
+export interface EngineReport {
+  readonly results: EngineResult[];
+}
+
+/**
+ * The context in which the engine validates a shape at a focus node, and tells validations apart
+ * (`Context.prototype.id`).
+ */
 export interface EngineContext {
   readonly shape: EngineShape;
   readonly focusNode: NodePtr;
   readonly valuePaths: readonly ({ quads(): Iterable<Quad> } | undefined)[] | undefined;
+  /** The report that the results in this context go to. */
+  readonly report: EngineReport;
+  /** One object for every context of a run of the validator (`validate`), and only for those. */
+  readonly processed: object;
+  /** The same context with a report of its own. */
+  create(options: { readonly child: true }): EngineContext;
+  /** The text by which the engine tells validations apart: see {@link identifyContexts}. */
+  id(options?: { readonly shape?: EngineShape }): string;
 }
 
 export interface EngineValidator {
@@ -272,4 +297,20 @@ export function identifyContexts(
   id: (this: EngineContext, options?: { readonly shape?: EngineShape }) => string,
 ): void {
   (Context as { prototype: { id: unknown } }).prototype.id = id;
+}
+
+// The shape of the engine, whose validate method every validation of a shape goes through: of a
+// root shape at a target, and of a shape that a constraint applies.
+const shapeClass = (Shape as { prototype: { validate?: unknown } }).prototype;
+if (typeof shapeClass.validate !== 'function')
+  throw new Error('shacl-engine has changed: its Shape has no validate method');
+
+/**
+ * Replaces how the engine validates a shape at the focus node of a context (#102): `validate`
+ * adds the results to the context's report and gives the context back, as the engine's method does.
+ */
+export function replaceShapeValidation(
+  validate: (this: EngineShape, context: EngineContext) => Promise<EngineContext>,
+): void {
+  shapeClass.validate = validate;
 }

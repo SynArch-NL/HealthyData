@@ -2,12 +2,14 @@ import type { CoreTerm, CoreTriple } from '../core-dataset';
 import { SHACL_NAMESPACE as SH, XSD_STRING } from '../shacl.constants';
 import {
   type CompiledConstraint,
+  type EngineContext,
   type EngineResult,
   type EngineShape,
   type EngineValidator,
   factory,
   identifyContexts,
   PathList,
+  replaceShapeValidation,
   replaceStep,
   type Term,
   toNT,
@@ -24,6 +26,38 @@ import { checkShapes, InvalidShapesGraph, refuseTakeover, shapeStructure } from 
 
 identifyContexts(contextId);
 replaceStep(takeStep);
+replaceShapeValidation(validateShape);
+
+// The validations of the shapes in a run of the validator, by the text that tells them apart, with
+// the results of each. A run is one `validate` of the engine, which keeps one `processed` for it.
+const runs = new WeakMap<object, Map<string, Promise<readonly EngineResult[]>>>();
+
+/**
+ * Validates a shape at the focus node of a context once in a run of the validator, as the engine
+ * does, and gives every context that reaches it again all of its results (#102, #76). The engine
+ * remembers each pair of a shape and a focus node, with the paths of the value (`contextId` in
+ * report.ts). It replayed only the results of the shape's own constraints, not those of its nested
+ * property shapes, so a shape that had failed only through those conformed the second time. Here
+ * a validation gets a report of its own, whose results go to every context that reaches the shape
+ * again, also while it runs: the engine validates the members of `sh:and`, `sh:or` and `sh:xone`
+ * and the qualified values side by side. Waiting for it never waits for itself: no shape reaches
+ * itself, as checkShapes refuses a recursive shape, also through the siblings of a disjoint
+ * qualified value shape.
+ */
+async function validateShape(this: EngineShape, context: EngineContext): Promise<EngineContext> {
+  let run = runs.get(context.processed);
+  if (!run) runs.set(context.processed, (run = new Map()));
+  const id = context.id({ shape: this });
+  let results = run.get(id);
+  if (!results) {
+    const own = context.create({ child: true });
+    results = this.shapeValidator.validate(own).then(() => own.report.results);
+    run.set(id, results);
+  }
+  // One at a time: a shape can have more results than a call takes arguments.
+  for (const result of await results) context.report.results.push(result);
+  return context;
+}
 
 // The validator of the shapes of the last validation, by a hash of their triples.
 let cachedHash: string | undefined, cachedValidator: EngineValidator | undefined;

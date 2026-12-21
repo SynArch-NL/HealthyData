@@ -8,8 +8,10 @@ import {
   type DatasetCore,
   Edge,
   type EngineContext,
+  type EngineReport,
   type EngineResult,
   type EngineShape,
+  type EngineShapeValidator,
   type EngineValidator,
   engineStep,
   type Factory,
@@ -98,8 +100,12 @@ const SHAPE = {
   ptr: 'object',
   deactivated: 'boolean?',
   message: 'array',
+  shapeValidator: 'object',
   resolveTargets: 'function',
 } as const satisfies Record<keyof EngineShape, Field>;
+const SHAPE_VALIDATOR = {
+  validate: 'function',
+} as const satisfies Record<keyof EngineShapeValidator, Field>;
 const RESULT = {
   args: 'object',
   constraintComponent: 'term',
@@ -115,7 +121,14 @@ const CONTEXT = {
   shape: 'object',
   focusNode: 'object',
   valuePaths: 'array?',
+  report: 'object',
+  processed: 'object',
+  create: 'function',
+  id: 'function',
 } as const satisfies Record<keyof EngineContext, Field>;
+const REPORT = {
+  results: 'array',
+} as const satisfies Record<keyof EngineReport, Field>;
 const CONSTRAINT_CONTEXT = {
   valueOrNode: 'object',
   test: 'function',
@@ -213,6 +226,11 @@ describe('the objects of shacl-engine', () => {
     expectFields('validator', [validator], VALIDATOR);
     expect(typeof validator.shapes.values).toBe('function');
     expectFields('shape', shapes, SHAPE);
+    expectFields(
+      'shape validator',
+      shapes.map((shape) => shape.shapeValidator),
+      SHAPE_VALIDATOR,
+    );
     expect(
       Object.fromEntries(shapes.map((shape) => [shape.ptr.value, shape.deactivated ?? false])),
     ).toMatchObject({ [`${EX}S`]: false, [`${EX}D`]: true });
@@ -246,6 +264,11 @@ describe('the objects of shacl-engine', () => {
       MATCH_DATASET,
     );
     expectFields('context', contexts, CONTEXT);
+    expectFields(
+      'report',
+      contexts.map((context) => context.report),
+      REPORT,
+    );
     expectFields('constraint context', constraintContexts, CONSTRAINT_CONTEXT);
     expectFields(
       // A literal, which has all four.
@@ -255,6 +278,15 @@ describe('the objects of shacl-engine', () => {
       ),
       TERM,
     );
+
+    // What the worker's validation of a shape does with a context (worker/validate.ts): it tells the
+    // runs of the validator apart by `processed`, and validates a shape into a report of its own.
+    expect(new Set(contexts.map((context) => context.processed)).size).toBe(1);
+    const child = contexts[0]!.create({ child: true });
+    expect(child.report).not.toBe(contexts[0]!.report);
+    expect(child.report.results).toEqual([]);
+    expect(child.processed).toBe(contexts[0]!.processed);
+    expect(child.id()).toBe(contexts[0]!.id());
 
     // What the worker does with them: the targets, a path from the focus node, a list, a message.
     expect(targets.flatMap((target) => target.terms.map(toNT))).toContain(`<${EX}a>`);

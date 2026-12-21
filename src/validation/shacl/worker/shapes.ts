@@ -31,7 +31,7 @@ import type { Dataset, Quad, Term } from './engine';
 import type { StructureChange } from './protocol';
 import { iriOf, nameOf } from './report';
 
-// The checks of the shapes graph before the engine compiles it (ADR 0004, 0005, 0006): what the
+// The checks of the shapes graph before the engine compiles it (ADR 0005, 0006): what the
 // validator refuses, and which nodes of the shapes are blank nodes to the engine.
 
 /** A refusal of the shapes graph: `InvalidShapesGraph`, a `400`. */
@@ -251,6 +251,27 @@ export function checkShapes(dataset: Dataset): { quads: Quad[] } {
       members.forEach((member) => path(member, 'operand', next));
     } else path(def.object, 'operand', next);
   }
+  // The sibling shapes of a property shape, as the engine finds them (SHACL 4.7.3): the qualified
+  // value shapes of every property shape of the shapes that have it as sh:property, but its own.
+  function siblingShapes(id: string): string[] {
+    const values = (subject: string, name: string) =>
+      (bySubject.get(subject) || [])
+        .filter((q) => q.predicate.value === SH + name && q.object.termType !== 'Literal')
+        .map((q) => q.object.value);
+    const own = new Set(values(id, 'qualifiedValueShape'));
+    const parents = all
+      .filter(
+        (q) =>
+          q.predicate.value === SH + 'property' &&
+          q.object.termType !== 'Literal' &&
+          q.object.value === id,
+      )
+      .map((q) => q.subject.value);
+    return parents
+      .flatMap((parent) => values(parent, 'property'))
+      .flatMap((property) => values(property, 'qualifiedValueShape'))
+      .filter((shape) => !own.has(shape));
+  }
   function visit(id: string, stack: ReadonlySet<string> = new Set()) {
     if (stack.has(id)) fail('Recursive shape dependency at ' + iriOf(id));
     if (shapeNodes.has(id)) return;
@@ -286,13 +307,11 @@ export function checkShapes(dataset: Dataset): { quads: Quad[] } {
           !['true', 'false', '1', '0'].includes(q.object.value))
       )
         fail('Invalid SHACL boolean ' + name);
-      // Until shacl-engine's result cache stops replaying a nested failure as conforming, a
-      // disjoint count can leave out a value it should count, so the construct is refused rather
-      // than trusted.
+      // A disjoint qualified value shape validates its values against the qualified value shapes
+      // of its siblings as well, so it refers to them: a sibling that leads back to it makes the
+      // shapes recursive.
       if (name === 'qualifiedValueShapesDisjoint' && ['true', '1'].includes(q.object.value))
-        fail(
-          'Unsupported SHACL construct sh:qualifiedValueShapesDisjoint true: the engine can miscount disjoint qualified values',
-        );
+        refs.push(...siblingShapes(id));
       if (name === 'path') path(q.object);
       if (IRI_VALUED_PROPERTIES.includes(parameter) && q.object.termType !== 'NamedNode')
         fail('SHACL ' + name + ' requires an IRI');

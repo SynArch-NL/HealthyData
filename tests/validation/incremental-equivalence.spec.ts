@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util';
+
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { Parser, type Term } from 'n3';
 
@@ -751,18 +753,126 @@ describe('incremental validation is equivalent to full validation', () => {
     ).toBe(false);
   });
 
-  // A disjoint qualified value shape compares each value with the sibling shapes, which the analysis
-  // does not model, so such shapes validate in full (the worker refuses the construct while it is true).
-  it('validates disjoint qualified value shapes in full', () => {
-    const model = analyzeShapes(
-      parse(
-        owner +
-          '[sh:path ex:p; sh:qualifiedValueShape [sh:class ex:B]; sh:qualifiedMinCount 1; sh:qualifiedValueShapesDisjoint true].',
-        1,
-      ),
-    );
-    expect(model).toMatchObject({ incremental: false, reason: 'sh:qualifiedValueShapesDisjoint' });
-  });
+  // A disjoint qualified value shape applies the qualified value shapes of its siblings to its values
+  // as well, so it reads there what they read; false counts every qualified value, as without it.
+  it.each([
+    ['true', true],
+    ['false', false],
+  ] as const)(
+    'reads what the siblings read with sh:qualifiedValueShapesDisjoint %s',
+    (value, reads) => {
+      const model = analyzeShapes(
+        parse(
+          `${owner}ex:P1, ex:P2. ex:P1 sh:path ex:p; sh:qualifiedValueShape [sh:class ex:B]; sh:qualifiedMinCount 1; sh:qualifiedValueShapesDisjoint ${value}. ` +
+            'ex:P2 sh:path ex:r; sh:qualifiedValueShape [sh:property [sh:path ex:q; sh:minCount 1]].',
+          1,
+        ),
+      );
+      expect(model.incremental).toBe(true);
+      // ex:q at the values of ex:p; the sibling's own path is ex:r.
+      const sibling = {
+        steps: [{ predicate: EX + 'p', inverse: false }],
+        predicate: EX + 'q',
+        inverse: false,
+      };
+      expect(model.patterns.some((pattern) => isDeepStrictEqual(pattern, sibling))).toBe(reads);
+    },
+  );
+
+  // shacl-engine validates a shape once for each focus node and paths of the value in a run, and
+  // replayed it without the results of its nested property shapes, so a shape that failed only
+  // through those conformed when it was reached again (#102). A full validation validates all shapes
+  // in one run, an incremental one each shape in a run of its own, so the modes could disagree (#76).
+  // Each form gives the violations that SHACL gives, in both modes.
+  it.each([
+    [
+      'a named shape reached twice by one root shape (#102)',
+      'ex:N sh:property [sh:path ex:s; sh:minCount 1]. ex:S a sh:NodeShape; sh:targetNode ex:a; sh:or (ex:N [sh:nodeKind sh:IRI]); sh:node ex:N.',
+      'ex:a ex:p ex:b; ex:s ex:x.',
+      about('a', 's'),
+      '',
+      [['Node', 'S']],
+    ],
+    [
+      'a named shape reached by two property shapes on one path (#102)',
+      'ex:N sh:property [sh:path ex:s; sh:minCount 1]. ex:S a sh:NodeShape; sh:targetNode ex:a; sh:property ex:Por, ex:Pnode. ex:Por sh:path ex:p; sh:or (ex:N [sh:nodeKind sh:IRI]). ex:Pnode sh:path ex:p; sh:node ex:N.',
+      'ex:a ex:p ex:b. ex:b ex:s ex:x.',
+      about('b', 's'),
+      '',
+      [['Node', 'Pnode']],
+    ],
+    [
+      'a named shape that two members of sh:or reach side by side (#102)',
+      'ex:N sh:property [sh:path ex:s; sh:minCount 1]. ex:M1 sh:node ex:N. ex:M2 sh:node ex:N. ex:S a sh:NodeShape; sh:targetNode ex:a; sh:or (ex:M1 ex:M2).',
+      'ex:a ex:p ex:b; ex:s ex:x.',
+      about('a', 's'),
+      '',
+      [['Or', 'S']],
+    ],
+    [
+      'a shape with a constraint of its own that two members of sh:xone reach side by side (#102)',
+      'ex:M sh:property [sh:path ex:q; sh:maxCount 9]; sh:class ex:C. ex:M1 sh:node ex:M. ex:M2 sh:node ex:M. ex:S a sh:NodeShape; sh:targetClass ex:A; sh:xone (ex:M1 ex:M2).',
+      'ex:a ex:p ex:b.',
+      () => false,
+      'ex:a a ex:A.',
+      [['Xone', 'S']],
+    ],
+    [
+      'disjoint qualified value shapes (#102)',
+      'ex:H a sh:NodeShape; sh:targetClass ex:Hand; sh:property ex:P2, ex:P3, ex:P1. ' +
+        'ex:P2 sh:path ex:digit; sh:qualifiedValueShape [sh:property [sh:path ex:s; sh:minCount 1]]; sh:qualifiedMaxCount 9; sh:qualifiedValueShapesDisjoint true. ' +
+        'ex:P3 sh:path ex:digit; sh:qualifiedValueShape [sh:class ex:Other]; sh:qualifiedMaxCount 9; sh:qualifiedValueShapesDisjoint true. ' +
+        'ex:P1 sh:path ex:digit; sh:qualifiedValueShape [sh:class ex:Bad]; sh:qualifiedMaxCount 0; sh:qualifiedValueShapesDisjoint true.',
+      'ex:h a ex:Hand; ex:digit ex:d.',
+      () => false,
+      'ex:d a ex:Bad.',
+      [['QualifiedMaxCount', 'P1']],
+    ],
+    [
+      'one named qualified value shape on two sibling property shapes (#102)',
+      'ex:Q sh:property ex:QP. ex:QP sh:path ex:s; sh:minCount 1. ex:H sh:targetClass ex:Hand; sh:property ex:Pa, ex:Pb. ' +
+        'ex:Pa sh:path ex:digit; sh:qualifiedValueShape ex:Q; sh:qualifiedMaxCount 9. ex:Pb sh:path ex:digit; sh:qualifiedValueShape ex:Q; sh:qualifiedMinCount 1.',
+      'ex:h a ex:Hand; ex:digit ex:d. ex:d ex:s ex:x.',
+      about('d', 's'),
+      '',
+      [['QualifiedMinCount', 'Pb']],
+    ],
+    [
+      'root shapes that share a nested shape (#76)',
+      'ex:N sh:property [sh:path ex:p; sh:minCount 1]. ex:S1 a sh:NodeShape; sh:targetClass ex:A; sh:or (ex:N [sh:nodeKind sh:IRI]). ex:S2 a sh:NodeShape; sh:targetClass ex:A; sh:node ex:N.',
+      'ex:n a ex:A; ex:p ex:x.',
+      about('n', 'p'),
+      '',
+      [['Node', 'S2']],
+    ],
+    [
+      'root shapes that share a nested shape under sh:not (#76)',
+      'ex:N sh:property [sh:path ex:p; sh:minCount 1]. ex:S1 a sh:NodeShape; sh:targetClass ex:A; sh:or (ex:N [sh:nodeKind sh:IRI]). ex:S2 a sh:NodeShape; sh:targetClass ex:A; sh:not ex:N.',
+      'ex:n a ex:A.',
+      () => false,
+      'ex:n ex:q ex:y.',
+      [],
+    ],
+    [
+      'focus nodes of one shape that share a qualified value (#76)',
+      'ex:S a sh:NodeShape; sh:targetClass ex:A; sh:property ex:P. ex:P sh:path ex:p; sh:qualifiedValueShape [sh:property [sh:path ex:q; sh:minCount 1]]; sh:qualifiedMinCount 1.',
+      'ex:n1 a ex:A; ex:p ex:x, ex:x2. ex:x2 ex:q ex:y.',
+      () => false,
+      'ex:n2 a ex:A; ex:p ex:x.',
+      [['QualifiedMinCount', 'P']],
+    ],
+  ] as const)(
+    'gives the violations of SHACL for %s',
+    async (_form, shapes, data, deletes, insert, violations) => {
+      const full = await expectSameErrors(shapes, data, deletes, insert);
+      expect(
+        full.errors.map((error) => [
+          error.constraintComponent!.slice(SH.length).replace('ConstraintComponent', ''),
+          error.sourceShape!.slice(EX.length),
+        ]),
+      ).toEqual(violations);
+    },
+  );
 
   // The analysis knows what each SHACL predicate reads from the description of the constructs
   // (shacl-constructs.ts). One that the description lacks could read anything, so such shapes
@@ -1115,11 +1225,12 @@ describe('incremental validation is equivalent to full validation', () => {
       insert: 'ex:w a ex:C.',
       valid: false,
     },
-    // true is refused (ADR 0004); false counts as without it.
+    // The sibling's qualified value shape, applied to the values of ex:p: ex:v conforms to it once it
+    // has an ex:q, so it no longer counts.
     qualifiedValueShapesDisjoint: {
-      shapes: `${A} [sh:path ex:p; sh:qualifiedValueShape [sh:class ex:C]; sh:qualifiedMinCount 1; sh:qualifiedValueShapesDisjoint false].`,
+      shapes: `${A} ex:P1, ex:P2. ex:P1 sh:path ex:p; sh:qualifiedValueShape [sh:class ex:C]; sh:qualifiedMinCount 1; sh:qualifiedValueShapesDisjoint true. ex:P2 sh:path ex:r; sh:qualifiedValueShape [sh:property [sh:path ex:q; sh:minCount 1]].`,
       data: 'ex:a a ex:A; ex:p ex:v. ex:v a ex:C.',
-      deletes: ['v', 'a'],
+      insert: 'ex:v ex:q ex:w.',
       valid: false,
     },
     class: {

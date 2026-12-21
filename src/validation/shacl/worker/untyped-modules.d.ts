@@ -3,6 +3,7 @@
 // and tests/validation/engine-fields.spec.ts checks that the engine's objects still have it.
 declare module 'shacl-engine';
 declare module 'shacl-engine/lib/Context.js';
+declare module 'shacl-engine/lib/Shape.js';
 declare module 'grapoi';
 declare module '@rdfjs/data-model';
 declare module '@rdfjs/dataset';

@@ -316,7 +316,8 @@ describe('the step of a repetition path', () => {
 describe('the reports with repetition paths', () => {
   /**
    * The worker's validation in this process: with grapoi's step, with HD's, or as SHACL Core has
-   * it, with grapoi's step and without the engine's replays of nested validations (#102).
+   * it, with grapoi's step and every nested validation made again, without the replays of the
+   * engine's cache.
    */
   async function report(
     triples: CoreTriple[],
@@ -383,11 +384,9 @@ describe('the reports with repetition paths', () => {
   ];
   const NODES = ['n0', 'n1', 'n2', 'n3', 'n4', 'n5', 'n6'];
 
-  it('are at least as close to SHACL Core as those of grapoi’s evaluation', async () => {
+  it('are those of SHACL Core, as are those of grapoi’s evaluation', async () => {
     let compared = 0,
-      invalid = 0,
-      more = 0,
-      fewer = 0;
+      invalid = 0;
     for (let seed = 1; seed <= 3000; seed++) {
       const next = random(seed);
       const pick = <T>(items: readonly T[]): T => items[Math.floor(next() * items.length)]!;
@@ -411,40 +410,24 @@ describe('the reports with repetition paths', () => {
       }
       compared++;
       if (!grapoi.result!.valid) invalid++;
-      // As multisets: a result of grapoi's report that HD's lacks is one that SHACL Core does not
-      // have, and a result of HD's report that grapoi's lacks is one that SHACL Core has. Each
-      // nested validation that HD's evaluation replays, grapoi's replayed as well.
-      const without = (from: string[], other: string[]) => {
-        const left = [...from];
-        for (const result of other) {
-          const index = left.indexOf(result);
-          if (index >= 0) left.splice(index, 1);
-        }
-        return left;
-      };
-      const [g, h, s] = [results(grapoi), results(hd), results(shacl)];
-      const lost = without(g, h),
-        gained = without(h, g);
-      expect({ seed, lost: without(lost, without(g, s)) }).toEqual({ seed, lost: [] });
-      expect({ seed, gained: without(gained, without(s, g)) }).toEqual({ seed, gained: [] });
-      // A result that differs is of a shape nested at a value that two steps reach.
-      for (const result of [...lost, ...gained])
-        expect(JSON.parse(result).constraintComponent, `seed ${seed}`).toMatch(
-          /#(Node|Or|Not|Xone)ConstraintComponent$/,
-        );
-      if (gained.length) more++;
-      if (lost.length) fewer++;
+      // The worker replays a nested validation with all of its results (#102), so the paths that a
+      // step gives the values decide no report: grapoi's and HD's evaluations both give SHACL
+      // Core's.
+      expect({ seed, hd: results(hd), grapoi: results(grapoi) }).toEqual({
+        seed,
+        hd: results(shacl),
+        grapoi: results(shacl),
+      });
     }
     expect(compared).toBeGreaterThan(2000);
     expect(invalid).toBeGreaterThan(800);
-    expect(more).toBeGreaterThan(20);
-    expect(fewer).toBeGreaterThan(5);
   }, 120_000);
 
   // One of the cases above, by hand: ex:b lacks ex:q, so ex:N fails there, for both property shapes.
-  // grapoi's evaluation validated ex:N at ex:b for the zero-or-more path, a warning, and replayed it
-  // for the one-or-more path without the result of its nested property shape, so the violation was
-  // missing and the data valid.
+  // With grapoi's step the engine validated ex:N at ex:b for the zero-or-more path, a warning, and
+  // replayed it for the one-or-more path without the result of its nested property shape, so the
+  // violation was missing and the data valid. HD's step kept the two apart (#194); since the replay
+  // has every result (#102), both steps report the two.
   it('reports a nested shape for each repetition path that reaches its value', async () => {
     const triples = parse(
       `${N} ${SHAPES[2]} ${SHAPES[1]} ex:a a ex:A; ex:p ex:b. ex:b ex:p ex:a. ex:a ex:q "x".`,
@@ -453,11 +436,12 @@ describe('the reports with repetition paths', () => {
       [...response.result!.errors, ...response.result!.warnings!].map(
         (result) => `${result.severity?.slice(SH.length)} ${result.path} ${result.focusNode}`,
       );
-    expect((await report(triples, 'grapoi')).result!.valid).toBe(true);
-    const hd = await report(triples, 'hd');
-    expect(hd.result!.valid).toBe(false);
-    expect(nested(hd).sort()).toEqual(
-      [`Violation <${EX}p>+ ${EX}a`, `Warning <${EX}p>* ${EX}a`].sort(),
-    );
+    for (const mode of ['grapoi', 'hd'] as const) {
+      const response = await report(triples, mode);
+      expect(response.result!.valid, mode).toBe(false);
+      expect(nested(response).sort(), mode).toEqual(
+        [`Violation <${EX}p>+ ${EX}a`, `Warning <${EX}p>* ${EX}a`].sort(),
+      );
+    }
   });
 });

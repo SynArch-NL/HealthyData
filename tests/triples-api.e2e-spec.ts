@@ -1,13 +1,16 @@
+import { ServiceUnavailableException } from '@nestjs/common';
 import { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { LITERAL_DATATYPES } from '../src/domain/datatypes/literal-datatypes';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
 import { RESERVED_NAMESPACE_MESSAGE } from '../src/infrastructure/onedb-triples/triple-rdf-metadata';
+import { TripleRepository } from '../src/infrastructure/onedb-triples/triple.repository';
 import { storeTripleBelowTheApi } from './stored-triples.helper';
 import { resetOneDbTestData } from './onedb-test-db';
 import { openApiSchemas, undeclaredFields } from './openapi-document.helper';
 import { startTestApp } from './test-app.helper';
+import { t } from './triple-terms.helper';
 
 describe('Triples API', () => {
   let app!: NestFastifyApplication;
@@ -786,6 +789,58 @@ describe('Triples API', () => {
       limit: 50,
       offset: 0,
     });
+  });
+
+  it('reports a best-effort item that committed as a success without its triple when reading it back fails (#272)', async () => {
+    const readBack = vi.spyOn(app.get(TripleRepository), 'findTripleById').mockRejectedValueOnce(
+      new ServiceUnavailableException({
+        code: 'DatabaseUnavailable',
+        message: 'Database is unavailable',
+        retryable: true,
+      }),
+    );
+    const subject = 'https://example.org/Observation/batch-read-back';
+    const status = (value: string) => t(subject, 'https://example.org/hasStatus', value, true);
+
+    try {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/triples/batch',
+        payload: { mode: 'best-effort', items: [status('final'), status('amended')] },
+      });
+
+      expect(response.statusCode).toBe(201);
+      const batch = response.json();
+      expect(batch).toEqual({
+        mode: 'best-effort',
+        total: 2,
+        succeeded: 2,
+        failed: 0,
+        items: [
+          { index: 0, success: true },
+          {
+            index: 1,
+            success: true,
+            triple: expect.objectContaining({
+              object: expect.objectContaining({ rawValue: 'amended' }),
+            }),
+          },
+        ],
+      });
+      // Both committed: the first is read like any other.
+      const stored = await app.inject({
+        method: 'GET',
+        url: '/triples',
+        query: { subjectType: 'uri', subjectValue: subject },
+      });
+      expect(
+        stored
+          .json()
+          .items.map((triple: { object: { rawValue: string } }) => triple.object.rawValue),
+      ).toEqual(['final', 'amended']);
+    } finally {
+      readBack.mockRestore();
+    }
   });
 
   it('accepts Turtle-like RDF terms and stores integer literals through dtInteger', async () => {

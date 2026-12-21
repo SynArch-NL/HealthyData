@@ -558,23 +558,21 @@ export class TripleService {
         continue;
       }
 
+      let tripleId: string;
       try {
-        const tripleId = await this.createValidatedTriple(item.input);
-        succeeded += 1;
-
-        if (includeItems) {
-          resultItems.push({
-            index,
-            success: true,
-            triple: await this.readExpandedTripleById(tripleId),
-          });
-        }
+        tripleId = await this.createValidatedTriple(item.input);
       } catch (error: unknown) {
         resultItems.push({
           index,
           success: false,
           error: toBatchItemError(error),
         });
+        continue;
+      }
+      succeeded += 1;
+
+      if (includeItems) {
+        resultItems.push({ index, success: true, ...(await this.readCommittedItem(tripleId)) });
       }
     }
 
@@ -585,6 +583,20 @@ export class TripleService {
       failed: items.length - succeeded,
       items: resultItems,
     };
+  }
+
+  /**
+   * The triple of a best-effort item that committed, read back after its commit. The item stays a
+   * success when that read fails, without its triple (#272); an unexpected error of HD is logged as
+   * that of a failed item is.
+   */
+  private async readCommittedItem(tripleId: string): Promise<{ triple?: ExpandedTriple }> {
+    try {
+      return { triple: await this.readExpandedTripleById(tripleId) };
+    } catch (error: unknown) {
+      toBatchItemError(error);
+      return {};
+    }
   }
 
   /**

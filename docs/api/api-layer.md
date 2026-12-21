@@ -360,6 +360,8 @@ A batch takes at most `TRIPLE_BATCH_MAX_ITEMS` items (default `250000`, the defa
 
 By default, batch writes return the expanded triple for each successful input. A client that only needs the transaction count can send `includeItems: false`. Successful triple projections are then neither built nor returned; `total`, `succeeded` and `failed` always remain available. In `best-effort`, error items remain available, so partial failures stay traceable. The field is optional and defaults to `true`, which keeps existing clients compatible.
 
+In `best-effort`, `succeeded` counts the items that committed and `failed` the others, as `items` lists them. A best-effort item reads its triple back after its commit; when that read fails, for example with `503` `DatabaseUnavailable`, the item has committed all the same and is a success without `triple`: `{"index":0,"success":true}` (since 2026-12-21, [#272](https://github.com/SynArch-NL/HealthyData/issues/272)). Its triple is stored, and a read of its subject returns it.
+
 ## Exact Replacement With `POST /triples/transaction`
 
 `POST /triples/transaction` deletes exact triples by ID and inserts new ones in one transaction: `{deleteTripleIds, insert, expectedStateHash, dryRun}`. It is meant for managing data and shapes, and requires the `triples:transaction` scope; inserting or deleting a shape triple also requires `shapes:write`, for the dry run as well. Only client credentials grant them: the `x-triple-mutation-token` header was removed (see below).

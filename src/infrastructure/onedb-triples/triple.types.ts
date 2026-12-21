@@ -89,7 +89,11 @@ export interface TripleBatchCreateRequest {
 export interface TripleBatchResultSuccessItem {
   index: number;
   success: true;
-  triple: ExpandedTriple;
+  /**
+   * The triple as stored. Absent from a best-effort item that committed and could not be read back
+   * afterwards (#272).
+   */
+  triple?: ExpandedTriple;
 }
 
 export interface TripleBatchResultFailureItem {

@@ -130,15 +130,15 @@ describe('the datasets of the SHACL validation worker', () => {
   });
 
   // A full validation holds the whole store in the worker's heap, and workerHeapHolds gives the
-  // triples that a heap holds. That holds too for a predicate whose number in the dataset is near
-  // 1,000, which has an index under each of its subjects and objects.
-  it('hold the triples that workerHeapHolds gives for the heap, with a predicate numbered near 1,000', async () => {
+  // triples that a heap holds. That holds too when their predicate is the 998th term of the
+  // dataset, which has an index under each of its subjects and objects (#283).
+  it('hold the triples that workerHeapHolds gives for the heap, with the 998th term of the dataset as predicate', async () => {
     const heap = 256;
     const total = workerHeapHolds(heap);
     const iri = (value: string) => ({ type: 'iri' as const, value });
     const rows: [CoreTriple['subject'], string, CoreTriple['object']][] = [];
-    // 332 triples of three terms each take the numbers 1 to 996: the next subject gets 997, and
-    // its predicate 998.
+    // 332 triples of three terms each are the first 996 terms of the dataset: the next subject is
+    // the 997th, and its predicate the 998th.
     for (let i = 0; i < 332; i++) rows.push([iri(`${EX}w${i}`), `${EX}wp${i}`, iri(`${EX}wo${i}`)]);
     const shape: typeof rows = [
       [iri(`${EX}s0`), RDF_TYPE, iri(`${EX}C`)],

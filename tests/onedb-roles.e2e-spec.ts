@@ -418,6 +418,52 @@ describe('database roles onedb_owner and onedb_api', () => {
     }
   });
 
+  it('removes a password verifier of onedb_api that is not of the standard SCRAM-SHA-256 form, and keeps a standard one, when the role files are applied again', async () => {
+    const verifier = async (): Promise<string | null> =>
+      (
+        await client!.query<{ verifier: string | null }>(
+          "SELECT rolpassword AS verifier FROM pg_authid WHERE rolname = 'onedb_api'",
+        )
+      ).rows[0]?.verifier ?? null;
+    const base64 = (bytes: number, byte: number): string =>
+      Buffer.alloc(bytes, byte).toString('base64');
+    // PostgreSQL keeps a verifier that it is given as it is. These two are not of the standard
+    // form: a SCRAM-SHA-256 verifier with a salt of 32 bytes instead of the 16 that PostgreSQL and
+    // libpq make, and an MD5 verifier, which the pg_hba method scram-sha-256 does not accept.
+    const otherVerifiers = [
+      `SCRAM-SHA-256$4096:${base64(32, 1)}$${base64(32, 2)}:${base64(32, 3)}`,
+      `md5${'0123456789abcdef'.repeat(2)}`,
+    ];
+    try {
+      for (const other of otherVerifiers) {
+        await client!.query(`ALTER ROLE onedb_api PASSWORD '${other}'`);
+        expect(await verifier()).toBe(other);
+
+        for (const file of ROLE_FILES) {
+          await client!.query(sql(file));
+        }
+
+        expect({ other, after: await verifier() }).toEqual({ other, after: null });
+      }
+
+      // A password, from which PostgreSQL makes a verifier of the standard form.
+      await client!.query("ALTER ROLE onedb_api PASSWORD 'roles-e2e-synthetic'");
+      const standard = await verifier();
+      expect(standard).toMatch(/^SCRAM-SHA-256\$/);
+
+      for (const file of ROLE_FILES) {
+        await client!.query(sql(file));
+      }
+
+      expect(await verifier()).toBe(standard);
+    } finally {
+      // The role is the cluster's: its password goes also when the test fails, and when a role
+      // file fails, which leaves the connection in the file's aborted transaction.
+      await client!.query('ROLLBACK');
+      await client!.query('ALTER ROLE onedb_api PASSWORD NULL');
+    }
+  });
+
   it('takes TEMPORARY back when onedb_owner applies the schema file, as a stack does on every start', async () => {
     await client!.query('BEGIN');
     try {

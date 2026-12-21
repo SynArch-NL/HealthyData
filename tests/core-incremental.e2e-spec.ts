@@ -9,7 +9,7 @@ import { CoreValidationService } from '../src/validation/shacl/core-validation.s
 import { UNSUPPORTED_CONSTRUCTS } from '../src/validation/shacl/shacl-constructs';
 import { resetOneDbTestData } from './onedb-test-db';
 import { startTestApp } from './test-app.helper';
-import { iri, t } from './triple-terms.helper';
+import { t } from './triple-terms.helper';
 
 const base = 'https://incremental.e2e/',
   SH = 'http://www.w3.org/ns/shacl#',

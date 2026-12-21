@@ -6,7 +6,7 @@ import { APP_CONFIG } from '../src/config/config.constants';
 import type { AppConfig } from '../src/config/env.schema';
 import { resetOneDbTestData } from './onedb-test-db';
 import { startTestApp } from './test-app.helper';
-import { iri, t } from './triple-terms.helper';
+import { t } from './triple-terms.helper';
 
 const base = 'https://transaction.test/',
   SH = 'http://www.w3.org/ns/shacl#',

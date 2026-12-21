@@ -43,6 +43,10 @@ const runs = new WeakMap<object, Map<string, Promise<readonly EngineResult[]>>>(
  * and the qualified values side by side. Waiting for it never waits for itself: no shape reaches
  * itself, as checkShapes refuses a recursive shape, also through the siblings of a disjoint
  * qualified value shape.
+ *
+ * A validation hands each distinct result on once. Its nested property shapes add their results to
+ * its report, and two of them can reach one shape: their results are then the same, and without
+ * this the results that a shape hands on would double with each level of such nesting.
  */
 async function validateShape(this: EngineShape, context: EngineContext): Promise<EngineContext> {
   let run = runs.get(context.processed);
@@ -51,7 +55,11 @@ async function validateShape(this: EngineShape, context: EngineContext): Promise
   let results = run.get(id);
   if (!results) {
     const own = context.create({ child: true });
-    results = this.shapeValidator.validate(own).then(() => own.report.results);
+    results = this.shapeValidator
+      .validate(own)
+      .then(() =>
+        own.report.results.length > 1 ? [...new Set(own.report.results)] : own.report.results,
+      );
     run.set(id, results);
   }
   // One at a time: a shape can have more results than a call takes arguments.
@@ -209,17 +217,19 @@ export async function validate(
     const counts = (t: Term) =>
       (!subject || nameOf(t) === subject) && (!focusSet || focusSet.has(keyOf(t)));
     const appliedShapeIds: string[] = [];
+    // One result at a time: a report can have more results than a call takes arguments.
     const reportResults: EngineResult[] = [];
+    const append = (results: readonly EngineResult[]) => {
+      for (const result of results) reportResults.push(result);
+    };
     for (const shape of [...validator.shapes.values()]) {
       const targets = (await shape.resolveTargets(targetContext)).terms.filter(counts);
       if (shape.deactivated || targets.length === 0) continue;
       appliedShapeIds.push(nameOf(shape.ptr.term));
       if (focusSet)
-        reportResults.push(
-          ...(await validator.validate({ dataset: data, terms: targets }, [shape.ptr])).results,
-        );
+        append((await validator.validate({ dataset: data, terms: targets }, [shape.ptr])).results);
     }
-    if (!focusSet) reportResults.push(...(await validator.validate({ dataset: data })).results);
+    if (!focusSet) append((await validator.validate({ dataset: data })).results);
     // For one subject (the resolved route), the report and its verdicts are those of that
     // subject.
     const relevant = subject

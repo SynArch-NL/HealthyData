@@ -124,6 +124,8 @@ describe('the datasets of the SHACL validation worker', () => {
     for (const each of [dataset, matched]) {
       expect([...each]).toHaveLength(3);
       expect(Math.min(...indexKeys(each))).toBe(TERM_NUMBER_START + 1);
+      // The bound of V8's dense elements, whatever the start.
+      expect(Math.min(...indexKeys(each))).toBeGreaterThanOrEqual(1024);
     }
   });
 

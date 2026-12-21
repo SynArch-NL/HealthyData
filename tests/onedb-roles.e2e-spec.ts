@@ -112,6 +112,18 @@ async function apiLargeObjectFunctions(client: Client): Promise<string[]> {
   return result.rows.map((row) => row.signature).sort();
 }
 
+/** The settings of onedb_api, for all databases (0) and per database, by the database's OID. */
+async function apiRoleSettings(
+  client: Client,
+): Promise<{ database: string; settings: string[] }[]> {
+  const result = await client.query<{ database: string; settings: string[] }>(
+    `SELECT setdatabase::text AS "database", setconfig AS "settings"
+     FROM pg_db_role_setting WHERE setrole = 'onedb_api'::regrole
+     ORDER BY setdatabase`,
+  );
+  return result.rows;
+}
+
 /** The SQLSTATE of a statement run as `role` inside a transaction that is rolled back, or 'ok'. */
 async function attempt(client: Client, role: string, statement: string): Promise<string> {
   await client.query('BEGIN');
@@ -358,6 +370,53 @@ describe('database roles onedb_owner and onedb_api', () => {
       expect(await attempt(client!, 'onedb_owner', CREATE_TEMP_TABLE)).toBe('ok');
     },
   );
+
+  it('resets the settings of onedb_api, for all databases and per database, when the role files are applied again', async () => {
+    // A role may set defaults for its own sessions, here set by the superuser: one for all
+    // databases, one for this database and one for another database of the cluster. A setting of
+    // another role in a database, and one of a database for every role, stay.
+    const otherSettings = async () =>
+      (
+        await client!.query<{ row: string }>(
+          `SELECT concat_ws(' ', d.datname, r.rolname, s.setconfig::text) AS "row"
+           FROM pg_db_role_setting AS s
+           LEFT JOIN pg_database AS d ON d.oid = s.setdatabase
+           LEFT JOIN pg_roles AS r ON r.oid = s.setrole
+           WHERE s.setrole <> 'onedb_api'::regrole ORDER BY 1`,
+        )
+      ).rows.map(({ row }) => row);
+    try {
+      await client!.query("ALTER ROLE onedb_api SET work_mem = '8MB'");
+      await client!.query(onDatabase('ALTER ROLE onedb_api IN DATABASE %I SET work_mem = 16384'));
+      await client!.query('ALTER ROLE onedb_api IN DATABASE template1 SET work_mem = 32768');
+      await client!.query('ALTER ROLE onedb_owner IN DATABASE template1 SET work_mem = 4096');
+      await client!.query('ALTER DATABASE template1 SET work_mem = 2048');
+      expect(await apiRoleSettings(client!)).toHaveLength(3);
+      const others = await otherSettings();
+      expect(others).toEqual(
+        expect.arrayContaining([
+          'template1 onedb_owner {work_mem=4096}',
+          'template1 {work_mem=2048}',
+        ]),
+      );
+
+      for (const file of ROLE_FILES) {
+        await client!.query(sql(file));
+      }
+
+      expect(await apiRoleSettings(client!)).toEqual([]);
+      expect(await otherSettings()).toEqual(others);
+    } finally {
+      // The roles are the cluster's: their settings are reset also when the test fails, and when a
+      // role file fails, which leaves the connection in the file's aborted transaction.
+      await client!.query('ROLLBACK');
+      await client!.query('ALTER ROLE onedb_api RESET ALL');
+      await client!.query(onDatabase('ALTER ROLE onedb_api IN DATABASE %I RESET ALL'));
+      await client!.query('ALTER ROLE onedb_api IN DATABASE template1 RESET ALL');
+      await client!.query('ALTER ROLE onedb_owner IN DATABASE template1 RESET work_mem');
+      await client!.query('ALTER DATABASE template1 RESET work_mem');
+    }
+  });
 
   it('takes TEMPORARY back when onedb_owner applies the schema file, as a stack does on every start', async () => {
     await client!.query('BEGIN');

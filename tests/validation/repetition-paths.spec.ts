@@ -359,8 +359,9 @@ describe('the reports with repetition paths', () => {
       .map((result) => JSON.stringify(result))
       .sort();
 
-  // A shape that fails only through a nested property shape, which the engine's cache replays as
-  // conforming (#102): the shapes reach it by repetition paths, also beside another step.
+  // A shape that fails only through a nested property shape, which the engine's cache replayed as
+  // conforming until the worker replaced its validation of a shape (#102): the shapes reach it by
+  // repetition paths, also beside another step.
   const N = 'ex:N a sh:NodeShape; sh:property [sh:path ex:q; sh:minCount 1]. ';
   const SHAPES = [
     'ex:S1 sh:targetClass ex:A; sh:property [sh:path [sh:zeroOrMorePath ex:p]; sh:class ex:B].',

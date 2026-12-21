@@ -52,21 +52,35 @@ function isRepetition(
   return true;
 }
 
+// The digest of a term, worked out once for each term object. The mark and the step's sets of nodes
+// use it: paths that share an edge share its terms, so a long IRI is read once, however many paths
+// of the pointer lead through it or end at it.
+const digests = new WeakMap<Term, string>();
+function digestOf(term: Term): string {
+  let digest = digests.get(term);
+  if (digest === undefined) {
+    digest = sha256(keyOf(term));
+    digests.set(term, digest);
+  }
+  return digest;
+}
+
 /**
  * The mark of a step from a pointer: a term made from the step and from every path of the pointer,
- * so that two steps have one mark only when grapoi would give them the same paths.
+ * so that two steps have one mark only when grapoi would give them the same paths. It combines the
+ * digests of the terms, so its text grows with the number of terms on the paths, not their length.
  */
 function markOf(step: PathStep, paths: readonly GraphPath[]): Term {
   const quads = (path: GraphPath) =>
-    [...path.quads()].map((q) => [q.subject, q.predicate, q.object].map(keyOf));
+    [...path.quads()].map((q) => [q.subject, q.predicate, q.object].map(digestOf).join(' '));
   return factory.blankNode(
     sha256(
       JSON.stringify([
         step.quantifier,
         step.start,
         step.end,
-        step.predicates.map(keyOf),
-        paths.map((path) => [keyOf(path.term!), quads(path)]),
+        step.predicates.map(digestOf),
+        paths.map((path) => [digestOf(path.term!), quads(path)]),
       ]),
     ),
   );
@@ -100,7 +114,7 @@ export function takeStep(
   const paths: GraphPath[] = [];
   for (const from of this.ptrs) {
     const node = from.term!,
-      key = keyOf(node);
+      key = digestOf(node);
     const marked = from.extend(
       new Edge({ dataset: from.dataset, start, end, quad: factory.quad(node, mark, node) }),
     );
@@ -121,7 +135,7 @@ export function takeStep(
             null,
           )) {
             const term = quad[end],
-              termKey = keyOf(term);
+              termKey = digestOf(term);
             if (reached.has(termKey)) continue;
             reached.add(termKey);
             const edge: GraphEdge = new Edge({ dataset: from.dataset, start, end, quad });

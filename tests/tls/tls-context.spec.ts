@@ -223,6 +223,39 @@ describe('TLS listener and certificate reload', () => {
     });
   });
 
+  it('tries and logs a broken replacement again when it returns after the served files were restored', async () => {
+    await serve(second);
+    const errors = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    /** Writes `cert` into the certificate file, next to it and then renamed, and checks the files. */
+    const replaceCertificate = (cert: string): boolean => {
+      writeFileSync(`${certFile}.new`, readFileSync(cert));
+      renameSync(`${certFile}.new`, certFile);
+      return service.reload();
+    };
+
+    try {
+      // A certificate with a key that is not its own.
+      expect(replaceCertificate(first.cert)).toBe(false);
+      expect(errors).toHaveBeenCalledTimes(1);
+      // The served files written back: nothing to load and nothing to log.
+      expect(replaceCertificate(second.cert)).toBe(false);
+      expect(errors).toHaveBeenCalledTimes(1);
+      // The same broken files once more: tried and logged again.
+      expect(replaceCertificate(first.cert)).toBe(false);
+      expect(errors).toHaveBeenCalledTimes(2);
+      for (const [line] of errors.mock.calls) {
+        expect(String(line)).toContain('does not belong to the certificate');
+      }
+      // A periodic check of the same broken files still logs once.
+      expect(service.reload()).toBe(false);
+      expect(errors).toHaveBeenCalledTimes(2);
+      expect(service.current()?.fingerprint).toBe(second.fingerprint);
+    } finally {
+      // The served files back, for the tests that follow.
+      install(second);
+    }
+  });
+
   it('logs a replacement it cannot load or apply on one line, with its error escaped and cut', () => {
     const target = { setSecureContext: vi.fn() };
     const other = new TlsContextService(config);

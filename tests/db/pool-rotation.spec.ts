@@ -275,6 +275,32 @@ describe('database pool rotation on a renewed client certificate', () => {
     expect(fake.pools).toHaveLength(2);
   });
 
+  it('tries and logs replaced files that cannot be loaded again when they return after the files in use were restored', async () => {
+    /** Writes `cert` into the certificate file, next to it and then renamed, and checks the files. */
+    const replaceCertificate = (cert: string): Promise<boolean> => {
+      writeFileSync(`${certFile}.new`, readFileSync(cert));
+      renameSync(`${certFile}.new`, certFile);
+      return service.reload();
+    };
+
+    // The renewed certificate with the old key: they do not belong together.
+    expect(await replaceCertificate(renewed.cert)).toBe(false);
+    expect(errors).toHaveBeenCalledTimes(1);
+    // The files in use written back: nothing to load and nothing to log.
+    expect(await replaceCertificate(first.cert)).toBe(false);
+    expect(errors).toHaveBeenCalledTimes(1);
+    // The same files that cannot be loaded once more: tried and logged again.
+    expect(await replaceCertificate(renewed.cert)).toBe(false);
+    expect(errors).toHaveBeenCalledTimes(2);
+    for (const [line] of errors.mock.calls) {
+      expect(String(line)).toContain('does not belong to the certificate');
+    }
+    // A periodic check of the same files still logs once.
+    expect(await service.reload()).toBe(false);
+    expect(errors).toHaveBeenCalledTimes(2);
+    expect(fake.pools).toHaveLength(1);
+  });
+
   it('keeps the current pool when the new one cannot connect, and tries again', async () => {
     install(renewed);
     fake.FakePool.failNextQuery = new Error('certificate authentication failed for user "onedb"');

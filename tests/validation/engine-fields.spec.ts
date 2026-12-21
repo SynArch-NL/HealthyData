@@ -1,9 +1,11 @@
+import datasets from '@rdfjs/dataset';
 import { Parser } from 'n3';
 import { describe, expect, it } from 'vitest';
 
 import { SHACL_NAMESPACE as SH } from '../../src/validation/shacl/shacl.constants';
 import {
   type ConstraintContext,
+  type DatasetCore,
   Edge,
   type EngineContext,
   type EngineResult,
@@ -35,7 +37,7 @@ import { contextId } from '../../src/validation/shacl/worker/report';
 // not in a validation (#141). Each table lists every field of its interface: one added to the
 // interface without a line here fails the type check.
 
-type Kind = 'array' | 'boolean' | 'function' | 'object' | 'string' | 'term';
+type Kind = 'array' | 'boolean' | 'function' | 'number' | 'object' | 'string' | 'term';
 /** The kind of a field; with `?`, it may be undefined or null, but must be set on one object at least. */
 type Field = Kind | `${Kind}?`;
 
@@ -52,6 +54,10 @@ const FACTORY = {
   quad: 'function',
   dataset: 'function',
 } as const satisfies Record<keyof Factory, Field>;
+const DATASET = {
+  _id: 'number',
+  add: 'function',
+} as const satisfies Record<keyof DatasetCore, Field>;
 const PTR = {
   term: 'term?',
   terms: 'array',
@@ -202,6 +208,8 @@ describe('the objects of shacl-engine', () => {
     const nested = results.flatMap((result) => result.results);
 
     expectFields('factory', [factory], FACTORY);
+    // The package's own dataset: the worker's datasets are of a subclass that sets its _id.
+    expectFields('dataset', [datasets.dataset(quads(SHAPES))], DATASET);
     expectFields('validator', [validator], VALIDATOR);
     expect(typeof validator.shapes.values).toBe('function');
     expectFields('shape', shapes, SHAPE);

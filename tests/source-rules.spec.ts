@@ -368,6 +368,7 @@ describe('The rules for the code of src/', () => {
           console.log();
           logger.error(\`n \${shown(status)} \${[status, error.message].map((part) => escapeLogText(String(part))).join()}\`, errors.map(stackForLog).join());
           logger.error(\`n \${escapeLogText(boundedText(error.message))}\`, stackForLog(error));
+          logger.error('q', stackForLog(error, 4096));
           logger.error(\`o \${line('status', String(status))} \${error.message.length} \${error.name}\`);
           const escaped = escapeLogText(text(error));
           logger.error(\`p \${escaped}\`);

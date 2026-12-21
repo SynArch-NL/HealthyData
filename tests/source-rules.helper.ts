@@ -664,16 +664,17 @@ export function unescapedErrorsInLogs(source: Source): string[] {
           ts.TypeFlags.Null),
     );
   };
-  /** What a function of src/ returns for parameters with these values. With a second argument, escapeLogText keeps line breaks. */
+  /** What a function of src/ returns for parameters with these values. With a second argument, escapeLogText keeps line breaks; that of stackForLog is the bound of its first line. */
   const enter = (
     fn: ts.FunctionLikeDeclaration,
     argumentCount: number,
     values: ReadonlyArray<{ held: string[]; written: string[] }>,
     scope: Scope,
   ): string[] => {
+    const name = fn.name?.getText() ?? '';
     if (
-      argumentCount === 1 &&
-      ESCAPING.has(fn.name?.getText() ?? '') &&
+      (argumentCount === 1 || name === 'stackForLog') &&
+      ESCAPING.has(name) &&
       pathOf(fn.getSourceFile().fileName) === LOG_TEXT
     )
       return [];

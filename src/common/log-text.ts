@@ -16,8 +16,11 @@ export function hasDisguisingCharacter(text: string): boolean {
 /** The most characters a caller-chosen text keeps in a log line. */
 export const LOG_TEXT_MAX_LENGTH = 256;
 
-/** The most characters of a stack whose first line cannot be told apart from its frames. */
-const UNSPLIT_STACK_MAX_LENGTH = 4096;
+/**
+ * The most characters of a stack whose first line cannot be told apart from its frames, and of a
+ * text that HD and its configuration wrote, not a caller.
+ */
+export const LONG_LOG_TEXT_MAX_LENGTH = 4096;
 
 function escaped(character: string): string {
   return Array.from(
@@ -54,17 +57,24 @@ export function boundedText(text: string, maxLength = LOG_TEXT_MAX_LENGTH): stri
  * refused, for example), so that line is bounded and escaped completely, line feeds included; only
  * the frames below it keep their line breaks. A stack that does not begin with that line (its name
  * or message changed after it was captured) is escaped completely and bounded as a whole.
+ * `headerMaxLength` bounds the first line: longer only for a message that no caller wrote.
  */
-export function stackForLog(error: unknown): string | undefined {
+export function stackForLog(
+  error: unknown,
+  headerMaxLength = LOG_TEXT_MAX_LENGTH,
+): string | undefined {
   if (!(error instanceof Error) || typeof error.stack !== 'string') {
     return undefined;
   }
   const { stack } = error;
   const header = Error.prototype.toString.call(error);
   if (header !== '' && stack.startsWith(header)) {
-    return escapeLogText(boundedText(header)) + escapeLogText(stack.slice(header.length), true);
+    return (
+      escapeLogText(boundedText(header, headerMaxLength)) +
+      escapeLogText(stack.slice(header.length), true)
+    );
   }
-  return escapeLogText(boundedText(stack, UNSPLIT_STACK_MAX_LENGTH));
+  return escapeLogText(boundedText(stack, LONG_LOG_TEXT_MAX_LENGTH));
 }
 
 /**

@@ -264,11 +264,13 @@ export function parseEnv(env: NodeJS.ProcessEnv): AppConfig {
 
 /**
  * The triples a full validation can hold in a worker heap of `heapMb` MiB, with a margin of 25%.
- * Measured on 2026-12-19 (#151, `docs/commits/2026-12-19-request-bounds.md`): a full validation
- * takes about 58 MiB plus 3.1 KiB per triple, so about 330 triples per MiB above the base.
+ * Measured again for #283 (`docs/commits/2026-12-20-worker-dataset-sparse-indexes.md`): a full
+ * validation of synthetic data took about 18 MiB plus 1.9 KiB per triple for resources of twelve
+ * classes, and about 28 MiB plus 2.26 KiB for triples of one predicate that each have a subject of
+ * their own. 2.26 KiB is about 450 triples per MiB above the base, 362 with the margin.
  */
 export function workerHeapHolds(heapMb: number): number {
-  return Math.max(0, Math.floor((heapMb - 64) * 265));
+  return Math.max(0, Math.floor((heapMb - 64) * 362));
 }
 
 /** Settings that are allowed but deserve a line in the log at startup. */
@@ -334,7 +336,7 @@ export function configurationWarnings(config: AppConfig): string[] {
   const holds = workerHeapHolds(config.SHACL_WORKER_MAX_OLD_GENERATION_MB);
   if (config.SHACL_MAX_DATA_TRIPLES > holds) {
     // The largest heap the schema takes cannot hold more than workerHeapHolds(65536).
-    const needed = Math.ceil(config.SHACL_MAX_DATA_TRIPLES / 265) + 64;
+    const needed = Math.ceil(config.SHACL_MAX_DATA_TRIPLES / 362) + 64;
     const advice =
       needed <= 65536
         ? `Set SHACL_WORKER_MAX_OLD_GENERATION_MB to at least ${needed}, or lower SHACL_MAX_DATA_TRIPLES.`

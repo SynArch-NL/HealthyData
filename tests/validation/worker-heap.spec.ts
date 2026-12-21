@@ -28,11 +28,11 @@ describe('heap of the SHACL validation worker', () => {
     ).toBe(2048);
   });
 
-  // #151: measured, a full validation takes about 58 MiB plus 3.1 KiB per triple; the warning keeps
-  // a margin of 25%.
+  // #283: measured, a full validation takes up to about 28 MiB plus 2.26 KiB per triple; the
+  // warning keeps a margin of 25%.
   it('warns at start when the triple limit is more than the heap holds with a margin', () => {
-    expect(workerHeapHolds(1024)).toBe(254_400);
-    expect(workerHeapHolds(2048)).toBe(525_760);
+    expect(workerHeapHolds(1024)).toBe(347_520);
+    expect(workerHeapHolds(2048)).toBe(718_208);
     const heapWarnings = (env: Record<string, string>) =>
       configurationWarnings(parseEnv({ ...TEST_ENV, ...env })).filter((warning) =>
         warning.startsWith('SHACL_MAX_DATA_TRIPLES='),
@@ -40,28 +40,28 @@ describe('heap of the SHACL validation worker', () => {
 
     expect(heapWarnings({})).toEqual([]);
     expect(heapWarnings({ SHACL_WORKER_MAX_OLD_GENERATION_MB: '512' })).toEqual([
-      'SHACL_MAX_DATA_TRIPLES=250000 is more than a worker heap of 512 MiB holds with a margin (about 118720 triples): a full validation of a store that size can run out of the heap. Set SHACL_WORKER_MAX_OLD_GENERATION_MB to at least 1008, or lower SHACL_MAX_DATA_TRIPLES.',
+      'SHACL_MAX_DATA_TRIPLES=250000 is more than a worker heap of 512 MiB holds with a margin (about 162176 triples): a full validation of a store that size can run out of the heap. Set SHACL_WORKER_MAX_OLD_GENERATION_MB to at least 755, or lower SHACL_MAX_DATA_TRIPLES.',
     ]);
     expect(
       heapWarnings({
-        SHACL_WORKER_MAX_OLD_GENERATION_MB: '1008',
+        SHACL_WORKER_MAX_OLD_GENERATION_MB: '755',
         SHACL_MAX_DATA_TRIPLES: '250000',
       }),
     ).toEqual([]);
-    expect(heapWarnings({ SHACL_MAX_DATA_TRIPLES: '254401' })).toHaveLength(1);
+    expect(heapWarnings({ SHACL_MAX_DATA_TRIPLES: '347521' })).toHaveLength(1);
     // Above what the largest heap holds, only a lower limit helps.
-    expect(workerHeapHolds(65536)).toBe(17_350_080);
+    expect(workerHeapHolds(65536)).toBe(23_700_864);
     expect(
       heapWarnings({
-        SHACL_MAX_DATA_TRIPLES: '17350080',
+        SHACL_MAX_DATA_TRIPLES: '23700864',
         SHACL_WORKER_MAX_OLD_GENERATION_MB: '65536',
       }),
     ).toEqual([]);
-    expect(heapWarnings({ SHACL_MAX_DATA_TRIPLES: '20000000' })[0]).toMatch(
+    expect(heapWarnings({ SHACL_MAX_DATA_TRIPLES: '30000000' })[0]).toMatch(
       /run out of the heap\. Lower SHACL_MAX_DATA_TRIPLES\.$/,
     );
-    expect(heapWarnings({ SHACL_MAX_DATA_TRIPLES: '17000000' })[0]).toMatch(
-      /Set SHACL_WORKER_MAX_OLD_GENERATION_MB to at least 64215, or lower/,
+    expect(heapWarnings({ SHACL_MAX_DATA_TRIPLES: '23000000' })[0]).toMatch(
+      /Set SHACL_WORKER_MAX_OLD_GENERATION_MB to at least 63600, or lower/,
     );
     expect(
       heapWarnings({ SHACL_WORKER_MAX_OLD_GENERATION_MB: '512', SHACL_MAX_DATA_TRIPLES: '100000' }),

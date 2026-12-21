@@ -241,13 +241,15 @@ Defaults: 30 seconds of engine execution per mutation, 5 minutes for an audit,
 250,000 stored triples and a worker heap limit of 1,024 MiB.
 All four are configurable through the SHACL environment variables; the heap through
 `SHACL_WORKER_MAX_OLD_GENERATION_MB`. A full validation holds the whole dataset in the
-worker's memory: about 58 MiB plus 3.1 KiB per triple, measured on synthetic data. 1,024 MiB
-holds about 320,000 triples and 2,048 MiB about 660,000, so a higher `SHACL_MAX_DATA_TRIPLES`
-needs a larger heap. HD warns at start when `SHACL_MAX_DATA_TRIPLES` is above
-(heap − 64) × 265, which keeps a margin of 25%; the defaults are within it. In the default mode the
-limit bounds the whole store: above it every validated write answers `503`
-`ValidationResourceLimit`. Memory is needed beyond the worker's heap as well: at 250,000 triples
-and the default heap, the worker's process peaked at about 1,045 MiB and HD's own at about 360 MiB.
+worker's memory, measured on synthetic data: about 18 MiB plus 1.9 KiB per triple for resources
+of twelve classes, and about 28 MiB plus 2.26 KiB for triples of one predicate that each have a
+subject of their own. 1,024 MiB held about 520,000 triples of the first data and 2,048 MiB about
+1,050,000, so a higher `SHACL_MAX_DATA_TRIPLES` needs a larger heap. HD warns at start when
+`SHACL_MAX_DATA_TRIPLES` is above (heap − 64) × 362, which keeps a margin of 25% on 2.26 KiB per
+triple; the defaults are within it. In the default mode the limit bounds the whole store: above
+it every validated write answers `503` `ValidationResourceLimit`. Memory is needed beyond the
+worker's heap as well: at 250,000 triples and the default heap, the worker's process peaked at
+about 750 MiB and HD's own at about 360 MiB.
 `GET /validation/capabilities` reports all four under `limits`
 (`workerMaxOldGenerationMb` for the heap), and the report limit as `maxReportResults`.
 

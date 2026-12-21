@@ -1,6 +1,6 @@
 # Stored terms outside the IRI rules
 
-Since [ADR 0009](../architecture/adr-0009-subjects-and-predicates-are-iris.md), HD writes a triple only when its subject and predicate are IRIs, and takes an IRI only when it follows the IRI grammar of that decision. What an older HD stored, or SQL outside the API, stays where it is. HD reads it, returns it, validates it and deletes it, and the `rdfTerm` of such an IRI, and each IRI in the `path` of a validation report, escapes the characters that would end it. The two queries below list it, so that whoever owns the data can handle it.
+Since [ADR 0009](../architecture/adr-0009-subjects-and-predicates-are-iris.md), HD writes a triple only when its subject and predicate are IRIs, and takes an IRI only when it follows the IRI grammar of that decision. What an older HD stored, or SQL outside the API, stays where it is. HD reads it, returns it, validates it and deletes it, and the `rdfTerm` of such an IRI, and each IRI in the `path` of a validation report, percent-encodes the characters that the grammar refuses: those that would end it, and those that would change how it is displayed. The two queries below list it, so that whoever owns the data can handle it.
 
 They only read. Run them in `psql` as `onedb_owner` ([`erasing-values.md`](erasing-values.md), step 1) or as any role that may read the tables.
 

@@ -8,6 +8,7 @@ import {
   type EngineValidator,
   factory,
   identifyContexts,
+  type NodePtr,
   PathList,
   replaceShapeValidation,
   replaceStep,
@@ -140,6 +141,82 @@ function compilePattern(shape: EngineShape): CompiledConstraint {
   };
 }
 
+// sh:qualifiedValueShape in place of the engine's, which works out the sibling shapes of a disjoint
+// one again for each focus node, a walk over all property shapes of its parents: here once for each
+// shape, as the engine finds them (SHACL 4.7.3). The rest is the engine's, as it runs with details:
+// the count, the results of the value shape and of the siblings for each value, and the values and
+// the siblings validated side by side (ADR 0006).
+export function compileQualifiedValueShape(shape: EngineShape): CompiledConstraint {
+  const iri = (name: string) => factory.namedNode(SH + name);
+  const parameter = (name: string) => shape.ptr.out([iri(name)]).term;
+  const count = (name: string) => {
+    const term = parameter(name);
+    return term ? parseInt(term.value) : null;
+  };
+  const valueShape = shape.validator.shape(shape.ptr.out([iri('qualifiedValueShape')]));
+  const disjoint = ['true', '1'].includes(parameter('qualifiedValueShapesDisjoint')?.value ?? '');
+  const maxCount = count('qualifiedMaxCount'),
+    minCount = count('qualifiedMinCount');
+  const own = toNT(valueShape.ptr.term);
+  let siblings: EngineShape[] | undefined;
+  const siblingsOf = () =>
+    (siblings ??= disjoint
+      ? [
+          ...new Set(
+            shape.ptr
+              .in([iri('property')])
+              .out([iri('property')])
+              .out([iri('qualifiedValueShape')])
+              .terms.filter((term) => toNT(term) !== own)
+              .map((term) => shape.validator.shape(shape.ptr.node([term]))),
+          ),
+        ]
+      : []);
+  const args = { qualifiedValueShape: valueShape.ptr.term, qualifiedValueShapesDisjoint: disjoint };
+  return {
+    property: async (context) => {
+      const siblingShapes = siblingsOf();
+      const resultsDeep: EngineResult[][] = [];
+      const reportOf = async (of: EngineShape, value: NodePtr) =>
+        (await of.validate(context.create({ child: true, focusNode: value, value }))).report;
+      const counted = await Promise.all(
+        [...context.values].map(async (value) => {
+          const report = await reportOf(valueShape, value);
+          resultsDeep.push(report.results);
+          if (!report.conforms) return false;
+          if (siblingShapes.length === 0) return true;
+          const reports = await Promise.all(
+            siblingShapes.map((sibling) => reportOf(sibling, value)),
+          );
+          resultsDeep.push(reports.flatMap((each) => each.results));
+          return !reports.some((each) => each.conforms);
+        }),
+      );
+      const number = counted.filter(Boolean).length;
+      if (maxCount !== null)
+        context.test(number <= maxCount, iri('QualifiedMaxCountConstraintComponent'), {
+          args: { qualifiedMaxCount: maxCount, ...args },
+          message: [
+            factory.literal(
+              'More than {$qualifiedMaxCount} values have shape {$qualifiedValueShape}',
+            ),
+          ],
+          results: resultsDeep.flat(),
+        });
+      if (minCount !== null)
+        context.test(number >= minCount, iri('QualifiedMinCountConstraintComponent'), {
+          args: { qualifiedMinCount: minCount, ...args },
+          message: [
+            factory.literal(
+              'Less than {$qualifiedMinCount} values have shape {$qualifiedValueShape}',
+            ),
+          ],
+          results: resultsDeep.flat(),
+        });
+    },
+  };
+}
+
 /**
  * Validates `request` and sends the answer: the result, the refusal of the shapes
  * (`InvalidShapesGraph`), the end of a validation whose paths followed more edges than its bound
@@ -203,6 +280,7 @@ export async function validate(
           [factory.namedNode(SH + 'pattern'), compilePattern],
           [factory.namedNode(SH + 'in'), compileIn],
           [factory.namedNode(SH + 'languageIn'), compileLanguageIn],
+          [factory.namedNode(SH + 'qualifiedValueShape'), compileQualifiedValueShape],
         ],
       });
       cachedHash = hash;

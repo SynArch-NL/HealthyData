@@ -175,8 +175,10 @@ describe('the replays of a shape that a validation reaches again', () => {
 
   // The worker replaces the engine's Shape.prototype.validate, and checkShapes refuses the shapes
   // that would make a validation of a shape wait for itself, by the constraints that validate other
-  // shapes. An update of the engine that changes one of these files has to be looked at again; the
-  // contexts are Context.js, which report-contract.spec.ts holds to its hash.
+  // shapes. The worker's sh:qualifiedValueShape is the engine's of validations/shape.js, but for when
+  // it works out the siblings (qualified-value-shapes.spec.ts). An update of the engine that changes
+  // one of these files has to be looked at again; the contexts are Context.js, which
+  // report-contract.spec.ts holds to its hash.
   it('replaces a method of the engine that is as it was when it was replaced', () => {
     const hash = (file: string) =>
       createHash('sha256')

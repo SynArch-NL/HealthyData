@@ -29,6 +29,7 @@ import {
   type Term,
   toNT,
   Validator,
+  type ValuesContext,
 } from '../../src/validation/shacl/worker/engine';
 import { contextId } from '../../src/validation/shacl/worker/report';
 
@@ -65,6 +66,7 @@ const PTR = {
   terms: 'array',
   value: 'string?',
   out: 'function',
+  in: 'function',
   node: 'function',
   list: 'function',
   executeAll: 'function',
@@ -101,7 +103,9 @@ const SHAPE = {
   deactivated: 'boolean?',
   message: 'array',
   shapeValidator: 'object',
+  validator: 'object',
   resolveTargets: 'function',
+  validate: 'function',
 } as const satisfies Record<keyof EngineShape, Field>;
 const SHAPE_VALIDATOR = {
   validate: 'function',
@@ -128,11 +132,17 @@ const CONTEXT = {
 } as const satisfies Record<keyof EngineContext, Field>;
 const REPORT = {
   results: 'array',
+  conforms: 'boolean',
 } as const satisfies Record<keyof EngineReport, Field>;
 const CONSTRAINT_CONTEXT = {
   valueOrNode: 'object',
   test: 'function',
 } as const satisfies Record<keyof ConstraintContext, Field>;
+const VALUES_CONTEXT = {
+  values: 'object',
+  create: 'function',
+  test: 'function',
+} as const satisfies Record<keyof ValuesContext, Field>;
 
 function kindOf(value: unknown): string {
   if (Array.isArray(value)) return 'array';
@@ -164,7 +174,8 @@ const SHAPES = `
   @prefix ex: <${EX}>.
   ex:S sh:targetNode ex:a; sh:node ex:N; sh:property ex:P.
   ex:N sh:class ex:C.
-  ex:P sh:path ex:p; sh:minCount 3; sh:pattern "^z"; sh:in ( "x"@en ex:v ); sh:message "A message".
+  ex:P sh:path ex:p; sh:minCount 3; sh:pattern "^z"; sh:in ( "x"@en ex:v ); sh:message "A message";
+    sh:qualifiedValueShape ex:N; sh:qualifiedMinCount 1.
   ex:D sh:targetNode ex:a; sh:deactivated true; sh:class ex:C.
   ex:a ex:p "y"@en, ex:v.
 `;
@@ -189,6 +200,7 @@ describe('the objects of shacl-engine', () => {
       return contextId.call(this, options);
     });
     const constraintContexts: ConstraintContext[] = [];
+    const valuesContexts: ValuesContext[] = [];
     const compiled: EngineShape[] = [];
     const dataset = factory.dataset(quads(SHAPES));
     const validator = new Validator(dataset, {
@@ -211,6 +223,15 @@ describe('the objects of shacl-engine', () => {
               },
             };
           },
+        ],
+        // And sh:qualifiedValueShape, a validation of the values together.
+        [
+          factory.namedNode(`${SH}qualifiedValueShape`),
+          () => ({
+            property: async (context) => {
+              valuesContexts.push(context);
+            },
+          }),
         ],
       ],
     });
@@ -270,6 +291,7 @@ describe('the objects of shacl-engine', () => {
       REPORT,
     );
     expectFields('constraint context', constraintContexts, CONSTRAINT_CONTEXT);
+    expectFields('values context', valuesContexts, VALUES_CONTEXT);
     expectFields(
       // A literal, which has all four.
       'literal',
@@ -287,6 +309,30 @@ describe('the objects of shacl-engine', () => {
     expect(child.report.results).toEqual([]);
     expect(child.processed).toBe(contexts[0]!.processed);
     expect(child.id()).toBe(contexts[0]!.id());
+
+    // What the worker's sh:qualifiedValueShape does with them (worker/validate.ts): find the parents
+    // of a property shape and a shape for a pointer, and validate a shape at each value, in a context
+    // with a report of its own, which conforms or not.
+    const property = [...validator.shapes.values()].find((shape) => shape.ptr.value === `${EX}P`)!;
+    expect(property.ptr.in([factory.namedNode(`${SH}property`)]).terms.map(toNT)).toEqual([
+      `<${EX}S>`,
+    ]);
+    const node = property.validator.shape(property.ptr.node([factory.namedNode(`${EX}N`)]));
+    expect(node.ptr.value).toBe(`${EX}N`);
+    expect(property.validator.shape(property.ptr.node([factory.namedNode(`${EX}N`)]))).toBe(node);
+    const values = [...valuesContexts[0]!.values];
+    expect(values.map((value) => toNT(value.term)).sort()).toEqual([`"y"@en`, `<${EX}v>`]);
+    const valueContext = valuesContexts[0]!.create({
+      child: true,
+      focusNode: values[0]!,
+      value: values[0]!,
+    });
+    expect(valueContext.report.results).toEqual([]);
+    const report = (await node.validate(valueContext)).report;
+    expect(report.results.map((result) => result.constraintComponent.value)).toEqual([
+      `${SH}ClassConstraintComponent`,
+    ]);
+    expect(report.conforms).toBe(false);
 
     // What the worker does with them: the targets, a path from the focus node, a list, a message.
     expect(targets.flatMap((target) => target.terms.map(toNT))).toContain(`<${EX}a>`);

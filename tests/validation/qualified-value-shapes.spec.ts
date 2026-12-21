@@ -1,0 +1,181 @@
+import { Parser, type Term as N3Term } from 'n3';
+import { compileQualifiedShape } from 'shacl-engine/lib/validations/shape.js';
+import { describe, expect, it, vi } from 'vitest';
+
+import type { CoreTriple } from '../../src/validation/shacl/core-dataset';
+import {
+  type CompiledConstraint,
+  type EngineResult,
+  type EngineShape,
+  factory,
+  PathList,
+  type Ptr,
+  type Quad,
+  type Term,
+  toNT,
+  Validator,
+} from '../../src/validation/shacl/worker/engine';
+import type { WorkerResponse } from '../../src/validation/shacl/worker/protocol';
+import { compileQualifiedValueShape, validate } from '../../src/validation/shacl/worker/validate';
+
+// The worker's sh:qualifiedValueShape works out the sibling shapes of a disjoint qualified value
+// shape once for each shape, where the engine's works them out again at each focus node (ADR 0006).
+// The rest is the engine's: both give the same results, in the same order.
+
+const EX = 'https://qualified.test/';
+const SH = 'http://www.w3.org/ns/shacl#';
+const prefixes = `@prefix ex: <${EX}>. @prefix sh: <${SH}>. `;
+
+/** Turtle as the engine's quads. */
+function quads(turtle: string): Quad[] {
+  const term = (t: N3Term): Term =>
+    t.termType === 'Literal'
+      ? factory.literal(t.value, t.language || term(t.datatype))
+      : t.termType === 'BlankNode'
+        ? factory.blankNode(t.value)
+        : factory.namedNode(t.value);
+  return new Parser()
+    .parse(prefixes + turtle)
+    .map((q) => factory.quad(term(q.subject), term(q.predicate), term(q.object)));
+}
+
+function random(seed: number) {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let value = state;
+    value = Math.imul(value ^ (value >>> 15), value | 1);
+    value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
+    return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** A result with its nested results, as a comparable value: terms in N-Triples. */
+const shown = (result: EngineResult): unknown => [
+  result.constraintComponent.value,
+  toNT(result.focusNode.term),
+  toNT(result.shape.ptr.term),
+  result.value ? toNT(result.value.term) : null,
+  result.severity.value,
+  JSON.stringify(result.args, (_key, value) =>
+    (value as Term | null)?.termType ? toNT(value as Term) : value,
+  ),
+  result.results.map(shown),
+];
+
+describe("the worker's sh:qualifiedValueShape", () => {
+  // ex:N fails through its nested property shape, ex:M through it or its class. Disjoint and plain
+  // qualified value shapes, siblings that are named or blank, a property shape that two parents
+  // share, under a nested shape and an inverse path.
+  const NESTED =
+    'ex:N sh:property [sh:path ex:q; sh:minCount 1]. ex:M sh:class ex:B; sh:property [sh:path ex:r; sh:maxCount 1]. ';
+  const SHAPES = [
+    'ex:S1 sh:targetClass ex:A; sh:property ex:P1, ex:P2, ex:P3. ex:P1 sh:path ex:p; sh:qualifiedValueShape ex:N; sh:qualifiedMaxCount 1; sh:qualifiedValueShapesDisjoint true. ex:P2 sh:path ex:p; sh:qualifiedValueShape ex:M; sh:qualifiedMinCount 1; sh:qualifiedValueShapesDisjoint true. ex:P3 sh:path ex:p; sh:qualifiedValueShape [sh:class ex:C]; sh:qualifiedMaxCount 0.',
+    'ex:S2 sh:targetClass ex:B; sh:property ex:P1, ex:P4. ex:P4 sh:path ex:p; sh:qualifiedValueShape [sh:class ex:A]; sh:qualifiedMinCount 1; sh:qualifiedValueShapesDisjoint true.',
+    'ex:S3 sh:targetClass ex:C; sh:property [sh:path ex:p; sh:node ex:H]. ex:H sh:property ex:P5, ex:P6. ex:P5 sh:path ex:r; sh:qualifiedValueShape ex:N; sh:qualifiedMinCount 1; sh:qualifiedValueShapesDisjoint true. ex:P6 sh:path ex:r; sh:qualifiedValueShape ex:M; sh:qualifiedMaxCount 1; sh:qualifiedValueShapesDisjoint false.',
+    'ex:S4 sh:targetClass ex:A; sh:property ex:P7, ex:P8. ex:P7 sh:path [sh:inversePath ex:p]; sh:qualifiedValueShape [sh:class ex:B]; sh:qualifiedMinCount 1; sh:qualifiedValueShapesDisjoint true. ex:P8 sh:path [sh:inversePath ex:p]; sh:qualifiedValueShape ex:N; sh:qualifiedMaxCount 0; sh:qualifiedValueShapesDisjoint true.',
+    'ex:S5 sh:targetSubjectsOf ex:r; sh:property [sh:path ex:r; sh:qualifiedValueShape ex:M; sh:qualifiedMinCount 1; sh:qualifiedMaxCount 2].',
+  ];
+  const NODES = ['n0', 'n1', 'n2', 'n3', 'n4', 'n5'];
+
+  async function results(dataset: ReturnType<typeof factory.dataset>, compile: unknown) {
+    const validator = new Validator(dataset, {
+      factory,
+      details: true,
+      validations: [
+        [
+          factory.namedNode(SH + 'qualifiedValueShape'),
+          compile as (shape: EngineShape) => CompiledConstraint,
+        ],
+      ],
+    });
+    return (await validator.validate({ dataset })).results.map(shown);
+  }
+
+  it("gives the results of the engine's, in the same order", async () => {
+    let failing = 0;
+    for (let seed = 1; seed <= 600; seed++) {
+      const next = random(seed);
+      const pick = <T>(items: readonly T[]): T => items[Math.floor(next() * items.length)]!;
+      const shapes = new Set(
+        Array.from({ length: 1 + Math.floor(next() * 3) }, () => pick(SHAPES)),
+      );
+      const data = Array.from({ length: 4 + Math.floor(next() * 14) }, () => {
+        const kind = next(),
+          subject = 'ex:' + pick(NODES);
+        if (kind < 0.3) return `${subject} a ex:${pick(['A', 'B', 'C'])}.`;
+        if (kind < 0.5) return `${subject} ex:q ex:${pick(NODES)}.`;
+        return `${subject} ex:${pick(['p', 'p', 'r'])} ex:${pick(NODES)}.`;
+      });
+      const dataset = factory.dataset(quads(`${NESTED}${[...shapes].join(' ')} ${data.join(' ')}`));
+      const engine = await results(dataset, compileQualifiedShape);
+      expect({ seed, results: await results(dataset, compileQualifiedValueShape) }).toEqual({
+        seed,
+        results: engine,
+      });
+      if (
+        engine.some((result) =>
+          (result as string[])[0]!.endsWith('QualifiedMinCountConstraintComponent'),
+        )
+      )
+        failing++;
+    }
+    expect(failing).toBeGreaterThan(100);
+  }, 60_000);
+
+  it('works out the sibling shapes of each disjoint shape once', async () => {
+    const siblings = 10,
+      focusNodes = 50;
+    let turtle = `ex:S sh:targetClass ex:A; sh:property ${Array.from({ length: siblings }, (_, i) => `ex:P${i}`).join(', ')}. `;
+    for (let i = 0; i < siblings; i++)
+      turtle += `ex:P${i} sh:path ex:p; sh:qualifiedValueShape [sh:class ex:C${i}]; sh:qualifiedMaxCount 1; sh:qualifiedValueShapesDisjoint true. `;
+    for (let k = 0; k < focusNodes; k++)
+      turtle += `ex:a${k} a ex:A; ex:p ex:v${k}. ex:v${k} a ex:C${k % siblings}. `;
+    const triples = new Parser().parse(prefixes + turtle).map(
+      (q, i): CoreTriple => ({
+        id: String(i + 1),
+        subject: {
+          type: 'iri',
+          value:
+            q.subject.termType === 'BlankNode' ? 'urn:skolem:' + q.subject.value : q.subject.value,
+        },
+        predicate: { type: 'iri', value: q.predicate.value },
+        object:
+          q.object.termType === 'Literal'
+            ? { type: 'literal', value: q.object.value, datatype: q.object.datatype.value }
+            : {
+                type: 'iri',
+                value:
+                  q.object.termType === 'BlankNode'
+                    ? 'urn:skolem:' + q.object.value
+                    : q.object.value,
+              },
+      }),
+    );
+    const parents = vi.spyOn((PathList as unknown as { prototype: Ptr }).prototype, 'in');
+    let response: WorkerResponse | undefined, calls: Parameters<Ptr['in']>[];
+    try {
+      await validate(
+        {
+          triples,
+          explicitShapes: undefined,
+          subject: undefined,
+          inspect: false,
+          focus: undefined,
+          maxResults: 1000,
+          maxPathEdges: 2_000_000,
+        },
+        (answer) => (response = answer),
+      );
+    } finally {
+      calls = [...parents.mock.calls];
+      parents.mockRestore();
+    }
+    expect(response!.result!.valid).toBe(true);
+    // The walk from a shape to its parents, once for each of the ten disjoint shapes.
+    const walks = calls.filter(([predicates]) =>
+      predicates.some((predicate) => predicate.value === SH + 'property'),
+    );
+    expect(walks).toHaveLength(siblings);
+  });
+});

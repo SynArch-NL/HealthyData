@@ -210,23 +210,27 @@ export function replaceStep(
   };
 }
 
-// A pointer that works out its dataset once, where grapoi works it out from all its paths each time
-// it is asked. The pointers that a repetition step makes are of this kind, and so are those that
-// the next steps and the engine make from them.
+// Every pointer works out its dataset once (#281), where grapoi works it out from all its paths
+// each time it is asked. The engine asks the pointer of a property shape's values once for each
+// value (its `node`), so a focus node with many values took time that grew with their square. The
+// paths of a pointer do not change once it is made, nor does the dataset of a path.
 const datasetOf = new WeakMap<object, unknown>();
-class PointerOfOneDataset extends (GrapoiPathList as new (options: {
-  readonly factory: object | undefined;
-  readonly ptrs: readonly GraphPath[];
-}) => StepPtr) {
-  get dataset(): unknown {
-    if (!datasetOf.has(this)) datasetOf.set(this, ownDataset!.call(this));
+Object.defineProperty(pointer, 'dataset', {
+  configurable: true,
+  get(this: object): unknown {
+    if (!datasetOf.has(this)) datasetOf.set(this, ownDataset.call(this));
     return datasetOf.get(this);
-  }
-}
+  },
+});
 
-/** A pointer at `paths`, with the factory of `ptr`, that works out its dataset once. */
+/** A pointer at `paths`, with the factory of `ptr`. */
 export function pointerAt(ptr: StepPtr, paths: readonly GraphPath[]): StepPtr {
-  return new PointerOfOneDataset({ factory: ptr.factory, ptrs: paths });
+  return new (
+    GrapoiPathList as new (options: {
+      readonly factory: object | undefined;
+      readonly ptrs: readonly GraphPath[];
+    }) => StepPtr
+  )({ factory: ptr.factory, ptrs: paths });
 }
 
 /** A term in N-Triples. */

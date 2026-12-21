@@ -239,7 +239,7 @@ export const toNT: (term: Term) => string = toNTriples;
  * numbered near 1,000, an index takes about 12 KiB instead of about 200 bytes, and a predicate has
  * one under each of its subjects and objects. With keys above 1,024 an index stays a sparse
  * dictionary until it has many keys; then V8 makes it an array as long as its largest key, so a
- * higher start costs more: from 2^20, about 11 MiB for each index of 200,000 keys.
+ * higher start costs more: from 2^20, about 11 MiB more for each index of 200,000 keys.
  */
 export const TERM_NUMBER_START = 2 ** 16;
 

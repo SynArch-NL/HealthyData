@@ -198,6 +198,55 @@ describe('Triple input that the API refuses with 400', () => {
     );
   });
 
+  // #238: an IRI holds none of the bidirectional formatting characters, those of RFC 3987 §4.1 and
+  // those that Unicode added later, which would show `https://input.e2e/\u202E1-tneitap` as if it
+  // ended in `patient-1`, and no line or paragraph separator, which would break its line.
+  it.each([
+    ['LRM', '\u200E'],
+    ['RLM', '\u200F'],
+    ['LRE', '\u202A'],
+    ['RLE', '\u202B'],
+    ['PDF', '\u202C'],
+    ['LRO', '\u202D'],
+    ['RLO', '\u202E'],
+    ['LRI', '\u2066'],
+    ['RLI', '\u2067'],
+    ['FSI', '\u2068'],
+    ['PDI', '\u2069'],
+    ['ALM', '\u061C'],
+    ['LS', '\u2028'],
+    ['PS', '\u2029'],
+  ])('refuses an IRI with the character %s in each place', async (_name, character) => {
+    const bidi = `https://input.e2e/${character}1-tneitap`;
+    const refused: Array<[object, string]> = [
+      [{ ...valid, subject: { term: `<${bidi}>` } }, 'subject.term must be an absolute IRI'],
+      [{ ...valid, predicate: { type: 'uri', value: bidi } }, 'predicate must be an absolute IRI'],
+      [
+        { ...valid, object: { termType: 'iri', value: bidi } },
+        'object.value must be an absolute IRI',
+      ],
+      [
+        { ...valid, object: { termType: 'literal', value: bidi, datatype: 'xsd:anyURI' } },
+        'object.value must be an IRI reference',
+      ],
+      [
+        { ...valid, object: { term: `"${bidi}"^^xsd:anyURI` } },
+        'object.value must be an IRI reference',
+      ],
+    ];
+    for (const [triple, mentions] of refused) {
+      await expect400(await send('POST', '/triples', triple), mentions);
+    }
+    await expect400(
+      await send('POST', '/triples/transaction', {
+        deleteTripleIds: [],
+        insert: [refused[0]![0]],
+        dryRun: true,
+      }),
+      'subject.term must be an absolute IRI',
+    );
+  });
+
   it('takes well-formed text with characters above U+FFFF and U+FFFD itself', async () => {
     for (const term of ['"Zoë 😀"', '"a\uFFFDb"', '<https://input.e2e/😀>']) {
       const response = await send('POST', '/triples', { ...valid, object: { term } });

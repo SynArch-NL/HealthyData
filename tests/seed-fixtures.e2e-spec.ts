@@ -6,6 +6,7 @@ import { Test } from '@nestjs/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { ConfigModule } from '../src/config/config.module';
+import { isAbsoluteIri, isIriReference } from '../src/domain/lexical/uri';
 import { DatabaseModule } from '../src/infrastructure/db/database.module';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
 import {
@@ -17,6 +18,11 @@ import {
 
 interface CountRow {
   count: string | number | bigint;
+}
+
+interface StoredIri {
+  kind: 'IRI' | 'datatype IRI' | 'xsd:anyURI literal';
+  value: string;
 }
 
 interface TableCounts {
@@ -31,6 +37,8 @@ interface TableCounts {
  * Applies `sql/fixtures/*.sql` the way `npm run seed` does: file by file, in name order,
  * against the schema of `sql/OneDB Postgres.sql`. `tests/onedb-roles.e2e-spec.ts` runs the same
  * files as `onedb_api` and checks only that they succeed; this suite checks what they store.
+ * They write SQL past the API's parsers, so it also checks that what they store follows the IRI
+ * grammar of ADR 0009 (#245), which the API holds every other write to.
  */
 describe('generic seed fixtures', () => {
   let moduleRef: TestingModule | undefined;
@@ -71,6 +79,26 @@ describe('generic seed fixtures', () => {
     await applyFixtures(databaseService!, listFixtureFiles());
 
     expect(await readTableCounts(databaseService!)).toEqual(expected);
+  });
+
+  it('stores only IRIs and xsd:anyURI literals that follow the IRI grammar (ADR 0009)', async () => {
+    // Each IRI, datatype IRI and xsd:anyURI literal, whether a triple uses it or not.
+    const stored = await databaseService!.query<StoredIri>(
+      `SELECT 'IRI' AS "kind", "value" FROM "dtIri"
+       UNION ALL
+       SELECT 'datatype IRI', "value" FROM "literalDatatypes"
+       UNION ALL
+       SELECT 'xsd:anyURI literal', l."value"
+       FROM "dtTypedLiteral" l
+       JOIN "literalDatatypes" d ON d."id" = l."datatypeId"
+       WHERE d."value" = 'http://www.w3.org/2001/XMLSchema#anyURI'`,
+    );
+    expect(stored.rows.length).toBeGreaterThan(0);
+
+    const outside = stored.rows.filter(({ kind, value }) =>
+      kind === 'xsd:anyURI literal' ? !isIriReference(value) : !isAbsoluteIri(value),
+    );
+    expect(outside).toEqual([]);
   });
 
   it('keeps every seeded value stored once', async () => {

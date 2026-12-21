@@ -8,6 +8,7 @@ import {
   Param,
   Post,
   Query,
+  Req,
 } from '@nestjs/common';
 import {
   ApiCreatedResponse,
@@ -16,6 +17,7 @@ import {
   ApiParam,
   ApiTags,
 } from '@nestjs/swagger';
+import type { FastifyRequest } from 'fastify';
 
 import { RequireScopes } from '../../auth/require-scopes.decorator';
 import { APP_CONFIG } from '../../config/config.constants';
@@ -84,7 +86,7 @@ export class TriplesController {
   @ApiOperation({
     summary: 'Create generic OneDB triples in batch',
     description:
-      'Processes multiple generic triples on top of the same OneDB schema. all-or-nothing writes the whole batch in one transaction and validates the result once with SHACL Core before the commit; best-effort writes and validates each item in its own transaction and reports errors per item.',
+      'Processes multiple generic triples on top of the same OneDB schema. all-or-nothing writes the whole batch in one transaction and validates the result once with SHACL Core before the commit; best-effort writes and validates each item in its own transaction and reports errors per item. A best-effort batch whose client closes the connection stops before its next item: the item that runs completes, and the items after it are not written.',
   })
   @ApiCreatedResponse({ type: TripleBatchResponseDto })
   @ApiErrorResponses({
@@ -92,13 +94,18 @@ export class TriplesController {
     ...BODY_REFUSALS,
     503: `${WRITE_UNAVAILABLE} An all-or-nothing batch with includeItems reads the written triples after the commit, so its 503 can follow a committed write; sending the same request again stores each triple once.`,
   })
-  async createTripleBatch(@Body() body: CreateTripleBatchDto): Promise<TripleBatchResponseDto> {
-    const result = await this.tripleService.createTripleBatch(
-      toCreateTripleBatchInput(body, {
+  async createTripleBatch(
+    @Body() body: CreateTripleBatchDto,
+    @Req() request: FastifyRequest,
+  ): Promise<TripleBatchResponseDto> {
+    const result = await this.tripleService.createTripleBatch({
+      ...toCreateTripleBatchInput(body, {
         maxItems: this.config.TRIPLE_BATCH_MAX_ITEMS,
         maxBestEffortItems: this.config.TRIPLE_BATCH_BEST_EFFORT_MAX_ITEMS,
       }),
-    );
+      // The connection, not the request's stream: Node closes that once the body has been read.
+      requestClosed: () => request.raw.socket?.destroyed === true,
+    });
 
     return toTripleBatchResponseDto(result);
   }

@@ -84,12 +84,21 @@ export interface TripleBatchCreateRequest {
   mode: TripleBatchMode;
   items: TripleBatchPreparedItem[];
   includeItems?: boolean;
+  /**
+   * Whether the connection of the request has closed: a best-effort batch asks before each item
+   * and stops once it has, as its client no longer waits for the answer (#252).
+   */
+  requestClosed?: () => boolean;
 }
 
 export interface TripleBatchResultSuccessItem {
   index: number;
   success: true;
-  triple: ExpandedTriple;
+  /**
+   * The triple as stored. Absent from a best-effort item that committed and could not be read back
+   * afterwards (#272).
+   */
+  triple?: ExpandedTriple;
 }
 
 export interface TripleBatchResultFailureItem {

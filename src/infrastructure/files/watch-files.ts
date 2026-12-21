@@ -2,6 +2,7 @@ import { type FSWatcher, watch } from 'node:fs';
 import { dirname } from 'node:path';
 
 import { errorMessage } from '../../common/errors/error-message';
+import { boundedText, escapeLogText } from '../../common/log-text';
 
 export interface FileWatch {
   close(): void;
@@ -44,12 +45,16 @@ export function watchFiles(
     try {
       const watcher = watch(directory, schedule);
       watcher.on('error', (error) =>
-        warn(`Watching ${directory} failed (${error.message}); checking every ${pollMs / 1000} s`),
+        warn(
+          `Watching ${directory} failed (${escapeLogText(boundedText(error.message))}); checking every ${pollMs / 1000} s`,
+        ),
       );
       watcher.unref();
       watchers.push(watcher);
     } catch (error: unknown) {
-      warn(`Cannot watch ${directory} (${errorMessage(error)}); checking every ${pollMs / 1000} s`);
+      warn(
+        `Cannot watch ${directory} (${escapeLogText(boundedText(errorMessage(error)))}); checking every ${pollMs / 1000} s`,
+      );
     }
   }
 

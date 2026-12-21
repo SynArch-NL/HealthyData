@@ -13,7 +13,7 @@ import { Pool, types } from 'pg';
 import { currentRequestClient, type RequestClient } from '../../common/request-context';
 import { errorMessage } from '../../common/errors/error-message';
 import { asHttpError } from '../../common/errors/http-error.util';
-import { fingerprintForLog, stackForLog } from '../../common/log-text';
+import { boundedText, escapeLogText, fingerprintForLog, stackForLog } from '../../common/log-text';
 import { isTlsSocket } from '../../common/tls-socket';
 import type {
   DatabaseHealthStatus,
@@ -156,7 +156,9 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
     this.fileWatch = this.files.watch(
       () =>
         void this.reload().catch((error: unknown) =>
-          this.logger.error(`Reloading the database TLS files failed: ${errorMessage(error)}`),
+          this.logger.error(
+            `Reloading the database TLS files failed: ${escapeLogText(boundedText(errorMessage(error)))}`,
+          ),
         ),
       (message) => this.logger.warn(message),
     );
@@ -401,7 +403,7 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
     const replacement = this.files.replacement(current.material);
     if (replacement.status === 'failed') {
       this.logger.error(
-        `Cannot load the replaced database TLS files; keeping the current pool${describeClientCertificate(current.material)}: ${errorMessage(replacement.error)}`,
+        `Cannot load the replaced database TLS files; keeping the current pool${describeClientCertificate(current.material)}: ${escapeLogText(boundedText(errorMessage(replacement.error)))}`,
       );
       return false;
     }
@@ -424,7 +426,7 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
       if (this.unconnectedDigest !== material.digest) {
         this.unconnectedDigest = material.digest;
         this.logger.error(
-          `Cannot connect with the replaced database TLS files${describeClientCertificate(material)}; keeping the current pool and trying again: ${errorMessage(error)}`,
+          `Cannot connect with the replaced database TLS files${describeClientCertificate(material)}; keeping the current pool and trying again: ${escapeLogText(boundedText(errorMessage(error)))}`,
         );
       }
       return false;
@@ -527,7 +529,9 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
       try {
         await pool.end();
       } catch (error: unknown) {
-        this.logger.warn(`Ending a database pool failed: ${errorMessage(error)}`);
+        this.logger.warn(
+          `Ending a database pool failed: ${escapeLogText(boundedText(errorMessage(error)))}`,
+        );
       }
     }
   }
@@ -699,7 +703,7 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
 
       this.logger.error(
         `PostgreSQL rollback failed${sqlState ? ` (SQLSTATE ${sqlState})` : ''}`,
-        rollbackError instanceof Error ? rollbackError.stack : undefined,
+        stackForLog(rollbackError),
       );
     }
   }

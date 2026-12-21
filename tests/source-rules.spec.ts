@@ -24,7 +24,6 @@ import {
 const SHACL = 'src/validation/shacl';
 const WORKER = `${SHACL}/worker/main.ts`;
 const DB = 'src/infrastructure/db/database.service.ts';
-const TLS = 'src/infrastructure/tls/tls-context.service.ts';
 
 const NAMESPACES: Record<string, string> = {
   'http://www.w3.org/ns/shacl#': 'sh:',
@@ -152,24 +151,6 @@ describe('The rules for the code of src/', () => {
 
   it('a log line has the text of an error only through escapeLogText or stackForLog', () => {
     expectOnly(unescapedErrorsInLogs(source), {
-      known: {
-        '#88': [
-          `${DB}: "PostgreSQL rollback failed…" with rollbackError.stack`,
-          `${DB}: "Cannot connect with the replaced database TLS files…; keeping the curr" with error.message, error`,
-          `${DB}: "Cannot load the replaced database TLS files; keeping the current pool…" with error.message, replacement.error`,
-          `${DB}: "Ending a database pool failed: …" with error.message, error`,
-          `${DB}: "Reloading the database TLS files failed: …" with error.message, error`,
-          // The callback that watchFiles gives its warnings to, through WatchedPemMaterial.
-          `${DB}: "message" with error.message, error`,
-        ],
-        '#214': [
-          `${TLS}: "Cannot apply the replaced TLS certificate; keeping the current one: …" with error.message, error`,
-          `${TLS}: "Cannot load the replaced TLS certificate; still serving … (valid until" with error.message, replacement.error`,
-          // The callback that watchFiles gives its warnings to, through WatchedPemMaterial.
-          `${TLS}: "message" with error.message, error`,
-          'src/main.ts: "message" with error.stack, error.message, error',
-        ],
-      },
       accepted: {
         'src/common/filters/all-exceptions.filter.ts: "Unhandled exception on … …: …" with exception, message, exception.message':
           "only an error that is no HttpException and has a status of 500 or above reaches that line, so its message is always 'Internal server error'",
@@ -387,6 +368,7 @@ describe('The rules for the code of src/', () => {
           console.log();
           logger.error(\`n \${shown(status)} \${[status, error.message].map((part) => escapeLogText(String(part))).join()}\`, errors.map(stackForLog).join());
           logger.error(\`n \${escapeLogText(boundedText(error.message))}\`, stackForLog(error));
+          logger.error('q', stackForLog(error, 4096));
           logger.error(\`o \${line('status', String(status))} \${error.message.length} \${error.name}\`);
           const escaped = escapeLogText(text(error));
           logger.error(\`p \${escaped}\`);

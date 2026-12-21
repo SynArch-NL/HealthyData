@@ -36,8 +36,8 @@ export function configureHttpApp(
           .setDescription(
             [
               'Generic OneDB core API on top of the existing PostgreSQL schema.',
-              'Persistent storage goes exclusively through Triples, valueList, dataTypes and the existing dt* tables.',
-              'There are deliberately no separate /specification, /mapping or /data endpoint families: the core API treats triples semantically neutrally.',
+              'Persistent storage stays within the OneDB schema: triples and their typed values.',
+              'There are deliberately no domain-specific endpoint families: the core API treats triples semantically neutrally.',
               "Every operation except /health and this document requires a client credential (a bearer secret or a TLS client certificate) with the scope the operation names; HD serves HTTPS with the certificate of its environment's CA.",
             ].join(' '),
           )

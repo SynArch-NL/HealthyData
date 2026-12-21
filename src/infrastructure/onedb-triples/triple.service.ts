@@ -30,7 +30,7 @@ import {
   type CoreTerm,
   type CoreTriple,
 } from '../../validation/shacl/core-dataset';
-import { UnreadableNode, uniqueTerms } from '../../validation/shacl/core-incremental';
+import { uniqueTerms } from '../../validation/shacl/core-incremental';
 import { CoreValidationService } from '../../validation/shacl/core-validation.service';
 import { containsShapeTriples, listNodeSubjects } from '../../validation/shacl/core-read-patterns';
 import { isReservedMetadataTriple, RESERVED_NAMESPACE_MESSAGE } from './triple-rdf-metadata';
@@ -157,24 +157,20 @@ export class TripleService {
   }
 
   /**
-   * The graphs of a transaction's touched subjects, read by term, for its state hash. A literal
-   * subject that cannot be looked up by its value (UnreadableNode) is found in the whole dataset,
-   * as full validation reads it; `whole` is then that read.
+   * The graphs of a transaction's touched subjects, for its state hash. IRI subjects are read by
+   * their IRIs. With a literal subject, which only an older HD or SQL outside the API stored (ADR
+   * 0009), the whole dataset is read, as full validation reads it: the reader finds a literal by
+   * its value, and SQL outside the API can store one in a form that the lookup does not find, or
+   * in several forms that read back as the same term (#258). `whole` is then that read.
    */
   private async touchedGraphs(
     executor: QueryExecutor,
     subjects: readonly CoreTerm[],
   ): Promise<{ graphs: CoreTriple[]; whole?: CoreTriple[] }> {
-    try {
+    if (subjects.every((subject) => subject.type === 'iri'))
       return { graphs: await this.core.datasets.reader(executor).triplesOfSubjects(subjects) };
-    } catch (error: unknown) {
-      if (!(error instanceof UnreadableNode)) throw error;
-      const whole = await this.core.datasets.read(
-        executor,
-        this.core.config.SHACL_MAX_DATA_TRIPLES,
-      );
-      return { graphs: whole, whole };
-    }
+    const whole = await this.core.datasets.read(executor, this.core.config.SHACL_MAX_DATA_TRIPLES);
+    return { graphs: whole, whole };
   }
 
   /**

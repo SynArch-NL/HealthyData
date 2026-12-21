@@ -4,7 +4,11 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { DatabaseService } from '../src/infrastructure/db/database.service';
 import { CoreDatasetRepository, type CoreTerm } from '../src/validation/shacl/core-dataset';
 import { asRole, resetOneDbTestData } from './onedb-test-db';
-import { storeIriBelowTheMapping, storeTripleBelowTheApi } from './stored-triples.helper';
+import {
+  storeIriBelowTheMapping,
+  storeTripleBelowTheApi,
+  type TermBelowTheApi,
+} from './stored-triples.helper';
 import { startTestApp } from './test-app.helper';
 import { iri } from './triple-terms.helper';
 
@@ -376,6 +380,91 @@ describe.each([false, true])('Literals as nodes, with incremental validation %s'
     expect(commit.json().stateHash).toBe(next.json().expectedStateHash);
     expect(commit.json().stateHash).not.toBe(dryRun.json().expectedStateHash);
   });
+
+  // Literal subjects that SQL outside the API can store and the reader does not find by their
+  // value: a dateTime with more fraction digits than it reads back with, which reads as the term
+  // of another value, and a literal in a table that does not fit its datatype (ADR 0002), also
+  // beside the same term in its own table. Their triples count in the state hash all the same
+  // (#258).
+  const integerSeven = {
+    type: 'typedLiteral',
+    value: '7',
+    datatype: 'http://www.w3.org/2001/XMLSchema#integer',
+  } as const;
+  it.each([
+    [
+      'a dtDateTime with six fraction digits',
+      async (): Promise<TermBelowTheApi[]> => {
+        const { rows } = await db.query<{ id: string }>(
+          `WITH "value" AS (INSERT INTO "dtDateTime" ("value") VALUES ('2026-04-15 13:45:00.123456') RETURNING "id")
+           INSERT INTO "valueList" ("dataTypeId", "valueId")
+           SELECT (SELECT "id" FROM "dataTypes" WHERE "value" = 'dtDateTime'), "id" FROM "value"
+           RETURNING "id"::text AS "id"`,
+        );
+        return [{ valueListId: rows[0]!.id }, { valueListId: rows[0]!.id }];
+      },
+    ],
+    [
+      '"7"^^xsd:integer in dtTypedLiteral',
+      async (): Promise<TermBelowTheApi[]> => [integerSeven, integerSeven],
+    ],
+    [
+      '"7"^^xsd:integer in dtInteger and in dtTypedLiteral',
+      async (): Promise<TermBelowTheApi[]> => [{ type: 'integer', value: 7 }, integerSeven],
+    ],
+  ])(
+    'hashes every triple of a literal subject stored as %s, so a stale dry run answers 409 (the steps of #258)',
+    async (_, storedSubjects) => {
+      const [subjectOfX, subjectOfY] = await storedSubjects();
+      const [x, y] = [
+        await storeTripleBelowTheApi(
+          app,
+          subjectOfX!,
+          { type: 'uri', value: `${EX}p` },
+          { type: 'string', value: 'x' },
+        ),
+        await storeTripleBelowTheApi(
+          app,
+          subjectOfY!,
+          { type: 'uri', value: `${EX}q` },
+          { type: 'string', value: 'y' },
+        ),
+      ];
+      // Client A plans the deletion of X; client B deletes Y in the meantime.
+      const deletionOfX = { deleteTripleIds: [x], insert: [] };
+      const dryRunOfX = await transaction({ ...deletionOfX, dryRun: true });
+      expect(dryRunOfX.statusCode, dryRunOfX.body).toBe(200);
+      const deletionOfY = { deleteTripleIds: [y], insert: [] };
+      const dryRunOfY = await transaction({ ...deletionOfY, dryRun: true });
+      expect(dryRunOfY.json().expectedStateHash).toBe(dryRunOfX.json().expectedStateHash);
+      const commitOfY = await transaction({
+        ...deletionOfY,
+        dryRun: false,
+        expectedStateHash: dryRunOfY.json().expectedStateHash,
+      });
+      expect(commitOfY.statusCode, commitOfY.body).toBe(200);
+      const commitOfX = await transaction({
+        ...deletionOfX,
+        dryRun: false,
+        expectedStateHash: dryRunOfX.json().expectedStateHash,
+      });
+      expect(commitOfX.statusCode, commitOfX.body).toBe(409);
+      expect(commitOfX.json().message).toBe('Touched subject graphs have changed');
+      // The hash of the graph as B committed it is the one a new dry run of A checks (#130).
+      const again = await transaction({ ...deletionOfX, dryRun: true });
+      expect(again.json().expectedStateHash).toBe(commitOfY.json().stateHash);
+      expect(
+        (
+          await transaction({
+            ...deletionOfX,
+            dryRun: false,
+            expectedStateHash: again.json().expectedStateHash,
+          })
+        ).statusCode,
+      ).toBe(200);
+      expect(await datasets.read(db)).toEqual([]);
+    },
+  );
 
   it('reads a stored literal of every datatype back by its term, and not an IRI of its spelling', async () => {
     const objects = [

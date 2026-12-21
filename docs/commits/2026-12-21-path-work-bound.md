@@ -70,7 +70,7 @@ The worker now works out the dataset of every pointer once, so 20,000 values tak
   - with the service stopping the worker on the code, the test of the bound's edge and that of the nested shapes fail;
   - with the service sending the default instead of the setting, the unit tests of the bound fail, and the e2e test fails in both modes on a write that is committed;
   - with a worker that keeps its validator after an error, the test of the same shapes after a validation over the bound fails, and so does that of the bound's edge.
-- `npm run check:format`, `npm run typecheck`, `npm run build`, `npm run check:build` and `npm run check:documents` pass; `npm test` passes 2,050 tests in 119 files, and `npm run check:mutations` rejects 16 of 16 mutations.
+- `npm run check:format`, `npm run typecheck`, `npm run build`, `npm run check:build` and `npm run check:documents` pass; `npm test` passes 2,052 tests in 119 files after the merge of `main` and the review, `npm run check:lint` finds nothing, and `npm run check:mutations` rejects 16 of 16 mutations.
 - Own review on the pull request: two reviewers, for correctness, edge cases and tests and for security, documents and contracts, and a check of each finding against the code and the tests. Five P3s, all fixed:
   - the texts named the property paths as what the bound counts, where the steps that find targets and those of compiling the shapes count too; the README, `api-layer.md`, `.env.example`, the schema's comment and ADR 0006 now name them;
   - the README called the allowance of about eight edges per triple a margin;

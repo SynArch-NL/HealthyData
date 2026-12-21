@@ -1,3 +1,6 @@
+import { request as httpRequest } from 'node:http';
+import type { AddressInfo } from 'node:net';
+
 import { Parser } from 'n3';
 import { type NestFastifyApplication } from '@nestjs/platform-fastify';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -766,6 +769,71 @@ describe('Client authentication and scopes against PostgreSQL', () => {
       { route: '/triples/transaction', status: 200, committed: false },
       { route: '/triples/transaction', status: 200, committed: true },
       { route: '/triples/batch', status: 500, committed: true },
+    ]);
+  });
+
+  it('stops a best-effort batch before its next item when its client closes the connection (#252)', async () => {
+    const lines = vi.spyOn(auditLog, 'log').mockImplementation(() => undefined);
+    await app.listen(0, '127.0.0.1');
+    const server = app.getHttpServer();
+    const { port } = server.address() as AddressInfo;
+    const connections = () =>
+      new Promise<number>((resolve, reject) =>
+        server.getConnections((error, open) => (error ? reject(error) : resolve(open))),
+      );
+    // The first item waits in its transaction, before its validation, until the client is gone.
+    let running!: () => void;
+    const started = new Promise<void>((resolve) => {
+      running = resolve;
+    });
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const assertWritten = core.assertWritten.bind(core);
+    vi.spyOn(core, 'assertWritten').mockImplementation(async (executor: QueryExecutor, written) => {
+      running();
+      await released;
+      return assertWritten(executor, written);
+    });
+
+    const request = httpRequest({
+      host: '127.0.0.1',
+      port,
+      method: 'POST',
+      path: '/triples/batch',
+      headers: { authorization: bearer(writer), 'content-type': 'application/json' },
+    });
+    request.on('error', () => undefined);
+    request.end(
+      JSON.stringify({
+        mode: 'best-effort',
+        items: ['first', 'second', 'third'].map((name) =>
+          t(base + name, base + 'name', name, true),
+        ),
+      }),
+    );
+    await started;
+    request.destroy();
+    // HD has seen the connection close before the first item goes on.
+    await vi.waitFor(async () => expect(await connections()).toBe(0), { timeout: 5000 });
+    release();
+
+    await vi.waitFor(() => expect(auditLines(lines)).toHaveLength(1), { timeout: 5000 });
+    const stored = await db.query<{ value: string }>(
+      'SELECT "o"."value" FROM "Triples" AS "t" INNER JOIN "valueList" AS "v" ON "v"."id" = "t"."objectId" INNER JOIN "dtString" AS "o" ON "o"."id" = "v"."valueId" AND "v"."dataTypeId" = 11',
+    );
+    expect(stored.rows.map(({ value }) => value)).toEqual(['first']);
+    expect(auditLines(lines)).toEqual([
+      expect.objectContaining({
+        route: '/triples/batch',
+        status: 201,
+        committed: true,
+        batchSize: 3,
+        inserted: 1,
+        failed: 0,
+        notProcessed: 2,
+      }),
     ]);
   });
 

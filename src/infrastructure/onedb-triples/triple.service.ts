@@ -9,7 +9,11 @@ import {
 } from '@nestjs/common';
 
 import { scopeRequiredMessage } from '../../config/auth.config';
-import { currentRequestClient, markCommitted } from '../../common/request-context';
+import {
+  currentRequestClient,
+  markCommitted,
+  markNotProcessed,
+} from '../../common/request-context';
 import { buildRdfTerm } from '../../domain/rdf/rdf-term-renderer';
 import {
   toHttpErrorSummary,
@@ -220,7 +224,7 @@ export class TripleService {
       return this.createAllOrNothingBatch(items, input.includeItems ?? true);
     }
 
-    return this.createBestEffortBatch(items, input.includeItems ?? true);
+    return this.createBestEffortBatch(items, input.includeItems ?? true, input.requestClosed);
   }
 
   async getExpandedTriplesBySubject(
@@ -536,6 +540,7 @@ export class TripleService {
   private async createBestEffortBatch(
     items: TripleBatchPreparedItem[],
     includeItems: boolean,
+    requestClosed: (() => boolean) | undefined,
   ): Promise<TripleBatchCreateResult> {
     // The whole batch is refused before its first item is written. Each item checks again in its
     // own transaction, under the lock, in case the shapes change in between.
@@ -546,9 +551,18 @@ export class TripleService {
         .map((item, index) => inputTriple(item.input, `pending-${index}`)),
     );
     const resultItems: Array<TripleBatchResultSuccessItem | TripleBatchResultFailureItem> = [];
+    let processed = 0;
     let succeeded = 0;
 
     for (const [index, item] of items.entries()) {
+      // A client that is gone waits for no answer: the items after the one that ran are neither
+      // validated nor written, so that they no longer hold every other write back (#252).
+      if (requestClosed?.()) {
+        markNotProcessed(items.length - index);
+        break;
+      }
+      processed += 1;
+
       if (isPreparedBatchFailure(item)) {
         resultItems.push({
           index,
@@ -580,7 +594,7 @@ export class TripleService {
       mode: 'best-effort',
       total: items.length,
       succeeded,
-      failed: items.length - succeeded,
+      failed: processed - succeeded,
       items: resultItems,
     };
   }

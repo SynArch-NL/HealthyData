@@ -17,6 +17,7 @@ import { type Scope, WRITE_SCOPES } from '../config/auth.config';
 import {
   getRequestClient,
   markAudited,
+  notProcessed,
   type RequestClient,
   wasAudited,
   wasCommitted,
@@ -159,7 +160,8 @@ export function clientFields(client: RequestClient): Record<string, unknown> {
  * The audit line of a request (`event: request`) on the audit channel; marks the request as
  * audited. A write's line says whether it committed, which its status cannot tell: a write that
  * committed and then failed to answer (a failed read-back, a lost connection) has a `5xx` status
- * and `committed: true`.
+ * and `committed: true`. A best-effort batch that stopped because its client closed the connection
+ * says how many items it left (`notProcessed`).
  */
 export function writeAuditLine(
   client: RequestClient,
@@ -171,6 +173,7 @@ export function writeAuditLine(
 ): void {
   markAudited(request);
   const peer = auditPeer(request);
+  const stopped = notProcessed(client);
   auditLog.log(
     auditJson({
       event: 'request',
@@ -183,6 +186,7 @@ export function writeAuditLine(
       durationMs,
       ...(mutating ? { committed: wasCommitted(client) } : {}),
       ...counts,
+      ...(stopped !== undefined ? { notProcessed: stopped } : {}),
     }),
   );
 }

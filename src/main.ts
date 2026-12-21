@@ -6,6 +6,8 @@ import { NestFastifyApplication } from '@nestjs/platform-fastify';
 
 import { AppModule } from './app.module';
 import { configureHttpApp } from './app.setup';
+import { errorMessage } from './common/errors/error-message';
+import { boundedText, escapeLogText, stackForLog } from './common/log-text';
 import { createLogLevels } from './common/logging/log-levels';
 import { createHttpAdapter } from './http-adapter';
 import { TlsContextService } from './infrastructure/tls/tls-context.service';
@@ -38,7 +40,8 @@ async function bootstrap(): Promise<void> {
 }
 
 bootstrap().catch((error: unknown) => {
-  const message = error instanceof Error ? (error.stack ?? error.message) : String(error);
+  // The stack, or a value that is no error with a stack as text: escaped, its first line cut.
+  const message = stackForLog(error) ?? escapeLogText(boundedText(errorMessage(error)));
 
   Logger.error(message, undefined, 'Bootstrap');
   process.exitCode = 1;

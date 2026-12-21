@@ -16,12 +16,20 @@ function refusedValue(): Error {
   return error;
 }
 
-function setup() {
+/** A failed ROLLBACK whose message has a line break, a bidirectional override and 300 more characters. */
+function refusedRollback(): Error {
+  return Object.assign(new Error(`rollback refused: x\u202e\r\n[Nest] forged ${'z'.repeat(300)}`), {
+    code: '08006',
+  });
+}
+
+function setup({ rollback }: { rollback?: () => Error } = {}) {
   const service = new DatabaseService(testConfig());
   // query() and transaction() both check a client out of the pool.
   const pool = (service as unknown as { active: { pool: { connect: unknown } } }).active.pool;
   pool.connect = async () => ({
     query: async (sql: string) => {
+      if (sql === 'ROLLBACK' && rollback) throw rollback();
       if (sql === 'BEGIN' || sql === 'ROLLBACK') return { rows: [], rowCount: 0 };
       throw refusedValue();
     },
@@ -63,5 +71,22 @@ describe('DatabaseService logs a PostgreSQL error without the caller text it quo
     for (const stack of stacks) {
       expect(stack).not.toMatch(RAW_DISGUISING);
     }
+  });
+
+  it('escapes the stack of a failed ROLLBACK and bounds its first line', async () => {
+    const { service, errors } = setup({ rollback: refusedRollback });
+    await expect(
+      service.transaction(async (executor) => executor.query('SELECT 1')),
+    ).rejects.toThrow('Database query failed');
+
+    const rollback = errors.mock.calls.find(
+      ([line]) => line === 'PostgreSQL rollback failed (SQLSTATE 08006)',
+    );
+    const stack = String(rollback?.[1]);
+    expect(stack).not.toMatch(RAW_DISGUISING);
+    // `Error: ` and the message, cut to 256 characters.
+    expect(stack.split('\n')[0]).toBe(
+      `Error: rollback refused: x\\u202e\\u000d\\u000a[Nest] forged ${'z'.repeat(213)}…[truncated]`,
+    );
   });
 });

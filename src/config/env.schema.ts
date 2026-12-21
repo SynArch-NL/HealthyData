@@ -150,6 +150,14 @@ const envSchema = z
     SHACL_MUTATION_TIMEOUT_MS: z.coerce.number().int().min(1).default(30000),
     SHACL_AUDIT_TIMEOUT_MS: z.coerce.number().int().min(1).default(300000),
     SHACL_MAX_DATA_TRIPLES: z.coerce.number().int().min(1).default(250000),
+    // The most edges that the property paths of one validation follow, summed over its shapes and
+    // focus nodes (#281): each step of a path counts the edges it follows from every node it
+    // starts from. Above it the validation ends with 503 ValidationWorkLimit, before its time
+    // limit. The sum can grow with the square of the data, as for a shape whose targets lie on a
+    // chain that its repetition path follows. A store of resources of 12 classes under 96 property
+    // shapes followed about 0.9 edges per triple; the default holds about eight per triple at the
+    // default triple limit, so a larger SHACL_MAX_DATA_TRIPLES can need a larger value.
+    SHACL_MAX_PATH_EDGES: z.coerce.number().int().min(1).default(2000000),
     // Results in one validation report, nested details included; a report with more is cut and
     // marked truncated, violations kept before warnings.
     SHACL_MAX_REPORT_RESULTS: z.coerce.number().int().min(1).max(100000).default(1000),

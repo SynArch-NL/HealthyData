@@ -224,11 +224,12 @@ for the rules and for the deviations that are documented instead). A dataset tha
 in the same transaction, or the `sh:languageIn` triple is deleted; deleting only the member's `rdf:first` leaves a
 malformed list.
 `InvalidShapesGraph` (400) distinguishes schema errors from data violations.
-Worker errors, timeouts and the triple limit return recognizable 503 codes and a rollback,
+Worker errors, timeouts and the limits return recognizable 503 codes and a rollback,
 never a bypass. The error response carries the code in `code` (`ValidationEngineFailure`,
-`ValidationTimeout`, `ValidationResourceLimit`, the last also when the worker runs out of its heap) and
-`retryable`, which is `false` for all three: the same request against the same data and shapes takes
-the same time and memory, and fails in the engine again. Only a validation whose worker was stopped
+`ValidationTimeout`, `ValidationResourceLimit`, also when the worker runs out of its heap, and
+`ValidationWorkLimit`, the bound on the edges of paths below) and
+`retryable`, which is `false` for all four: the same request against the same data and shapes takes
+the same time, memory and work, and fails in the engine again. Only a validation whose worker was stopped
 from outside by a signal, as at shutdown or by the system's out-of-memory killer, is a retryable
 `ValidationEngineFailure`; a crash of the worker is not. An engine failure answers with a
 fixed message; the engine's own goes to the log. The worker caches compiled shapes by content hash, never data.
@@ -255,6 +256,23 @@ about 750 MiB and HD's own at about 360 MiB.
 `GET /validation/capabilities` reports all four under `limits`
 (`workerMaxOldGenerationMb` for the heap), and the report limit as `maxReportResults`.
 
+A validation is also bounded in its work: `SHACL_MAX_PATH_EDGES` (default 2,000,000) is the most
+edges that the property paths of one validation follow, summed over its shapes and focus nodes, in
+both validation modes, in a dry run, in an audit and in the legacy subject routes. Each step of a path
+counts the edges it follows from every node where it starts, a repetition path every edge of its
+walk; so do the steps by which the engine finds the targets of `sh:targetSubjectsOf` and
+`sh:targetObjectsOf` and the subclasses of a class. Above the bound the worker ends the validation with `503`
+`ValidationWorkLimit` ("SHACL path edge limit exceeded"), and HD logs a warning that names the
+setting. The sum can grow with the square of the data, although each focus node takes time linear
+in what its path reaches: for focus nodes on one chain that their repetition path follows, such as
+`sh:targetClass` over a hierarchy with `[sh:oneOrMorePath ex:partOf]`, or for a sequence path
+through one node with many edges. A chain of 4,000 such nodes follows about 8,000,000 edges and
+took about a minute; with the default the validation ends after about 16 seconds, before the
+mutation timeout. The store of resources of twelve classes above, under 96 property shapes, follows
+about 0.9 edges per triple: 225,000 at 250,000 triples and 945,000 at 1,050,000. The default keeps a
+margin of about eight edges per triple at the default triple limit, so a larger
+`SHACL_MAX_DATA_TRIPLES` can need a larger bound. `GET /validation/capabilities` does not report it.
+
 Storage limits remain: no native blank nodes, no
 arbitrary literal datatypes, and OneDB may normalize numeric/date lexical
 forms. The nodes of the shapes' RDF lists and paths are treated as blank
@@ -268,7 +286,7 @@ Shapes are ordinary triples in the same store as the data, written through the s
 - Write a complete shape set in one `all-or-nothing` batch or one `POST /triples/transaction`, so validation never sees half a shape set. A write that touches the shapes validates the whole dataset against the new shapes.
 - OneDB has no blank nodes. Give node shapes, property shapes, RDF list nodes and path nodes an IRI of their own. The validator treats as blank nodes exactly the nodes of the shapes' lists and paths: the nodes of the lists that `sh:in`, `sh:and`, `sh:or`, `sh:xone`, `sh:languageIn` and `sh:ignoredProperties` name, and the path nodes that `sh:path` reaches (`rdf:first`/`rdf:rest` sequences, `sh:inversePath`, `sh:alternativePath`, `sh:zeroOrMorePath`, `sh:oneOrMorePath`, `sh:zeroOrOnePath`). As SHACL has it for a blank node, `sh:pattern`, `sh:minLength` and `sh:maxLength` hold for none of them. Any other IRI stays an IRI, also an RDF list in data, and a report names it by its IRI. Such a node of the shapes may not be used as a predicate (`InvalidShapesGraph`), and a literal may not stand in for one. A write that makes a node part of the shapes' lists or paths is refused with `InvalidShapesGraph`, naming the node, when that node carries stored `rdf:first`, `rdf:rest` or path-operator triples that the write does not send itself: such triples may have been written, without `shapes:write`, before any shape named the node. Send a shape with the nodes of its lists and paths in one write, in an all-or-nothing batch or a transaction: in a best-effort batch each item is a write of its own. A stored triple that a write sends again was there before it, so sending only the triple that names a stored list again is no takeover. Sending planted triples with the shape makes them part of it, so do that only for triples that belong to it. Otherwise delete them and write the shape in one transaction: a deletion in a write of its own leaves a gap in which they can be written again. A takeover stored before this check is not found by the audit ([ADR 0005](docs/architecture/adr-0005-blank-nodes-of-the-shapes-only.md), [#163](https://github.com/SynArch-NL/HealthyData/issues/163)).
 - `sh:in`, `sh:and`, `sh:or`, `sh:xone`, `sh:languageIn`, `sh:ignoredProperties` and sequence and alternative paths take an RDF list: an `rdf:first`/`rdf:rest` chain that ends in `rdf:nil`. A repeated `sh:in` without a list is rejected with `InvalidShapesGraph`.
-- A property path is one step, or a sequence of two or more steps. A step is a predicate; `sh:inversePath`, `sh:zeroOrOnePath`, `sh:zeroOrMorePath` or `sh:oneOrMorePath` around a predicate; or `sh:alternativePath` of predicates. For example `(ex:id [sh:inversePath ex:id])` and `([sh:alternativePath (ex:p ex:q)] ex:r)` are supported. The engine reads the operand of an operator as a predicate, so a path that nests operators finds no or too few values, and a constraint on it would not be checked. HD refuses such a path with `InvalidShapesGraph`: an operator around another operator (`[sh:inversePath [sh:alternativePath (ex:p ex:q)]]`), an alternative with a member that is not a predicate, an operator around a sequence, a sequence inside a sequence (write it as one sequence instead), and `rdf:nil` (`()`) as the whole path, which the engine reads as an empty sequence ([ADR 0006](docs/architecture/adr-0006-deviations-from-shacl-core.md), [#116](https://github.com/SynArch-NL/HealthyData/issues/116)). HD evaluates `sh:zeroOrMorePath` and `sh:oneOrMorePath` itself: it evaluates a repetition path from a focus node in time linear in the nodes and edges it reaches from there, and evaluates it again for each focus node of the shape ([#194](https://github.com/SynArch-NL/HealthyData/issues/194)).
+- A property path is one step, or a sequence of two or more steps. A step is a predicate; `sh:inversePath`, `sh:zeroOrOnePath`, `sh:zeroOrMorePath` or `sh:oneOrMorePath` around a predicate; or `sh:alternativePath` of predicates. For example `(ex:id [sh:inversePath ex:id])` and `([sh:alternativePath (ex:p ex:q)] ex:r)` are supported. The engine reads the operand of an operator as a predicate, so a path that nests operators finds no or too few values, and a constraint on it would not be checked. HD refuses such a path with `InvalidShapesGraph`: an operator around another operator (`[sh:inversePath [sh:alternativePath (ex:p ex:q)]]`), an alternative with a member that is not a predicate, an operator around a sequence, a sequence inside a sequence (write it as one sequence instead), and `rdf:nil` (`()`) as the whole path, which the engine reads as an empty sequence ([ADR 0006](docs/architecture/adr-0006-deviations-from-shacl-core.md), [#116](https://github.com/SynArch-NL/HealthyData/issues/116)). HD evaluates `sh:zeroOrMorePath` and `sh:oneOrMorePath` itself: it evaluates a repetition path from a focus node in time linear in the nodes and edges it reaches from there, and evaluates it again for each focus node of the shape ([#194](https://github.com/SynArch-NL/HealthyData/issues/194)); `SHACL_MAX_PATH_EDGES` bounds the sum ([SHACL Core validation](#shacl-core-validation)).
 - Counts and lengths (`sh:minCount`, `sh:maxCount`, `sh:minLength`, `sh:maxLength`, `sh:qualifiedMinCount`, `sh:qualifiedMaxCount`) are `xsd:integer` literals, `sh:pattern` and `sh:flags` are `xsd:string`, and `sh:closed`, `sh:deactivated`, `sh:uniqueLang` and `sh:qualifiedValueShapesDisjoint` are `xsd:boolean`. `sh:class`, `sh:datatype`, `sh:nodeKind`, `sh:targetClass`, `sh:targetSubjectsOf` and `sh:targetObjectsOf` take an IRI.
 - `rdfs:subClassOf` triples in the store count for `sh:targetClass` and `sh:class`, as SHACL Core defines.
 - Literal values in shapes (`sh:in`, `sh:hasValue`, the range constraints) must match how OneDB stores values; OneDB normalizes some lexical forms, for example `xsd:dateTime` to UTC.

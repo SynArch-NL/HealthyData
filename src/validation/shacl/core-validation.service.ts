@@ -465,13 +465,18 @@ export class CoreValidationService implements OnModuleDestroy {
         const current: WorkerRun = {
           message: (response) => {
             settle();
-            if (response.error)
-              reject(
-                response.error.code === 'InvalidShapesGraph'
-                  ? new BadRequestException(response.error)
-                  : this.engineFailure(response.error.message),
+            if (!response.error) resolve(response.result!);
+            else if (response.error.code === 'InvalidShapesGraph')
+              reject(new BadRequestException(response.error));
+            else if (response.error.code === 'ValidationWorkLimit') {
+              // The worker ended the validation itself, and goes on with the next.
+              this.logger.warn(
+                `SHACL validation exceeded its path edge limit of ${this.config.SHACL_MAX_PATH_EDGES} (SHACL_MAX_PATH_EDGES); the worker ended it`,
               );
-            else resolve(response.result!);
+              reject(
+                validationUnavailable('ValidationWorkLimit', 'SHACL path edge limit exceeded'),
+              );
+            } else reject(this.engineFailure(response.error.message));
           },
           // The process did not start or could not be stopped (an `error` event), or the validation
           // could not be sent to it. Sending fails when the process's channel has closed, as when
@@ -524,6 +529,7 @@ export class CoreValidationService implements OnModuleDestroy {
           inspect,
           focus,
           maxResults: this.config.SHACL_MAX_REPORT_RESULTS,
+          maxPathEdges: this.config.SHACL_MAX_PATH_EDGES,
           ...(change ? { change } : {}),
         };
         worker.send(request, (error) => {

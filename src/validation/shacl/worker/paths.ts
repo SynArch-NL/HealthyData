@@ -18,6 +18,33 @@ import { sha256 } from './report';
 // with one set of the nodes it has reached for all paths of the pointer: each node is reached
 // once, and followed once.
 
+/**
+ * The worker's refusal of a validation whose paths follow more edges than the request allows
+ * (#281).
+ */
+export class PathEdgeLimit extends Error {
+  constructor() {
+    super('The paths of the validation followed more edges than its limit');
+  }
+}
+
+// The edges that the steps of the current validation may still follow (#281): a step counts each
+// edge it follows, from every path of its pointer, so that the bound holds for the sum over the
+// focus nodes and shapes, which can grow with the square of the data. Once a validation is over its
+// bound, every later step of it fails as well, also one that the engine has started beside the step
+// that failed.
+let edgesLeft = Infinity;
+
+/** Starts a validation whose paths may follow at most `max` edges. */
+export function beginPaths(max: number): void {
+  edgesLeft = max;
+}
+
+function follow(edges: number): void {
+  edgesLeft -= edges;
+  if (edgesLeft < 0) throw new PathEdgeLimit();
+}
+
 // The identity of a term, as the engine tells terms apart.
 const keyOf = (term: Term) =>
   JSON.stringify([term.termType, term.value, term.language || '', term.datatype?.value || '']);
@@ -98,14 +125,26 @@ function markOf(step: PathStep, paths: readonly GraphPath[]): Term {
  * paths of their value (`contextId` in report.ts), and replays the results of a validation it has
  * made only in part (#102). So these paths let two validations share one only where grapoi's paths
  * would too, and their length does not grow with the route.
+ *
+ * Every step counts the edges it follows against the bound of the validation (`beginPaths`): a
+ * repetition step each edge of its walk, any other step each path it makes.
  */
 export function takeStep(
   this: StepPtr,
   instruction: Readonly<Record<string, unknown>>,
   own: StepMethod,
 ): StepPtr {
-  if (!isRepetition(instruction) || this.ptrs.some((path) => path.term === null))
-    return own.call(this, instruction);
+  if (!isRepetition(instruction) || this.ptrs.some((path) => path.term === null)) {
+    // grapoi's step, from one path of the pointer at a time, so that what it follows counts before
+    // the next: each path that it makes counts as an edge.
+    const paths: GraphPath[] = [];
+    for (const from of this.ptrs) {
+      const next = own.call(pointerAt(this, [from]), instruction).ptrs;
+      follow(next.length);
+      for (const path of next) paths.push(path);
+    }
+    return pointerAt(this, paths);
+  }
   const { start, end, predicates } = instruction;
   const zero = instruction.quantifier === 'zeroOrMore';
   const mark = markOf(instruction, this.ptrs);
@@ -134,6 +173,7 @@ export function takeStep(
             start === 'object' ? each.node : null,
             null,
           )) {
+            follow(1);
             const term = quad[end],
               termKey = digestOf(term);
             if (reached.has(termKey)) continue;

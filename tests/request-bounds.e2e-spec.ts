@@ -1,6 +1,7 @@
 import { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
+import { SHAPE_IRI_MAX_LENGTH } from '../src/api/validation/validation.contracts';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
 import { resetOneDbTestData } from './onedb-test-db';
 import { startTestApp } from './test-app.helper';
@@ -138,11 +139,16 @@ describe('request bounds', () => {
     }
   });
 
-  it('takes a JSON shape up to its maxima of properties and in values', async () => {
+  /** The id of the subject of the JSON shape tests, stored with one triple. */
+  const storedSubjectId = async (): Promise<string> => {
     await post('/triples', triple(1));
-    const subjectId = (
+    return (
       await get(`/triples?subjectType=uri&subjectValue=${encodeURIComponent(SUBJECT)}&limit=1`)
     ).json<{ items: { subjectValueListId: string }[] }>().items[0]!.subjectValueListId;
+  };
+
+  it('takes a JSON shape up to its maxima of properties and in values', async () => {
+    const subjectId = await storedSubjectId();
     const property = (values: number) => ({
       path: 'https://example.org/bounds/value',
       in: Array.from({ length: values }, (_, index) => ({ type: 'integer', value: String(index) })),
@@ -165,5 +171,64 @@ describe('request bounds', () => {
       await validate([property(2), property(2)]),
       'shape.properties must contain at most 3 in values together',
     );
+  });
+
+  it(`takes the IRIs of a JSON shape up to ${SHAPE_IRI_MAX_LENGTH} characters (#249)`, async () => {
+    const subjectId = await storedSubjectId();
+    const iri = (length: number) => 'https://example.org/'.padEnd(length, 'i');
+    const validate = (field: 'id' | 'targetClass' | 'path' | 'class', length: number) => {
+      const shape = {
+        id: 'https://example.org/shapes/Bounds',
+        targetClass: 'https://example.org/Bounds',
+        properties: [{ path: 'https://example.org/bounds/value', class: 'https://example.org/C' }],
+      };
+      if (field === 'id' || field === 'targetClass') shape[field] = iri(length);
+      else shape.properties[0]![field] = iri(length);
+      return post(`/validation/subjects/${subjectId}`, { shape });
+    };
+    const names = {
+      id: 'shape.id',
+      targetClass: 'shape.targetClass',
+      path: 'shape.properties.0.path',
+      class: 'shape.properties.0.class',
+    } as const;
+
+    for (const [field, name] of Object.entries(names) as [keyof typeof names, string][]) {
+      expect((await validate(field, SHAPE_IRI_MAX_LENGTH)).statusCode).toBe(200);
+      expectRefused(
+        await validate(field, SHAPE_IRI_MAX_LENGTH + 1),
+        `${name} must be shorter than or equal to ${SHAPE_IRI_MAX_LENGTH} characters`,
+      );
+    }
+  });
+
+  it('counts the IRIs of a JSON shape in UTF-16 code units (#249)', async () => {
+    const subjectId = await storedSubjectId();
+    const base = 'https://example.org/';
+    const room = SHAPE_IRI_MAX_LENGTH - base.length;
+    // What fills an IRI to the maximum: a character of one code unit outside ASCII, a character of
+    // a surrogate pair, and one followed by U+FE0F, of three code units together.
+    const fills = {
+      'U+4E2D': '\u4E2D'.repeat(room),
+      'U+1F600': '\u{1F600}'.repeat(room / 2),
+      'U+1F600 U+FE0F': '\u{1F600}\uFE0F'.repeat(room / 3),
+    };
+    const validate = (id: string) =>
+      post(`/validation/subjects/${subjectId}`, {
+        shape: {
+          id,
+          targetClass: 'https://example.org/Bounds',
+          properties: [{ path: 'https://example.org/bounds/value' }],
+        },
+      });
+
+    for (const [name, fill] of Object.entries(fills)) {
+      expect((base + fill).length, name).toBe(SHAPE_IRI_MAX_LENGTH);
+      expect((await validate(base + fill)).statusCode, name).toBe(200);
+      expectRefused(
+        await validate(`${base}a${fill}`),
+        `shape.id must be shorter than or equal to ${SHAPE_IRI_MAX_LENGTH} characters`,
+      );
+    }
   });
 });

@@ -37,6 +37,13 @@ export interface Factory {
   dataset(quads?: Iterable<Quad>): Dataset;
 }
 
+/** A dataset of `@rdfjs/dataset` (`DatasetCore`), by what the worker's subclass reads of it. */
+export interface DatasetCore {
+  /** The number it gave its last new term: it gives the next new term the number after it. */
+  _id: number;
+  add(quad: Quad): unknown;
+}
+
 /** A pointer into a graph (grapoi): the terms it points at, and the steps from them. */
 export interface Ptr {
   /** The term, when it points at exactly one. */
@@ -225,9 +232,33 @@ export function pointerAt(ptr: StepPtr, paths: readonly GraphPath[]): StepPtr {
 /** A term in N-Triples. */
 export const toNT: (term: Term) => string = toNTriples;
 
+/**
+ * The number after which a dataset of the worker numbers its terms. The dataset keys its indexes,
+ * objects in objects, by the numbers of their terms, which it counts from 1. V8 gives an object
+ * whose first integer key is below 1,024 an array of elements longer than that key: under a term
+ * numbered near 1,000, an index takes about 12 KiB instead of about 200 bytes, and a predicate has
+ * one under each of its subjects and objects. With keys above 1,024 an index stays a sparse
+ * dictionary until it has many keys; then V8 makes it an array as long as its largest key, so a
+ * higher start costs more: from 2^20, about 11 MiB more for each index of 200,000 keys.
+ */
+export const TERM_NUMBER_START = 2 ** 16;
+
+/** The class of the datasets of `@rdfjs/dataset`. */
+const PackageDataset: new () => DatasetCore & Dataset = datasets.dataset().constructor;
+
+/** A dataset of the package that numbers its terms after TERM_NUMBER_START. */
+class SparseDataset extends PackageDataset {
+  // The package's match() makes the dataset of its result with this constructor too.
+  constructor(quads?: Iterable<Quad>) {
+    super();
+    this._id = TERM_NUMBER_START;
+    if (quads) for (const quad of quads) this.add(quad);
+  }
+}
+
 /** The data factory of the engine's own RDF/JS packages, with their dataset. */
 export const factory: Factory = Object.create(model);
-factory.dataset = datasets.dataset.bind(datasets);
+factory.dataset = (quads) => new SparseDataset(quads);
 
 /**
  * Replaces the text by which the engine tells validations apart (#222): of the context's shape and

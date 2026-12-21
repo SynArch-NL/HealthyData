@@ -148,6 +148,8 @@ The arrays of a request and the `offset` of `GET /triples` have maxima of their 
 
 The defaults of the batch and the transaction are those of `SHACL_MAX_DATA_TRIPLES`: a client may write or replace a whole dataset in one request.
 
+`VALIDATION_SHAPE_MAX_IN_VALUES` takes at most `12000`, which the default worker heap holds with a margin of a quarter beside a store of the subject alone; stored triples come on top, within `SHACL_MAX_DATA_TRIPLES`. The values cost the most over 1,000 properties, each with `path`, `class`, `nodeKind`, `minCount` and `maxCount`, with the shape's IRIs at 2,048 characters: 19,000 validated on the default heap, 19,500 did not, and 12,000 validated on 768 MiB ([#259](https://github.com/SynArch-NL/HealthyData/issues/259)). `npx tsx scripts/measure-shape-in-values.ts` repeats the measurement on the heap that `SHACL_WORKER_MAX_OLD_GENERATION_MB` sets, and with `--search` finds the most values that validate in each layout.
+
 All triple storage uses only:
 
 - `Triples`
@@ -241,13 +243,15 @@ Defaults: 30 seconds of engine execution per mutation, 5 minutes for an audit,
 250,000 stored triples and a worker heap limit of 1,024 MiB.
 All four are configurable through the SHACL environment variables; the heap through
 `SHACL_WORKER_MAX_OLD_GENERATION_MB`. A full validation holds the whole dataset in the
-worker's memory: about 58 MiB plus 3.1 KiB per triple, measured on synthetic data. 1,024 MiB
-holds about 320,000 triples and 2,048 MiB about 660,000, so a higher `SHACL_MAX_DATA_TRIPLES`
-needs a larger heap. HD warns at start when `SHACL_MAX_DATA_TRIPLES` is above
-(heap − 64) × 265, which keeps a margin of 25%; the defaults are within it. In the default mode the
-limit bounds the whole store: above it every validated write answers `503`
-`ValidationResourceLimit`. Memory is needed beyond the worker's heap as well: at 250,000 triples
-and the default heap, the worker's process peaked at about 1,045 MiB and HD's own at about 360 MiB.
+worker's memory, measured on synthetic data: about 18 MiB plus 1.9 KiB per triple for resources
+of twelve classes, and about 28 MiB plus 2.26 KiB for triples of one predicate that each have a
+subject of their own. 1,024 MiB held about 520,000 triples of the first data and 2,048 MiB about
+1,050,000, so a higher `SHACL_MAX_DATA_TRIPLES` needs a larger heap. HD warns at start when
+`SHACL_MAX_DATA_TRIPLES` is above (heap − 64) × 362, which keeps a margin of 25% on 2.26 KiB per
+triple; the defaults are within it. In the default mode the limit bounds the whole store: above
+it every validated write answers `503` `ValidationResourceLimit`. Memory is needed beyond the
+worker's heap as well: at 250,000 triples and the default heap, the worker's process peaked at
+about 750 MiB and HD's own at about 360 MiB.
 `GET /validation/capabilities` reports all four under `limits`
 (`workerMaxOldGenerationMb` for the heap), and the report limit as `maxReportResults`.
 
@@ -305,7 +309,7 @@ Each statement becomes one item of the batch, with full IRIs in the `term` input
 
 Three older routes remain for existing clients. They run on the same SHACL Core engine; the JSON shape format itself can only express `sh:targetClass`, `sh:path`, `sh:class`, `sh:nodeKind`, `sh:datatype`, `sh:in`, `sh:minCount` and `sh:maxCount`.
 
-- `POST /validation/subjects/:subjectValueListId` validates an existing subject against a JSON shape in the request. The shape is converted to RDF with the subject as `sh:targetNode`; a subject without the shape's `targetClass` as `rdf:type` returns a `TargetClassMismatch` error in the report. The target class and `sh:class` look at the stated `rdf:type` only: unlike for a stored shape, an instance of a subclass (`rdfs:subClassOf`) does not count.
+- `POST /validation/subjects/:subjectValueListId` validates an existing subject against a JSON shape in the request. The shape's IRIs, its `id` and `targetClass` and the `path` and `class` of each property, have at most 2,048 characters each, counted as UTF-16 code units; a longer one answers `400`. The shape is converted to RDF with the subject as `sh:targetNode`; a subject without the shape's `targetClass` as `rdf:type` returns a `TargetClassMismatch` error in the report. The target class and `sh:class` look at the stated `rdf:type` only: unlike for a stored shape, an instance of a subclass (`rdfs:subClassOf`) does not count.
 - `POST /validation/subjects/:subjectValueListId/resolved` validates the whole dataset against the stored shapes and returns the results for this subject.
 - `GET /validation/subjects/:subjectValueListId/shapes` returns summaries of the stored shapes whose `sh:targetClass` matches an `rdf:type` of the subject, in the JSON shape format. Constructs the format cannot express are left out, so the summaries are not the validation source. With `includeGraph=true` the response also contains the subject graph and the complete stored shape graph (`shapeTriples`), read without a validation run; the client then needs `triples:read` as well, since the subject graph is data.
 

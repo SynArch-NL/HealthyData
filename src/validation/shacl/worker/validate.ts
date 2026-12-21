@@ -40,8 +40,10 @@ const keyOf = (t: Term) =>
 // sh:in and sh:languageIn in place of the engine's, with the same verdicts. The engine joins the
 // members into one text for each result, for the message; here a result has the list itself, and
 // messageField makes the text when it fits. A language matches as a prefix (ADR 0006).
+// One member at a time: each of grapoi's items holds the path to it from the shape, so keeping
+// them all would cost memory that grows with the square of the list's length (#259).
 const members = (shape: EngineShape, name: string) =>
-  [...shape.ptr.out([factory.namedNode(SH + name)]).list()!].map((item) => item.term!);
+  Array.from(shape.ptr.out([factory.namedNode(SH + name)]).list()!, (item) => item.term!);
 const listConstraint = (
   component: string,
   message: string,

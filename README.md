@@ -257,21 +257,28 @@ about 750 MiB and HD's own at about 360 MiB.
 (`workerMaxOldGenerationMb` for the heap), and the report limit as `maxReportResults`.
 
 A validation is also bounded in its work: `SHACL_MAX_PATH_EDGES` (default 2,000,000) is the most
-edges that the property paths of one validation follow, summed over its shapes and focus nodes, in
-both validation modes, in a dry run, in an audit and in the legacy subject routes. Each step of a path
-counts the edges it follows from every node where it starts, a repetition path every edge of its
-walk; so do the steps by which the engine finds the targets of `sh:targetSubjectsOf` and
-`sh:targetObjectsOf` and the subclasses of a class. Above the bound the worker ends the validation with `503`
-`ValidationWorkLimit` ("SHACL path edge limit exceeded"), and HD logs a warning that names the
-setting. The sum can grow with the square of the data, although each focus node takes time linear
+edges that the steps of one validation follow, summed over its shapes and focus nodes, in both
+validation modes, in a dry run, in an audit and in the legacy subject routes. Each step counts the
+edges it follows from every node where it starts, a repetition path every edge of its walk. Most
+steps are those of the property paths; the steps by which the engine finds the targets of
+`sh:targetSubjectsOf` and `sh:targetObjectsOf` and the subclasses of a class count too, and so do
+those of compiling the shapes, which the worker does in the first validation with them and again
+after a validation that ended with an error. So a full validation can follow more edges than an
+incremental one, and the same request a few more on a worker that compiles its shapes. Above the
+bound the worker ends the validation with `503` `ValidationWorkLimit` ("SHACL path edge limit
+exceeded"), and HD logs a warning that names the setting. The sum can grow with the square of the data, although each focus node takes time linear
 in what its path reaches: for focus nodes on one chain that their repetition path follows, such as
 `sh:targetClass` over a hierarchy with `[sh:oneOrMorePath ex:partOf]`, or for a sequence path
 through one node with many edges. A chain of 4,000 such nodes follows about 8,000,000 edges and
 took about a minute; with the default the validation ends after about 16 seconds, before the
 mutation timeout. The store of resources of twelve classes above, under 96 property shapes, follows
-about 0.9 edges per triple: 225,000 at 250,000 triples and 945,000 at 1,050,000. The default keeps a
-margin of about eight edges per triple at the default triple limit, so a larger
-`SHACL_MAX_DATA_TRIPLES` can need a larger bound. `GET /validation/capabilities` does not report it.
+about 0.9 edges per triple: 225,000 at 250,000 triples and 945,000 at 1,050,000. The default allows
+about eight edges per triple at the default triple limit, so a larger `SHACL_MAX_DATA_TRIPLES` can
+need a larger bound. `GET /validation/capabilities` does not report it. With
+`SHACL_INCREMENTAL_VALIDATION=true` an instance learns the shapes only from a full validation that
+passes: until then, after a start or a change of the shapes, every write to a store whose full
+validation is over the bound is refused, as it is for a store whose full validation runs past the
+mutation timeout.
 
 Storage limits remain: no native blank nodes, no
 arbitrary literal datatypes, and OneDB may normalize numeric/date lexical

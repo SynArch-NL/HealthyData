@@ -15,7 +15,7 @@ The worker now works out the dataset of every pointer once, so 20,000 values tak
 - `src/validation/shacl/worker/paths.ts`:
   - `beginPaths` sets the edges that the current validation may still follow, and `follow` counts them and throws `PathEdgeLimit` below zero. Once a validation is over its bound, every later step of it fails as well, also one that the engine started beside the step that failed.
   - `takeStep`, which the worker installs as every step of a pointer, counts: a repetition step every edge of its walk, also one to a node it has already reached; any other step every path it makes, from one path of the pointer at a time, so that one step from many paths cannot run far past the bound before it counts.
-- `src/validation/shacl/worker/validate.ts`: starts the count with the request's bound, and answers `PathEdgeLimit` with the code `ValidationWorkLimit`.
+- `src/validation/shacl/worker/validate.ts`: starts the count with the request's bound, and answers `PathEdgeLimit` with the code `ValidationWorkLimit`. After a validation that ends with an error, the worker drops its validator, and the next validation compiles the shapes again: the engine compiles each shape once, on first use, and a compile that an error ended stays empty.
 - `src/validation/shacl/worker/protocol.ts`: the request carries `maxPathEdges`, as the worker gets none of HD's settings (ADR 0012); the answer can carry the code `ValidationWorkLimit`.
 - `src/validation/shacl/core-validation.service.ts`: sends `SHACL_MAX_PATH_EDGES` with every validation, so the bound holds in both validation modes, in a dry run, an audit and the legacy subject routes; answers the worker's `ValidationWorkLimit` with `503` `SHACL path edge limit exceeded`, and logs a warning with the setting. The worker goes on with the next validation.
 - `src/validation/shacl/validation-errors.ts`: the code `ValidationWorkLimit`, not retryable.
@@ -27,7 +27,8 @@ The worker now works out the dataset of every pointer once, so 20,000 values tak
     - 20,000 and 40,000 values of one focus node under a predicate path validate in less than three seconds through `CoreValidationService`;
     - the setting's default and its minimum;
     - a validation whose paths follow as many edges as the bound passes, and one with one edge more answers `503` `ValidationWorkLimit`; the worker goes on, the same process, and the next validation has a bound of its own;
-    - a validation that reaches the bound inside the nested shapes of its values, under `sh:node`, `sh:not` and `sh:or`, which the engine validates side by side, answers the same, and the worker goes on;
+    - a validation that reaches the bound inside the nested shapes of its values, under `sh:node`, `sh:not` and `sh:or`, answers the same, and the worker goes on; the engine validates the members of `sh:or` side by side, and those it started beside the step that ended the validation fail at their next step;
+    - after a validation over the bound, a validation with the same shapes gives the right verdict, for a value that conforms and for one that does not, under `sh:or`;
     - the chain of 4,000 nodes with a bound of 20,000 answers `ValidationWorkLimit` in less than a tenth of the mutation timeout;
     - a sequence path through one node, an inverse path and the targets of `sh:targetSubjectsOf` count their edges;
     - a repetition walk counts every edge it follows, not only the nodes it reaches;
@@ -67,13 +68,21 @@ The worker now works out the dataset of every pointer once, so 20,000 values tak
   - without `beginPaths`, the test of the bound's edge fails, and the chain with the low bound runs into the time limit of 30 s;
   - with the worker's code answered as an engine failure, both tests of the bound fail on the code;
   - with the service stopping the worker on the code, the test of the bound's edge and that of the nested shapes fail;
-  - with the service sending the default instead of the setting, the unit tests of the bound fail, and the e2e test fails in both modes on a write that is committed.
+  - with the service sending the default instead of the setting, the unit tests of the bound fail, and the e2e test fails in both modes on a write that is committed;
+  - with a worker that keeps its validator after an error, the test of the same shapes after a validation over the bound fails, and so does that of the bound's edge.
 - `npm run check:format`, `npm run typecheck`, `npm run build`, `npm run check:build` and `npm run check:documents` pass; `npm test` passes 2,050 tests in 119 files, and `npm run check:mutations` rejects 16 of 16 mutations.
-- The independent review follows on the pull request.
+- Own review on the pull request: two reviewers, for correctness, edge cases and tests and for security, documents and contracts, and a check of each finding against the code and the tests. Five P3s, all fixed:
+  - the texts named the property paths as what the bound counts, where the steps that find targets and those of compiling the shapes count too; the README, `api-layer.md`, `.env.example`, the schema's comment and ADR 0006 now name them;
+  - the README called the allowance of about eight edges per triple a margin;
+  - this note gave a reason for leaving the bound out of the capabilities that the contract does not support;
+  - the test and this note said that the engine validates `sh:node` and `sh:not` side by side, which it does only for `sh:or` and its kin;
+  - the README did not say that an instance with incremental validation refuses every write to a store whose full validation is over the bound, until it has learned the shapes.
+
+  The review also led to the change of `validate.ts` that drops the validator after an error, with its test.
 
 ## Remarks
 
-- **What counts, and why.** Every step of a pointer goes through the step that the worker installed for #194, so it counts there, without another reach into the engine. A step's paths are the values it gives and the nodes the next step starts from, so the count bounds the values that the property shapes of a validation evaluate, the case of the issue, and the work of the steps between, such as a walk that finds few new nodes over many edges. The engine finds the targets of `sh:targetClass` without a step, so they do not count; compiling a validator counts the edges of its shapes once, which the worker keeps for as long as the shapes stay the same.
+- **What counts, and why.** Every step of a pointer goes through the step that the worker installed for #194, so it counts there, without another reach into the engine. A step's paths are the values it gives and the nodes the next step starts from, so the count bounds the values that the property shapes of a validation evaluate, the case of the issue, and the work of the steps between, such as a walk that finds few new nodes over many edges. The engine finds the targets of `sh:targetClass` without a step, so they do not count; compiling a validator counts the edges of its shapes, in the first validation with them and again after a validation that ended with an error, so the same request can follow a few more edges on a worker that compiles its shapes.
 - **The default.** The unit is about 7.5 µs in the chain case and about 23 µs in the measured store, where the engine spends most of its time on other work. So a bound that ends the chain within the mutation timeout leaves the stores a margin of several times their count. A default of 1,000,000 would end the chain after about 8 s, but leave the store of 1,050,000 triples about 6% below it. A larger `SHACL_MAX_DATA_TRIPLES` can need a larger bound; the README and `.env.example` say so.
-- **A new code.** A bound that ends the validation by its own count is neither the triple limit nor the heap, which `ValidationResourceLimit` names, so an operator can tell it from them by the code. The capabilities of `GET /validation/capabilities` do not report the setting: that would change the contract of the response.
+- **A new code.** A bound that ends the validation by its own count is neither the triple limit nor the heap, which `ValidationResourceLimit` names, so an operator can tell it from them by the code. The capabilities of `GET /validation/capabilities` do not report the setting: the issue does not ask for it, and the code of the `503` names its cause. The response may gain fields, so it can be added later.
 - **Not bounded:** the focus nodes of a shape without property paths, such as a node shape with only `sh:nodeKind`, cost once for each pair of a shape and a focus node, which grows with the shapes times the data, not with the square of what a client that writes data can add.

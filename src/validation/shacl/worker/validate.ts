@@ -214,6 +214,11 @@ export async function validate(
       },
     });
   } catch (error) {
+    // The engine compiles each shape once, when it first uses it, and a compile that an error ends
+    // stays empty. So a validation that ends with an error leaves no validator for the next: that
+    // one compiles the shapes again.
+    cachedHash = undefined;
+    cachedValidator = undefined;
     // Only the worker's own refusals pass their codes; anything else, a Node error code included,
     // is an engine failure.
     send({

@@ -5,6 +5,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import type { DatabaseService } from '../../src/infrastructure/db/database.service';
 import type { CoreDatasetRepository, CoreTriple } from '../../src/validation/shacl/core-dataset';
 import { CoreValidationService } from '../../src/validation/shacl/core-validation.service';
+import { RDF_FIRST, RDF_NIL, RDF_REST } from '../../src/validation/shacl/shacl.constants';
 import type { ShapeValidationResult } from '../../src/validation/shacl/validation.types';
 import { PathList } from '../../src/validation/shacl/worker/engine';
 import type { WorkerResponse } from '../../src/validation/shacl/worker/protocol';
@@ -175,15 +176,17 @@ describe('the bound on the edges that the paths of one validation follow', () =>
     });
     const worker = workerOf(validator);
     await expect(validator.validate([...shape, ...items(101)])).rejects.toMatchObject(WORK_LIMIT);
-    // The worker ends the validation itself and goes on: the next starts from its own bound.
-    await expect(validator.validate([...shape, ...items(100)])).resolves.toMatchObject({
+    // The worker ends the validation itself and goes on: the next starts from its own bound, and
+    // compiles the shape again, as after any validation that ends with an error.
+    await expect(validator.validate([...shape, ...items(96)])).rejects.toMatchObject(WORK_LIMIT);
+    await expect(validator.validate([...shape, ...items(95)])).resolves.toMatchObject({
       valid: true,
     });
     expect(workerOf(validator)).toBe(worker);
   });
 
-  // The engine validates the nested shapes of the values side by side: those that it started
-  // beside the step that ended the validation fail at their next step, and the worker goes on.
+  // The engine validates the members of sh:or side by side: those that it started beside the step
+  // that ended the validation fail at their next step, and the worker goes on.
   it('ends a validation over the bound inside nested shapes, and keeps its worker', async () => {
     const validator = service({ SHACL_MAX_PATH_EDGES: '500' });
     const data = Array.from(
@@ -206,6 +209,27 @@ describe('the bound on the edges that the paths of one validation follow', () =>
       { valid: false },
     );
     expect(workerOf(validator)).toBe(worker);
+  });
+
+  it('validates the same shapes again after a validation over the bound', async () => {
+    // The shapes have IRIs, as HD stores them, so that the worker sees the same shapes again.
+    const validator = service({ SHACL_MAX_PATH_EDGES: '500' });
+    const list = (node: string, first: string, rest: string) =>
+      `${node} <${RDF_FIRST}> ${first}; <${RDF_REST}> ${rest}.`;
+    const shapes =
+      'ex:S a sh:NodeShape; sh:targetNode ex:n0; sh:property ex:PS. ex:PS sh:path ex:p; sh:or ex:L1. ' +
+      `${list('ex:L1', 'ex:N', 'ex:L2')} ${list('ex:L2', 'ex:M', `<${RDF_NIL}>`)} ` +
+      'ex:N sh:property ex:PN. ex:PN sh:path ex:q; sh:nodeKind sh:IRI. ' +
+      'ex:M sh:property ex:PM. ex:PM sh:path ex:r; sh:minCount 1.';
+    const many = Array.from({ length: 600 }, (_, i) => `ex:v0 ex:q ex:w${i}.`).join(' ');
+    await expect(
+      validator.validate(parse(`${shapes} ex:n0 ex:p ex:v0. ${many}`)),
+    ).rejects.toMatchObject(WORK_LIMIT);
+    for (const value of ['ex:w0', '"literal"'])
+      await expect(
+        validator.validate(parse(`${shapes} ex:n0 ex:p ex:v0. ex:v0 ex:q ${value}.`)),
+        value,
+      ).resolves.toMatchObject({ valid: value === 'ex:w0' });
   });
 
   // The chain of 4,000 nodes of the issue: each node is a focus node whose path reaches the rest of

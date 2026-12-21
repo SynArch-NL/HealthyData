@@ -409,8 +409,8 @@ The validation routes are:
 
 | Field | Meaning |
 | --- | --- |
-| `validation` | `incremental`: a write that does not touch the shapes validates only what it can affect. `full`: every write validates in full, because incremental validation is off or the shapes read without bound. `unknown`: this instance has not read the stored shapes since it started or since they last changed, as another instance can change them; it stays so until the next full validation of a write that commits, or a dry run or an audit, reads them. |
-| `reason` | Present unless `validation` is `incremental`: why not, such as `incremental validation is off`, `a path of unbounded length`, `a recursive shape`, `the shapes are not known yet` or `the stored shapes have changed since they were read`. A text for people; its wording may change. |
+| `validation` | `incremental`: a write that does not touch the shapes validates only what it can affect. `full`: every write validates in full, because incremental validation is off or the analysis does not bound what the shapes read. `unknown`: this instance has not read the stored shapes since it started or since they last changed, as another instance can change them; it stays so until the next full validation of a write that commits, or a dry run or an audit, reads them. |
+| `reason` | Present unless `validation` is `incremental`: why not, such as `incremental validation is off`, `a path of unbounded length`, `a recursive shape`, `a disjoint qualified value shape`, `the shapes are not known yet` or `the stored shapes have changed since they were read`. A text for people; its wording may change. |
 
 Each HD instance answers for itself: an instance keeps the shapes that its last full validation found, with a fingerprint of the stored shapes ([Incremental SHACL validation](../architecture/incremental-validation.md#when-to-validate-in-full-after-all)).
 

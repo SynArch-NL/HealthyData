@@ -80,7 +80,6 @@ async function settle<T>(promise: Promise<T>): Promise<{ value?: T; error?: unkn
 describe('A statement whose reply never comes', () => {
   const services: DatabaseService[] = [];
   let proxy: SilentProxy;
-  let admin: DatabaseService;
   const make = (overrides: Record<string, string> = {}) => {
     const created = new DatabaseService(parseEnv({ ...process.env, ...overrides }));
     services.push(created);
@@ -97,7 +96,6 @@ describe('A statement whose reply never comes', () => {
   beforeAll(async () => {
     configureOneDbTestEnv();
     await ensureOneDbTestDatabase();
-    admin = make();
     proxy = await silentProxy();
   });
   // A case that fails must not leave the proxy silent for the next one.

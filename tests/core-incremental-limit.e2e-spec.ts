@@ -4,7 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
 import { resetOneDbTestData } from './onedb-test-db';
 import { startTestApp } from './test-app.helper';
-import { iri, t } from './triple-terms.helper';
+import { t } from './triple-terms.helper';
 
 const base = 'https://incremental-limit.e2e/',
   SH = 'http://www.w3.org/ns/shacl#',

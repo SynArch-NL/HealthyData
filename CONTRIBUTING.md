@@ -27,6 +27,8 @@ Write documentation and commit notes in English.
 
 Biome formats the TypeScript and JavaScript, as `biome.json` sets it. Run `npm run format` before a commit; CI fails on a file that is not in that form (`npm run check:format`). An editor that formats on save runs Biome once, and some call chains get their final form only in a second pass, so run `npm run format` all the same. A comment in `src/` ends within 100 characters as well, which the formatter leaves to you and `tests/source-rules.spec.ts` checks.
 
+Biome also lints them, with the rules of `biome.json`: no unused imports, variables, private class members or function parameters. CI fails on a finding (`npm run check:lint`), which `npm run format` does not fix. A parameter that stays only for its position, such as the first of `(_, index)`, starts with `_`.
+
 ## Local configuration
 
 - Local `.env` files do not belong in Git.

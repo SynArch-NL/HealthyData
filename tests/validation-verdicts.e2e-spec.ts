@@ -9,7 +9,6 @@ import { iri } from './triple-terms.helper';
 const EX = 'https://verdicts.e2e/';
 const SH = 'http://www.w3.org/ns/shacl#';
 const RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
-const XSD = 'http://www.w3.org/2001/XMLSchema#';
 const t = (subject: string, predicate: string, object: { term: string }) => ({
   subject: iri(subject),
   predicate: iri(predicate),

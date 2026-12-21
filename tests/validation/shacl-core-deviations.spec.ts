@@ -239,8 +239,13 @@ describe('sh:qualifiedValueShapesDisjoint', () => {
     expect(analyzeShapes(dataset(shapes('false')))).toMatchObject({ incremental: true });
   });
 
-  it('keeps incremental validation for true, which reads the sibling shapes (#102)', () => {
-    expect(analyzeShapes(dataset(shapes('true')))).toMatchObject({ incremental: true });
+  // true also applies the qualified value shapes of the siblings to each value, which the read
+  // analysis does not model.
+  it('validates in full for true', () => {
+    expect(analyzeShapes(dataset(shapes('true')))).toMatchObject({
+      incremental: false,
+      reason: 'a disjoint qualified value shape',
+    });
   });
 });
 

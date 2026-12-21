@@ -67,7 +67,6 @@ const TYPE_READS = parametersThatRead('types');
 const NESTED_SHAPES = parametersThatRead('shape');
 const NESTED_LISTS = parametersThatRead('shape list');
 const QUALIFIED_SHAPES = parametersThatRead('qualified shape');
-const SIBLING_READS = parametersThatRead('sibling shapes');
 const PATHS = parametersThatRead('path');
 const REFERRER_TARGETS = parametersThatRead('referrers');
 const UNBOUNDED_STEPS = parametersThatRead('unbounded path step');
@@ -152,33 +151,6 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
   };
   const listMembersOf = (shape: string, predicates: readonly string[]) =>
     predicates.flatMap((predicate) => terms(shape, predicate).flatMap((head) => list(head)));
-  /**
-   * The sibling shapes of a disjoint qualified value shape, which it applies to its values as well:
-   * the qualified value shapes of every property shape of the shapes that have it as `sh:property`,
-   * but its own. `false` counts every qualified value, as without the parameter.
-   */
-  const siblingShapes = (shape: string): string[] => {
-    const disjoint = SIBLING_READS.some((predicate) =>
-      terms(shape, predicate).some((term) => ['true', '1'].includes(term.value)),
-    );
-    if (!disjoint) return [];
-    const own = new Set(objects(shape, ...QUALIFIED_SHAPES));
-    const parents = shapeTriples
-      .filter(
-        (t) =>
-          t.predicate.value === SH + 'property' &&
-          t.object.type === 'iri' &&
-          t.object.value === shape,
-      )
-      .map((t) => t.subject.value);
-    return [
-      ...new Set(
-        parents
-          .flatMap((parent) => objects(parent, SH + 'property'))
-          .flatMap((property) => objects(property, ...QUALIFIED_SHAPES)),
-      ),
-    ].filter((sibling) => !own.has(sibling));
-  };
 
   /** The reads of a shape applied to the node that `prefix` reaches. Shapes are not recursive. */
   const collect = (shape: string, prefix: readonly PathStep[], stack: ReadonlySet<string>) => {
@@ -190,6 +162,10 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
       if (!predicate.startsWith(SH)) continue;
       const construct = constructOf(predicate);
       if (construct === undefined) throw new Unbounded('an unknown SHACL construct');
+      // false counts every qualified value, as without the parameter; true also applies the
+      // qualified value shapes of the siblings to each value, which the analysis does not model.
+      if (construct.reads === 'sibling shapes' && ['true', '1'].includes(triple.object.value))
+        throw new Unbounded('a disjoint qualified value shape');
       // Apart from the paths below and the rdf:type of sh:class, these are the only constraints
       // that read triples of the node the shape applies to; the others look only at the value
       // node's term.
@@ -212,12 +188,8 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
       if (hasClass) add(values, RDF_TYPE, false);
       // Since shacl-engine 1.1.3 a qualified value shape, like the nested shapes, applies to the
       // values themselves (below a value node, 1.1.2 applied it to the value node of the enclosing
-      // context), and so do the sibling shapes of a disjoint one.
-      for (const member of [
-        ...nested,
-        ...objects(shape, ...QUALIFIED_SHAPES),
-        ...siblingShapes(shape),
-      ])
+      // context).
+      for (const member of [...nested, ...objects(shape, ...QUALIFIED_SHAPES)])
         collect(member, values, inner);
     }
     // An object target reads the triples that point at the focus node.

@@ -20,7 +20,9 @@ import {
   type CertificateFiles,
   certificateFiles,
   opensslFingerprint,
+  rootCa,
   selfSigned,
+  signedBy,
 } from '../test-certificates.helper';
 import { testConfig } from '../test-config.helper';
 
@@ -251,6 +253,24 @@ describe('TLS listener and certificate reload', () => {
       `Cannot apply the replaced TLS certificate; keeping the current one: ${REFUSED_IN_LOG}`,
     ]);
     for (const line of lines) expect(line).not.toMatch(DISGUISING);
+  });
+
+  it('logs the subject of a renewed certificate on one line, with its disguising characters escaped', async () => {
+    const ca = rootCa(certificateFiles(dir, 'subject-ca'), 'subject-ca');
+    const disguised = signedBy(
+      ca,
+      certificateFiles(dir, 'disguised'),
+      '/CN=renewed\u202e evil\u0085[Nest] forged\u009b2J',
+      ['subjectAltName=DNS:localhost'],
+    );
+    const logs = vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    await serve({ ...disguised, fingerprint: opensslFingerprint(disguised.cert) });
+
+    const renewal = String(logs.mock.calls.at(-1)?.[0]);
+    expect(renewal).not.toMatch(DISGUISING);
+    expect(renewal).toContain(
+      'Serving the renewed TLS certificate for CN=renewed\\u202e evil\\u0085[Nest] forged\\u009b2J, valid until ',
+    );
   });
 
   it('refuses to start with unreadable or mismatched files', () => {

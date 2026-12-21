@@ -1,6 +1,7 @@
 import { createHash, createPrivateKey, X509Certificate } from 'node:crypto';
 
 import { errorMessage } from '../../common/errors/error-message';
+import { escapeLogText } from '../../common/log-text';
 import { type FileWatch, watchFiles } from '../files/watch-files';
 
 /**
@@ -34,7 +35,10 @@ export function currentDigest(read: () => readonly (Buffer | undefined)[]): stri
 
 /** A certificate as HD's log and `/health` describe it. */
 export interface CertificateSummary {
-  /** The subject on one line. */
+  /**
+   * The subject on one line, as a log line writes it: its line feeds become `, ` and the characters
+   * that can disguise a line are escaped (`escapeLogText`).
+   */
   subject: string;
   notAfter: Date;
   /** Node's `fingerprint256` (`AB:CD:…`); a log line prints it with `fingerprintForLog`. */
@@ -65,7 +69,7 @@ export function checkCertificatePair(
     throw new Error(`the key in ${files.key} does not belong to the certificate in ${files.cert}`);
   }
   return {
-    subject: certificate.subject.replace(/\n/g, ', '),
+    subject: escapeLogText(certificate.subject.replace(/\n/g, ', ')),
     notAfter: new Date(certificate.validTo),
     fingerprint: certificate.fingerprint256,
   };

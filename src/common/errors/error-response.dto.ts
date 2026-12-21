@@ -35,7 +35,7 @@ export class ErrorResponseDto {
 
   @ApiPropertyOptional({
     description:
-      'The machine-readable reason of an error that has one: InvalidShapesGraph (400); ValidationTimeout, ValidationResourceLimit, ValidationEngineFailure, DatabaseUnavailable, LockTimeout and StatementTimeout (503). docs/api/api-layer.md, "Error handling", lists what each means.',
+      'The machine-readable reason of an error that has one: InvalidShapesGraph (400); ValidationTimeout, ValidationResourceLimit, ValidationWorkLimit, ValidationEngineFailure, DatabaseUnavailable, LockTimeout and StatementTimeout (503). docs/api/api-layer.md, "Error handling", lists what each means.',
     example: 'LockTimeout',
   })
   code?: string;

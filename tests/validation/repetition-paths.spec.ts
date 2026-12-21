@@ -339,6 +339,7 @@ describe('the reports with repetition paths', () => {
       inspect: false,
       focus: undefined,
       maxResults: 1000,
+      maxPathEdges: Number.MAX_SAFE_INTEGER,
     };
     let response: WorkerResponse | undefined;
     try {

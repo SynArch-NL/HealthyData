@@ -13,7 +13,7 @@ import {
   toNT,
   Validator,
 } from './engine';
-import { takeStep } from './paths';
+import { beginPaths, PathEdgeLimit, takeStep } from './paths';
 import type { WorkerRequest, WorkerResponse } from './protocol';
 import { beginReport, budgetOf, contextId, endReport, keep, nameOf, sha256 } from './report';
 import { checkShapes, InvalidShapesGraph, refuseTakeover, shapeStructure } from './shapes';
@@ -99,14 +99,25 @@ function compilePattern(shape: EngineShape): CompiledConstraint {
 }
 
 /**
- * Validates `request` and sends the answer: the result, or the refusal of the shapes
- * (`InvalidShapesGraph`), or any other error as an engine failure.
+ * Validates `request` and sends the answer: the result, the refusal of the shapes
+ * (`InvalidShapesGraph`), the end of a validation whose paths followed more edges than its bound
+ * (`ValidationWorkLimit`), or any other error as an engine failure.
  */
 export async function validate(
-  { triples, explicitShapes, subject, inspect, focus, change, maxResults }: WorkerRequest,
+  {
+    triples,
+    explicitShapes,
+    subject,
+    inspect,
+    focus,
+    change,
+    maxResults,
+    maxPathEdges,
+  }: WorkerRequest,
   send: (response: WorkerResponse) => void,
 ): Promise<void> {
   try {
+    beginPaths(maxPathEdges);
     const structuralNodes = shapeStructure([...triples, ...(explicitShapes || [])]);
     if (change) refuseTakeover(triples, structuralNodes, change);
     beginReport(structuralNodes);
@@ -203,12 +214,21 @@ export async function validate(
       },
     });
   } catch (error) {
-    // Only the worker's own refusal passes its code; anything else, a Node error code included,
+    // The engine compiles each shape once, when it first uses it, and a compile that an error ends
+    // stays empty. So a validation that ends with an error leaves no validator for the next: that
+    // one compiles the shapes again.
+    cachedHash = undefined;
+    cachedValidator = undefined;
+    // Only the worker's own refusals pass their codes; anything else, a Node error code included,
     // is an engine failure.
     send({
       error: {
         code:
-          error instanceof InvalidShapesGraph ? 'InvalidShapesGraph' : 'ValidationEngineFailure',
+          error instanceof InvalidShapesGraph
+            ? 'InvalidShapesGraph'
+            : error instanceof PathEdgeLimit
+              ? 'ValidationWorkLimit'
+              : 'ValidationEngineFailure',
         message: error instanceof Error ? error.message : String(error),
       },
     });

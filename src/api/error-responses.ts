@@ -36,7 +36,7 @@ export const DATABASE_UNAVAILABLE =
   'A limit on waiting was exceeded (code DatabaseUnavailable or LockTimeout, retryable true; StatementTimeout, retryable false), or the connection to PostgreSQL was lost (message `Database connection lost`, without a code).';
 
 /** The `503` of a route that validates: the validation layer's, and those of the database. */
-export const VALIDATION_UNAVAILABLE = `Validation could not complete (code ValidationTimeout, ValidationResourceLimit or ValidationEngineFailure, with retryable), or: ${DATABASE_UNAVAILABLE}`;
+export const VALIDATION_UNAVAILABLE = `Validation could not complete (code ValidationTimeout, ValidationResourceLimit, ValidationWorkLimit or ValidationEngineFailure, with retryable), or: ${DATABASE_UNAVAILABLE}`;
 
 /**
  * The `503` of a route that writes, and what it means for its transaction. A route that reads the

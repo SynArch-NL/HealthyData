@@ -28,6 +28,11 @@ export interface WorkerRequest {
   /** The focus nodes of an incremental validation, which validates these alone. */
   readonly focus: readonly CoreTerm[] | undefined;
   readonly maxResults: number;
+  /**
+   * The most edges that the paths of the validation follow, summed over its shapes and focus
+   * nodes (SHACL_MAX_PATH_EDGES); above it, the worker answers `ValidationWorkLimit`.
+   */
+  readonly maxPathEdges: number;
   readonly change?: StructureChange;
 }
 
@@ -37,7 +42,7 @@ export type WorkerResponse =
   | {
       readonly result?: undefined;
       readonly error: {
-        readonly code: 'InvalidShapesGraph' | 'ValidationEngineFailure';
+        readonly code: 'InvalidShapesGraph' | 'ValidationWorkLimit' | 'ValidationEngineFailure';
         readonly message: string;
       };
     };

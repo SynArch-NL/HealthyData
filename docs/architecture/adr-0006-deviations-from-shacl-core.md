@@ -1,8 +1,8 @@
 # ADR 0006: HD refuses where the engine's verdict on SHACL Core is wrong or costly, and lists the other deviations
 
-- Status: accepted (2026-11-25; amended the same day for nested property paths, on 2026-12-17 for `sh:pattern` on a blank node, for HD's own checks of `sh:in` and `sh:languageIn`, and for the text by which the engine tells validations apart, and on 2026-12-20 for HD's own evaluation of the repetition paths)
+- Status: accepted (2026-11-25; amended the same day for nested property paths, on 2026-12-17 for `sh:pattern` on a blank node, for HD's own checks of `sh:in` and `sh:languageIn`, and for the text by which the engine tells validations apart, on 2026-12-20 for HD's own evaluation of the repetition paths, and on 2026-12-21 for a bound on the edges that the paths of one validation follow)
 - Date: 2026-11-25
-- Related: [#142](https://github.com/SynArch-NL/HealthyData/issues/142), [#116](https://github.com/SynArch-NL/HealthyData/issues/116), [#194](https://github.com/SynArch-NL/HealthyData/issues/194), [ADR 0004](adr-0004-refuse-disjoint-qualified-value-shapes.md), [#102](https://github.com/SynArch-NL/HealthyData/issues/102), `src/validation/shacl/worker/shapes.ts` (`checkShapes`), `docs/commits/2026-11-25-shacl-core-deviations.md`
+- Related: [#142](https://github.com/SynArch-NL/HealthyData/issues/142), [#116](https://github.com/SynArch-NL/HealthyData/issues/116), [#194](https://github.com/SynArch-NL/HealthyData/issues/194), [#281](https://github.com/SynArch-NL/HealthyData/issues/281), [ADR 0004](adr-0004-refuse-disjoint-qualified-value-shapes.md), [#102](https://github.com/SynArch-NL/HealthyData/issues/102), `src/validation/shacl/worker/shapes.ts` (`checkShapes`), `docs/commits/2026-11-25-shacl-core-deviations.md`
 
 ## Context
 
@@ -44,6 +44,8 @@ HD evaluates the repetition paths, `sh:zeroOrMorePath` and `sh:oneOrMorePath`, i
 - the engine resolves the subclasses of `sh:class` and of class targets with the same step, which HD takes too.
 
 HD evaluates a repetition path from a focus node in time linear in the nodes and edges it reaches from there, and evaluates it again for each focus node of the shape. The engine has no option for this either, so the worker reaches into grapoi's `PathList`. HD pins grapoi; the worker fails at load when the method is gone, and a test fails when an update changes a file of grapoi or of the engine that the replacement relies on.
+
+The sum over the focus nodes can still grow with the square of the data, as for focus nodes on one chain that their path follows. So a validation is bounded in its work (amended 2026-12-21, [#281](https://github.com/SynArch-NL/HealthyData/issues/281)): every step counts the edges it follows, and a validation whose paths and targets follow more than `SHACL_MAX_PATH_EDGES` edges (default 2,000,000) ends with `503` `ValidationWorkLimit` (README, "SHACL Core validation"). The worker also replaces grapoi's getter of a pointer's dataset (`PathList.prototype.dataset`) with one that works it out once for each pointer: grapoi worked it out from all the paths of the pointer each time, and the engine asks once for each value, so many values of one focus node took time that grew with their square.
 
 The other deviations stay as the engine has them. The README lists them under "Storing shapes", and #142 holds a draft upstream report for each:
 - the allowed properties of a closed shape;

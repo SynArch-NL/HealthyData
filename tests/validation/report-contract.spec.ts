@@ -994,16 +994,18 @@ describe('the validation report contract (#129)', () => {
   });
 
   describe('a 503 of the validation layer', () => {
-    it.each(['ValidationEngineFailure', 'ValidationTimeout', 'ValidationResourceLimit'] as const)(
-      'carries code and retryable for %s',
-      (code) => {
-        expect(validationUnavailable(code, 'm').getResponse()).toEqual({
-          code,
-          message: 'm',
-          retryable: false,
-        });
-      },
-    );
+    it.each([
+      'ValidationEngineFailure',
+      'ValidationTimeout',
+      'ValidationResourceLimit',
+      'ValidationWorkLimit',
+    ] as const)('carries code and retryable for %s', (code) => {
+      expect(validationUnavailable(code, 'm').getResponse()).toEqual({
+        code,
+        message: 'm',
+        retryable: false,
+      });
+    });
 
     it('sets retryable on a timeout, the triple limit and an engine failure that the worker reports', async () => {
       const choice =

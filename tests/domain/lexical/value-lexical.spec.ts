@@ -117,6 +117,7 @@ describe('shared lexical helpers', () => {
     // XSD allows an xsd:anyURI of no characters, the empty relative reference.
     expect(normalizeAndValidateIriReference('  ', 'object.value')).toBe('');
     expect(percentEncodeRefused('urn:a> b%z%41\u0085')).toBe('urn:a%3E%20b%25z%41%C2%85');
+    expect(percentEncodeRefused('urn:a\u202Eb')).toBe('urn:a%E2%80%AEb');
     expect(() => normalizeAndValidateIriReference('a b', 'object.value')).toThrow(
       'object.value must be an IRI reference',
     );
@@ -152,6 +153,9 @@ describe('shared lexical helpers', () => {
     'urn:a!b',
     'urn:a~b',
     'urn:a\u00A0b',
+    'urn:a\u200Db',
+    'urn:a\u2010b',
+    'urn:a\u202Fb',
   ])('takes %j as an absolute IRI', (candidate) => {
     expect(isAbsoluteIri(candidate)).toBe(true);
     expect(isIriReference(candidate)).toBe(true);
@@ -195,6 +199,14 @@ describe('shared lexical helpers', () => {
     'http://a/%',
     'http://a/%4',
     'http://a/%zz',
+    // RFC 3987 §4.1: the bidirectional formatting characters LRM, RLM, LRE, RLE, PDF, LRO and RLO.
+    'https://example.org/\u202E1-tneitap',
+    'urn:a\u200Eb',
+    'urn:a\u200Fb',
+    'urn:a\u202Ab',
+    'urn:a\u202Bb',
+    'urn:a\u202Cb',
+    'urn:a\u202Db',
   ])('refuses %j as an IRI', (candidate) => {
     expect(isAbsoluteIri(candidate)).toBe(false);
     expect(isIriReference(candidate)).toBe(false);

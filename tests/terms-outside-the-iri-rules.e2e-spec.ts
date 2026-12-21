@@ -76,6 +76,8 @@ const CANDIDATES = [
   'http://a/%zz',
   // Each character from U+0001 to U+00FF, so that both sides of each refused range are compared.
   ...Array.from({ length: 0xff }, (_, index) => `urn:a${String.fromCharCode(index + 1)}b`),
+  // And each from U+2000 to U+206F, for the bidirectional formatting characters (#238).
+  ...Array.from({ length: 0x70 }, (_, index) => `urn:a${String.fromCharCode(0x2000 + index)}b`),
 ];
 
 describe('the queries of docs/operations/terms-outside-the-iri-rules.md', () => {

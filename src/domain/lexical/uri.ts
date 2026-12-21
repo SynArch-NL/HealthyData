@@ -3,18 +3,29 @@ import { InvalidValueError } from '../invalid-value.error';
 /**
  * What HD takes as an IRI (ADR 0009). An IRI reference holds no whitespace or other control
  * character (U+0000 to U+0020, U+007F to U+009F), none of `<>"{}|^`, the backtick or the
- * backslash, and no `%` that does not start a percent-encoding: the characters that the IRIREF of
- * Turtle and N-Triples refuses, the C1 controls, and a stray `%`. An absolute IRI starts with a
- * scheme as well. RFC 3987's further limits are not checked: the authority and the path are not
- * parsed, so a host such as `a.1` is an IRI too. A lone surrogate is the API's to refuse (#176),
- * as in any text.
+ * backslash, none of the bidirectional formatting characters of RFC 3987, and no `%` that does not
+ * start a percent-encoding: the characters that the IRIREF of Turtle and N-Triples refuses, the C1
+ * controls, those that RFC 3987 §4.1 forbids because they change the order in which an IRI is
+ * displayed, and a stray `%`. An absolute IRI starts with a scheme as well. RFC 3987's other limits
+ * are not checked: the authority and the path are not parsed, so a host such as `a.1` is an IRI
+ * too. A lone surrogate is the API's to refuse (#176), as in any text.
  */
 const SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/;
-const REFUSED = /[\u0000-\u0020\u007F-\u009F<>"{}|^`\\]|%(?![0-9A-Fa-f]{2})/;
+/** Whitespace and the other controls, and what the IRIREF of Turtle refuses beside them. */
+const IRIREF_REFUSED = /[\u0000-\u0020\u007F-\u009F<>"{}|^`\\]/;
+/**
+ * The bidirectional formatting characters that RFC 3987 §4.1 forbids: LRM and RLM (U+200E,
+ * U+200F), and LRE, RLE, PDF, LRO and RLO (U+202A to U+202E).
+ */
+const BIDI_FORMATTING = /[\u200E\u200F\u202A-\u202E]/;
+const STRAY_PERCENT = /%(?![0-9A-Fa-f]{2})/;
+const REFUSED = new RegExp(
+  [IRIREF_REFUSED, BIDI_FORMATTING, STRAY_PERCENT].map((part) => part.source).join('|'),
+);
 const EACH_REFUSED = new RegExp(REFUSED.source, 'g');
 
 const IRI_CHARACTERS =
-  'no whitespace or control characters, none of <>"{}|^`\\, and a % only in a percent-encoding';
+  'no whitespace, control or bidirectional formatting characters, none of <>"{}|^`\\, and a % only in a percent-encoding';
 
 /** Whether `value` is an IRI reference, absolute or relative, such as `../a` or `#x`. */
 export function isIriReference(value: string): boolean {

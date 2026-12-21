@@ -4,11 +4,11 @@ Decisions that are in force but were taken without a record of their own: in pas
 
 ## One validation lock for every validated write
 
-Every validated write through the API, every dry run, every audit (`POST /validation/dataset`) and every legacy subject validation takes one PostgreSQL advisory lock, `pg_advisory_xact_lock(184702, 1)` (`validationLock` in `src/validation/shacl/core-dataset.ts`), before it writes and before the reads its validation relies on, and holds it until its transaction ends. SQL outside the API that writes must take the same lock (README, ["SHACL Core validation"](../../README.md#shacl-core-validation); [Erasing a stored value](../operations/erasing-values.md#4-erase-the-value)). The lock came with the first SHACL Core validation, on 2026-10-05.
+Every validated write through the API, every dry run, every audit (`POST /validation/dataset`) and every legacy subject validation takes one PostgreSQL advisory lock, `pg_advisory_xact_lock(184702, 1)` (`validationLock` in `src/validation/shacl/core-dataset.ts`), before it writes and before the reads its validation relies on, and holds it until its transaction ends. SQL outside the API that writes must take the same lock (API layer, ["Validation API"](../api/api-layer.md#validation-api); [Erasing a stored value](../operations/erasing-values.md#4-erase-the-value)). The lock came with the first SHACL Core validation, on 2026-10-05.
 
 Why: a write is validated against the dataset it leaves behind. Two writes that each conform alone can violate a shape together, and without the lock both could commit ([commit note](../commits/2026-11-25-validation-lock-guard.md), [#133](https://github.com/SynArch-NL/HealthyData/issues/133)).
 
-What it costs: there is one lock per database, so the validated writes of every HD instance on that database run one at a time, each holding the lock for its whole transaction, its validation included, and an audit holds them back for its whole validation (README, ["Limits on waiting"](../../README.md#limits-on-waiting)). No record weighs this cost against another way to keep concurrent writes from violating the shapes together.
+What it costs: there is one lock per database, so the validated writes of every HD instance on that database run one at a time, each holding the lock for its whole transaction, its validation included, and an audit holds them back for its whole validation (API layer, ["Limits on waiting"](../api/api-layer.md#limits-on-waiting)). No record weighs this cost against another way to keep concurrent writes from violating the shapes together.
 
 ## Exact versions of the validation worker's packages
 
@@ -46,7 +46,7 @@ Why the hash is not stretched was not recorded.
 
 The triple routes take two input forms side by side: the legacy form, `type` with `value`, and the RDF term form, `term`, or `termType` with `datatype` or `language`. The API layer maps both to one internal `TripleCreateInput`, so the services do not see which form a client used ([API layer, "Triple input"](../api/api-layer.md#triple-input)). The legacy form is the one the triples API started with, on 2026-04-15; the RDF term form was added next to it the same day.
 
-The OpenAPI description of the legacy `type` field calls it the field "for the existing API form" and says that for new clients the RDF term input is preferred (`src/api/triples/triples.contracts.ts`). No further reason why the legacy form stays was recorded. The legacy JSON shape routes are another matter: they stay for existing clients (README, ["Legacy JSON shape adapters"](../../README.md#legacy-json-shape-adapters)).
+The OpenAPI description of the legacy `type` field calls it the field "for the existing API form" and says that for new clients the RDF term input is preferred (`src/api/triples/triples.contracts.ts`). No further reason why the legacy form stays was recorded. The legacy JSON shape routes are another matter: they stay for existing clients (API layer, ["Legacy JSON shape adapters"](../api/api-layer.md#legacy-json-shape-adapters)).
 
 ## No limit on failed authentication
 

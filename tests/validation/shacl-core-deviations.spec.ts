@@ -248,7 +248,8 @@ describe('sh:qualifiedValueShapesDisjoint', () => {
 });
 
 // Documented deviations of the engine, left as they are (ADR 0006): when an update of shacl-engine
-// follows SHACL Core here, these tests fail and the README's list of deviations must change.
+// follows SHACL Core here, these tests fail and the list of deviations in docs/api/api-layer.md
+// ("Storing shapes") must change.
 describe('documented deviations', () => {
   // A closed shape allows the first predicate of every property shape's path, and not the path of a
   // deactivated property shape; SHACL Core allows exactly the paths that are IRIs.

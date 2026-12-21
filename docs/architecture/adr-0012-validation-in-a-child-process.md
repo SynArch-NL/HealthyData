@@ -2,7 +2,7 @@
 
 - Status: accepted (2026-12-19; decision 1 amended 2026-12-20, [#141](https://github.com/SynArch-NL/HealthyData/issues/141): the process runs the program from its own file)
 - Date: 2026-12-19
-- Related: [#248](https://github.com/SynArch-NL/HealthyData/issues/248), `src/validation/shacl/core-validation.service.ts`, `src/validation/shacl/worker/main.ts`, [README, "SHACL Core validation"](../../README.md#shacl-core-validation), [ADR 0010](adr-0010-reference-production-image.md)
+- Related: [#248](https://github.com/SynArch-NL/HealthyData/issues/248), `src/validation/shacl/core-validation.service.ts`, `src/validation/shacl/worker/main.ts`, [API layer, "Limits of a validation"](../api/api-layer.md#limits-of-a-validation), [ADR 0010](adr-0010-reference-production-image.md)
 
 ## Context
 

@@ -965,7 +965,8 @@ describe.each([
     configureTestAuthEnv();
   });
 
-  // The shape of the README, "Storing shapes": an observation has one status, final or amended.
+  // The shape of docs/api/api-layer.md, "Storing shapes": an observation has one status, final or
+  // amended.
   const shape = [
     t(ex + 'ObservationShape', RDF + 'type', SH + 'NodeShape'),
     t(ex + 'ObservationShape', SH + 'targetClass', ex + 'Observation'),

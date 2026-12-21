@@ -118,10 +118,10 @@ export class CoreValidationService implements OnModuleDestroy {
   /**
    * Runs a write, a dry run, an audit or a legacy validation in a transaction under the validation
    * lock (`validationLock`). Writes wait for the lock with the limit of DB_LOCK_TIMEOUT_MS rather
-   * than in the validator's queue, which has none (README, "Limits on waiting"; #165), and an audit
-   * holds it for its whole validation. The shapes that a valid write found are kept once its
-   * transaction has committed: a write that is refused or rolled back leaves the kept shapes as
-   * they were (#145).
+   * than in the validator's queue, which has none (docs/api/api-layer.md, "Limits on waiting";
+   * #165), and an audit holds it for its whole validation. The shapes that a valid write found
+   * are kept once its transaction has committed: a write that is refused or rolled back leaves the
+   * kept shapes as they were (#145).
    */
   async underValidationLock<T>(work: (executor: QueryExecutor) => Promise<T>): Promise<T> {
     const write: { shapes?: KnownShapes } = {};

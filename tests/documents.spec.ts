@@ -203,8 +203,6 @@ describe('The documents', () => {
         ),
       }),
     ).toEqual([
-      'README.md: "OneDB schema" lacks the table dtNew',
-      'README.md: "OneDB schema" lacks the table dtOther',
       'docs/architecture/core-api-boundaries.md: "OneDB schema objects in use" lacks the table dtNew',
       'docs/architecture/core-api-boundaries.md: "OneDB schema objects in use" lacks the table dtOther',
       'README.md: "Local Docker workflow" lacks the service new-service',
@@ -226,7 +224,6 @@ describe('The documents', () => {
         ...edited(COMPOSE, '\n  client-cert:\n', '\n  # gone\n'),
       }),
     ).toEqual([
-      'README.md: "OneDB schema" has dtTime, which is no table',
       'docs/architecture/core-api-boundaries.md: "OneDB schema objects in use" has dtTime, which is no table',
       'README.md: "Local Docker workflow" has client-cert, which is no service',
       '.env.example has LOG_LEVEL, which nothing reads',
@@ -246,8 +243,10 @@ describe('The documents', () => {
     ).toEqual([`${where} schema`, `${where} schema-cert`]);
   });
 
-  it("the README's table of the typed values follows the registry and the storage mapping", () => {
-    const where = 'README.md: "Mapping"';
+  const API_LAYER = 'docs/api/api-layer.md';
+
+  it("the API layer's table of the typed values follows the registry and the storage mapping", () => {
+    const where = `${API_LAYER}: "Datatypes and their tables"`;
     // A datatype added by a row and its storage entry, as tests/fictitious-datatype.spec.ts adds one.
     expect(
       problemsWith({
@@ -264,12 +263,12 @@ describe('The documents', () => {
       }),
     ).toEqual([
       `${where} lacks the table dtGYear`,
-      'README.md: "Supported RDF literal datatypes" lacks xsd:gYear',
+      `${API_LAYER}: "Supported RDF literal datatypes" lacks xsd:gYear`,
     ]);
     expect(
       problemsWith(
         edited(
-          'README.md',
+          API_LAYER,
           '| `decimal`, `numeric`, `xsd:decimal` | `4` |',
           '| `decimal`, `xsd:decimal`, `xsd:gYear` | `5` |',
         ),
@@ -281,18 +280,14 @@ describe('The documents', () => {
     ]);
     expect(
       problemsWith(
-        edited(
-          'README.md',
-          '| `time` / `xsd:time` | `9` | `dtTime` |\n',
-          '| `x` | `17` | `dtX` |\n',
-        ),
+        edited(API_LAYER, '| `time` / `xsd:time` | `9` | `dtTime` |\n', '| `x` | `17` | `dtX` |\n'),
       ),
     ).toEqual([`${where} lacks the table dtTime`, `${where} has dtX, which is no table`]);
     // Every row of a table counts, not the first one only.
     expect(
       problemsWith(
         edited(
-          'README.md',
+          API_LAYER,
           '| `int` / `xsd:int` | `2` | `dtInt` |\n',
           '| `int` / `xsd:int` | `2` | `dtInt` |\n| `int` | `7` | `dtInt` |\n',
         ),
@@ -300,22 +295,22 @@ describe('The documents', () => {
     ).toEqual([`${where} gives dtInt the id 7, not 2`]);
   });
 
-  it("the README's list of the literal datatypes is the registry's, in its order", () => {
-    const where = 'README.md: "Supported RDF literal datatypes"';
+  it("the API layer's list of the literal datatypes is the registry's, in its order", () => {
+    const where = `${API_LAYER}: "Supported RDF literal datatypes"`;
     const order = `${where} is not in the order of the registry: ${SUPPORTED_RDF_LITERAL_DATATYPES.join(', ')}`;
-    expect(problemsWith(edited('README.md', '- `xsd:float`\n', ''))).toEqual([
+    expect(problemsWith(edited(API_LAYER, '- `xsd:float`\n', ''))).toEqual([
       `${where} lacks xsd:float`,
     ]);
     expect(
-      problemsWith(edited('README.md', '- `xsd:float`\n', '- `xsd:float`\n- `xsd:gYear`\n')),
+      problemsWith(edited(API_LAYER, '- `xsd:float`\n', '- `xsd:float`\n- `xsd:gYear`\n')),
     ).toEqual([`${where} has xsd:gYear, which the API does not take`]);
     expect(
       problemsWith(
-        edited('README.md', '- `xsd:double`\n- `xsd:float`\n', '- `xsd:float`\n- `xsd:double`\n'),
+        edited(API_LAYER, '- `xsd:double`\n- `xsd:float`\n', '- `xsd:float`\n- `xsd:double`\n'),
       ),
     ).toEqual([order]);
     expect(
-      problemsWith(edited('README.md', '- `xsd:float`\n', '- `xsd:float`\n- `xsd:float`\n')),
+      problemsWith(edited(API_LAYER, '- `xsd:float`\n', '- `xsd:float`\n- `xsd:float`\n')),
     ).toEqual([order]);
     // A row added to the registry, as tests/fictitious-datatype.spec.ts adds one.
     expect(
@@ -333,9 +328,9 @@ describe('The documents', () => {
     expect(
       problemsWith(
         edited(
-          'README.md',
-          'objects in use:\n\n- `dataTypes`\n',
-          'objects in use:\n\n- `dataTypes`, which `onedb_api` only reads\n',
+          'docs/architecture/core-api-boundaries.md',
+          'OneDB tables:\n\n- `dataTypes`\n',
+          'OneDB tables:\n\n- `dataTypes`, which `onedb_api` only reads\n',
         ),
       ),
     ).toEqual([]);

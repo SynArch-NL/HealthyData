@@ -11,7 +11,7 @@ import { posix } from 'node:path';
 type Read = (path: string) => string | undefined;
 
 /** The notes of finished work describe the repository of their day. */
-const HISTORY = /^docs\/(commits\/|commit-summary-)/;
+const HISTORY = /^docs\/commits\//;
 /** Folders with code or documents; an installation, a build and local files are not looked through. */
 const FOLDERS = ['.github', 'docker', 'docs', 'scripts', 'sql', 'src', 'tests'];
 
@@ -208,14 +208,20 @@ export function valueTables(read: Read = readFile): ValueTable[] {
   );
   return [...tables.values()].sort((left, right) => Number(left.id) - Number(right.id));
 }
-/** What the README's table of the typed values says that `valueTables` does not, or the other way round. */
+/** The document that holds the table of the typed values and the list of the literal datatypes. */
+const DATATYPES = ['docs/api/api-layer.md', '### Datatypes and their tables'] as const;
+
+/**
+ * What the API layer's table of the typed values says that `valueTables` does not, or the other way
+ * round.
+ */
 function wrongValueTables(read: Read): string[] {
-  const where = 'README.md: "Mapping"';
+  const where = `${DATATYPES[0]}: "${DATATYPES[1].replace(/^#+ /, '')}"`;
   const defined = valueTables(read);
   if (defined.length === 0) return [`${where}: nothing found that defines its tables`];
   const name = /^\w+(:\w+)?$/;
   const listed = [
-    ...section(read('README.md') ?? '', '### Mapping').matchAll(/^\|(.*?)\| `(\d+)` \| `(\w+)`/gm),
+    ...section(read(DATATYPES[0]) ?? '', DATATYPES[1]).matchAll(/^\|(.*?)\| `(\d+)` \| `(\w+)`/gm),
   ].map(([, names, id, table]) => ({
     table: table!,
     id: id!,
@@ -258,15 +264,15 @@ export function literalDatatypes(read: Read = readFile): string[] {
   ];
 }
 /**
- * What the README's list of the literal datatypes says that `literalDatatypes` does not, or the
+ * What the API layer's list of the literal datatypes says that `literalDatatypes` does not, or the
  * other way round, or another order.
  */
 function wrongLiteralDatatypes(read: Read): string[] {
-  const where = 'README.md: "Supported RDF literal datatypes"';
+  const where = `${DATATYPES[0]}: "Supported RDF literal datatypes"`;
   const defined = literalDatatypes(read);
   if (defined.length === 0) return [`${where}: nothing found that defines its datatypes`];
   const list =
-    section(read('README.md') ?? '', '### RDF semantics').match(
+    section(read(DATATYPES[0]) ?? '', DATATYPES[1]).match(
       /^Supported RDF literal datatypes:\n\n((?:- .*\n?)*)/m,
     )?.[1] ?? '';
   const listed = all(list, /^- `([^`]+)`/gm);
@@ -294,7 +300,6 @@ function wrongLists(read: Read): string[] {
   // The pattern finds the names in the lines of the list; what else the section says does not count.
   const TABLES = /^- (`\w+`(?:, with the lookup table `\w+`)?)/gm;
   const lists: [file: string, heading: string, lines: RegExp, kind: string, defined: string[]][] = [
-    ['README.md', '## OneDB schema', TABLES, 'table', schemaTables(read)],
     [
       'docs/architecture/core-api-boundaries.md',
       '## OneDB schema objects in use',

@@ -27,6 +27,8 @@ type Operation = {
 
 type Schema = {
   type?: string;
+  description?: string;
+  maxLength?: number;
   enum?: string[];
   properties?: Record<string, Schema>;
   items?: Schema;
@@ -283,6 +285,21 @@ describe('OpenAPI document', () => {
     expect(value.properties!.datatype).toMatchObject({ type: 'string' });
     expect(value.properties!.language).toMatchObject({ type: 'string' });
     expect(value.required).not.toContain('datatype');
+  });
+
+  it('declares the maximum length of the IRIs of a JSON shape, in UTF-16 code units (#249)', () => {
+    const { ShapeDefinitionDto: shape, ShapePropertyDefinitionDto: property } =
+      document.components.schemas;
+    const fields = {
+      'ShapeDefinitionDto.id': shape!.properties!.id!,
+      'ShapeDefinitionDto.targetClass': shape!.properties!.targetClass!,
+      'ShapePropertyDefinitionDto.path': property!.properties!.path!,
+      'ShapePropertyDefinitionDto.class': property!.properties!.class!,
+    };
+    for (const [name, field] of Object.entries(fields)) {
+      expect(field.maxLength, name).toBe(2048);
+      expect(field.description, name).toContain('at most 2,048 UTF-16 code units');
+    }
   });
 
   it('declares the bearer scheme and requires it on every operation except /health', () => {

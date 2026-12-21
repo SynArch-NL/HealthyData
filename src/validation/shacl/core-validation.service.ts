@@ -10,6 +10,7 @@ import { type ChildProcess, spawn } from 'node:child_process';
 import { dirname, extname, join } from 'node:path';
 import { APP_CONFIG } from '../../config/config.constants';
 import { DatabaseService, type QueryExecutor } from '../../infrastructure/db/database.service';
+import { METADATA_NAMESPACE } from '../../infrastructure/onedb-triples/triple-rdf-metadata';
 import type { AppConfig } from '../../config/env.schema';
 import {
   CoreDatasetRepository,
@@ -388,22 +389,21 @@ export class CoreValidationService implements OnModuleDestroy {
         if (property[name] !== undefined)
           add(id, SH + name, String(property[name]), true, XSD_INTEGER);
       if (property.in) {
-        add(id, SH + 'in', property.in.length ? id + '/list/0' : RDF_NIL);
+        // The nodes of the list are named in HD's reserved namespace by the property's position and
+        // their own, not after the shape's id (#249): no report shows them, and the worker makes
+        // them blank nodes.
+        const node = (index: number) => `${METADATA_NAMESPACE}list/${i}/${index}`;
+        add(id, SH + 'in', property.in.length ? node(0) : RDF_NIL);
         property.in.forEach((value, index) => {
-          const node = id + '/list/' + index;
           add(
-            node,
+            node(index),
             RDF_FIRST,
             String(value.rawValue),
             value.rdfTermType === 'literal',
             value.rdfDatatype?.replace(/^xsd:/, XSD).replace(/^rdf:/, RDF) ?? XSD_STRING,
             value.language,
           );
-          add(
-            node,
-            RDF_REST,
-            index + 1 === property.in!.length ? RDF_NIL : id + '/list/' + (index + 1),
-          );
+          add(node(index), RDF_REST, index + 1 === property.in!.length ? RDF_NIL : node(index + 1));
         });
       }
     }

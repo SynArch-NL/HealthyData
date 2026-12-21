@@ -1,4 +1,4 @@
-const METADATA_NAMESPACE = 'urn:healthydata:onedb:meta:';
+export const METADATA_NAMESPACE = 'urn:healthydata:onedb:meta:';
 
 /**
  * HD's own namespace. Until the split of the term kinds into their own tables (ADR 0002), HD

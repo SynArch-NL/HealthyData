@@ -10,10 +10,12 @@
 -- Run as a superuser (the bootstrap user of the image, over the local socket), in the OneDB
 -- database, after "OneDB Owner Role.sql". Only a superuser can take the large-object functions back
 -- from PUBLIC: run as another role, such as a managed PostgreSQL's administrator that is not one,
--- that REVOKE only warns ("no privileges could be revoked"), and onedb_api keeps them. Such a role
--- resets the settings of onedb_api only with CREATEROLE and the ADMIN option on onedb_api, which
--- PostgreSQL gives the role that created it, and then keeps those that only a superuser may set;
--- without them the reset fails, and the file changes nothing. Idempotent: it creates the role when
+-- that REVOKE only warns ("no privileges could be revoked") as long as PUBLIC has them, and
+-- onedb_api keeps them; once a superuser has applied this file, it fails (42501). The file resets
+-- only settings of onedb_api that exist; such a role can reset one only with CREATEROLE and the
+-- ADMIN option on onedb_api, which PostgreSQL gives the role that created it, and then keeps those
+-- that only a superuser may set; without them the file fails when onedb_api has a setting, and
+-- changes nothing. Idempotent: it creates the role when
 -- missing, takes back what an earlier version of this file granted, and grants again; the default
 -- privileges give it the same rights on tables and sequences that a later schema version creates as
 -- onedb_owner.
@@ -34,20 +36,27 @@ END $$;
 -- (ALTER ROLE ... SET, also IN DATABASE), and no privilege takes that away. PostgreSQL keeps them
 -- in its catalog (pg_db_role_setting), outside the tables of the schema, and applies them to every
 -- later connection of the role. Neither HD nor its files set one, so this file resets them: those
--- for all databases, and those of each database of the cluster that has its own.
-ALTER ROLE onedb_api RESET ALL;
-
+-- for all databases, and those of each database of the cluster that has its own. It resets only
+-- what exists, and names each in a NOTICE, so that an operator can set again what has to stay.
 DO $$
 DECLARE
-  database_name name;
+  setting record;
 BEGIN
-  FOR database_name IN
-    SELECT d.datname
+  FOR setting IN
+    SELECT s.setdatabase, d.datname, array_to_string(s.setconfig, ', ') AS config
     FROM pg_db_role_setting AS s
-    JOIN pg_database AS d ON d.oid = s.setdatabase
+    LEFT JOIN pg_database AS d ON d.oid = s.setdatabase
     WHERE s.setrole = 'onedb_api'::regrole
+    ORDER BY s.setdatabase
   LOOP
-    EXECUTE format('ALTER ROLE onedb_api IN DATABASE %I RESET ALL', database_name);
+    IF setting.setdatabase = 0 THEN
+      RAISE NOTICE 'resetting the settings of onedb_api for all databases: %', setting.config;
+      ALTER ROLE onedb_api RESET ALL;
+    ELSIF setting.datname IS NOT NULL THEN
+      RAISE NOTICE 'resetting the settings of onedb_api in database %: %', setting.datname,
+        setting.config;
+      EXECUTE format('ALTER ROLE onedb_api IN DATABASE %I RESET ALL', setting.datname);
+    END IF;
   END LOOP;
 END $$;
 

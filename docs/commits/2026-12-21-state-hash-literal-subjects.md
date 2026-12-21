@@ -22,8 +22,8 @@ Now a transaction that touches a literal subject reads the whole dataset for its
 ## Verification
 
 - `npm run check:format`, `npm run check:lint`, `npm run typecheck`, `npm run build`, `npm run check:build` and `npm run check:documents`: pass.
-- `npm test` against a disposable PostgreSQL 16: see the pull request.
-- `npm run check:mutations`: see the pull request.
+- `npm test` against a disposable PostgreSQL 16: 2,061 tests passed, 119 files.
+- `npm run check:mutations`: 16 of 16 mutations rejected.
 - The independent review follows on the pull request.
 
 ## Remarks

@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "license": "AGPL-3.0-only",
-  "description": "MVP backend API for a OneDB-based EPD concept on PostgreSQL using NestJS and Fastify.",
+  "description": "Generic backend API for a OneDB-based EHR concept on PostgreSQL using NestJS and Fastify.",
   "engines": {
     "node": "^22.18.0"
   },

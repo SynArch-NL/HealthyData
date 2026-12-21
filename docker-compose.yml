@@ -3,6 +3,8 @@
 # volume is mounted by nobody else, and it reaches another host group only over a network.
 #
 #   ca                                 step-ca, the stack's certificate authority (net-ca)
+#   ca-fingerprint                     writes the fingerprint of the CA's root for the sidecars, which
+#                                      check the root against it, then exits
 #   postgres + postgres-cert           PostgreSQL with TLS (net-db); the sidecar reloads it with SIGHUP
 #   api + api-cert + api-db-cert       HD on HTTPS (net-db to PostgreSQL, net-api to its callers);
 #                                      api-db-cert holds HD's client certificate for PostgreSQL

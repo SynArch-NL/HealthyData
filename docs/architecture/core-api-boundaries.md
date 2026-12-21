@@ -1,8 +1,10 @@
 # Core API Boundaries
 
-This document defines what the generic OneDB core API should and should not do. The core remains a storage-agnostic service layer on top of a triple-oriented model. The concrete implementation in this repository uses PostgreSQL and the existing OneDB schema, but the API concepts themselves should not be tied to exactly that runtime.
+This document defines what the generic OneDB core API should and should not do. The core remains a service layer on top of a triple-oriented model. The concrete implementation in this repository uses PostgreSQL and the existing OneDB schema, and a value in a response names the typed value table that holds it (`dataType`, `dataTypeId`); beyond that, the API concepts themselves should not be tied to exactly that runtime.
 
 ## OneDB schema objects in use
+
+The source of truth is [`sql/OneDB Postgres.sql`](../../sql/OneDB%20Postgres.sql).
 
 Persistent storage in this repository remains strictly limited to the existing OneDB tables:
 
@@ -26,7 +28,19 @@ Persistent storage in this repository remains strictly limited to the existing O
 - `dtTypedLiteral`, with the lookup table `literalDatatypes`
 - `dtLangString`, with the lookup table `languageTags`
 
-The core API adds no new storage tables, materialized views or domain-specific storage structures, other than a typed value table or lookup table for a new RDF term kind or datatype ([ADR 0002](adr-0002-one-table-per-rdf-term-kind.md)). Decisions are indexed in [README.md](README.md).
+The core API adds no new storage tables, materialized views or domain-specific storage structures, other than a typed value table or lookup table for a new RDF term kind or datatype ([ADR 0002](adr-0002-one-table-per-rdf-term-kind.md)). New logic is handled in services, mapping and validation. Decisions are indexed in [README.md](README.md).
+
+The typed-value layer always writes through:
+
+1. the correct `dt*` table
+2. `valueList(dataTypeId, valueId)`
+3. optionally `Triples`, when the value is part of a triple
+
+`subjectId`, `predicateId` and `objectId` always refer to `valueList.id`. [docs/api/api-layer.md](../api/api-layer.md#datatypes-and-their-tables) gives the table of each datatype.
+
+Each value is stored once per `dt*` table and reused. Fixed-size values are unique through a btree constraint (`uq_<table>_value`). Variable-length values (`dtDecimal`, `dtInteger`, `dtString`, `dtBinary`, `dtIri`) are unique through an exclusion constraint over a hash index (`ex_<table>_value`); a typed literal is unique within its datatype through a unique index on `("datatypeId", md5("value"))`, and a language-tagged literal within its language through one on `("languageTagId", md5("value"))`. The hash and the digest serve the same purpose: a btree index entry in PostgreSQL is limited to 2704 bytes, which would refuse longer texts and binary values. A hash index stores only a hash code and compares the values themselves, so long values are limited only by the request body limit, and an `xsd:decimal` or `xsd:integer` also by PostgreSQL's `numeric` limits (see [docs/api/api-layer.md](../api/api-layer.md#triple-input)).
+
+`sql/OneDB Postgres.sql` refuses a database from before the split into one table per RDF term kind (2026-10-26) and names the version that still converts it, if there is one.
 
 ## Responsibilities of the core API
 
@@ -68,6 +82,7 @@ The codebase maintains the following interfaces:
 - OneDB/PostgreSQL-specific SQL stays in concrete adapters and repositories.
 - The mapping from a stored value to its RDF term (`inferRdfSemanticsFromStoredValue`) is the one place that knows which table holds which term kind; readers do not duplicate it.
 - The API logic may know that it works with triples and typed values, but does not need to know that only PostgreSQL is possible.
+- Batch error mapping uses one shared helper, so request mapping and runtime processing follow the same status and message rules.
 
 ## Validation contracts
 
@@ -79,6 +94,7 @@ The codebase maintains the following interfaces:
   - its implementation, `ShapeRepository`, reads them from the stored shapes; no shape comes from code or configuration
 - `SubjectGraphRepository` (legacy adapters)
   - supplies the graph of one subject to the legacy JSON shape adapters
+  - its implementation, `OneDbSubjectGraphRepository`, reads it from the stored triples
   - shields the OneDB/PostgreSQL read details from that logic
 
 The concrete implementations in this repository read exclusively from `Triples`, `valueList`, `dataTypes` and the existing `dt*` tables with their lookup tables.
@@ -87,6 +103,8 @@ The concrete implementations in this repository read exclusively from `Triples`,
 
 The generic core API does not repair the polymorphic storage model with new storage structures. Therefore:
 
+- because of the polymorphic design, `valueList.valueId` cannot be enforced with an ordinary foreign key to all `dt*` tables at once
 - no extra tables are added to normalize `valueList.valueId` relationally after all
 - integrity between `valueList` and the relevant `dt*` table therefore remains partly a runtime responsibility of the read and validation layer
+- `Triples.subjectId`, `Triples.predicateId` and `Triples.objectId` are foreign keys to `valueList`, but the semantic correctness of those references remains a responsibility of the service and validation layer
 - use-case-specific repair actions, cleanup jobs or domain-specific consistency rules fall outside this core layer

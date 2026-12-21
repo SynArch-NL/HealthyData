@@ -65,7 +65,7 @@ export class TriplesController {
   @ApiOperation({
     summary: 'Create a generic OneDB triple',
     description:
-      'Stores a triple generically through Triples, valueList and the existing dt* tables. The core API deliberately uses no separate /specification, /mapping or /data routes, because those interpretations belong on top of the same triples. Before the commit the write is validated with SHACL Core against the stored shapes; a violation returns 400 and stores nothing.',
+      'Stores a triple generically, with its values in the OneDB schema. The core API deliberately has no domain-specific routes, because those interpretations belong on top of the same triples. Before the commit the write is validated with SHACL Core against the stored shapes; a violation returns 400 and stores nothing.',
   })
   @ApiCreatedResponse({ type: TripleResponseDto })
   @ApiErrorResponses({

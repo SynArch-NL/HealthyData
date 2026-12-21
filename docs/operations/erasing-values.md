@@ -16,7 +16,7 @@ Elsewhere, connect the way the schema file is applied there. The statements belo
 
 ## 2. Name the value
 
-Set the table that holds the value, by its kind: `dtIri` for an IRI, `dtString` for an `xsd:string`, `dtLangString` for a language-tagged literal, `dtTypedLiteral` for a literal of a datatype without a table of its own, or the table of its datatype, such as `dtDate` ([README, "Typed values"](../../README.md#typed-values)). Then type the value at the prompt, as HD stored it, in the form PostgreSQL accepts for the column; a date-time is stored in UTC without an offset, so give `2026-01-01 08:00:00` or HD's own `2026-01-01T08:00:00Z`, not the `10:00:00+02:00` a client may have sent, which PostgreSQL would read as 10:00:
+Set the table that holds the value, by its kind: `dtIri` for an IRI, `dtString` for an `xsd:string`, `dtLangString` for a language-tagged literal, `dtTypedLiteral` for a literal of a datatype without a table of its own, or the table of its datatype, such as `dtDate` ([API layer, "Datatypes and their tables"](../api/api-layer.md#datatypes-and-their-tables)). Then type the value at the prompt, as HD stored it, in the form PostgreSQL accepts for the column; a date-time is stored in UTC without an offset, so give `2026-01-01 08:00:00` or HD's own `2026-01-01T08:00:00Z`, not the `10:00:00+02:00` a client may have sent, which PostgreSQL would read as 10:00:
 
 ```text
 \set table dtString

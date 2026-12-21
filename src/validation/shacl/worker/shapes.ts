@@ -309,8 +309,12 @@ export function checkShapes(dataset: Dataset): { quads: Quad[] } {
         fail('Invalid SHACL boolean ' + name);
       // A disjoint qualified value shape validates its values against the qualified value shapes
       // of its siblings as well, so it refers to them: a sibling that leads back to it makes the
-      // shapes recursive.
-      if (name === 'qualifiedValueShapesDisjoint' && ['true', '1'].includes(q.object.value))
+      // shapes recursive. Without sh:qualifiedValueShape the engine reads no disjointness.
+      if (
+        name === 'qualifiedValueShapesDisjoint' &&
+        ['true', '1'].includes(q.object.value) &&
+        qs.some((each) => each.predicate.value === SH + 'qualifiedValueShape')
+      )
         refs.push(...siblingShapes(id));
       if (name === 'path') path(q.object);
       if (IRI_VALUED_PROPERTIES.includes(parameter) && q.object.termType !== 'NamedNode')

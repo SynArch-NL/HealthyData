@@ -350,6 +350,15 @@ describe('the refusals of the form of a shape', () => {
     await refused(shapes, message);
   });
 
+  // The engine reads the disjointness only beside sh:qualifiedValueShape, so without one a shape has
+  // no siblings to refer to: nothing recurses here.
+  it('accepts a disjoint shape without a qualified value shape whose sibling leads to it', async () => {
+    for (const disjoint of ['true', '"1"^^xsd:boolean'])
+      await accepted(
+        `ex:S a sh:NodeShape; sh:targetClass ex:A; sh:property ex:P0, ex:P2. ex:P0 sh:path ex:p; sh:minCount 1; sh:qualifiedValueShapesDisjoint ${disjoint}. ex:P2 sh:path ex:p; sh:qualifiedValueShape ex:Q2; sh:qualifiedMinCount 1. ex:Q2 sh:node ex:P0.`,
+      );
+  });
+
   it.each([
     'minCount 1',
     'maxCount 1',

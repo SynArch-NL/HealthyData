@@ -198,8 +198,8 @@ describe('Triple input that the API refuses with 400', () => {
     );
   });
 
-  // RFC 3987 §4.1 (#238): an IRI holds none of the bidirectional formatting characters, which
-  // would show `https://input.e2e/\u202E1-tneitap` as if it ended in `patient-1`.
+  // RFC 3987 §4.1 (#238): an IRI holds none of the bidirectional formatting characters, nor the
+  // isolates that Unicode added later, which would show `https://input.e2e/\u202E1-tneitap` as if it ended in `patient-1`.
   it.each([
     ['LRM', '\u200E'],
     ['RLM', '\u200F'],
@@ -208,6 +208,10 @@ describe('Triple input that the API refuses with 400', () => {
     ['PDF', '\u202C'],
     ['LRO', '\u202D'],
     ['RLO', '\u202E'],
+    ['LRI', '\u2066'],
+    ['RLI', '\u2067'],
+    ['FSI', '\u2068'],
+    ['PDI', '\u2069'],
   ])(
     'refuses an IRI with the bidirectional formatting character %s in each place',
     async (_name, character) => {

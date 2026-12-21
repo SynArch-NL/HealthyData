@@ -15,9 +15,11 @@ const SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/;
 const IRIREF_REFUSED = /[\u0000-\u0020\u007F-\u009F<>"{}|^`\\]/;
 /**
  * The bidirectional formatting characters that RFC 3987 §4.1 forbids: LRM and RLM (U+200E,
- * U+200F), and LRE, RLE, PDF, LRO and RLO (U+202A to U+202E).
+ * U+200F), and LRE, RLE, PDF, LRO and RLO (U+202A to U+202E). The isolates LRI, RLI, FSI and PDI
+ * (U+2066 to U+2069), which Unicode added after RFC 3987, change the order in which an IRI is
+ * displayed in the same way, and are refused too.
  */
-const BIDI_FORMATTING = /[\u200E\u200F\u202A-\u202E]/;
+const BIDI_FORMATTING = /[\u200E\u200F\u202A-\u202E\u2066-\u2069]/;
 const STRAY_PERCENT = /%(?![0-9A-Fa-f]{2})/;
 const REFUSED = new RegExp(
   [IRIREF_REFUSED, BIDI_FORMATTING, STRAY_PERCENT].map((part) => part.source).join('|'),

@@ -85,7 +85,7 @@ export class TripleComponentDto {
 
   @ApiPropertyOptional({
     description:
-      'Turtle-like RDF term. Examples: <https://example.org/Patient/1>, 2, true, "text", "tekst"@nl, "2026-04-15T13:45:00Z"^^xsd:dateTime. An IRI is absolute and holds no whitespace, control characters or <>"{}|^`\\, and a % only in a percent-encoding; an xsd:anyURI literal may be relative (ADR 0009).',
+      'Turtle-like RDF term. Examples: <https://example.org/Patient/1>, 2, true, "text", "tekst"@nl, "2026-04-15T13:45:00Z"^^xsd:dateTime. An IRI is absolute and holds no whitespace, control or bidirectional formatting characters or <>"{}|^`\\, and a % only in a percent-encoding; an xsd:anyURI literal may be relative (ADR 0009).',
   })
   @IfPresent()
   @IsString()

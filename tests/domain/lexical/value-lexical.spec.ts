@@ -156,6 +156,8 @@ describe('shared lexical helpers', () => {
     'urn:a\u200Db',
     'urn:a\u2010b',
     'urn:a\u202Fb',
+    'urn:a\u2065b',
+    'urn:a\u206Ab',
   ])('takes %j as an absolute IRI', (candidate) => {
     expect(isAbsoluteIri(candidate)).toBe(true);
     expect(isIriReference(candidate)).toBe(true);
@@ -207,6 +209,11 @@ describe('shared lexical helpers', () => {
     'urn:a\u202Bb',
     'urn:a\u202Cb',
     'urn:a\u202Db',
+    // And the isolates LRI, RLI, FSI and PDI, which Unicode added after RFC 3987.
+    'urn:a\u2066b',
+    'urn:a\u2067b',
+    'urn:a\u2068b',
+    'urn:a\u2069b',
   ])('refuses %j as an IRI', (candidate) => {
     expect(isAbsoluteIri(candidate)).toBe(false);
     expect(isIriReference(candidate)).toBe(false);

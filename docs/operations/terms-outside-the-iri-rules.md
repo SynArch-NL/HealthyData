@@ -26,21 +26,21 @@ SELECT 'IRI' AS "kind", v."id" AS "valueListId", i."value"
 FROM "dtIri" AS i
 LEFT JOIN "valueList" AS v ON v."dataTypeId" = 14 AND v."valueId" = i."id"
 WHERE i."value" !~ '^[A-Za-z][A-Za-z0-9+.-]*:'
-   OR i."value" ~ '[\u0001-\u0020\u007F-\u009F<>"{}|^`\\\u200E\u200F\u202A-\u202E]|%(?![0-9A-Fa-f]{2})'
+   OR i."value" ~ '[\u0001-\u0020\u007F-\u009F<>"{}|^`\\\u200E\u200F\u202A-\u202E\u2066-\u2069]|%(?![0-9A-Fa-f]{2})'
 UNION ALL
 SELECT 'datatype IRI', v."id", d."value"
 FROM "literalDatatypes" AS d
 LEFT JOIN "dtTypedLiteral" AS l ON l."datatypeId" = d."id"
 LEFT JOIN "valueList" AS v ON v."dataTypeId" = 15 AND v."valueId" = l."id"
 WHERE d."value" !~ '^[A-Za-z][A-Za-z0-9+.-]*:'
-   OR d."value" ~ '[\u0001-\u0020\u007F-\u009F<>"{}|^`\\\u200E\u200F\u202A-\u202E]|%(?![0-9A-Fa-f]{2})'
+   OR d."value" ~ '[\u0001-\u0020\u007F-\u009F<>"{}|^`\\\u200E\u200F\u202A-\u202E\u2066-\u2069]|%(?![0-9A-Fa-f]{2})'
 UNION ALL
 SELECT 'xsd:anyURI literal', v."id", l."value"
 FROM "dtTypedLiteral" AS l
 JOIN "literalDatatypes" AS d ON d."id" = l."datatypeId"
 LEFT JOIN "valueList" AS v ON v."dataTypeId" = 15 AND v."valueId" = l."id"
 WHERE d."value" = 'http://www.w3.org/2001/XMLSchema#anyURI'
-  AND l."value" ~ '[\u0001-\u0020\u007F-\u009F<>"{}|^`\\\u200E\u200F\u202A-\u202E]|%(?![0-9A-Fa-f]{2})'
+  AND l."value" ~ '[\u0001-\u0020\u007F-\u009F<>"{}|^`\\\u200E\u200F\u202A-\u202E\u2066-\u2069]|%(?![0-9A-Fa-f]{2})'
 ORDER BY "kind", "valueListId";
 ```
 

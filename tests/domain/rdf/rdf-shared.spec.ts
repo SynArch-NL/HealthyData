@@ -104,6 +104,7 @@ describe('shared RDF helpers', () => {
     // RFC 3987's bidirectional formatting characters (#238), which would show the IRI reversed.
     ['https://example.org/\u202E1-tneitap', '<https://example.org/%E2%80%AE1-tneitap>'],
     ['urn:a\u200E\u200F\u202Ab', '<urn:a%E2%80%8E%E2%80%8F%E2%80%AAb>'],
+    ['urn:a\u2066b\u2069', '<urn:a%E2%81%A6b%E2%81%A9>'],
   ])('renders the stored IRI %j as one term, %s', (stored, term) => {
     const rendered = buildRdfTerm(stored, 'iri');
     expect(rendered).toBe(term);

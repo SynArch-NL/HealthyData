@@ -80,12 +80,13 @@ Every request broadly goes through the same chain:
 1. TLS termination by HD itself (`TLS_MODE=required`), then routing to a controller in `src/api/**`.
 2. Authentication before the body is parsed: a Fastify `onRequest` hook answers `401` to a request without valid credentials, except on public routes.
 3. The global guard, which authenticates the client of the request and checks the scope of the route (`403`) and the `x-on-behalf-of` header (`400`).
-4. DTO validation through the global `ValidationPipe`.
-5. Any conversion of HTTP input into internal input models in a request mapper.
-6. Orchestration in a service, which checks `shapes:write` for writes that touch shapes.
-7. Persistent reads/writes through infrastructure services and repositories; a transaction names the client in PostgreSQL.
-8. Serialization to response DTOs, and the audit line of a write.
-9. Uniform error translation through the global exception filter.
+4. The arrays of the body counted against their maxima ([Limits of a request](#limits-of-a-request)), before their items are validated.
+5. DTO validation through the global `ValidationPipe`.
+6. Any conversion of HTTP input into internal input models in a request mapper.
+7. Orchestration in a service, which checks `shapes:write` for writes that touch shapes.
+8. Persistent reads/writes through infrastructure services and repositories; a transaction names the client in PostgreSQL.
+9. Serialization to response DTOs, and the audit line of a write.
+10. Uniform error translation through the global exception filter.
 
 In concrete terms:
 
@@ -356,7 +357,7 @@ For other projects this is an important integration point. Those who need strict
 
 An `all-or-nothing` batch with an item that passes the request's schema check and then fails before anything is written (an invalid value or term, a literal subject or predicate, a triple in HD's reserved namespace) answers `400` with the message of the first such item and its 0-based position in `items` as `index`, as the `index` of an item of a `best-effort` batch (since 2026-12-20, [#130](https://github.com/SynArch-NL/HealthyData/issues/130)). A request that the `ValidationPipe` refuses, such as an item with an unknown field or a `type` that is not a datatype name, has no `index`: its message names the item by its path (`items.<n>.…`). A SHACL violation is a verdict on the batch as a whole, of the dataset as written, and has no `index`; its results name the focus nodes. An unexpected error of HD while it maps an item answers `500` (`Unexpected batch mapping error`) with that item's `index` as well.
 
-A batch takes at most `TRIPLE_BATCH_MAX_ITEMS` items (default `250000`, the default of `SHACL_MAX_DATA_TRIPLES`), and a best-effort batch at most `TRIPLE_BATCH_BEST_EFFORT_MAX_ITEMS` (default `100`): it validates each item in a transaction of its own under the validation lock, so a large one holds every other write back for as long as it runs. `POST /triples/transaction` takes at most `TRIPLE_TRANSACTION_MAX_INSERTS` inserts and `TRIPLE_TRANSACTION_MAX_DELETES` deletions (default `250000` each). A request above one of these answers `400` with the maximum, before anything is read or written. The request body limit (`HTTP_BODY_LIMIT_BYTES`) and the validation limits apply as well. Storage passes values, valueList rows and triples as one array parameter per column, so PostgreSQL's limit of 65,535 parameters per statement is not a batch limit.
+A batch takes at most `TRIPLE_BATCH_MAX_ITEMS` items (default `250000`, the default of `SHACL_MAX_DATA_TRIPLES`), and a best-effort batch at most `TRIPLE_BATCH_BEST_EFFORT_MAX_ITEMS` (default `100`): it validates each item in a transaction of its own under the validation lock, so a large one holds every other write back for as long as it runs. `POST /triples/transaction` takes at most `TRIPLE_TRANSACTION_MAX_INSERTS` inserts and `TRIPLE_TRANSACTION_MAX_DELETES` deletions (default `250000` each). A request above one of these answers `400` with the maximum, before its items are validated and before anything is read or written. The request body limit (`HTTP_BODY_LIMIT_BYTES`) and the validation limits apply as well. Storage passes values, valueList rows and triples as one array parameter per column, so PostgreSQL's limit of 65,535 parameters per statement is not a batch limit.
 
 By default, batch writes return the expanded triple for each successful input. A client that only needs the transaction count can send `includeItems: false`. Successful triple projections are then neither built nor returned; `total`, `succeeded` and `failed` always remain available. In `best-effort`, error items remain available, so partial failures stay traceable. The field is optional and defaults to `true`, which keeps existing clients compatible.
 
@@ -570,7 +571,7 @@ The `path` of a JSON shape is taken as sent, without the check of the IRI gramma
 
 The HTTP request body limit is configurable through `HTTP_BODY_LIMIT_BYTES` (default `8388608`, i.e. 8 MiB; at most 64 MiB). It applies to all routes, including the transactional `POST /triples/batch`; a body above the configured limit returns `413` before any processing or storage starts. A JSON body may nest at most 32 levels of objects and arrays; a deeper one returns `400` before it is validated.
 
-The arrays of a request and the `offset` of `GET /triples` have maxima of their own, each a setting; a request above one returns `400` with the maximum before anything is read or written ([Batch Behavior Of `POST /triples/batch`](#batch-behavior-of-post-triplesbatch)). The page size of the subject reads refuses nothing: it splits a read into pages.
+The arrays of a request and the `offset` of `GET /triples` have maxima of their own, each a setting; a request above one returns `400` with the maximum before anything is read or written ([Batch Behavior Of `POST /triples/batch`](#batch-behavior-of-post-triplesbatch)). The arrays of a body are counted before the `ValidationPipe` validates their items: past parsing the body and checking its depth, the refusal does no work for each item, and an invalid item does not change it (since 2026-12-21, [#251](https://github.com/SynArch-NL/HealthyData/issues/251)). The page size of the subject reads refuses nothing: it splits a read into pages.
 
 | Setting | Bounds | Default |
 | --- | --- | --- |
@@ -756,7 +757,7 @@ Consequences for clients:
   - a `value` that is not a string, a number or a boolean;
   - an id in the query (`tripleId`, `subjectId`, `predicateId`, `objectId`), a `cursor` or a `deleteTripleIds` entry that is not a positive integer written in digits without a leading zero, within PostgreSQL's `bigint` (at most 9223372036854775807).
 
-  These refuse the whole request, a best-effort batch too.
+  These refuse the whole request, a best-effort batch too. A body with an array above its maximum gets the refusal of that maximum first, whatever its items ([Limits of a request](#limits-of-a-request)).
 
 The request mappers then refuse a string with U+0000, which PostgreSQL's text types cannot hold, and a string that is not well-formed Unicode, with a lone surrogate (`\uD800`), which PostgreSQL's driver would store as U+FFFD, another string than the one validated. Both are refused in every part of a component, in the subject search and in a filter value of the query, also when a quoted term writes them as an escape (`\u0000`, `\uD800`); the message names the field. In a best-effort batch that fails only its item. An unexpected error of a batch item is answered as `Unexpected batch mapping error` or `Unexpected batch processing error`, never with its internal text, which goes to the log.
 

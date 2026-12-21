@@ -1,8 +1,10 @@
 # ADR 0004: HD refuses `sh:qualifiedValueShapesDisjoint true` until the engine counts it correctly
 
-- Status: accepted (2026-11-15)
+- Status: superseded (2026-12-21) by the amendment of [ADR 0006](adr-0006-deviations-from-shacl-core.md) for HD's own validation of a shape that a run reaches again ([#102](https://github.com/SynArch-NL/HealthyData/issues/102)); accepted 2026-11-15
 - Date: 2026-11-15
 - Related: [#91](https://github.com/SynArch-NL/HealthyData/issues/91), [#102](https://github.com/SynArch-NL/HealthyData/issues/102), [#76](https://github.com/SynArch-NL/HealthyData/issues/76), `src/validation/shacl/worker/shapes.ts` (`checkShapes`), `docs/commits/2026-11-15-shacl-engine-1.1.3.md`
+
+*Superseded 2026-12-21:* the SHACL worker validates a shape once in a run at a focus node, and gives every validation that reaches it again all of its results, so the engine's count of disjoint qualified values is that of SHACL Core. The worker accepts `sh:qualifiedValueShapesDisjoint true` again, and `/validation/capabilities` no longer lists it; the other forms of the cache under "Consequences" are closed too (#102, #76). The rest of this record is the state of 2026-11-15.
 
 ## Context
 

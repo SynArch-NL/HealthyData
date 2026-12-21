@@ -5,9 +5,11 @@ import {
   Inject,
   Injectable,
   InternalServerErrorException,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 
+import { boundedText, escapeLogText } from '../../common/log-text';
 import { scopeRequiredMessage } from '../../config/auth.config';
 import {
   currentRequestClient,
@@ -63,6 +65,8 @@ import type { TripleCreateInput, TripleValueInput } from '../../domain/triples/t
 
 @Injectable()
 export class TripleService {
+  private readonly logger = new Logger(TripleService.name);
+
   constructor(
     @Inject(DatabaseService)
     private readonly databaseService: DatabaseService,
@@ -586,7 +590,11 @@ export class TripleService {
       succeeded += 1;
 
       if (includeItems) {
-        resultItems.push({ index, success: true, ...(await this.readCommittedItem(tripleId)) });
+        resultItems.push({
+          index,
+          success: true,
+          ...(await this.readCommittedItem(index, tripleId)),
+        });
       }
     }
 
@@ -601,14 +609,23 @@ export class TripleService {
 
   /**
    * The triple of a best-effort item that committed, read back after its commit. The item stays a
-   * success when that read fails, without its triple (#272); an unexpected error of HD is logged as
-   * that of a failed item is.
+   * success when that read fails, without its triple (#272), and a warning names the item and why;
+   * an unexpected error of HD is logged with its stack as well.
    */
-  private async readCommittedItem(tripleId: string): Promise<{ triple?: ExpandedTriple }> {
+  private async readCommittedItem(
+    index: number,
+    tripleId: string,
+  ): Promise<{ triple?: ExpandedTriple }> {
     try {
       return { triple: await this.readExpandedTripleById(tripleId) };
     } catch (error: unknown) {
-      toBatchItemError(error);
+      const { statusCode, message } = toHttpErrorSummary(
+        error,
+        'Unexpected error reading a committed batch item back',
+      );
+      this.logger.warn(
+        `Batch item ${index} committed as triple ${tripleId}, but reading it back failed: ${statusCode} ${escapeLogText(boundedText(message))}`,
+      );
       return {};
     }
   }

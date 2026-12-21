@@ -25,7 +25,12 @@ Issues [#272](https://github.com/SynArch-NL/HealthyData/issues/272) and [#252](h
 - Both tests fail on `main` (`941b4ea`): the first item of the #272 test is a failure with the `503`, and the #252 test stores all three items.
 - On copies, restored afterwards: without `notProcessed` in the audit line, the #252 test fails on the line; with `requestClosed` asking the request's stream (`request.raw.destroyed`) instead of its socket, the batch stops before its first item, and the test never sees the item run.
 - `npm run check:format`, `npm run check:lint`, `npm run typecheck`, `npm run build`, `npm run check:build` and `npm run check:documents` pass; `npm test` passes 2,056 tests in 119 files, and `npm run check:mutations` rejects 16 of 16 mutations.
-- The independent review follows on the pull request.
+- The own review (two reviewers, correctness and edge cases; tests, documents and security; then a check of each finding) found no P0 or P1. Fixed:
+  - P2: a description on the `$ref` property `triple` turned its schema into an `allOf`, a change of the document's structure for a client that generates its types from it; the text is on `success` now, and `triple` stays a bare `$ref`.
+  - P3: a read-back that failed with one of HD's own errors left no trace; HD now logs a warning that names the item, its triple and the status, which the #272 test checks, and `api-layer.md` no longer says that a read of the subject always returns the triple.
+  - P3: the #252 test releases the item that waits in a `finally`, so that a failure of the test does not hang the tests after it.
+  - P3: `api-layer.md` says that a client whose batch stopped finds the items that succeeded before the stop stored, and that sending it again stores each triple once.
+- Stays, P3: the check of `socket.destroyed` can run one more item in the short window between the client's close and the end of the socket, and an item that already waits for the lock runs; the item that runs is documented as such. A stop before the first item has no test of its own: its check is the same line, before `processed` counts the item.
 
 ## Remarks
 

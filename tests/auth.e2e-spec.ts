@@ -813,11 +813,16 @@ describe('Client authentication and scopes against PostgreSQL', () => {
         ),
       }),
     );
-    await started;
-    request.destroy();
-    // HD has seen the connection close before the first item goes on.
-    await vi.waitFor(async () => expect(await connections()).toBe(0), { timeout: 5000 });
-    release();
+    try {
+      await started;
+      request.destroy();
+      // HD has seen the connection close before the first item goes on.
+      await vi.waitFor(async () => expect(await connections()).toBe(0), { timeout: 5000 });
+    } finally {
+      // Also when the wait fails: an item left open would hold the lock for the tests after it.
+      request.destroy();
+      release();
+    }
 
     await vi.waitFor(() => expect(auditLines(lines)).toHaveLength(1), { timeout: 5000 });
     const stored = await db.query<{ value: string }>(

@@ -572,14 +572,13 @@ export class TripleBatchItemResponseDto {
   @ApiProperty()
   index!: number;
 
-  @ApiProperty()
+  @ApiProperty({
+    description:
+      'Whether the item committed. With includeItems, an item that succeeded has its triple as stored; a best-effort item that committed and could not be read back afterwards succeeded without it (docs/api/api-layer.md, "Batch Behavior").',
+  })
   success!: boolean;
 
-  @ApiPropertyOptional({
-    type: TripleResponseDto,
-    description:
-      'The triple of an item that succeeded, as stored, with includeItems. A best-effort item that committed and could not be read back afterwards succeeded without it (docs/api/api-layer.md, "Batch Behavior").',
-  })
+  @ApiPropertyOptional({ type: TripleResponseDto })
   triple?: TripleResponseDto;
 
   @ApiPropertyOptional({ type: TripleBatchItemErrorResponseDto })

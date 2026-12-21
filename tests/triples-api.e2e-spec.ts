@@ -1,4 +1,4 @@
-import { ServiceUnavailableException } from '@nestjs/common';
+import { Logger, ServiceUnavailableException } from '@nestjs/common';
 import { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -801,6 +801,7 @@ describe('Triples API', () => {
     );
     const subject = 'https://example.org/Observation/batch-read-back';
     const status = (value: string) => t(subject, 'https://example.org/hasStatus', value, true);
+    const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
 
     try {
       const response = await app.inject({
@@ -838,8 +839,15 @@ describe('Triples API', () => {
           .json()
           .items.map((triple: { object: { rawValue: string } }) => triple.object.rawValue),
       ).toEqual(['final', 'amended']);
+      // The read that failed is logged, with the item and the status.
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringMatching(
+          /^Batch item 0 committed as triple \d+, but reading it back failed: 503 /,
+        ),
+      );
     } finally {
       readBack.mockRestore();
+      warn.mockRestore();
     }
   });
 

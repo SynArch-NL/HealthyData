@@ -16,10 +16,10 @@
 -- only settings of onedb_api that exist; such a role can reset one only with CREATEROLE and the
 -- ADMIN option on onedb_api, which PostgreSQL gives the role that created it, and then keeps those
 -- that only a superuser may set; without them the file fails when onedb_api has a setting, and
--- changes nothing. Such a role cannot read the password verifier, so the file leaves it as it is,
--- with a NOTICE. Idempotent: it creates the role when missing, takes back what an earlier version
--- of this file granted, and grants again; the default privileges give it the same rights on tables
--- and sequences that a later schema version creates as onedb_owner.
+-- changes nothing. A role that may not read pg_authid, or not alter onedb_api, leaves the password
+-- verifier as it is, with a NOTICE. Idempotent: it creates the role when missing, takes back what
+-- an earlier version of this file granted, and grants again; the default privileges give it the
+-- same rights on tables and sequences that a later schema version creates as onedb_owner.
 --
 -- The role logs in with a client certificate whose CN is its name (pg_hba method cert), and then
 -- has no password. Where pg_hba.conf asks for scram-sha-256 instead, the operator sets one, before
@@ -69,23 +69,30 @@ END $$;
 -- form, which PostgreSQL and libpq make from a password (ALTER ROLE ... PASSWORD, psql's
 -- \password): SCRAM-SHA-256$<iterations>:<salt>$<StoredKey>:<ServerKey>, with a salt of 16 bytes
 -- and keys of 32 bytes in base64. It removes any other verifier, with a NOTICE, and the operator
--- sets the password again. An MD5 verifier goes too: the method scram-sha-256 does not accept it.
--- Only a superuser may read pg_authid: applied by another role, the file skips this check, with a
--- NOTICE.
+-- sets the password again. An MD5 verifier goes too: the method scram-sha-256 does not accept it,
+-- and so does an iteration count above 2147483647, the largest that PostgreSQL makes. The catalog
+-- lies outside the tables of the schema and the erasure procedure, so the check keeps the form and
+-- the size of the verifier to those of PostgreSQL's own; it does not tell who set a standard one.
+-- A role that may not read pg_authid (a superuser and the members of pg_read_all_data may), or not
+-- alter onedb_api, leaves the verifier as it is, with a NOTICE.
 DO $$
 DECLARE
   verifier text;
 BEGIN
   SELECT rolpassword INTO verifier FROM pg_authid WHERE rolname = 'onedb_api';
   IF verifier !~ ('^SCRAM-SHA-256[$][1-9][0-9]{0,9}:[A-Za-z0-9+/]{22}=='
-                  || '[$][A-Za-z0-9+/]{43}=:[A-Za-z0-9+/]{43}=$') THEN
-    RAISE NOTICE USING MESSAGE = 'removing the password of onedb_api, whose verifier is not of '
-      || 'the standard SCRAM-SHA-256 form: set it again where pg_hba.conf asks for a password';
+                  || '[$][A-Za-z0-9+/]{43}=:[A-Za-z0-9+/]{43}=$')
+     OR (CASE WHEN verifier ~ '^SCRAM-SHA-256[$][0-9]{1,10}:'
+           THEN split_part(split_part(verifier, '$', 2), ':', 1)::bigint > 2147483647
+           ELSE false END) THEN
     ALTER ROLE onedb_api PASSWORD NULL;
+    RAISE NOTICE USING MESSAGE = 'removed the password of onedb_api, whose verifier was not of '
+      || 'the standard SCRAM-SHA-256 form: set it again where pg_hba.conf asks for a password';
   END IF;
 EXCEPTION
   WHEN insufficient_privilege THEN
-    RAISE NOTICE 'the password verifier of onedb_api was not checked: that needs a superuser';
+    RAISE NOTICE USING MESSAGE = 'the password verifier of onedb_api was not checked or not '
+      || 'removed: that needs a role that may read pg_authid and alter onedb_api';
 END $$;
 
 DO $$

@@ -55,6 +55,26 @@ export function assertAtMost(
   }
 }
 
+/**
+ * The field `name` of a JSON object as sent, which the ValidationPipe may not have validated yet;
+ * undefined when `value` is no object.
+ */
+export function fieldOf(value: unknown, name: string): unknown {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)[name]
+    : undefined;
+}
+
+/**
+ * The array in the field `name` of a JSON object as sent, and an empty one when `value` is no
+ * object or the field no array, which the ValidationPipe refuses. The maxima count with it, so that
+ * `RequestMaximaPipe` can count a body before it is validated (#251).
+ */
+export function arrayOf(value: unknown, name: string): readonly unknown[] {
+  const field = fieldOf(value, name);
+  return Array.isArray(field) ? field : [];
+}
+
 export function toTripleFilterInput(
   dto: TripleQueryDto,
   limits: { maxOffset: number },
@@ -118,21 +138,30 @@ export interface TripleBatchLimits {
   maxBestEffortItems: number;
 }
 
-export function toCreateTripleBatchInput(
-  dto: CreateTripleBatchDto,
+/** Refuses the items of a batch above its maxima; counts them only. */
+export function assertBatchMaxima(
+  items: readonly unknown[],
+  bestEffort: boolean,
   limits: TripleBatchLimits,
-): TripleBatchCreateRequest {
-  const mode = dto.mode ?? 'all-or-nothing';
-  assertAtMost(dto.items, limits.maxItems, 'items', 'items');
-  // As TripleService: every mode but all-or-nothing writes each item on its own.
-  if (mode !== 'all-or-nothing') {
+): void {
+  assertAtMost(items, limits.maxItems, 'items', 'items');
+  if (bestEffort) {
     assertAtMost(
-      dto.items,
+      items,
       limits.maxBestEffortItems,
       'items',
       'items in a best-effort batch, which validates each item on its own',
     );
   }
+}
+
+export function toCreateTripleBatchInput(
+  dto: CreateTripleBatchDto,
+  limits: TripleBatchLimits,
+): TripleBatchCreateRequest {
+  const mode = dto.mode ?? 'all-or-nothing';
+  // As TripleService: every mode but all-or-nothing writes each item on its own.
+  assertBatchMaxima(dto.items, mode !== 'all-or-nothing', limits);
 
   return {
     mode,
@@ -148,6 +177,25 @@ export function toCreateTripleBatchInput(
 }
 
 /**
+ * The maxima of `POST /triples/transaction`: its inserts (`TRIPLE_TRANSACTION_MAX_INSERTS`) and its
+ * deletions (`TRIPLE_TRANSACTION_MAX_DELETES`).
+ */
+export interface TripleTransactionLimits {
+  maxInserts: number;
+  maxDeletes: number;
+}
+
+/** Refuses the inserts and deletions of a transaction above their maxima; counts them only. */
+export function assertTransactionMaxima(
+  insert: readonly unknown[],
+  deleteTripleIds: readonly unknown[],
+  limits: TripleTransactionLimits,
+): void {
+  assertAtMost(insert, limits.maxInserts, 'insert', 'triples');
+  assertAtMost(deleteTripleIds, limits.maxDeletes, 'deleteTripleIds', 'IDs');
+}
+
+/**
  * The maxima of a subject graph search: patterns (`TRIPLE_SEARCH_MAX_PATTERNS`), and objects over
  * all patterns (`TRIPLE_SEARCH_MAX_OBJECTS`).
  */
@@ -156,22 +204,32 @@ export interface SubjectGraphSearchLimits {
   maxObjects: number;
 }
 
-export function toSubjectGraphSearchInput(
-  dto: SubjectGraphSearchDto,
+/**
+ * Refuses the patterns of a search above their maxima, every pattern and object as sent; counts
+ * them only, and reads the objects of at most `maxPatterns` patterns.
+ */
+export function assertSearchMaxima(
+  patterns: readonly unknown[],
   limits: SubjectGraphSearchLimits,
-): TripleSubjectGraphSearchInput {
-  // Counted before any term is parsed or looked up, every pattern and object as sent. The global
-  // ValidationPipe has validated the whole body before; only HTTP_BODY_LIMIT_BYTES bounds that.
-  if (dto.patterns.length > limits.maxPatterns) {
-    throw new BadRequestException(`patterns must contain at most ${limits.maxPatterns} patterns`);
-  }
+): void {
+  assertAtMost(patterns, limits.maxPatterns, 'patterns', 'patterns');
   if (
-    dto.patterns.reduce((total, pattern) => total + pattern.objects.length, 0) > limits.maxObjects
+    patterns.reduce<number>((total, pattern) => total + arrayOf(pattern, 'objects').length, 0) >
+    limits.maxObjects
   ) {
     throw new BadRequestException(
       `the patterns must contain at most ${limits.maxObjects} objects together`,
     );
   }
+}
+
+export function toSubjectGraphSearchInput(
+  dto: SubjectGraphSearchDto,
+  limits: SubjectGraphSearchLimits,
+): TripleSubjectGraphSearchInput {
+  // Counted before any term is parsed or looked up. RequestMaximaPipe has counted them before the
+  // ValidationPipe; this check stays for a caller without the pipes.
+  assertSearchMaxima(dto.patterns, limits);
   const cursor = resolveCursor(dto.cursor);
 
   return {

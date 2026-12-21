@@ -1,5 +1,6 @@
+import { ValidationPipe } from '@nestjs/common';
 import { NestFastifyApplication } from '@nestjs/platform-fastify';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { SHAPE_IRI_MAX_LENGTH } from '../src/api/validation/validation.contracts';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
@@ -13,6 +14,8 @@ const BOUNDS = {
   TRIPLE_BATCH_BEST_EFFORT_MAX_ITEMS: '2',
   TRIPLE_TRANSACTION_MAX_INSERTS: '3',
   TRIPLE_TRANSACTION_MAX_DELETES: '2',
+  TRIPLE_SEARCH_MAX_PATTERNS: '2',
+  TRIPLE_SEARCH_MAX_OBJECTS: '3',
   TRIPLE_QUERY_MAX_OFFSET: '5',
   TRIPLE_SUBJECT_PAGE_SIZE: '2',
   VALIDATION_SHAPE_MAX_PROPERTIES: '2',
@@ -87,6 +90,78 @@ describe('request bounds', () => {
       'insert must contain at most 3 triples',
     );
     expectRefused(await transaction(ids, []), 'deleteTripleIds must contain at most 2 IDs');
+  });
+
+  it('counts the arrays against their maxima before the ValidationPipe sees an item (#251)', async () => {
+    // Every item is one that the ValidationPipe refuses, and the answer names the maximum all the
+    // same: the pipe never gets the body, so a refusal does no work per item above the maximum,
+    // however many there are.
+    const pipe = vi.spyOn(ValidationPipe.prototype, 'transform');
+    const bodiesValidated = () =>
+      pipe.mock.calls.filter(([, metadata]) => metadata.type === 'body').length;
+    const invalid = { subject: 'not an object' };
+    const many = (count: number, item: unknown = invalid) =>
+      Array.from({ length: count }, () => item);
+    const shape = (properties: unknown[]) => ({
+      shape: { id: 'https://example.org/shapes/Bounds', targetClass: 'x', properties },
+    });
+    // The routes with the maxima of BOUNDS, and the bodies with `above` items over one maximum.
+    const cases: [string, (above: number) => object, string][] = [
+      [
+        '/triples/batch',
+        (above) => ({ items: many(3 + above) }),
+        'items must contain at most 3 items',
+      ],
+      [
+        '/triples/batch',
+        // Further above, the maximum of every batch refuses it first, as in the row before.
+        (above) => ({ mode: 'best-effort', items: many(2 + Math.min(above, 1)) }),
+        'items must contain at most 2 items in a best-effort batch, which validates each item on its own',
+      ],
+      [
+        '/triples/transaction',
+        (above) => ({ deleteTripleIds: [], insert: many(3 + above) }),
+        'insert must contain at most 3 triples',
+      ],
+      [
+        '/triples/transaction',
+        (above) => ({ deleteTripleIds: many(2 + above, 'x'), insert: [] }),
+        'deleteTripleIds must contain at most 2 IDs',
+      ],
+      [
+        '/triples/subjects/search',
+        (above) => ({ patterns: many(2 + above) }),
+        'patterns must contain at most 2 patterns',
+      ],
+      [
+        '/triples/subjects/search',
+        (above) => ({
+          patterns: [{ objects: many(2) }, { predicate: 1, objects: many(1 + above) }],
+        }),
+        'the patterns must contain at most 3 objects together',
+      ],
+      [
+        '/validation/subjects/1',
+        (above) => shape(many(2 + above)),
+        'shape.properties must contain at most 2 properties',
+      ],
+      [
+        '/validation/subjects/1',
+        (above) => shape([{ in: many(2) }, { path: 1, in: many(1 + above) }]),
+        'shape.properties must contain at most 3 in values together',
+      ],
+    ];
+
+    try {
+      for (const [url, body, message] of cases) {
+        for (const above of [1, 20_000]) {
+          expectRefused(await post(url, body(above)), message);
+          expect(bodiesValidated(), `${url}: ${message}, ${above} above`).toBe(0);
+        }
+      }
+    } finally {
+      pipe.mockRestore();
+    }
   });
 
   it('takes an offset up to TRIPLE_QUERY_MAX_OFFSET and points deeper pages to the cursor', async () => {

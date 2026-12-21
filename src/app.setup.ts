@@ -18,6 +18,8 @@ export function configureHttpApp(
   logRefusedRequests(app.getHttpAdapter().getInstance());
   // Before the ValidationPipe, which walks a body recursively.
   limitBodyDepth(app.getHttpAdapter().getInstance());
+  // After the global pipes of the modules (APP_PIPE), which Nest runs first: RequestMaximaPipe
+  // counts the arrays of a body against their maxima before this pipe validates their items.
   app.useGlobalPipes(
     new ValidationPipe({
       transform: true,

@@ -15,6 +15,7 @@
     "check:build": "node dist/scripts/check-build-metadata.js",
     "check:documents": "node scripts/check-documents.mts",
     "check:format": "biome format .",
+    "check:lint": "biome lint .",
     "check:mutations": "node scripts/check-mutations.mts",
     "dev": "node --env-file=.env --watch -r @swc-node/register src/main.ts",
     "format": "biome format --write . && biome format --write . && npm run -s check:format",

@@ -22,7 +22,7 @@ Every log line that carries the text of an error now writes it through `escapeLo
 ## Verification
 
 - Each new test fails on `main` at `941b4ea`: the raw U+202E and line break of the message, or of the subject, reach the line, and nothing is cut. `tests/start-failure.spec.ts` also fails with the catch handler of `main` put back into `src/main.ts`.
-- `npm run check:format`, `npm run check:lint`, `npm run typecheck`, `npm run build`, `npm run check:build`, `npm run check:documents`, `npm test` against a disposable PostgreSQL 16 (121 files, 2061 tests) and `npm run check:mutations` (16 of 16 mutations rejected) pass.
+- `npm run check:format`, `npm run check:lint`, `npm run typecheck`, `npm run build`, `npm run check:build`, `npm run check:documents`, `npm test` against a disposable PostgreSQL 16 (121 files, 2062 tests) and `npm run check:mutations` (16 of 16 mutations rejected) pass.
 - The own review (two reviewers, correctness and edge cases; tests, documents and security; then a check of each finding) found no P0 or P1. Fixed:
   - P2: the failed start cut the error of an invalid configuration at 256 characters, so an operator lost the instruction of a removed variable (`unset TRIPLE_MUTATION_TOKEN`) and the problems after it; it is cut at 4,096 now, as above.
   - P3: the comment of `tests/start-failure.spec.ts` and this note no longer say that every failed start reaches the line.

@@ -94,6 +94,7 @@ The codebase maintains the following interfaces:
   - its implementation, `ShapeRepository`, reads them from the stored shapes; no shape comes from code or configuration
 - `SubjectGraphRepository` (legacy adapters)
   - supplies the graph of one subject to the legacy JSON shape adapters
+  - its implementation, `OneDbSubjectGraphRepository`, reads it from the stored triples
   - shields the OneDB/PostgreSQL read details from that logic
 
 The concrete implementations in this repository read exclusively from `Triples`, `valueList`, `dataTypes` and the existing `dt*` tables with their lookup tables.

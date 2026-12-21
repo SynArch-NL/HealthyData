@@ -64,13 +64,30 @@ The README goes from 82 kB to 40 kB, and api-layer.md from 75 kB to 105 kB. Each
 
 - **Nothing gets lost.** A script split main's README and api-layer.md into 1,487 sentences (headings, list items, table cells, lines of code and the sentences of paragraphs) and looked each up in the documents of the branch, the notes excluded, with whitespace and Markdown line breaks ignored. 203 are in none: 74 rewritten, 129 dropped on purpose, none restored. 9 of the 203 moved unchanged but for the target of a rebased link. The dropped ones are duplicates of the text in its home (a heading, a list or a sentence that the home says too), the section "Recommended Relationship To `README.md`", and the stale statements above. Each was checked against its home.
 - `tests/documents.spec.ts` with main's `scripts/check-documents.mts`: 4 of 38 tests fail, those that read the table, the list of literal datatypes and the lists of the README from api-layer.md and the documents of the branch; all pass with the change.
-- The full check: `npm run check:format`, `npm run check:lint`, `npm run typecheck`, `npm run build`, `npm run check:build` and `npm run check:documents` pass. `npm test`: 2,052 tests in 119 files pass; in the first run one line of the moved comment in `core-validation.service.ts` was too long for `tests/source-rules.spec.ts`, which passes after the fix, with the format, lint, type and document checks run again. `npm run check:mutations`: 16 of 16 mutations rejected.
+- After the review, `npm run check:documents` also checks the paths that `docs/api/api-layer.md` and `docs/architecture/core-api-boundaries.md` name, and the services that the header of `docker-compose.yml` lists. Two new tests in `tests/documents.spec.ts` show each: they fail with the check of the first commits, and pass with the change.
+- The full check: `npm run check:format`, `npm run check:lint`, `npm run typecheck`, `npm run build`, `npm run check:build` and `npm run check:documents` pass. `npm test`: 2,054 tests in 119 files pass after the review, and `npm run check:mutations` rejects 16 of 16 mutations.
+
+- **Where the README and api-layer.md disagreed,** the branch keeps what the code does:
+  - the `shapes:write` rule: a write that touches the shapes, as `assertShapeScope` checks (the README said one that inserts or deletes shape triples);
+  - the `cursor`: decimal digits without a leading zero, as the DTO checks;
+  - an IRI longer than its maximum: `400`, with the maximum in the message;
+  - the pool after a renewed client certificate: the new pool replaces the current one once it has connected (`DatabaseService.replacePool`);
+  - the request flow: the pre-parsing hook answers `401`, the guard `403` and the `400` of `x-on-behalf-of`.
+- Own review on the pull request: two reviewers, for the content (was anything lost, and is it true to the code) and for the structure (the owner's decision, the acceptance criteria, the checks, the references and the rules for texts), and a check of each finding against the branch. One P2 and seven P3s, all fixed:
+  - the check of named paths ran on the README but not on api-layer.md, where much of the README's text went; it now runs on api-layer.md and `core-api-boundaries.md` too, and AGENTS.md's rule row says so;
+  - a row of the README's "Configuration" linked the time limits and the report limit to a section that does not name them;
+  - "Clients" in the README read as if every client has secrets and a certificate;
+  - the glossary's audit line left out the lines of reads under `AUDIT_LOG_READS=true`;
+  - the glossary called the legacy input form "not deprecated", a position that no decision records; it now says what the standing decision says;
+  - `OneDbSubjectGraphRepository` was named in no document;
+  - the header of `docker-compose.yml`, a second list of the services, lacked `ca-fingerprint` and was not checked; it is now, and ADR 0001's list of the scopes is named above as a record that stays;
+  - this note did not list where the two documents disagreed; it does above.
+- Seen in the review, on `main`: the README's table of the TLS settings did not say that `TLS_CERT_FILE` and `TLS_KEY_FILE` are required with `TLS_MODE=required`; fixed here, at no cost.
 
 ## Remarks
 
 - The README's "Configuration" gives the default of a setting only where no other section describes the setting; the limits are described where a client meets them, in api-layer.md.
 - The glossary is in api-layer.md, at its end, so that both documents link one place.
 - The OpenAPI document changes in two descriptions only, the description of the document and that of `POST /triples`; no schema, status or field changes.
-- Copies outside the scope of this change remain: AGENTS.md names the storage tables and the forbidden endpoint families (#146), the plan names the routes and scopes (#147), and the header of the schema file names the tables (#71).
+- Copies outside the scope of this change remain: AGENTS.md names the storage tables and the forbidden endpoint families (#146), the plan names the routes and scopes (#147), and the header of the schema file names the tables (#71). Decision 3 of ADR 0001 lists the scopes as the decision made them; a decision record stays as it was, and its amendments say what changed.
 - No document says where the OneDB schema comes from; the glossary says what it is, and that HD takes it as given.
-- The independent review follows on the pull request.

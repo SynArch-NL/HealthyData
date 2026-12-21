@@ -295,6 +295,27 @@ function services(read: Read): string[] {
   );
 }
 
+/**
+ * The services that the header comment of docker-compose.yml lists, a host group a line, as
+ * `#   name + name   what it does`.
+ */
+function wrongComposeHeader(read: Read): string[] {
+  const defined = services(read);
+  const header = (read('docker-compose.yml') ?? '').match(/^(?:#.*\n)+/)?.[0] ?? '';
+  const listed = all(header, /^# {3}([\w-]+(?: \+ [\w-]+)*) {2,}/gm).flatMap((names) =>
+    names.split(' + '),
+  );
+  const where = 'docker-compose.yml: its header';
+  return [
+    ...defined
+      .filter((name) => !listed.includes(name))
+      .map((name) => `${where} lacks the service ${name}`),
+    ...listed
+      .filter((name) => !defined.includes(name))
+      .map((name) => `${where} has ${name}, which is no service`),
+  ];
+}
+
 /** The lists that a document keeps of things that the code or the configuration defines. */
 function wrongLists(read: Read): string[] {
   // The pattern finds the names in the lines of the list; what else the section says does not count.
@@ -345,6 +366,7 @@ function wrongLists(read: Read): string[] {
               .map((name) => `${where} has ${name}, which is no ${kind}`)),
       ];
     }),
+    ...wrongComposeHeader(read),
     ...known
       .filter((name) => !new RegExp(`^#? ?${name}=`, 'm').test(example))
       .map((name) => `.env.example lacks the setting ${name}`),
@@ -384,7 +406,11 @@ export function documentProblems(changed: Record<string, string> = {}): string[]
       const text = read(file)!;
       return [
         ...(isDocument ? brokenLinks(file, text, read, files) : []),
-        ...(/^(AGENTS|README|CONTRIBUTING)\.md$/.test(file) ? missingPaths(text, files) : []),
+        ...(/^(AGENTS\.md|README\.md|CONTRIBUTING\.md|docs\/api\/api-layer\.md|docs\/architecture\/core-api-boundaries\.md)$/.test(
+          file,
+        )
+          ? missingPaths(text, files)
+          : []),
         // Also as a list of words, `["npm", "run", "dev"]`.
         ...all(text.replaceAll('", "', ' '), /npm run (?:-\S+ )*([a-z][\w-]*(?::[\w-]+)*)/g)
           .filter((name) => !scripts.has(name))

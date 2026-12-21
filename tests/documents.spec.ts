@@ -209,6 +209,8 @@ describe('The documents', () => {
       'README.md: "Local Docker workflow" lacks the service other-service',
       'docs/operations/pki.md: "Compose stacks: as if on separate hosts" lacks the service new-service',
       'docs/operations/pki.md: "Compose stacks: as if on separate hosts" lacks the service other-service',
+      'docker-compose.yml: its header lacks the service new-service',
+      'docker-compose.yml: its header lacks the service other-service',
       '.env.example lacks the setting NEW_SETTING',
       '.env.example lacks the setting OTHER_SETTING',
       'README.md lacks the setting NEW_SETTING',
@@ -226,7 +228,35 @@ describe('The documents', () => {
     ).toEqual([
       'docs/architecture/core-api-boundaries.md: "OneDB schema objects in use" has dtTime, which is no table',
       'README.md: "Local Docker workflow" has client-cert, which is no service',
+      'docker-compose.yml: its header has client-cert, which is no service',
       '.env.example has LOG_LEVEL, which nothing reads',
+    ]);
+  });
+
+  it('the paths that the documents of the contract name exist', () => {
+    expect(
+      problemsWith({
+        ...edited(
+          'docs/api/api-layer.md',
+          'scripts/measure-shape-in-values.ts',
+          'scripts/measure-shape-in-none.ts',
+        ),
+        ...edited(
+          'docs/architecture/core-api-boundaries.md',
+          'src/validation/shacl/core-dataset.ts',
+          'src/validation/shacl/none.ts',
+        ),
+      }),
+    ).toEqual([
+      'docs/api/api-layer.md: path npx tsx scripts/measure-shape-in-none.ts',
+      'docs/architecture/core-api-boundaries.md: path src/validation/shacl/none.ts',
+    ]);
+  });
+
+  it('the header of the Compose file names every service', () => {
+    expect(problemsWith(edited(COMPOSE, '#   ca-fingerprint ', '#   ca-none        '))).toEqual([
+      'docker-compose.yml: its header lacks the service ca-fingerprint',
+      'docker-compose.yml: its header has ca-none, which is no service',
     ]);
   });
 

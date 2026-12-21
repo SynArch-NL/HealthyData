@@ -73,12 +73,14 @@ HD's settings are environment variables. `src/config/env.schema.ts` validates th
 | `DB_POOL_ACQUIRE_TIMEOUT_MS`, `DB_LOCK_TIMEOUT_MS`, `DB_STATEMENT_TIMEOUT_MS`, `HTTP_REQUEST_TIMEOUT_MS` | The limits on waiting: [API layer, "Limits on waiting"](docs/api/api-layer.md#limits-on-waiting). |
 | `HTTP_BODY_LIMIT_BYTES`, `TRIPLE_BATCH_MAX_ITEMS`, `TRIPLE_BATCH_BEST_EFFORT_MAX_ITEMS`, `TRIPLE_TRANSACTION_MAX_INSERTS`, `TRIPLE_TRANSACTION_MAX_DELETES`, `TRIPLE_QUERY_MAX_OFFSET`, `TRIPLE_SUBJECT_PAGE_SIZE`, `VALIDATION_SHAPE_MAX_PROPERTIES`, `VALIDATION_SHAPE_MAX_IN_VALUES` | The size of a request body and the maxima of a request: [API layer, "Limits of a request"](docs/api/api-layer.md#limits-of-a-request). |
 | `TRIPLE_SEARCH_MAX_PATTERNS`, `TRIPLE_SEARCH_MAX_OBJECTS` | The maxima of a subject search: [API layer, "Query input"](docs/api/api-layer.md#query-input). |
-| `SHACL_MUTATION_TIMEOUT_MS`, `SHACL_AUDIT_TIMEOUT_MS`, `SHACL_MAX_DATA_TRIPLES`, `SHACL_MAX_PATH_EDGES`, `SHACL_MAX_REPORT_RESULTS`, `SHACL_WORKER_MAX_OLD_GENERATION_MB` | The limits of a validation: [API layer, "Limits of a validation"](docs/api/api-layer.md#limits-of-a-validation). |
+| `SHACL_MAX_DATA_TRIPLES`, `SHACL_MAX_PATH_EDGES`, `SHACL_WORKER_MAX_OLD_GENERATION_MB` | The limits of a validation: [API layer, "Limits of a validation"](docs/api/api-layer.md#limits-of-a-validation). |
+| `SHACL_MUTATION_TIMEOUT_MS`, `SHACL_AUDIT_TIMEOUT_MS` | The time limits of a validation in a write and in an audit: [API layer, "Limits on waiting"](docs/api/api-layer.md#limits-on-waiting). |
+| `SHACL_MAX_REPORT_RESULTS` | The most results of one validation report: [API layer, "Validation reports"](docs/api/api-layer.md#validation-reports). |
 | `SHACL_INCREMENTAL_VALIDATION` | `true` validates a write against what it can affect instead of the whole dataset (default `false`; [API layer, "Validation API"](docs/api/api-layer.md#validation-api), [docs/architecture/incremental-validation.md](docs/architecture/incremental-validation.md)). |
 
 ### Clients
 
-`AUTH_CLIENTS` is a JSON array of clients, each with its id, its scopes, the SHA-256 hashes of its secrets and the CN of its client certificate; [API layer, "Authentication, scopes and TLS"](docs/api/api-layer.md#authentication-scopes-and-tls) describes the format, the scopes and `AUTH_DISABLED`. To create a client:
+`AUTH_CLIENTS` is a JSON array of clients, each with its id, its scopes, and the SHA-256 hashes of its secrets, the CN of its client certificate, or both; [API layer, "Authentication, scopes and TLS"](docs/api/api-layer.md#authentication-scopes-and-tls) describes the format, the scopes and `AUTH_DISABLED`. To create a client:
 
 ```bash
 npx tsx scripts/hash-client-secret.ts < /dev/null              # new secret (line 1) and its hash (line 2)
@@ -92,7 +94,7 @@ The secret goes to the client only, the hash into `AUTH_CLIENTS`. `secretHashes`
 | Variable | Meaning |
 | --- | --- |
 | `TLS_MODE` | `required` (default): HTTPS only. `off`: plain HTTP for `npm run dev` outside Docker and the tests; refused unless `NODE_ENV` is `development` or `test`. |
-| `TLS_CERT_FILE`, `TLS_KEY_FILE` | The server certificate (leaf, then intermediates) and its key, PEM. HD watches them and serves a renewed certificate without a restart; a replacement it cannot load keeps the current certificate and is logged as an error. |
+| `TLS_CERT_FILE`, `TLS_KEY_FILE` | The server certificate (leaf, then intermediates) and its key, PEM; required with `TLS_MODE=required`. HD watches them and serves a renewed certificate without a restart; a replacement it cannot load keeps the current certificate and is logged as an error. |
 | `TLS_MIN_VERSION` | `TLSv1.2` (default) or `TLSv1.3`. |
 | `TLS_CLIENT_CERT` | Client certificates (mutual TLS), with `TLS_MODE=required`: `off` (default), `optional` or `required`. [API layer, "Authentication, scopes and TLS"](docs/api/api-layer.md#authentication-scopes-and-tls) describes what each one does. `AUTH_DISABLED=true` cannot be combined with `required`. |
 | `TLS_CLIENT_CA_FILE` | The root that client certificates must chain to (a file path, PEM); required unless `TLS_CLIENT_CERT=off`. HD watches it like the server certificate. |

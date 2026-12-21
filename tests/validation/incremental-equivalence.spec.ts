@@ -9,8 +9,6 @@ import {
 } from '../../src/validation/shacl/core-dataset';
 import {
   affectedFocusNodes,
-  focusSubgraph,
-  plannedReader,
   termKey,
   type DatasetChange,
   type GraphReader,

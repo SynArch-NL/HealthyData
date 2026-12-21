@@ -1,5 +1,3 @@
-import { BadRequestException } from '@nestjs/common';
-
 import { InvalidValueError } from '../../../src/domain/invalid-value.error';
 import { describe, expect, it } from 'vitest';
 

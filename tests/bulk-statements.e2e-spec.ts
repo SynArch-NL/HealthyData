@@ -11,7 +11,6 @@ import type { ValueStorageInput } from '../src/infrastructure/onedb-values/one-d
 import { ValueLookupService } from '../src/infrastructure/onedb-values/value-lookup.service';
 import { ValueReadService } from '../src/infrastructure/onedb-values/value-read.service';
 import { CoreDatasetRepository, type CoreTerm } from '../src/validation/shacl/core-dataset';
-import { OneDbSubjectGraphRepository } from '../src/validation/shacl/onedb-subject-graph.repository';
 import { ShapeRepository } from '../src/validation/shacl/shape.repository';
 import { parseEnv } from '../src/config/env.schema';
 import {

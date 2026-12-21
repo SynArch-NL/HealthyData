@@ -140,6 +140,10 @@ jobs:
       # tests, so that a run with a formatting slip still shows their results.
       - run: npm run check:format
 
+      # The lint rules of biome.json: no unused imports, variables, private class members or function
+      # parameters.
+      - run: npm run check:lint
+
       # Advisories of high or critical severity in what HD ships. A new one can come at any time, so
       # this is last: the results of the steps above are there then too.
       - run: npm audit --omit=dev --audit-level=high

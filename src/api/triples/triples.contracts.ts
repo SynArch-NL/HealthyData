@@ -9,7 +9,6 @@ import {
   IsObject,
   IsInt,
   Matches,
-  IsNotEmpty,
   IsOptional,
   IsString,
   Max,
@@ -366,6 +365,9 @@ export class TripleQueryDto {
   @IsBoolean()
   includeMetadata?: boolean;
 
+  // The four members below only carry validators that compare two fields of the query:
+  // class-validator runs them through the decorators, and no code reads the members.
+  // biome-ignore-start lint/correctness/noUnusedPrivateClassMembers: they carry validators
   @ApiHideProperty()
   @IsOptionalFieldPairComplete('subjectType', 'subjectValue', {
     message: 'subjectType and subjectValue must be provided together for semantic filtering',
@@ -389,6 +391,7 @@ export class TripleQueryDto {
     message: 'cursor and offset cannot be used together; choose one pagination mode',
   })
   private readonly cursorOffsetMutualExclusion?: undefined;
+  // biome-ignore-end lint/correctness/noUnusedPrivateClassMembers: they carry validators
 }
 
 export class TripleValueResponseDto {

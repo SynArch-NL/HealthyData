@@ -9,7 +9,7 @@ Biome, which already formats the TypeScript and JavaScript, now lints them too, 
 Configuration:
 
 - `biome.json`: the linter is on, without Biome's recommended set (`"preset": "none"`), with `noUnusedImports`, `noUnusedVariables`, `noUnusedPrivateClassMembers` and `noUnusedFunctionParameters` as errors. The parser option for the parameter decorators of NestJS stays set; `assist`, and with it the sorting of imports, stays off.
-- `npm run check:lint` runs `biome lint .` over the files the formatter sees, `src/`, `scripts/` and `tests/` among them. `npm run format` stays the formatter's command and applies no lint fixes: Biome's fixes for these rules are unsafe ones, such as removing an import or giving a variable a `_`, and a finding may be a parameter that should have been used.
+- `npm run check:lint` runs `biome lint --error-on-warnings .` over the files the formatter sees, `src/`, `scripts/` and `tests/` among them. `npm run format` stays the formatter's command and applies no lint fixes: Biome's fixes for these rules are unsafe ones, such as removing an import or giving a variable a `_`, and a finding may be a parameter that should have been used.
 - CI runs `npm run check:lint` right after `npm run check:format`, in the same job.
 
 The rules against NestJS:
@@ -36,3 +36,7 @@ Documents: AGENTS.md (the command, a rule with its check, the paragraph after th
 
 - Biome's recommended set stays off. On this code it reports nearly 2,000 findings, almost all of style (`useTemplate`, `noNonNullAssertion`, `useImportType`); the few of its correctness and suspicious rules are no defects, such as a number literal beyond the precision of a double that a test uses on purpose.
 - The rules that Biome lacks, and the layer boundaries, are checked by `tests/source-rules.spec.ts`, as before.
+- Own review on the pull request: one reviewer for correctness, security, and tests and documents, who also tried to refute each finding. Three P3s:
+  - the decision row said that `noUnusedPrivateClassMembers` found none, without the suppression of the four members of `TripleQueryDto`; it now names it;
+  - a suppression that suppresses nothing only warned, so a stale one would stay; `check:lint` now runs with `--error-on-warnings`, and a stale suppression fails it;
+  - the rule row of AGENTS.md does not name the suppression: it stays, as the members carry validators and the suppression explains itself in the code.

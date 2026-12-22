@@ -363,7 +363,7 @@ export function serialize(result: EngineResult, budget: Budget): ShapeValidation
   budget.left--;
   budget.characters -= size;
   const details: ShapeValidationError[] = [];
-  for (const nested of sortedResults(result.results)) {
+  for (const nested of detailsInOrder(result)) {
     const kept = serialize(nested, budget);
     if (!kept) break;
     details.push(kept);
@@ -378,22 +378,83 @@ export function serialize(result: EngineResult, budget: Budget): ShapeValidation
 // Results in a fixed order (focus node, shape, path, component, then the value, which only orders
 // them and is not reported), so that a cut report keeps the same results whichever order the engine
 // found them in, in full and in incremental validation. Texts that are the same for LONG characters
-// have the order of their hashes.
-export function sortedResults(results: readonly EngineResult[]): EngineResult[] {
-  const path = (steps: readonly PathStep[] | null) =>
-    steps?.length ? once(steps, 'order', () => brief(pathText(steps))) : '';
-  const key = (r: EngineResult) =>
-    [
-      briefOf(r.focusNode.term, 'order', nameOf),
-      briefOf(r.shape.ptr.term, 'order', nameOf),
-      path(r.path),
-      r.constraintComponent.value,
-      r.value ? briefOf(r.value.term, 'key', termKey) : '',
-    ].join(' ');
-  return results
-    .map((r): [string, EngineResult] => [key(r), r])
-    .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
-    .map(([, r]) => r);
+// have the order of their hashes. Each list is sorted once in a validation, with the key of each
+// result.
+function sorted(results: readonly EngineResult[]) {
+  return once(results, 'sorted', () => {
+    const path = (steps: readonly PathStep[] | null) =>
+      steps?.length ? once(steps, 'order', () => brief(pathText(steps))) : '';
+    const key = (r: EngineResult) =>
+      [
+        briefOf(r.focusNode.term, 'order', nameOf),
+        briefOf(r.shape.ptr.term, 'order', nameOf),
+        path(r.path),
+        r.constraintComponent.value,
+        r.value ? briefOf(r.value.term, 'key', termKey) : '',
+      ].join(' ');
+    const keyed = results
+      .map((r): [string, EngineResult] => [key(r), r])
+      .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+    return { results: keyed.map(([, r]) => r), keys: keyed.map(([k]) => k) };
+  });
+}
+
+/** Results in the fixed order of a report. */
+export const sortedResults = (results: readonly EngineResult[]): readonly EngineResult[] =>
+  sorted(results).results;
+
+// The details of a result whose validation gives them in parts (setDetailParts), which other
+// results can share, such as the results of the qualified value shapes at one value.
+const detailParts = new WeakMap<object, () => readonly (readonly EngineResult[])[]>();
+
+/**
+ * Gives the details of `result` as the lists that `parts` makes, in their order, which the report
+ * reads in place of its `results`: it sorts each list once, and reads the details only as far as
+ * it keeps them.
+ */
+export function setDetailParts(
+  result: EngineResult,
+  parts: () => readonly (readonly EngineResult[])[],
+): void {
+  detailParts.set(result, parts);
+}
+
+// The details of a result in the order of sortedResults, as far as they are read: each of its lists
+// sorted once, and the lists merged by the keys of their results and, for the same key, in their
+// order, as sortedResults orders the lists joined.
+function* detailsInOrder(result: EngineResult): Generator<EngineResult> {
+  const parts = (detailParts.get(result)?.() ?? [result.results])
+    .filter((part) => part.length > 0)
+    .map(sorted);
+  // A heap of the parts, by the key of the next result of each, then by their order.
+  const next = parts.map(() => 0),
+    heap = parts.map((_, i) => i);
+  const before = (a: number, b: number) => {
+    const x = parts[a]!.keys[next[a]!]!,
+      y = parts[b]!.keys[next[b]!]!;
+    return x < y || (x === y && a < b);
+  };
+  const down = (from: number) => {
+    for (let i = from; ; ) {
+      let first = i;
+      for (const child of [2 * i + 1, 2 * i + 2])
+        if (child < heap.length && before(heap[child]!, heap[first]!)) first = child;
+      if (first === i) return;
+      [heap[i], heap[first]] = [heap[first]!, heap[i]!];
+      i = first;
+    }
+  };
+  for (let i = (heap.length >> 1) - 1; i >= 0; i--) down(i);
+  while (heap.length > 0) {
+    const part = heap[0]!;
+    yield parts[part]!.results[next[part]!++]!;
+    if (next[part] === parts[part]!.results.length) {
+      const last = heap.pop()!;
+      if (heap.length === 0) return;
+      heap[0] = last;
+    }
+    down(0);
+  }
 }
 
 /** The results that fit in the budget, in the order of {@link sortedResults}. */

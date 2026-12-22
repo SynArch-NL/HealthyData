@@ -132,7 +132,6 @@ const CONTEXT = {
 } as const satisfies Record<keyof EngineContext, Field>;
 const REPORT = {
   results: 'array',
-  conforms: 'boolean',
 } as const satisfies Record<keyof EngineReport, Field>;
 const CONSTRAINT_CONTEXT = {
   valueOrNode: 'object',
@@ -313,7 +312,7 @@ describe('the objects of shacl-engine', () => {
 
     // What the worker's sh:qualifiedValueShape does with them (worker/validate.ts): find the parents
     // of a property shape and a shape for a pointer, and validate a shape at each value, in a context
-    // with a report of its own, which conforms or not.
+    // of the value with a report of its own, whose results conform or not by their severity.
     const property = [...validator.shapes.values()].find((shape) => shape.ptr.value === `${EX}P`)!;
     expect(property.ptr.in([factory.namedNode(`${SH}property`)]).terms.map(toNT)).toEqual([
       `<${EX}S>`,
@@ -323,17 +322,14 @@ describe('the objects of shacl-engine', () => {
     expect(property.validator.shape(property.ptr.node([factory.namedNode(`${EX}N`)]))).toBe(node);
     const values = [...valuesContexts[0]!.values];
     expect(values.map((value) => toNT(value.term)).sort()).toEqual([`"y"@en`, `<${EX}v>`]);
-    const valueContext = valuesContexts[0]!.create({
-      child: true,
-      focusNode: values[0]!,
-      value: values[0]!,
-    });
-    expect(valueContext.report.results).toEqual([]);
-    const report = (await node.validate(valueContext)).report;
-    expect(report.results.map((result) => result.constraintComponent.value)).toEqual([
-      `${SH}ClassConstraintComponent`,
-    ]);
-    expect(report.conforms).toBe(false);
+    const valueContext = valuesContexts[0]!.create({ focusNode: values[0]!, value: values[0]! });
+    expect(valueContext.focusNode).toBe(values[0]);
+    const own = valueContext.create({ child: true });
+    expect(own.report.results).toEqual([]);
+    await node.shapeValidator.validate(own);
+    expect(
+      own.report.results.map((result) => [result.constraintComponent.value, result.severity.value]),
+    ).toEqual([[`${SH}ClassConstraintComponent`, `${SH}Violation`]]);
     // A test that fails adds its result at the end of the report, whose details the worker then
     // makes when they are read.
     const valuesContext = valuesContexts[0]!;

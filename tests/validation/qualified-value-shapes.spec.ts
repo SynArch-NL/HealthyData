@@ -1,12 +1,17 @@
 import { Parser, type Term as N3Term } from 'n3';
+import Context from 'shacl-engine/lib/Context.js';
 import { compileQualifiedShape } from 'shacl-engine/lib/validations/shape.js';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { CoreTriple } from '../../src/validation/shacl/core-dataset';
 import {
   type CompiledConstraint,
+  type Dataset,
+  type EngineContext,
   type EngineResult,
   type EngineShape,
+  type EngineShapeValidator,
+  type EngineValidator,
   factory,
   PathList,
   type Ptr,
@@ -16,13 +21,22 @@ import {
   Validator,
 } from '../../src/validation/shacl/worker/engine';
 import type { WorkerResponse } from '../../src/validation/shacl/worker/protocol';
+import {
+  beginReport,
+  budgetOf,
+  endReport,
+  keep,
+  REPORT_MAX_CHARACTERS,
+  setDetailParts,
+} from '../../src/validation/shacl/worker/report';
 import { checkShapes } from '../../src/validation/shacl/worker/shapes';
 import { compileQualifiedValueShape, validate } from '../../src/validation/shacl/worker/validate';
 
 // The worker's sh:qualifiedValueShape finds the qualified value shapes of each parent of a disjoint
 // qualified value shape once, where the engine's finds the sibling shapes again at each focus node,
 // and validates a value once in a run against each of them (ADR 0006). Both give the same results,
-// in the same order.
+// in the same order, with the same details, which the report sorts: the worker's details of a count
+// come in the order of its values, the engine's in the order in which their validations end.
 
 const EX = 'https://qualified.test/';
 const SH = 'http://www.w3.org/ns/shacl#';
@@ -52,7 +66,7 @@ function random(seed: number) {
   };
 }
 
-/** A result with its nested results, as a comparable value: terms in N-Triples. */
+/** A result with its nested results, sorted, as a comparable value: terms in N-Triples. */
 const shown = (result: EngineResult): unknown => [
   result.constraintComponent.value,
   toNT(result.focusNode.term),
@@ -62,8 +76,60 @@ const shown = (result: EngineResult): unknown => [
   JSON.stringify(result.args, (_key, value) =>
     (value as Term | null)?.termType ? toNT(value as Term) : value,
   ),
-  result.results.map(shown),
+  result.results
+    .map(shown)
+    .map((nested) => [JSON.stringify(nested), nested] as const)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([, nested]) => nested),
 ];
+
+/** A validator of the shapes in `dataset` with the worker's sh:qualifiedValueShape. */
+const workerValidator = (dataset: Dataset) =>
+  new Validator(dataset, {
+    factory,
+    details: true,
+    validations: [[factory.namedNode(SH + 'qualifiedValueShape'), compileQualifiedValueShape]],
+  });
+
+/**
+ * What `run` gives, with the shapes that the engine's ShapeValidator validated during it, and the
+ * number of contexts with a report of their own that it made.
+ */
+async function counted<T>(validator: EngineValidator, run: () => Promise<T>) {
+  const [shape] = validator.shapes.values();
+  const validations = vi.spyOn(
+    Object.getPrototypeOf(shape!.shapeValidator) as EngineShapeValidator,
+    'validate',
+  );
+  const creates = vi.spyOn(
+    (Context as { prototype: Pick<EngineContext, 'create'> }).prototype,
+    'create',
+  );
+  try {
+    const value = await run();
+    return {
+      value,
+      validated: validations.mock.contexts.map(
+        (validator) => (validator as { shape: EngineShape }).shape,
+      ),
+      children: creates.mock.calls.filter(([options]) => options.child).length,
+    };
+  } finally {
+    validations.mockRestore();
+    creates.mockRestore();
+  }
+}
+
+/** The report of `results`, at most `maxResults` of them with their details. */
+function report(results: readonly EngineResult[], maxResults: number) {
+  beginReport([]);
+  try {
+    const budget = budgetOf(maxResults);
+    return { kept: keep(results, budget), truncated: budget.truncated };
+  } finally {
+    endReport();
+  }
+}
 
 describe("the worker's sh:qualifiedValueShape", () => {
   // ex:N fails through its nested property shape, ex:M through it or its class. Disjoint and plain
@@ -96,22 +162,28 @@ describe("the worker's sh:qualifiedValueShape", () => {
     return (await validator.validate({ dataset })).results.map(shown);
   }
 
+  /** A dataset of one to three of the shapes and random data, and the seed's random numbers. */
+  function corpus(seed: number) {
+    const next = random(seed);
+    const pick = <T>(items: readonly T[]): T => items[Math.floor(next() * items.length)]!;
+    const shapes = new Set(Array.from({ length: 1 + Math.floor(next() * 3) }, () => pick(SHAPES)));
+    const data = Array.from({ length: 4 + Math.floor(next() * 14) }, () => {
+      const kind = next(),
+        subject = 'ex:' + pick(NODES);
+      if (kind < 0.3) return `${subject} a ex:${pick(['A', 'B', 'C'])}.`;
+      if (kind < 0.5) return `${subject} ex:q ex:${pick(NODES)}.`;
+      return `${subject} ex:${pick(['p', 'p', 'r'])} ex:${pick(NODES)}.`;
+    });
+    return {
+      dataset: factory.dataset(quads(`${NESTED}${[...shapes].join(' ')} ${data.join(' ')}`)),
+      next,
+    };
+  }
+
   it("gives the results of the engine's, in the same order", async () => {
     let failing = 0;
     for (let seed = 1; seed <= 600; seed++) {
-      const next = random(seed);
-      const pick = <T>(items: readonly T[]): T => items[Math.floor(next() * items.length)]!;
-      const shapes = new Set(
-        Array.from({ length: 1 + Math.floor(next() * 3) }, () => pick(SHAPES)),
-      );
-      const data = Array.from({ length: 4 + Math.floor(next() * 14) }, () => {
-        const kind = next(),
-          subject = 'ex:' + pick(NODES);
-        if (kind < 0.3) return `${subject} a ex:${pick(['A', 'B', 'C'])}.`;
-        if (kind < 0.5) return `${subject} ex:q ex:${pick(NODES)}.`;
-        return `${subject} ex:${pick(['p', 'p', 'r'])} ex:${pick(NODES)}.`;
-      });
-      const dataset = factory.dataset(quads(`${NESTED}${[...shapes].join(' ')} ${data.join(' ')}`));
+      const { dataset } = corpus(seed);
       const engine = await results(dataset, compileQualifiedShape);
       expect({ seed, results: await results(dataset, compileQualifiedValueShape) }).toEqual({
         seed,
@@ -125,6 +197,30 @@ describe("the worker's sh:qualifiedValueShape", () => {
         failing++;
     }
     expect(failing).toBeGreaterThan(100);
+  }, 60_000);
+
+  // The report reads the details of a count in their parts, one for each value, and merges them: it
+  // keeps the details that it would keep of them as one list.
+  it('keeps the details of a count as of one list', async () => {
+    let cut = 0;
+    for (let seed = 1; seed <= 300; seed++) {
+      const { dataset, next } = corpus(seed);
+      const { results } = await workerValidator(dataset).validate({ dataset });
+      const maxResults = 1 + Math.floor(next() * 12);
+      const inParts = report(results, maxResults);
+      // Every result, nested ones included, with its details as one list.
+      const all = new Set<EngineResult>();
+      const add = (result: EngineResult) => {
+        if (all.has(result)) return;
+        all.add(result);
+        result.results.forEach(add);
+      };
+      results.forEach(add);
+      for (const result of all) setDetailParts(result, () => [result.results]);
+      expect({ seed, report: inParts }).toEqual({ seed, report: report(results, maxResults) });
+      if (inParts.truncated) cut++;
+    }
+    expect(cut).toBeGreaterThan(40);
   }, 60_000);
 
   it('works out the sibling shapes of each disjoint shape once', async () => {
@@ -208,29 +304,24 @@ describe("the worker's sh:qualifiedValueShape", () => {
       turtle += `ex:P${i} sh:path ex:p; sh:qualifiedValueShape ex:${valueShape(i)}; sh:qualifiedMinCount 2; sh:qualifiedValueShapesDisjoint true. ${i % 2 ? `ex:Q${i} sh:class ex:C${i}. ` : ''}`;
     for (let k = 0; k < focusNodes; k++) turtle += `ex:a${k} a ex:A; ex:p ex:v${k}. `;
     const dataset = factory.dataset(quads(turtle));
-    const validator = new Validator(dataset, {
-      factory,
-      details: true,
-      validations: [[factory.namedNode(SH + 'qualifiedValueShape'), compileQualifiedValueShape]],
-    });
+    const validator = workerValidator(dataset);
     const [root] = validator.shapes.values();
     const qualified = new Set(
       Array.from({ length: siblings }, (_, i) =>
         root!.validator.shape(root!.ptr.node([factory.namedNode(EX + valueShape(i))])),
       ),
     );
-    const validations = vi.spyOn(Object.getPrototypeOf(root) as EngineShape, 'validate');
-    let results: readonly EngineResult[], validated: unknown[];
-    try {
-      results = (await validator.validate({ dataset })).results;
-    } finally {
-      validated = [...validations.mock.contexts];
-      validations.mockRestore();
-    }
-    // At each value, each disjoint shape validates its own value shape, and the value is validated
-    // once against ex:Good and each class.
-    const checks = validated.filter((shape) => qualified.has(shape as EngineShape));
-    expect(checks).toHaveLength(focusNodes * (siblings + siblings / 2 + 1));
+    const {
+      value: { results },
+      validated,
+      children,
+    } = await counted(validator, () => validator.validate({ dataset }));
+    // At each value, the value is validated once against ex:Good and each class, and every context
+    // with a report of its own is that of a validation.
+    expect(validated.filter((shape) => qualified.has(shape))).toHaveLength(
+      focusNodes * (siblings / 2 + 1),
+    );
+    expect(children).toBe(validated.length);
     // The counts of ex:Good have the results of the classes at their value as details, one array for
     // each value.
     const good = results.filter(
@@ -239,5 +330,102 @@ describe("the worker's sh:qualifiedValueShape", () => {
     expect(good).toHaveLength(focusNodes * (siblings / 2));
     expect(good.every((result) => result.results.length === siblings / 2)).toBe(true);
     expect(new Set(good.map((result) => result.results)).size).toBe(focusNodes);
+  });
+
+  // Node shapes that share the disjoint shapes, each the parent of focus nodes of its own class. Every
+  // other disjoint shape has ex:Good, which each value conforms to, and the others a class that no
+  // value has: each count fails. A value is validated once against each qualified value shape of the
+  // parents, whichever parents have it, also where each parent has a qualified value shape of its
+  // own, so that the qualified value shapes of the parents differ.
+  it('checks each value once against the qualified value shapes of several parents', async () => {
+    const parents = 4,
+      siblings = 10,
+      focusNodes = 8;
+    const valueShape = (i: number) => (i % 2 ? `Q${i}` : 'Good');
+    for (const own of [false, true]) {
+      let turtle = 'ex:Good sh:nodeKind sh:IRI. ';
+      for (let k = 0; k < parents; k++) {
+        turtle += `ex:N${k} sh:targetClass ex:A${k}; sh:property ${Array.from({ length: siblings }, (_, i) => `ex:P${i}`).join(', ')}. `;
+        if (own)
+          turtle += `ex:N${k} sh:property ex:U${k}. ex:U${k} sh:path ex:u; sh:qualifiedValueShape ex:QU${k}; sh:qualifiedMaxCount 1. ex:QU${k} sh:class ex:D${k}. `;
+      }
+      for (let i = 0; i < siblings; i++)
+        turtle += `ex:P${i} sh:path ex:p; sh:qualifiedValueShape ex:${valueShape(i)}; sh:qualifiedMinCount 2; sh:qualifiedValueShapesDisjoint true. ${i % 2 ? `ex:Q${i} sh:class ex:C${i}. ` : ''}`;
+      for (let f = 0; f < focusNodes; f++)
+        turtle += `ex:a${f} a ex:A${f % parents}; ex:p ex:v${f}. `;
+      const dataset = factory.dataset(quads(turtle));
+      const validator = workerValidator(dataset);
+      const [root] = validator.shapes.values();
+      const qualified = new Set(
+        [
+          ...new Set(Array.from({ length: siblings }, (_, i) => valueShape(i))),
+          ...(own ? Array.from({ length: parents }, (_, k) => `QU${k}`) : []),
+        ].map((name) => root!.validator.shape(root!.ptr.node([factory.namedNode(EX + name)]))),
+      );
+      const { value, validated, children } = await counted(validator, () =>
+        validator.validate({ dataset }),
+      );
+      expect(validated.filter((shape) => qualified.has(shape))).toHaveLength(
+        focusNodes * qualified.size,
+      );
+      expect(children).toBe(validated.length);
+      expect(value.results.map(shown)).toEqual(await results(dataset, compileQualifiedShape));
+      // The counts of ex:Good share their details at each value.
+      const good = value.results.filter(
+        (result) => toNT(result.args.qualifiedValueShape as Term) === `<${EX}Good>`,
+      );
+      expect(good).toHaveLength((focusNodes * siblings) / 2);
+      expect(new Set(good.map((result) => result.results)).size).toBe(focusNodes);
+    }
+  });
+
+  // Half the siblings have a value shape that each value conforms to, half one that it does not,
+  // and one has a value shape whose message is longer than a report holds: every count fails. A
+  // count's details are made when they are read, and the report reads them in their parts, each
+  // sorted once, as far as it keeps them: the first details of the counts of the conforming value
+  // shapes are those of the long message.
+  it('reads the details of a count only as far as the report keeps them', async () => {
+    const siblings = 40,
+      values = 10;
+    let turtle = `ex:Long sh:class ex:Never; sh:message "${'x'.repeat(REPORT_MAX_CHARACTERS + 1)}". ex:PLong sh:path ex:p; sh:qualifiedValueShape ex:Long; sh:qualifiedMinCount 1; sh:qualifiedValueShapesDisjoint true. `;
+    for (let i = 0; i < siblings; i++)
+      turtle += `ex:P${i} sh:path ex:p; sh:qualifiedValueShape ex:Q${i}; sh:qualifiedMinCount 1; sh:qualifiedValueShapesDisjoint true. ex:Q${i} ${i % 2 ? `sh:class ex:C${i}` : 'sh:nodeKind sh:IRI'}. `;
+    turtle += `ex:S sh:targetNode ex:a; sh:property ex:PLong, ${Array.from({ length: siblings }, (_, i) => `ex:P${i}`).join(', ')}. `;
+    for (let v = 0; v < values; v++) turtle += `ex:a ex:p ex:v${v}. `;
+    const dataset = factory.dataset(quads(turtle));
+    const { results } = await workerValidator(dataset).validate({ dataset });
+    expect(results).toHaveLength(siblings + 1);
+    for (const result of results)
+      expect(Object.getOwnPropertyDescriptor(result, 'results')?.get).toBeTypeOf('function');
+    // Each distinct detail counts the reads of its focus node, which its sort key and its result in
+    // the report read; each count, the reads of its details as one list.
+    const details = new Set(results.flatMap((result) => result.results));
+    let focusNodeReads = 0,
+      detailReads = 0;
+    for (const detail of details) {
+      const { focusNode } = detail;
+      Object.defineProperty(detail, 'focusNode', {
+        get: () => (focusNodeReads++, focusNode),
+      });
+    }
+    for (const result of results) {
+      const { get } = Object.getOwnPropertyDescriptor(result, 'results')!;
+      Object.defineProperty(result, 'results', {
+        get: () => (detailReads++, get!.call(result) as unknown),
+      });
+    }
+    const { kept, truncated } = report(results, 1000);
+    expect(truncated).toBe(true);
+    expect(kept).toHaveLength(siblings + 1);
+    // The counts of a class keep the results of their class; the others none, as the first of their
+    // details, of the long message, does not fit.
+    for (const { shapeId, details } of kept) {
+      const name = shapeId.slice(EX.length);
+      expect(details, name).toHaveLength(
+        name !== 'PLong' && Number(name.slice(1)) % 2 ? values : 0,
+      );
+    }
+    expect(detailReads).toBe(0);
+    expect(focusNodeReads).toBeLessThan(4 * details.size);
   });
 });

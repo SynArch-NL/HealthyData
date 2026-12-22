@@ -169,9 +169,9 @@ export interface ValuesContext {
   readonly values: Iterable<NodePtr>;
   /** The report that the results of its tests go to, each at its end. */
   readonly report: EngineReport;
-  /** The context of a value node as a focus node, with a report of its own. */
+  /** The context of a value node as a focus node; with `child`, with a report of its own. */
   create(options: {
-    readonly child: true;
+    readonly child?: true;
     readonly focusNode: NodePtr;
     readonly value: NodePtr;
   }): EngineContext;
@@ -193,8 +193,6 @@ export type CompiledConstraint =
 /** The results of a validation, or of the shapes that a constraint validates a node against. */
 export interface EngineReport {
   readonly results: EngineResult[];
-  /** Whether it has no result of the severity of a violation, a warning or an info. */
-  readonly conforms: boolean;
 }
 
 /**

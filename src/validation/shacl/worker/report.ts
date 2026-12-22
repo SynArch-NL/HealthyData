@@ -383,7 +383,7 @@ interface Sorted {
   readonly keys: readonly string[];
   /** Where each result was before the sort, or its rank among the results of a report. */
   readonly at: readonly number[];
-  /** The number of results: of a merge, also those that it has not given yet (see {@link Merge}). */
+  /** The number of results: of a merge, also those it has not given yet (see {@link Merge}). */
   readonly size: number;
 }
 /** A list of results in the order of the report, whose results rank from `base` on. */
@@ -669,9 +669,9 @@ function distinctOf(validations: readonly Validation[]): EngineResult[] {
   return all;
 }
 
-// The own results of each validation that `validation` reaches, as lists in the order of the report,
-// one after another, each with the number of results before it; a validation without results gives
-// none.
+// The own results of each validation that `validation` reaches, as lists in the order of the
+// report, one after another, each with the number of results before it; a validation without
+// results gives none.
 const reachedLists = (validation: Validation) =>
   once(validation, 'lists', () => {
     const lists: List[] = [];
@@ -699,7 +699,7 @@ function detailsOf(result: EngineResult): Listing {
   return lists;
 }
 
-/** The two kinds of the results of a report: the violations, which it keeps first, and the others. */
+/** The two kinds of results of a report: the violations, which it keeps first, and the others. */
 const KINDS = ['violations', 'others'] as const;
 type Kind = (typeof KINDS)[number];
 const kindOf = (r: EngineResult): Kind =>
@@ -1017,10 +1017,10 @@ function walksOf(
         }
       : take;
     // The numbers of what the walk has listed of the validations that have blocks, as ranges, once
-    // it meets a second one: until then, the first block that it took. A validation without a block
-    // is a part of one validation at most, so a block that holds it holds the one before it too, and
-    // so on up to one that has a block, whose number the ranges keep: the validation where the walk
-    // began reaches the block, so the block does not hold it.
+    // it meets a second one: until then, the first block that it took. A validation without a
+    // block is a part of one validation at most, so a block that holds it holds the one before it
+    // too, and so on up to one that has a block, whose number the ranges keep: the validation where
+    // the walk began reaches the block, so the block does not hold it.
     let first: Validation | undefined;
     while (next.length > 0) {
       const one = next.pop()!;

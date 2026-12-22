@@ -4,6 +4,7 @@ import { Parser, type Term } from 'n3';
 import type { DatabaseService } from '../../src/infrastructure/db/database.service';
 import type { CoreDatasetRepository, CoreTriple } from '../../src/validation/shacl/core-dataset';
 import { CoreValidationService } from '../../src/validation/shacl/core-validation.service';
+import { RDF_NIL } from '../../src/validation/shacl/shacl.constants';
 import { testConfig } from '../test-config.helper';
 
 // The worker's check of the shapes answers InvalidShapesGraph from many branches, so a test that asserts
@@ -66,6 +67,17 @@ describe('the refusals of RDF lists', () => {
       'a literal in place of a later list node',
       node('sh:in ex:l1') + ' ex:l1 rdf:first "a"; rdf:rest "ex:l2".',
       'Malformed RDF list at the literal ex:l2',
+    ],
+    [
+      // Only the IRI rdf:nil ends a list, for the engine as for the check (#264).
+      'a literal spelled like rdf:nil in place of rdf:nil',
+      node('sh:in ex:l1') + ` ex:l1 rdf:first "a"; rdf:rest "${RDF_NIL}".`,
+      `Malformed RDF list at the literal ${RDF_NIL}`,
+    ],
+    [
+      'a literal spelled like rdf:nil in place of the list',
+      node(`sh:in "${RDF_NIL}"`),
+      `Malformed RDF list at the literal ${RDF_NIL}`,
     ],
     ['a node without list triples', node('sh:in ex:l1'), MALFORMED_NODE],
     ['a node without rdf:rest', node('sh:in ex:l1') + ' ex:l1 rdf:first "a".', MALFORMED_NODE],

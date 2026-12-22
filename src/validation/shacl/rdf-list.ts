@@ -41,12 +41,12 @@ export interface ListWalk<T> {
  * the shape triples that `CoreDatasetRepository` reads. The tolerance for a malformed list is the
  * same for all of them: the walk follows the first `rdf:rest` of each node, in the order of the
  * triples, also past a node that is malformed, and ends at `rdf:nil`, at a literal, at a node it
- * has walked, or at a node without `rdf:rest`. A term whose value is the IRI of `rdf:nil` ends the
- * list, also a literal of that spelling, as it did in each walk before. Every node reached is a
- * node of the list; whether the list is well-formed is {@link listDefect}, and its members are
- * {@link listMembers}. `walked` is the set of the values of the nodes walked, which the caller may
- * share between walks; the walk adds the nodes it reaches, and calls `reached` with each before it
- * goes on, so that what the caller walks from a node can end the walk of the list.
+ * has walked, or at a node without `rdf:rest`. Only the IRI `rdf:nil` ends the list: a literal of
+ * that spelling is a literal where a node should be, as the engine reads it (#264). Every node
+ * reached is a node of the list; whether the list is well-formed is {@link listDefect}, and its
+ * members are {@link listMembers}. `walked` is the set of the values of the nodes walked, which the
+ * caller may share between walks; the walk adds the nodes it reaches, and calls `reached` with each
+ * before it goes on, so that what the caller walks from a node can end the walk of the list.
  */
 export function walkList<T extends { readonly value: string }>(
   head: T,
@@ -56,8 +56,8 @@ export function walkList<T extends { readonly value: string }>(
 ): ListWalk<T> {
   const nodes: ListNode<T>[] = [];
   for (let term = head; ; ) {
-    if (term.value === RDF_NIL) return { nodes, end: { at: 'nil' } };
     if (graph.isLiteral(term)) return { nodes, end: { at: 'literal', term } };
+    if (term.value === RDF_NIL) return { nodes, end: { at: 'nil' } };
     if (walked.has(term.value)) return { nodes, end: { at: 'walked', term } };
     walked.add(term.value);
     const firsts = graph.objects(term, RDF_FIRST);

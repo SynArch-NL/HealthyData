@@ -109,11 +109,12 @@ const distinct = (response: WorkerResponse) => {
 
 describe('the replays of a shape that a validation reaches again', () => {
   // ex:N fails only through its nested property shape; ex:M through its nested property shape or
-  // its class. The shapes reach them more than once: from two root shapes, from two property shapes
-  // on one path, from the members of a logical constraint side by side, and as qualified value
-  // shapes.
+  // its class; the property shape ex:PN only through its own nested property shape. The shapes reach
+  // them more than once: from two root shapes, from two property shapes on one path, from the
+  // members of a logical constraint side by side, as qualified value shapes, and ex:PN from a root
+  // shape and from a node shape at one focus node.
   const NESTED =
-    'ex:N sh:property [sh:path ex:q; sh:minCount 1]. ex:M sh:class ex:B; sh:property [sh:path ex:r; sh:maxCount 1]. ';
+    'ex:N sh:property [sh:path ex:q; sh:minCount 1]. ex:M sh:class ex:B; sh:property [sh:path ex:r; sh:maxCount 1]. ex:PN sh:path ex:p; sh:property [sh:path ex:q; sh:minCount 1]. ';
   const SHAPES = [
     'ex:S1 sh:targetClass ex:A; sh:node ex:N.',
     'ex:S2 sh:targetClass ex:A; sh:or (ex:N [sh:class ex:B]).',
@@ -128,6 +129,8 @@ describe('the replays of a shape that a validation reaches again', () => {
     'ex:L sh:property [sh:path ex:r; sh:maxCount 9]; sh:class ex:C. ex:S12 sh:targetClass ex:A; sh:xone (ex:L1 ex:L2). ex:L1 sh:node ex:L. ex:L2 sh:node ex:L.',
     'ex:S11 sh:targetClass ex:B; sh:property [sh:path ex:p; sh:qualifiedValueShape [sh:node ex:N]; sh:qualifiedMinCount 1], [sh:path ex:p; sh:qualifiedValueShape ex:N; sh:qualifiedMaxCount 0].',
     // Two property shapes on one path that share their nested property shapes, two levels deep.
+    'ex:S14 sh:targetClass ex:A; sh:property ex:PN; sh:node [sh:property ex:PN].',
+    'ex:S15 sh:targetClass ex:B; sh:node ex:K. ex:K sh:property ex:PN. ex:S16 sh:targetClass ex:B; sh:property ex:PN.',
     'ex:S13 sh:targetClass ex:C; sh:property ex:E1, ex:E2. ex:E1 sh:path ex:p; sh:property ex:F1, ex:F2. ex:E2 sh:path ex:p; sh:property ex:F1, ex:F2. ex:F1 sh:path ex:p; sh:property ex:G1, ex:G2. ex:F2 sh:path ex:p; sh:property ex:G1, ex:G2. ex:G1 sh:path ex:q; sh:minCount 1. ex:G2 sh:path ex:r; sh:node ex:M.',
   ];
 

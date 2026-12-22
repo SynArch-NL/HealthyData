@@ -774,6 +774,11 @@ export function runResults(subject: string | undefined): RunResults {
     const old = new Set<Validation>();
     const placed: { readonly block: Block; readonly base: number }[] = [];
     for (const root of roots) {
+      // A walk from a validation without parts lists its own results only, and needs no number.
+      if (root.parts.length === 0) {
+        list(root.results);
+        continue;
+      }
       const listed: Validation[] = [];
       walks.list([root], walks.shared(old), (one) => {
         if (!isBlock(one)) {
@@ -907,7 +912,7 @@ function walksOf(
   const firsts: number[] = [];
   let count = 0;
   for (const root of roots) {
-    if (numbers.has(root)) continue;
+    if (numbers.has(root) || root.parts.length === 0) continue;
     // A validation that the walk has met and not numbered reaches the one on top of `next`, so it
     // is not a part of that one (no shape reaches itself).
     const next = [{ one: root, part: 0, first: count }];

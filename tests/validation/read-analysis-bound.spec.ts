@@ -6,21 +6,25 @@ import type { TripleCreateInput, TripleValueInput } from '../../src/domain/tripl
 import type { CoreTriple } from '../../src/validation/shacl/core-dataset';
 import {
   analyzeShapes,
-  READ_ANALYSIS_MAX_WORK,
   type ReadPattern,
+  readAnalysisBound,
 } from '../../src/validation/shacl/core-read-patterns';
 import { InMemoryOneDb } from '../onedb-triples/in-memory-onedb.helper';
 
 // The read analysis of incremental validation runs on HD's main thread, outside the validation
 // worker and its time limit. It collects each shape once per node that it applies at, and gives up
-// above a bound on its work, after which every write validates in full (#77).
+// above a bound on its work that grows with the shape triples, after which every write validates
+// in full (#77).
 
 const EX = 'https://read-analysis.test/';
 const SH = 'http://www.w3.org/ns/shacl#';
 const RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
 const RDF_TYPE = RDF + 'type';
-const PREFIXES = `@prefix sh: <${SH}>. @prefix rdf: <${RDF}>. @prefix ex: <${EX}>. `;
-const BOUND = `the read analysis exceeds its bound of ${READ_ANALYSIS_MAX_WORK} units of work`;
+const XSD = 'http://www.w3.org/2001/XMLSchema#';
+const PREFIXES = `@prefix sh: <${SH}>. @prefix rdf: <${RDF}>. @prefix xsd: <${XSD}>. @prefix ex: <${EX}>. `;
+/** The reason of an analysis that exceeds its bound, for `triples` shape triples. */
+const bound = (triples: number) =>
+  `the read analysis exceeds its bound of ${readAnalysisBound(triples)} units of work`;
 
 /** Shapes as Turtle; blank nodes become IRIs, as HD stores them. */
 function shapes(turtle: string): CoreTriple[] {
@@ -113,9 +117,10 @@ describe('the bound on the read analysis', () => {
       `ex:S sh:targetClass ex:A; sh:property [sh:path (${levels(DEPTH, () => '[sh:alternativePath (ex:p ex:q)]')}); sh:class ex:B].`,
     ],
   ])('gives up on %s and names the bound', (_, turtle) => {
-    expect(analyzeInTime(shapes(turtle))).toEqual({
+    const triples = shapes(turtle);
+    expect(analyzeInTime(triples)).toEqual({
       incremental: false,
-      reason: BOUND,
+      reason: bound(triples.length),
       patterns: [],
       shapeSubjects: expect.any(Set),
     });
@@ -139,13 +144,166 @@ describe('the bound on the read analysis', () => {
   // before its recursion exhausts the stack.
   it('gives up on a chain of thousands of nested shapes', () => {
     const depth = 5000;
+    const triples = shapes(
+      `ex:S sh:targetClass ex:A; sh:node ex:N0. ${levels(depth, (i) => `ex:N${i} sh:node ex:N${i + 1}.`)} ex:N${depth} sh:class ex:B.`,
+    );
+    expect(analyzeInTime(triples)).toMatchObject({
+      incremental: false,
+      reason: bound(triples.length),
+    });
+  });
+
+  // With the memo first, the shape at the node where it began would end the recursion as a shape
+  // collected there before, and the analysis would not see the recursion.
+  it('looks for a recursive shape before it looks among the shapes collected at the node', () => {
     expect(
-      analyzeInTime(
-        shapes(
-          `ex:S sh:targetClass ex:A; sh:node ex:N0. ${levels(depth, (i) => `ex:N${i} sh:node ex:N${i + 1}.`)} ex:N${depth} sh:class ex:B.`,
-        ),
-      ),
-    ).toMatchObject({ incremental: false, reason: BOUND });
+      analyzeShapes(shapes('ex:S sh:targetClass ex:A; sh:node ex:T. ex:T sh:and (ex:S).')),
+    ).toMatchObject({ incremental: false, reason: 'a recursive shape' });
+  });
+
+  /** Node shapes with property shapes of a datatype; `base` names a node shape that each shares. */
+  const schema = (count: number, own: (index: number) => string[], base: string[] = []) =>
+    [
+      ...(base.length > 0 ? [`ex:Base a sh:NodeShape.`] : []),
+      ...base.map((path) => `ex:Base sh:property [sh:path ${path}; sh:datatype xsd:string].`),
+      ...Array.from({ length: count }, (_, index) =>
+        [
+          `ex:S${index} a sh:NodeShape; sh:targetClass ex:C${index}`,
+          ...(base.length > 0 ? ['sh:node ex:Base'] : []),
+          ...own(index).map((property) => `sh:property [${property}]`),
+        ].join('; '),
+      ).map((shape) => shape + '.'),
+    ].join(' ');
+  const properties = (paths: string[], extra = '') =>
+    paths.map((path) => `sh:path ${path}; sh:datatype xsd:string${extra}`);
+  const names = (prefix: string, count: number) =>
+    Array.from({ length: count }, (_, index) => `ex:${prefix}${index}`);
+  /** Five of ten paths, in turn. */
+  const ownPaths = (index: number) =>
+    Array.from({ length: 5 }, (_, step) => `ex:o${(index + step) % 10}`);
+
+  // Their work grows with their size, and the bound with it.
+  it.each([
+    [
+      '1,500 node shapes of 5 property shapes each',
+      schema(1500, () => properties(names('p', 5), '; sh:maxCount 1')),
+      6,
+    ],
+    [
+      '1,000 node shapes that share a node shape of 50 property shapes',
+      schema(1000, (index) => properties(ownPaths(index)), names('b', 50)),
+      61,
+    ],
+    [
+      '800 node shapes that share a node shape of 100 property shapes',
+      schema(800, (index) => properties(ownPaths(index)), names('b', 100)),
+      111,
+    ],
+  ])('analyses %s', (_, turtle, count) => {
+    const triples = shapes(turtle);
+    const model = analyzeInTime(triples);
+    expect(model).toMatchObject({ incremental: true });
+    expect(model.patterns).toHaveLength(count);
+  });
+
+  // A key that held the IRIs of a path would grow with their length and with the path.
+  it('remembers shapes and read patterns by keys that do not grow with the length of an IRI', () => {
+    const long = `${EX}${'x'.repeat(10_000)}`;
+    const triples = shapes(
+      `ex:S sh:targetClass ex:A; sh:property ex:P0. ${levels(DEPTH, (i) => `ex:P${i} sh:path <${long}>; sh:property ex:P${i + 1}.`)} ex:P${DEPTH} sh:path <${long}>; sh:class ex:B.`,
+    );
+    const given = new Set(
+      triples.flatMap(({ subject, predicate, object }) => [
+        subject.value,
+        predicate.value,
+        object.value,
+      ]),
+    );
+    // Every string that the analysis keeps as a key and that is not a value of the triples.
+    const made: string[] = [];
+    const keep = (key: unknown) => {
+      if (typeof key === 'string' && !given.has(key)) made.push(key);
+    };
+    const { add } = Set.prototype;
+    const { set } = Map.prototype;
+    Set.prototype.add = function (this: Set<unknown>, value: unknown) {
+      keep(value);
+      return add.call(this, value);
+    };
+    Map.prototype.set = function (this: Map<unknown, unknown>, key: unknown, value: unknown) {
+      keep(key);
+      return set.call(this, key, value);
+    };
+    let model: ReturnType<typeof analyzeShapes>;
+    try {
+      model = analyzeShapes(triples);
+    } finally {
+      Set.prototype.add = add;
+      Map.prototype.set = set;
+    }
+    expect(model).toMatchObject({ incremental: true });
+    expect(model.patterns).toContainEqual({
+      steps: Array.from({ length: DEPTH + 1 }, () => ({ predicate: long, inverse: false })),
+      predicate: RDF_TYPE,
+      inverse: false,
+    });
+    expect(made.length).toBeGreaterThan(DEPTH);
+    expect(Math.max(...made.map((key) => key.length))).toBeLessThan(100);
+  });
+});
+
+// Each test below has a structure whose work only one part of the count takes above the bound:
+// without that part, the analysis would stay below it, and its time or memory would not be in
+// proportion to the units it counts.
+describe('the work that the read analysis counts', () => {
+  /** The Turtle of `count` terms. */
+  const terms = (count: number, term: (index: number) => string) =>
+    Array.from({ length: count }, (_, index) => term(index)).join(' ');
+  /** A property shape whose path reaches `count` distinct nodes, with `constraints` there. */
+  const atNodes = (count: number, constraints: string) =>
+    `ex:S sh:targetClass ex:A; sh:property [sh:path [sh:alternativePath (${terms(count, (i) => `ex:q${i}`)})]; ${constraints}].`;
+  const givesUp = (turtle: string) => {
+    const triples = shapes(turtle);
+    expect(analyzeInTime(triples)).toMatchObject({
+      incremental: false,
+      reason: bound(triples.length),
+    });
+  };
+
+  it('the triples of a shape, each time that it collects the shape at a node', () => {
+    givesUp(
+      `${atNodes(200, 'sh:node ex:M')} ex:M sh:class ex:B; ex:note ${terms(1000, String).replaceAll(' ', ', ')}.`,
+    );
+  });
+
+  it('one unit for a shape that it has collected at the node before', () => {
+    givesUp(
+      `ex:S sh:targetClass ex:A; sh:property [sh:path [sh:alternativePath (${terms(400, () => 'ex:p')})]; sh:and (${terms(400, () => 'ex:M')})]. ex:M sh:class ex:B.`,
+    );
+  });
+
+  it('the steps of each read pattern that is new', () => {
+    givesUp(
+      `ex:S sh:targetClass ex:A; sh:property [sh:path (${terms(200, (i) => `ex:s${i}`)}); sh:node ex:N]. ex:N sh:property ${terms(1000, (i) => `ex:Q${i}`).replaceAll(' ', ', ')}. ${terms(1000, (i) => `ex:Q${i} sh:path ex:q${i}.`)}`,
+    );
+  });
+
+  it('the steps of each step sequence that it builds', () => {
+    givesUp(
+      `${terms(12, (i) => `ex:P${i} sh:path ex:sequence.`)} ex:sequence rdf:first ex:s0; rdf:rest (${terms(149, (i) => `ex:s${i + 1}`)}).`,
+    );
+  });
+
+  it('each path and path operand that it expands', () => {
+    givesUp(
+      `${atNodes(400, 'sh:node ex:P')} ex:P sh:path ${'[sh:inversePath '.repeat(500)}ex:p${']'.repeat(500)}.`,
+    );
+  });
+
+  it('the nodes of each RDF list that it walks', () => {
+    givesUp(
+      `${atNodes(400, 'sh:node ex:R')} ex:R sh:path [sh:alternativePath ()]; sh:and (${terms(400, () => 'ex:M')}). ex:M sh:class ex:B.`,
+    );
   });
 });
 
@@ -187,7 +345,7 @@ describe('shapes above the bound of the read analysis', () => {
         ),
       ]);
     const alternatives = Array.from({ length: DEPTH }, (_, index) => node('alternative', index));
-    await write([
+    const shapeTriples = [
       t(EX + 'S', RDF_TYPE, SH + 'NodeShape'),
       t(EX + 'S', SH + 'targetClass', EX + 'A'),
       t(EX + 'S', SH + 'property', EX + 'P'),
@@ -198,8 +356,12 @@ describe('shapes above the bound of the read analysis', () => {
         t(alternative, SH + 'alternativePath', node(`members${index}-`, 0)),
         ...list(`members${index}-`, [EX + 'p', EX + 'q']),
       ]),
-    ]);
-    expect(await store.core.storedShapes()).toEqual({ validation: 'full', reason: BOUND });
+    ];
+    await write(shapeTriples);
+    expect(await store.core.storedShapes()).toEqual({
+      validation: 'full',
+      reason: bound(shapeTriples.length),
+    });
 
     const before = validate.mock.calls.length;
     await write([t(EX + 'a', RDF_TYPE, EX + 'A')]);

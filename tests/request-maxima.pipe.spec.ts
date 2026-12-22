@@ -123,6 +123,9 @@ describe('RequestMaximaPipe', () => {
         { shape: [{ properties: unread() }] },
         'shape must be an object',
       ],
+      // A body that is itself an array: its elements are not read.
+      [CreateTripleBatchDto, unread(), 'Request body must be an object'],
+      [CreateTripleDto, [{}], 'Request body must be an object'],
     ];
     for (const [metatype, value, message] of cases) {
       expect(() => body(metatype, value), message).toThrow(new BadRequestException(message));
@@ -133,7 +136,6 @@ describe('RequestMaximaPipe', () => {
     // Missing, of another type, or an element of another type: the ValidationPipe refuses them.
     const others: [Metatype, unknown][] = [
       [CreateTripleBatchDto, undefined],
-      [CreateTripleBatchDto, [1, 2, 3, 4]],
       [CreateTripleBatchDto, { items: { length: 4 } }],
       [TripleTransactionDto, { insert: 'four', deleteTripleIds: null }],
       [SubjectGraphSearchDto, { patterns: [1, { objects: 'four' }] }],

@@ -187,7 +187,14 @@ describe('request bounds', () => {
     const shape = (properties: unknown) => ({
       shape: { id: 'https://example.org/shapes/Bounds', targetClass: 'x', properties },
     });
+    const wholeBody = 'Request body must be an object';
     const cases: [string, (array: object[]) => unknown, string][] = [
+      // A body that is itself an array.
+      ['/triples', (array) => array, wholeBody],
+      ['/triples/batch', (array) => array, wholeBody],
+      ['/triples/transaction', (array) => array, wholeBody],
+      ['/triples/subjects/search', (array) => array, wholeBody],
+      ['/validation/subjects/1', (array) => array, wholeBody],
       ['/validation/subjects/1', (array) => ({ shape: array }), 'shape must be an object'],
       ['/triples/batch', (array) => ({ items: [array] }), 'items.0 must be an object'],
       [
@@ -261,7 +268,7 @@ describe('request bounds', () => {
       pipe.mock.calls.filter(([, metadata]) => metadata.type === 'body').length;
     const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     // Bodies with an array `junk` where RequestMaximaPipe counts nothing, with the URL and the
-    // route pattern.
+    // route pattern. A body that is itself an array RequestMaximaPipe refuses whole (above).
     const item = triple(0);
     const batch = ['/triples/batch', 'POST /triples/batch'] as const;
     const bodies: [string, readonly [string, string], (junk: unknown[]) => object][] = [
@@ -287,7 +294,6 @@ describe('request bounds', () => {
         (junk) => ({ ...item, junk }),
       ],
       ['items as an object', batch, (junk) => ({ items: { junk } })],
-      ['a body that is an array', batch, (junk) => [item, ...junk]],
       [
         'an array as the value of a component',
         batch,

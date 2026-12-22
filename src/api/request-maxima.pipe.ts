@@ -39,7 +39,9 @@ import { assertShapeMaxima } from './validation/validation.request-mapper';
  * Within the maxima, the pipe then checks that the fields of the body have the shape that its DTOs
  * declare before it is validated: it refuses with `400` an array where a DTO declares an object
  * (`arrayWhereObjectDeclared`), with its path as the ValidationPipe names a field
- * (`items.0 must be an object`).
+ * (`items.0 must be an object`). A body that is itself an array is refused first
+ * (`Request body must be an object`): the ValidationPipe would read each of its elements as a
+ * member of the DTO.
  *
  * A global pipe of the application (`APP_PIPE`): Nest runs those before the pipes that
  * `configureHttpApp` adds, the ValidationPipe among them.
@@ -50,6 +52,9 @@ export class RequestMaximaPipe implements PipeTransform<unknown, unknown> {
 
   transform(value: unknown, metadata: ArgumentMetadata): unknown {
     if (metadata.type !== 'body') return value;
+    if (Array.isArray(value) && typeof metadata.metatype === 'function') {
+      throw new BadRequestException('Request body must be an object');
+    }
     const config = this.config;
     switch (metadata.metatype) {
       case CreateTripleBatchDto:

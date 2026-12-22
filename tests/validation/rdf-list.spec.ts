@@ -155,6 +155,26 @@ describe('the walk of an RDF list', () => {
   });
 });
 
+describe('a long list of shapes', () => {
+  // The members of sh:or are shapes that the check of the shapes visits, one at a time: a list can
+  // have more members than a call takes arguments.
+  it('is checked with more members than a call takes arguments', () => {
+    const iri = (name: string) => factory.namedNode(EX + name);
+    const RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
+    const members = 130_000;
+    const quads = [
+      factory.quad(iri('S'), factory.namedNode('http://www.w3.org/ns/shacl#targetNode'), iri('x')),
+      factory.quad(iri('S'), factory.namedNode('http://www.w3.org/ns/shacl#or'), iri('l0')),
+    ];
+    for (let i = 0; i < members; i++) {
+      quads.push(factory.quad(iri(`l${i}`), factory.namedNode(RDF + 'first'), iri(`m${i}`)));
+      const rest = i + 1 === members ? factory.namedNode(RDF_NIL) : iri(`l${i + 1}`);
+      quads.push(factory.quad(iri(`l${i}`), factory.namedNode(RDF + 'rest'), rest));
+    }
+    expect(checkShapes(factory.dataset(quads)).quads).toHaveLength(quads.length);
+  });
+});
+
 describe('the callers of the walk', () => {
   // A shape whose sh:in list has a node with two rdf:rest triples, and one whose list ends in a
   // literal: the worker refuses both; what each caller reaches is the same walk.

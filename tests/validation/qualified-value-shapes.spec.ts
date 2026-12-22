@@ -16,6 +16,7 @@ import {
   Validator,
 } from '../../src/validation/shacl/worker/engine';
 import type { WorkerResponse } from '../../src/validation/shacl/worker/protocol';
+import { checkShapes } from '../../src/validation/shacl/worker/shapes';
 import { compileQualifiedValueShape, validate } from '../../src/validation/shacl/worker/validate';
 
 // The worker's sh:qualifiedValueShape works out the sibling shapes of a disjoint qualified value
@@ -177,5 +178,19 @@ describe("the worker's sh:qualifiedValueShape", () => {
       predicates.some((predicate) => predicate.value === SH + 'property'),
     );
     expect(walks).toHaveLength(siblings);
+  });
+
+  // The check of the shapes refers each disjoint shape to its siblings, so that a recursion through
+  // them is refused: it finds the parents of each shape once, and visits the siblings once for each
+  // parent.
+  it('checks the shapes of many disjoint siblings in time linear in them', () => {
+    const siblings = 5000;
+    let turtle = `ex:S sh:targetClass ex:A; sh:property ${Array.from({ length: siblings }, (_, i) => `ex:P${i}`).join(', ')}. `;
+    for (let i = 0; i < siblings; i++)
+      turtle += `ex:P${i} sh:path ex:p; sh:qualifiedValueShape [sh:class ex:C${i}]; sh:qualifiedMaxCount 1; sh:qualifiedValueShapesDisjoint true. `;
+    const shapes = quads(turtle);
+    const started = performance.now();
+    expect(checkShapes(factory.dataset(shapes)).quads).toHaveLength(shapes.length);
+    expect((performance.now() - started) / 1000).toBeLessThan(2);
   });
 });

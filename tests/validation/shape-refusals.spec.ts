@@ -311,6 +311,12 @@ describe('the refusals of the form of a shape', () => {
           `Recursive shape dependency at ${EX}P`,
         ] as [string, string, string],
     ),
+    // The same, where the check reaches the siblings first from another disjoint shape of ex:S.
+    [
+      'a disjoint qualified value shape whose sibling leads back to it, after another disjoint one',
+      'ex:S a sh:NodeShape; sh:targetClass ex:A; sh:property ex:P1, ex:P, ex:P2. ex:P1 sh:path ex:p; sh:qualifiedValueShape ex:Q1; sh:qualifiedMinCount 1; sh:qualifiedValueShapesDisjoint true. ex:P sh:path ex:p; sh:qualifiedValueShape ex:Q; sh:qualifiedMinCount 1; sh:qualifiedValueShapesDisjoint true. ex:P2 sh:path ex:p; sh:qualifiedValueShape ex:Q2. ex:Q1 sh:class ex:C. ex:Q sh:class ex:C. ex:Q2 sh:property ex:P.',
+      `Recursive shape dependency at ${EX}P`,
+    ],
     [
       'a property shape without a path, by sh:property',
       'ex:S a sh:NodeShape; sh:targetNode ex:a; sh:property ex:P. ex:P sh:class ex:C.',

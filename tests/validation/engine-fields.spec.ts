@@ -140,6 +140,7 @@ const CONSTRAINT_CONTEXT = {
 } as const satisfies Record<keyof ConstraintContext, Field>;
 const VALUES_CONTEXT = {
   values: 'object',
+  report: 'object',
   create: 'function',
   test: 'function',
 } as const satisfies Record<keyof ValuesContext, Field>;
@@ -333,6 +334,17 @@ describe('the objects of shacl-engine', () => {
       `${SH}ClassConstraintComponent`,
     ]);
     expect(report.conforms).toBe(false);
+    // A test that fails adds its result at the end of the report, whose details the worker then
+    // makes when they are read.
+    const valuesContext = valuesContexts[0]!;
+    const component = factory.namedNode(`${SH}QualifiedMinCountConstraintComponent`);
+    valuesContext.test(false, component, { args: {}, message: [], results: [] });
+    const failed = valuesContext.report.results.at(-1)!;
+    expect(failed.constraintComponent).toBe(component);
+    expect(Object.getOwnPropertyDescriptor(failed, 'results')).toMatchObject({
+      configurable: true,
+      value: [],
+    });
 
     // What the worker does with them: the targets, a path from the focus node, a list, a message.
     expect(targets.flatMap((target) => target.terms.map(toNT))).toContain(`<${EX}a>`);

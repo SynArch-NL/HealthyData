@@ -167,6 +167,8 @@ export interface ConstraintContext {
 export interface ValuesContext {
   /** A pointer at each value node of the path. */
   readonly values: Iterable<NodePtr>;
+  /** The report that the results of its tests go to, each at its end. */
+  readonly report: EngineReport;
   /** The context of a value node as a focus node, with a report of its own. */
   create(options: {
     readonly child: true;
@@ -176,7 +178,7 @@ export interface ValuesContext {
   test(
     success: boolean,
     constraintComponent: Term,
-    result: { args: Record<string, unknown>; message: Term[]; results: EngineResult[] },
+    result: { args: Record<string, unknown>; message: Term[]; results: readonly EngineResult[] },
   ): void;
 }
 

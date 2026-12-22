@@ -3,12 +3,12 @@ import { SHACL_NAMESPACE as SH, XSD_STRING } from '../shacl.constants';
 import {
   type CompiledConstraint,
   type EngineContext,
+  type EngineReport,
   type EngineResult,
   type EngineShape,
   type EngineValidator,
   factory,
   identifyContexts,
-  type NodePtr,
   PathList,
   replaceShapeValidation,
   replaceStep,
@@ -141,11 +141,68 @@ function compilePattern(shape: EngineShape): CompiledConstraint {
   };
 }
 
-// sh:qualifiedValueShape in place of the engine's, which works out the sibling shapes of a disjoint
-// one again for each focus node, a walk over all property shapes of its parents: here once for each
-// shape, as the engine finds them (SHACL 4.7.3). The rest is the engine's, as it runs with details:
-// the count, the results of the value shape and of the siblings for each value, and the values and
-// the siblings validated side by side (ADR 0006).
+// The qualified value shapes of the property shapes of a parent shape, each once, in the order in
+// which the engine finds the siblings of a disjoint one among them (SHACL 4.7.3): its own is one of
+// them. Found once for each parent of a validator.
+const qualifiedShapes = new WeakMap<object, Map<string, readonly EngineShape[]>>();
+function qualifiedShapesOf(shape: EngineShape, parent: Term): readonly EngineShape[] {
+  let byParent = qualifiedShapes.get(shape.validator);
+  if (!byParent) qualifiedShapes.set(shape.validator, (byParent = new Map()));
+  let shapes = byParent.get(toNT(parent));
+  if (!shapes) {
+    const iri = (name: string) => factory.namedNode(SH + name);
+    shapes = [
+      ...new Set(
+        shape.ptr
+          .node([parent])
+          .out([iri('property')])
+          .out([iri('qualifiedValueShape')])
+          .terms.map((term) => shape.validator.shape(shape.ptr.node([term]))),
+      ),
+    ];
+    byParent.set(toNT(parent), shapes);
+  }
+  return shapes;
+}
+
+// The reports of the qualified value shapes of a parent at a value, and how many of them the value
+// conforms to: once in a run of the validator for each value, which the text by which the engine
+// tells validations apart names, with the parent's first qualified value shape.
+interface Verdicts {
+  readonly reports: readonly EngineReport[];
+  readonly conforming: number;
+  /** The results of all of them, once a count needs them. */
+  results?: readonly EngineResult[];
+}
+const verdicts = new WeakMap<object, Map<readonly EngineShape[], Map<string, Promise<Verdicts>>>>();
+function verdictsAt(
+  context: EngineContext,
+  shapes: readonly EngineShape[],
+  reportOf: (shape: EngineShape) => Promise<EngineReport>,
+): Promise<Verdicts> {
+  let run = verdicts.get(context.processed);
+  if (!run) verdicts.set(context.processed, (run = new Map()));
+  let byValue = run.get(shapes);
+  if (!byValue) run.set(shapes, (byValue = new Map()));
+  const id = context.id({ shape: shapes[0]! });
+  let found = byValue.get(id);
+  if (!found) {
+    found = Promise.all(shapes.map(reportOf)).then((reports) => ({
+      reports,
+      conforming: reports.filter((report) => report.conforms).length,
+    }));
+    byValue.set(id, found);
+  }
+  return found;
+}
+
+// sh:qualifiedValueShape in place of the engine's, with the same results, as it gives them with
+// details: the count, and for each value the results of the value shape and, for a disjoint one,
+// of its sibling shapes (ADR 0006). The qualified value shapes of each parent are found once, and
+// a value is validated once in a run against each of them: it conforms to a sibling when it
+// conforms to more of them than its own value shape. The details of a count that fails are made
+// when they are read; where they are the siblings' results at one value, every count that has them
+// shares one array.
 export function compileQualifiedValueShape(shape: EngineShape): CompiledConstraint {
   const iri = (name: string) => factory.namedNode(SH + name);
   const parameter = (name: string) => shape.ptr.out([iri(name)]).term;
@@ -157,62 +214,98 @@ export function compileQualifiedValueShape(shape: EngineShape): CompiledConstrai
   const disjoint = ['true', '1'].includes(parameter('qualifiedValueShapesDisjoint')?.value ?? '');
   const maxCount = count('qualifiedMaxCount'),
     minCount = count('qualifiedMinCount');
-  const own = toNT(valueShape.ptr.term);
-  let siblings: EngineShape[] | undefined;
-  const siblingsOf = () =>
-    (siblings ??= disjoint
-      ? [
-          ...new Set(
-            shape.ptr
-              .in([iri('property')])
-              .out([iri('property')])
-              .out([iri('qualifiedValueShape')])
-              .terms.filter((term) => toNT(term) !== own)
-              .map((term) => shape.validator.shape(shape.ptr.node([term]))),
-          ),
-        ]
-      : []);
+  // The qualified value shapes of each parent of a disjoint one, and whether it has siblings.
+  let parents: readonly (readonly EngineShape[])[] | undefined,
+    siblings = false;
+  const parentsOf = () => {
+    if (!parents) {
+      parents = disjoint
+        ? shape.ptr.in([iri('property')]).terms.map((parent) => qualifiedShapesOf(shape, parent))
+        : [];
+      siblings = parents.some((shapes) => shapes.length > 1);
+    }
+    return parents;
+  };
+  // The results of the siblings at a value, as the engine has them: of each qualified value shape
+  // of the parents once, in their order, but the value shape. The value conforms to that one, so it
+  // has no results of its own unless their severity is none of SHACL's.
+  const siblingResults = (found: readonly Verdicts[], own: EngineReport) => {
+    if (found.length === 1 && own.results.length === 0)
+      return (found[0]!.results ??= found[0]!.reports.flatMap((report) => report.results));
+    const seen = new Set([valueShape]),
+      results: EngineResult[] = [];
+    parents!.forEach((shapes, k) =>
+      shapes.forEach((sibling, i) => {
+        if (seen.has(sibling)) return;
+        seen.add(sibling);
+        for (const result of found[k]!.reports[i]!.results) results.push(result);
+      }),
+    );
+    return results;
+  };
   const args = { qualifiedValueShape: valueShape.ptr.term, qualifiedValueShapesDisjoint: disjoint };
   return {
     property: async (context) => {
-      const siblingShapes = siblingsOf();
-      const resultsDeep: EngineResult[][] = [];
-      const reportOf = async (of: EngineShape, value: NodePtr) =>
-        (await of.validate(context.create({ child: true, focusNode: value, value }))).report;
+      const parentShapes = parentsOf();
+      // For each value, the results of the value shape, and then a way to those of the siblings.
+      const resultsDeep: (readonly EngineResult[] | (() => readonly EngineResult[]))[] = [];
       const counted = await Promise.all(
         [...context.values].map(async (value) => {
-          const report = await reportOf(valueShape, value);
+          const at = () => context.create({ child: true, focusNode: value, value });
+          const own = at();
+          const report = (await valueShape.validate(own)).report;
           resultsDeep.push(report.results);
           if (!report.conforms) return false;
-          if (siblingShapes.length === 0) return true;
-          const reports = await Promise.all(
-            siblingShapes.map((sibling) => reportOf(sibling, value)),
+          if (!siblings) return true;
+          const found = await Promise.all(
+            parentShapes.map((shapes) =>
+              verdictsAt(own, shapes, async (of) => (await of.validate(at())).report),
+            ),
           );
-          resultsDeep.push(reports.flatMap((each) => each.results));
-          return !reports.some((each) => each.conforms);
+          resultsDeep.push(() => siblingResults(found, report));
+          return found.every((each) => each.conforming === 1);
         }),
       );
       const number = counted.filter(Boolean).length;
+      let details: readonly EngineResult[] | undefined;
+      const detailsOf = () => {
+        if (!details) {
+          const parts = resultsDeep
+            .map((part) => (typeof part === 'function' ? part() : part))
+            .filter((part) => part.length > 0);
+          details = parts.length === 1 ? parts[0]! : parts.flat();
+        }
+        return details;
+      };
+      const test = (success: boolean, name: string, count: object, message: string) => {
+        context.test(success, iri(name), {
+          args: { ...count, ...args },
+          message: [factory.literal(message)],
+          results: [],
+        });
+        // The result of a test that fails is the last of the report: its details are made when
+        // they are read. The report reads those of the results it holds, which its limits bound.
+        if (!success)
+          Object.defineProperty(context.report.results.at(-1)!, 'results', {
+            configurable: true,
+            enumerable: true,
+            get: detailsOf,
+          });
+      };
       if (maxCount !== null)
-        context.test(number <= maxCount, iri('QualifiedMaxCountConstraintComponent'), {
-          args: { qualifiedMaxCount: maxCount, ...args },
-          message: [
-            factory.literal(
-              'More than {$qualifiedMaxCount} values have shape {$qualifiedValueShape}',
-            ),
-          ],
-          results: resultsDeep.flat(),
-        });
+        test(
+          number <= maxCount,
+          'QualifiedMaxCountConstraintComponent',
+          { qualifiedMaxCount: maxCount },
+          'More than {$qualifiedMaxCount} values have shape {$qualifiedValueShape}',
+        );
       if (minCount !== null)
-        context.test(number >= minCount, iri('QualifiedMinCountConstraintComponent'), {
-          args: { qualifiedMinCount: minCount, ...args },
-          message: [
-            factory.literal(
-              'Less than {$qualifiedMinCount} values have shape {$qualifiedValueShape}',
-            ),
-          ],
-          results: resultsDeep.flat(),
-        });
+        test(
+          number >= minCount,
+          'QualifiedMinCountConstraintComponent',
+          { qualifiedMinCount: minCount },
+          'Less than {$qualifiedMinCount} values have shape {$qualifiedValueShape}',
+        );
     },
   };
 }

@@ -19,9 +19,10 @@ import type { WorkerResponse } from '../../src/validation/shacl/worker/protocol'
 import { checkShapes } from '../../src/validation/shacl/worker/shapes';
 import { compileQualifiedValueShape, validate } from '../../src/validation/shacl/worker/validate';
 
-// The worker's sh:qualifiedValueShape works out the sibling shapes of a disjoint qualified value
-// shape once for each shape, where the engine's works them out again at each focus node (ADR 0006).
-// The rest is the engine's: both give the same results, in the same order.
+// The worker's sh:qualifiedValueShape finds the qualified value shapes of each parent of a disjoint
+// qualified value shape once, where the engine's finds the sibling shapes again at each focus node,
+// and validates a value once in a run against each of them (ADR 0006). Both give the same results,
+// in the same order.
 
 const EX = 'https://qualified.test/';
 const SH = 'http://www.w3.org/ns/shacl#';
@@ -66,16 +67,18 @@ const shown = (result: EngineResult): unknown => [
 
 describe("the worker's sh:qualifiedValueShape", () => {
   // ex:N fails through its nested property shape, ex:M through it or its class. Disjoint and plain
-  // qualified value shapes, siblings that are named or blank, a property shape that two parents
-  // share, under a nested shape and an inverse path.
+  // qualified value shapes, siblings that are named or blank, property shapes that two or three
+  // parents share, under a nested shape and an inverse path, and a value shape whose results have a
+  // severity that is none of SHACL's, so that a value conforms to it with results.
   const NESTED =
     'ex:N sh:property [sh:path ex:q; sh:minCount 1]. ex:M sh:class ex:B; sh:property [sh:path ex:r; sh:maxCount 1]. ';
   const SHAPES = [
-    'ex:S1 sh:targetClass ex:A; sh:property ex:P1, ex:P2, ex:P3. ex:P1 sh:path ex:p; sh:qualifiedValueShape ex:N; sh:qualifiedMaxCount 1; sh:qualifiedValueShapesDisjoint true. ex:P2 sh:path ex:p; sh:qualifiedValueShape ex:M; sh:qualifiedMinCount 1; sh:qualifiedValueShapesDisjoint true. ex:P3 sh:path ex:p; sh:qualifiedValueShape [sh:class ex:C]; sh:qualifiedMaxCount 0.',
+    'ex:S1 sh:targetClass ex:A; sh:property ex:P1, ex:P2, ex:P3. ex:P1 sh:path ex:p; sh:qualifiedValueShape ex:N; sh:qualifiedMaxCount 1; sh:qualifiedValueShapesDisjoint true. ex:P2 sh:path ex:p; sh:qualifiedValueShape ex:M; sh:qualifiedMinCount 1; sh:qualifiedValueShapesDisjoint true. ex:P3 sh:path ex:p; sh:qualifiedValueShape [sh:class ex:C]; sh:qualifiedMaxCount 0. ex:S0 sh:targetClass ex:C; sh:property ex:P1, ex:P2.',
     'ex:S2 sh:targetClass ex:B; sh:property ex:P1, ex:P4. ex:P4 sh:path ex:p; sh:qualifiedValueShape [sh:class ex:A]; sh:qualifiedMinCount 1; sh:qualifiedValueShapesDisjoint true.',
     'ex:S3 sh:targetClass ex:C; sh:property [sh:path ex:p; sh:node ex:H]. ex:H sh:property ex:P5, ex:P6. ex:P5 sh:path ex:r; sh:qualifiedValueShape ex:N; sh:qualifiedMinCount 1; sh:qualifiedValueShapesDisjoint true. ex:P6 sh:path ex:r; sh:qualifiedValueShape ex:M; sh:qualifiedMaxCount 1; sh:qualifiedValueShapesDisjoint false.',
     'ex:S4 sh:targetClass ex:A; sh:property ex:P7, ex:P8. ex:P7 sh:path [sh:inversePath ex:p]; sh:qualifiedValueShape [sh:class ex:B]; sh:qualifiedMinCount 1; sh:qualifiedValueShapesDisjoint true. ex:P8 sh:path [sh:inversePath ex:p]; sh:qualifiedValueShape ex:N; sh:qualifiedMaxCount 0; sh:qualifiedValueShapesDisjoint true.',
     'ex:S5 sh:targetSubjectsOf ex:r; sh:property [sh:path ex:r; sh:qualifiedValueShape ex:M; sh:qualifiedMinCount 1; sh:qualifiedMaxCount 2].',
+    'ex:S6 sh:targetClass ex:C; sh:property ex:P9, ex:P10. ex:P9 sh:path ex:p; sh:qualifiedValueShape ex:L; sh:qualifiedMinCount 1; sh:qualifiedValueShapesDisjoint true. ex:P10 sh:path ex:p; sh:qualifiedValueShape ex:N; sh:qualifiedMaxCount 1; sh:qualifiedValueShapesDisjoint true. ex:L sh:class ex:A; sh:severity ex:Note.',
   ];
   const NODES = ['n0', 'n1', 'n2', 'n3', 'n4', 'n5'];
 
@@ -192,5 +195,49 @@ describe("the worker's sh:qualifiedValueShape", () => {
     const started = performance.now();
     expect(checkShapes(factory.dataset(shapes)).quads).toHaveLength(shapes.length);
     expect((performance.now() - started) / 1000).toBeLessThan(2);
+  });
+
+  it('checks each value once against each qualified value shape of the parent', async () => {
+    // Every other sibling has ex:Good, which each value conforms to, and the others a class of their
+    // own, which it does not: each count fails.
+    const siblings = 40,
+      focusNodes = 5;
+    let turtle = `ex:Good sh:nodeKind sh:IRI. ex:S sh:targetClass ex:A; sh:property ${Array.from({ length: siblings }, (_, i) => `ex:P${i}`).join(', ')}. `;
+    const valueShape = (i: number) => (i % 2 ? `Q${i}` : 'Good');
+    for (let i = 0; i < siblings; i++)
+      turtle += `ex:P${i} sh:path ex:p; sh:qualifiedValueShape ex:${valueShape(i)}; sh:qualifiedMinCount 2; sh:qualifiedValueShapesDisjoint true. ${i % 2 ? `ex:Q${i} sh:class ex:C${i}. ` : ''}`;
+    for (let k = 0; k < focusNodes; k++) turtle += `ex:a${k} a ex:A; ex:p ex:v${k}. `;
+    const dataset = factory.dataset(quads(turtle));
+    const validator = new Validator(dataset, {
+      factory,
+      details: true,
+      validations: [[factory.namedNode(SH + 'qualifiedValueShape'), compileQualifiedValueShape]],
+    });
+    const [root] = validator.shapes.values();
+    const qualified = new Set(
+      Array.from({ length: siblings }, (_, i) =>
+        root!.validator.shape(root!.ptr.node([factory.namedNode(EX + valueShape(i))])),
+      ),
+    );
+    const validations = vi.spyOn(Object.getPrototypeOf(root) as EngineShape, 'validate');
+    let results: readonly EngineResult[], validated: unknown[];
+    try {
+      results = (await validator.validate({ dataset })).results;
+    } finally {
+      validated = [...validations.mock.contexts];
+      validations.mockRestore();
+    }
+    // At each value, each disjoint shape validates its own value shape, and the value is validated
+    // once against ex:Good and each class.
+    const checks = validated.filter((shape) => qualified.has(shape as EngineShape));
+    expect(checks).toHaveLength(focusNodes * (siblings + siblings / 2 + 1));
+    // The counts of ex:Good have the results of the classes at their value as details, one array for
+    // each value.
+    const good = results.filter(
+      (result) => toNT(result.args.qualifiedValueShape as Term) === `<${EX}Good>`,
+    );
+    expect(good).toHaveLength(focusNodes * (siblings / 2));
+    expect(good.every((result) => result.results.length === siblings / 2)).toBe(true);
+    expect(new Set(good.map((result) => result.results)).size).toBe(focusNodes);
   });
 });

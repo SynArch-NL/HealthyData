@@ -2,7 +2,7 @@ import { Logger, ValidationPipe } from '@nestjs/common';
 import { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { maxBodyValues } from '../src/api/request-body-values';
+import { bodyValuesByRoute } from '../src/api/request-body-values';
 import { SHAPE_IRI_MAX_LENGTH } from '../src/api/validation/validation.contracts';
 import { APP_CONFIG } from '../src/config/config.constants';
 import type { AppConfig } from '../src/config/env.schema';
@@ -176,38 +176,121 @@ describe('request bounds', () => {
     }
   });
 
-  it('refuses a body above the JSON values that its settings allow before the ValidationPipe sees it (#251)', async () => {
-    // With BOUNDS: 138 values, the 36 of three triples of the most values, the two deletions of a
-    // transaction and the margin of 100 for the fields beside the arrays; and 112 objects and
-    // arrays, the 12 of three triples and the margin.
-    const most = maxBodyValues(app.get<AppConfig>(APP_CONFIG), BODY_LIMIT);
-    expect(most).toEqual({ values: 138, containers: 112 });
+  it('refuses an array where a DTO declares an object before the ValidationPipe sees it (#251)', async () => {
+    // A body whose fields have the shape that its DTO declares, checked before it is validated.
+    const pipe = vi.spyOn(ValidationPipe.prototype, 'transform');
+    const bodiesValidated = () =>
+      pipe.mock.calls.filter(([, metadata]) => metadata.type === 'body').length;
+    const many = (count: number) => Array.from({ length: count }, () => ({}));
+    const term = { term: `<${SUBJECT}>` };
+    const item = triple(0);
+    const shape = (properties: unknown) => ({
+      shape: { id: 'https://example.org/shapes/Bounds', targetClass: 'x', properties },
+    });
+    const cases: [string, (array: object[]) => unknown, string][] = [
+      ['/validation/subjects/1', (array) => ({ shape: array }), 'shape must be an object'],
+      ['/triples/batch', (array) => ({ items: [array] }), 'items.0 must be an object'],
+      [
+        '/triples/subjects/search',
+        (array) => ({ patterns: [{ predicate: term, objects: [array] }] }),
+        'patterns.0.objects.0 must be an object',
+      ],
+      ['/triples', (array) => ({ ...item, subject: array }), 'subject must be an object'],
+      [
+        '/triples/batch',
+        (array) => ({ items: [item, { ...item, object: array }] }),
+        'items.1.object must be an object',
+      ],
+      [
+        '/triples/transaction',
+        (array) => ({ deleteTripleIds: [], insert: [item, array] }),
+        'insert.1 must be an object',
+      ],
+      [
+        '/triples/subjects/search',
+        (array) => ({ patterns: [{ predicate: array, objects: [term] }] }),
+        'patterns.0.predicate must be an object',
+      ],
+      [
+        '/validation/subjects/1',
+        (array) => shape([{ path: 'https://example.org/p', in: [{ value: 1 }, array] }]),
+        'shape.properties.0.in.1 must be an object',
+      ],
+    ];
+
+    try {
+      for (const [url, body, message] of cases) {
+        for (const count of [0, 1, 40]) {
+          pipe.mockClear();
+          expectRefused(await post(url, body(many(count)) as object), message);
+          expect(bodiesValidated(), `${url}: ${message}, ${count}`).toBe(0);
+        }
+        // An object there reaches the ValidationPipe.
+        pipe.mockClear();
+        await post(url, body({} as object[]) as object);
+        expect(bodiesValidated(), `${url}: ${message}, an object`).toBe(1);
+      }
+    } finally {
+      pipe.mockRestore();
+    }
+  });
+
+  it('refuses a body above the JSON values that its route takes before the ValidationPipe sees it (#251)', async () => {
+    // With BOUNDS, each is the margin of 100 for the fields beside the arrays, plus: one triple of
+    // the most values, 12 values of which 4 objects; three in a batch, and in a transaction with
+    // its two deletions; two patterns of 7 values, 3 of them objects and arrays, and three objects
+    // of 5 values, 1 of them an object; two properties of 8 values, 2 of them objects and arrays,
+    // and three in values of 7, 1 of them an object.
+    const byRoute = bodyValuesByRoute(app.get<AppConfig>(APP_CONFIG), BODY_LIMIT);
+    expect(Object.fromEntries(byRoute)).toEqual({
+      'POST /triples': { values: 112, containers: 104 },
+      'POST /triples/batch': { values: 136, containers: 112 },
+      'POST /triples/transaction': { values: 138, containers: 112 },
+      'POST /triples/subjects/search': { values: 129, containers: 109 },
+      'POST /validation/subjects/:subjectValueListId': { values: 137, containers: 107 },
+    });
     const refusals = {
-      values: `Request body has too many values: at most ${most.values} JSON values are allowed`,
-      containers: `Request body has too many objects and arrays: at most ${most.containers} are allowed`,
+      values: (most: number) =>
+        `Request body has too many values: at most ${most} JSON values are allowed`,
+      containers: (most: number) =>
+        `Request body has too many objects and arrays: at most ${most} are allowed`,
     };
     const codes = { values: 'HD_BODY_TOO_MANY_VALUES', containers: 'HD_BODY_TOO_MANY_CONTAINERS' };
     const pipe = vi.spyOn(ValidationPipe.prototype, 'transform');
     const bodiesValidated = () =>
       pipe.mock.calls.filter(([, metadata]) => metadata.type === 'body').length;
     const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
-    // Bodies with an array `junk` where RequestMaximaPipe counts nothing.
+    // Bodies with an array `junk` where RequestMaximaPipe counts nothing, with the URL and the
+    // route pattern.
     const item = triple(0);
-    const bodies: [string, string, (junk: unknown[]) => object][] = [
-      ['an unknown field', '/triples/batch', (junk) => ({ items: [item], junk })],
-      ['an unknown field of an item', '/triples/batch', (junk) => ({ items: [{ ...item, junk }] })],
+    const batch = ['/triples/batch', 'POST /triples/batch'] as const;
+    const bodies: [string, readonly [string, string], (junk: unknown[]) => object][] = [
+      ['an unknown field', batch, (junk) => ({ items: [item], junk })],
+      ['an unknown field of an item', batch, (junk) => ({ items: [{ ...item, junk }] })],
       [
         'an unknown field of an object of a subject search',
-        '/triples/subjects/search',
+        ['/triples/subjects/search', 'POST /triples/subjects/search'],
         (junk) => ({
           patterns: [{ predicate: { term: `<${SUBJECT}>` }, objects: [{ term: '1', junk }] }],
         }),
       ],
-      ['items as an object', '/triples/batch', (junk) => ({ items: { junk } })],
-      ['a body that is an array', '/triples/batch', (junk) => [item, ...junk]],
+      [
+        'an unknown field of a JSON shape',
+        ['/validation/subjects/1', 'POST /validation/subjects/:subjectValueListId'],
+        (junk) => ({
+          shape: { id: 'https://example.org/s', targetClass: 'x', properties: [], junk },
+        }),
+      ],
+      [
+        'an unknown field of one triple',
+        ['/triples', 'POST /triples'],
+        (junk) => ({ ...item, junk }),
+      ],
+      ['items as an object', batch, (junk) => ({ items: { junk } })],
+      ['a body that is an array', batch, (junk) => [item, ...junk]],
       [
         'an array as the value of a component',
-        '/triples/batch',
+        batch,
         (junk) => ({ items: [{ ...item, subject: { type: 'uri', value: junk } }] }),
       ],
     ];
@@ -224,7 +307,8 @@ describe('request bounds', () => {
       );
 
     try {
-      for (const [name, url, body] of bodies) {
+      for (const [name, [url, route], body] of bodies) {
+        const most = byRoute.get(route)!;
         for (const kind of ['values', 'containers'] as const) {
           pipe.mockClear();
           const atMost = await post(url, filled(kind, most[kind], body));
@@ -236,10 +320,10 @@ describe('request bounds', () => {
           for (const count of [most[kind] + 1, 20_000]) {
             pipe.mockClear();
             warn.mockClear();
-            expectRefused(await post(url, filled(kind, count, body)), refusals[kind]);
+            expectRefused(await post(url, filled(kind, count, body)), refusals[kind](most[kind]));
             expect(bodiesValidated(), `${name}: ${count} ${kind}`).toBe(0);
             expect(warn.mock.calls.map(([line]) => String(line))).toContain(
-              `Refused request 400 on POST ${url}: ${codes[kind]}`,
+              `Refused request 400 on ${route}: ${codes[kind]}`,
             );
           }
         }
@@ -253,9 +337,10 @@ describe('request bounds', () => {
   it('takes the largest requests that its settings allow, in the forms of the most values (#251)', async () => {
     const times = <T>(count: number, make: (index: number) => T): T[] =>
       Array.from({ length: count }, (_, index) => make(index));
-    const most = maxBodyValues(app.get<AppConfig>(APP_CONFIG), BODY_LIMIT);
-    const taken = async (url: string, body: object, status: number) => {
+    const byRoute = bodyValuesByRoute(app.get<AppConfig>(APP_CONFIG), BODY_LIMIT);
+    const taken = async (url: string, body: object, status: number, route = `POST ${url}`) => {
       const counted = countJson(body);
+      const most = byRoute.get(route)!;
       expect(counted.values, url).toBeLessThanOrEqual(most.values);
       expect(counted.containers, url).toBeLessThanOrEqual(most.containers);
       const response = await post(url, body);
@@ -264,6 +349,7 @@ describe('request bounds', () => {
     };
 
     await taken('/triples', DENSEST_TRIPLE, 201);
+    await taken('/triples', largestTriple(9), 201);
     const batch = await taken(
       '/triples/batch',
       { mode: 'all-or-nothing', includeItems: true, items: times(3, largestTriple) },
@@ -301,12 +387,14 @@ describe('request bounds', () => {
         shape: {
           id: 'https://example.org/shapes/Bounds',
           targetClass: 'https://example.org/Bounds',
+          // Its in values with the fields they leave out as null.
           properties: [largestShapeProperty(2), largestShapeProperty(1)],
           source: 'code',
           description: 'A JSON shape at its maxima',
         },
       },
       200,
+      'POST /validation/subjects/:subjectValueListId',
     );
   });
 

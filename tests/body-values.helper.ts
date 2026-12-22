@@ -30,6 +30,16 @@ export const largestComponent = (index: number) => ({
   language: 'nl',
 });
 
+/**
+ * An `in` value of a JSON shape of the most values: the component of the most values, with the two
+ * fields it leaves out as `null`, which an `in` value takes.
+ */
+export const largestInValue = (index: number) => ({
+  ...largestComponent(index),
+  type: null,
+  term: null,
+});
+
 /** An IRI of the most values, in the legacy form. */
 const largestIri = (iri: string) => ({ type: 'uri', value: iri });
 
@@ -53,7 +63,7 @@ export const largestShapeProperty = (values: number) => ({
   class: 'https://example.org/Label',
   datatype: 'xsd:string',
   nodeKind: 'sh:Literal',
-  in: Array.from({ length: values }, (_, index) => largestComponent(index)),
+  in: Array.from({ length: values }, (_, index) => largestInValue(index)),
   minCount: 0,
   maxCount: 1,
 });

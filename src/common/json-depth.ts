@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 
 import { logRefusedRequest } from './filters/all-exceptions.filter';
 
@@ -98,24 +98,25 @@ function refusal(limit: JsonBodyLimit, limits: JsonBodyLimits): string {
 
 /**
  * Refuses with 400 a request body nested deeper than MAX_BODY_DEPTH, one with more JSON values or
- * more objects and arrays than `most`, and one with an object of more than MAX_OBJECT_MEMBERS
- * members, after Fastify has parsed it and before any route handler, guard or pipe sees it: the
- * global ValidationPipe walks a body recursively, and its work grows with the values of the body.
- * With `most` the values of the largest body that HD takes by its settings (`maxBodyValues`), the
- * validation of a body costs work in proportion to what HD takes. The refusal is the caller's
- * error, logged as a warning with its code.
+ * more objects and arrays than `mostOf` gives for its request, and one with an object of more than
+ * MAX_OBJECT_MEMBERS members, after Fastify has parsed it and before any route handler, guard or
+ * pipe sees it: the global ValidationPipe walks a body recursively, and its work grows with the
+ * values of the body. With `mostOf` the values of the largest body that the route of the request
+ * takes by HD's settings (`bodyValuesByRoute`), the validation of a body costs work in proportion
+ * to what its route takes. The refusal is the caller's error, logged as a warning with its code.
  */
 export function limitJsonBodies(
   fastify: FastifyInstance,
-  most: Pick<JsonBodyLimits, 'values' | 'containers'>,
+  mostOf: (request: FastifyRequest) => Pick<JsonBodyLimits, 'values' | 'containers'>,
 ): void {
-  const limits: JsonBodyLimits = {
-    depth: MAX_BODY_DEPTH,
-    values: most.values,
-    containers: most.containers,
-    members: MAX_OBJECT_MEMBERS,
-  };
   fastify.addHook('preValidation', async (request) => {
+    const most = mostOf(request);
+    const limits: JsonBodyLimits = {
+      depth: MAX_BODY_DEPTH,
+      values: most.values,
+      containers: most.containers,
+      members: MAX_OBJECT_MEMBERS,
+    };
     const exceeded = exceededJsonLimit(request.body, limits);
     if (exceeded === undefined) return;
     logRefusedRequest(request, 400, { code: BODY_LIMIT_CODES[exceeded] });

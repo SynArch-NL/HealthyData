@@ -16,9 +16,17 @@ export const TRIPLE_MAX: BodyValues = { values: 1 + 3 + 3 + 5, containers: 4 };
 /**
  * The most JSON values of a component that HD takes: a language-tagged literal with its datatype,
  * `{ "termType": "literal", "value": …, "datatype": "rdf:langString", "language": … }`. The same
- * holds for an object of a subject search and an `in` value of a JSON shape.
+ * holds for an object of a subject search; a component refuses a field that is `null`.
  */
 export const COMPONENT_MAX: BodyValues = { values: 5, containers: 1 };
+
+/**
+ * The most JSON values of an `in` value of a JSON shape that HD takes: one with each of its six
+ * fields. They are `@IsOptional()`, which lets `null` through, and the mapper leaves out a
+ * `type`, `term`, `termType` or `datatype` that is `null`, so the language-tagged literal of
+ * `COMPONENT_MAX` is taken with `"type": null` and `"term": null` beside it.
+ */
+export const IN_VALUE_MAX: BodyValues = { values: 7, containers: 1 };
 
 /**
  * The fewest bytes of JSON per value, and per object, of the triples of a body that HD takes. The
@@ -64,34 +72,82 @@ export type BodyValueSettings = Pick<
   | 'VALIDATION_SHAPE_MAX_IN_VALUES'
 >;
 
+const times = (count: number, each: BodyValues): BodyValues => ({
+  values: count * each.values,
+  containers: count * each.containers,
+});
+
+const sum = (...parts: BodyValues[]): BodyValues => ({
+  values: parts.reduce((total, part) => total + part.values, 0),
+  containers: parts.reduce((total, part) => total + part.containers, 0),
+});
+
 /**
- * The most JSON values, and of them objects and arrays, of a request body that HD takes by its
- * settings and its body limit. `limitJsonBodies` refuses a body with more before it is validated
- * (#251), so that the validation of a body costs work in proportion to what HD takes. Each is the
- * largest of what the arrays of a route hold at their maxima, plus `BODY_VALUES_MARGIN`:
+ * The most JSON values, and of them objects and arrays, of the body of each route that takes one,
+ * by its method and route pattern, that HD takes by its settings and its body limit.
+ * `limitJsonBodies` refuses a body with more before it is validated (#251), so that the validation
+ * of a body costs work in proportion to what its route takes. Each is what the arrays of the route
+ * hold at their maxima, plus `BODY_VALUES_MARGIN`:
  *
- * - the triples of a batch or of a transaction, `TRIPLE_MAX` for each of the larger of their
- *   maxima but no more than one per `TRIPLE_MIN_BYTES_PER` bytes of the body limit, and the IDs of
- *   the deletions of a transaction;
+ * - one triple, `TRIPLE_MAX`;
+ * - the triples of a batch or of a transaction, `TRIPLE_MAX` for each up to their maximum, but no
+ *   more than one per `TRIPLE_MIN_BYTES_PER` bytes of the body limit, and the IDs of the deletions
+ *   of a transaction;
  * - the patterns and the objects of a subject search;
  * - the properties and the `in` values of a JSON shape.
+ *
+ * tests/request-body-values.spec.ts checks that these are the routes whose handler takes a body.
+ */
+export function bodyValuesByRoute(
+  settings: BodyValueSettings,
+  bodyLimit: number,
+): ReadonlyMap<string, BodyValues> {
+  const triples = (count: number): BodyValues => ({
+    values: Math.min(
+      count * TRIPLE_MAX.values,
+      Math.floor(bodyLimit / TRIPLE_MIN_BYTES_PER.values),
+    ),
+    containers: Math.min(
+      count * TRIPLE_MAX.containers,
+      Math.floor(bodyLimit / TRIPLE_MIN_BYTES_PER.containers),
+    ),
+  });
+  const routes: [string, BodyValues][] = [
+    ['POST /triples', TRIPLE_MAX],
+    ['POST /triples/batch', triples(settings.TRIPLE_BATCH_MAX_ITEMS)],
+    [
+      'POST /triples/transaction',
+      sum(
+        triples(settings.TRIPLE_TRANSACTION_MAX_INSERTS),
+        times(settings.TRIPLE_TRANSACTION_MAX_DELETES, DELETION),
+      ),
+    ],
+    [
+      'POST /triples/subjects/search',
+      sum(
+        times(settings.TRIPLE_SEARCH_MAX_PATTERNS, PATTERN_MAX),
+        times(settings.TRIPLE_SEARCH_MAX_OBJECTS, COMPONENT_MAX),
+      ),
+    ],
+    [
+      'POST /validation/subjects/:subjectValueListId',
+      sum(
+        times(settings.VALIDATION_SHAPE_MAX_PROPERTIES, SHAPE_PROPERTY_MAX),
+        times(settings.VALIDATION_SHAPE_MAX_IN_VALUES, IN_VALUE_MAX),
+      ),
+    ],
+  ];
+  return new Map(routes.map(([route, values]) => [route, sum(BODY_VALUES_MARGIN, values)]));
+}
+
+/**
+ * The largest of `bodyValuesByRoute`: the limit of a body of a route that takes none, such as
+ * `POST /validation/dataset`, which reads no body.
  */
 export function maxBodyValues(settings: BodyValueSettings, bodyLimit: number): BodyValues {
-  const most = (kind: keyof BodyValues): number => {
-    const triples =
-      Math.min(
-        Math.max(settings.TRIPLE_BATCH_MAX_ITEMS, settings.TRIPLE_TRANSACTION_MAX_INSERTS) *
-          TRIPLE_MAX[kind],
-        Math.floor(bodyLimit / TRIPLE_MIN_BYTES_PER[kind]),
-      ) +
-      settings.TRIPLE_TRANSACTION_MAX_DELETES * DELETION[kind];
-    const search =
-      settings.TRIPLE_SEARCH_MAX_PATTERNS * PATTERN_MAX[kind] +
-      settings.TRIPLE_SEARCH_MAX_OBJECTS * COMPONENT_MAX[kind];
-    const shape =
-      settings.VALIDATION_SHAPE_MAX_PROPERTIES * SHAPE_PROPERTY_MAX[kind] +
-      settings.VALIDATION_SHAPE_MAX_IN_VALUES * COMPONENT_MAX[kind];
-    return BODY_VALUES_MARGIN[kind] + Math.max(triples, search, shape);
+  const routes = [...bodyValuesByRoute(settings, bodyLimit).values()];
+  return {
+    values: Math.max(...routes.map((route) => route.values)),
+    containers: Math.max(...routes.map((route) => route.containers)),
   };
-  return { values: most('values'), containers: most('containers') };
 }

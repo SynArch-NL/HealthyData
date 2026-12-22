@@ -17,7 +17,7 @@ The database pool has a second memo, for renewed files that load but that Postgr
 
 - The two tests of a failed load fail without the change in `watched-pem-material.ts` (one failure line instead of two after the third step), and pass with it; five runs of both files in a row passed. The test of a refused connection fails without the change in `database.service.ts` in the same way.
 - The existing reload and rotation tests of both files pass.
-- `npm run check:format`, `npm run check:lint`, `npm run typecheck`, `npm run build`, `npm run check:build`, `npm run check:documents`, `npm test` against a disposable PostgreSQL 16 and `npm run check:mutations` pass.
+- `npm run check:format`, `npm run check:lint`, `npm run typecheck`, `npm run build`, `npm run check:build`, `npm run check:documents`, `npm test` against a disposable PostgreSQL 16 and `npm run check:mutations` pass (2,067 tests).
 - The own review (two reviewers: correctness and edge cases; tests, documents and security; then a check of each finding) found no P0 to P2 and no security finding. Its two P3s are fixed: the pool's memo of a refused connection had the same gap, and the comments now say when a failure is reported again. Seen and left, outside the diff (P3): a replacement that the listener's `setSecureContext` refuses after it loaded is logged on every check, which the load, building a context from the same files, makes practically unreachable.
 
 ## Remarks

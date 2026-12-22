@@ -42,3 +42,4 @@ A JSON body now also holds at most as many values (objects, arrays, strings, num
 
 - The checks of the mappers and the transaction route stay, as the second line for a caller without the pipes, as the conventions ask of a request mapper; they share their code and messages with the pipe.
 - A new array whose maximum is a setting needs its check in `RequestMaximaPipe` as well as in its mapper; that is review only, as is the test of such an array.
+- `main` was merged in after the first review round. One conflict, in the paragraph of `docs/api/api-layer.md` on the exception filter's log lines: `main`'s wording of the escaped messages is kept, with this branch's sentence on the bounds of the JSON values of a body after the depth refusal. The full check ran again after the merge.

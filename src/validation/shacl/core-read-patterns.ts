@@ -164,7 +164,12 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
       if (construct === undefined) throw new Unbounded('an unknown SHACL construct');
       // false counts every qualified value, as without the parameter; true also applies the
       // qualified value shapes of the siblings to each value, which the analysis does not model.
-      if (construct.reads === 'sibling shapes' && ['true', '1'].includes(triple.object.value))
+      // Without sh:qualifiedValueShape nothing reads it, as in the worker.
+      if (
+        construct.reads === 'sibling shapes' &&
+        ['true', '1'].includes(triple.object.value) &&
+        constraints.some((t) => t.predicate.value === SH + 'qualifiedValueShape')
+      )
         throw new Unbounded('a disjoint qualified value shape');
       // Apart from the paths below and the rdf:type of sh:class, these are the only constraints
       // that read triples of the node the shape applies to; the others look only at the value

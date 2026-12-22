@@ -782,6 +782,17 @@ describe('incremental validation is equivalent to full validation', () => {
     },
   );
 
+  // The worker reads the disjointness only beside sh:qualifiedValueShape, and so does the analysis:
+  // a shape with it and without a qualified value shape validates incrementally.
+  it.each(['true', '"1"^^xsd:boolean'])(
+    'validates sh:qualifiedValueShapesDisjoint %s without sh:qualifiedValueShape incrementally',
+    async (value) => {
+      const shapes = `${owner}ex:P1, ex:P2. ex:P1 sh:path ex:p; sh:minCount 1; sh:qualifiedValueShapesDisjoint ${value}. ex:P2 sh:path ex:p; sh:qualifiedValueShape [sh:class ex:B]; sh:qualifiedMinCount 1.`;
+      const data = 'ex:n a ex:A; ex:p ex:v. ex:v a ex:B.';
+      expect((await expectSameErrors(shapes, data, about('v', 'a'))).valid).toBe(false);
+    },
+  );
+
   // shacl-engine validates a shape once for each focus node and paths of the value in a run, and
   // replayed it without the results of its nested property shapes, so a shape that failed only
   // through those conformed when it was reached again (#102). A full validation validates all shapes

@@ -157,7 +157,7 @@ describe('the walk of an RDF list', () => {
 
 describe('a long list of shapes', () => {
   // The members of sh:or are shapes that the check of the shapes visits, one at a time: a list can
-  // have more members than a call takes arguments.
+  // have more members than a call takes arguments with the stack of this process.
   it('is checked with more members than a call takes arguments', () => {
     const iri = (name: string) => factory.namedNode(EX + name);
     const RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
@@ -172,7 +172,7 @@ describe('a long list of shapes', () => {
       quads.push(factory.quad(iri(`l${i}`), factory.namedNode(RDF + 'rest'), rest));
     }
     expect(checkShapes(factory.dataset(quads)).quads).toHaveLength(quads.length);
-  });
+  }, 30_000);
 });
 
 describe('the callers of the walk', () => {

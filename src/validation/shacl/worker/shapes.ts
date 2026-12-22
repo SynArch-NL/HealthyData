@@ -286,9 +286,8 @@ export function checkShapes(dataset: Dataset): { quads: Quad[] } {
           !['true', 'false', '1', '0'].includes(q.object.value))
       )
         fail('Invalid SHACL boolean ' + name);
-      // Until shacl-engine's result cache stops replaying a nested failure as conforming, a
-      // disjoint count can leave out a value it should count, so the construct is refused rather
-      // than trusted.
+      // Refused as ADR 0004 decides: its amendment after #102 keeps the refusal, as support for the
+      // construct needs a design of its own. The message stays as it was.
       if (name === 'qualifiedValueShapesDisjoint' && ['true', '1'].includes(q.object.value))
         fail(
           'Unsupported SHACL construct sh:qualifiedValueShapesDisjoint true: the engine can miscount disjoint qualified values',

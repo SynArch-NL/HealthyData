@@ -124,7 +124,7 @@ function markOf(step: PathStep, paths: readonly GraphPath[]): Term {
  * node to itself, and the edge that reached the node. The engine tells validations apart by the
  * paths of their value (`contextId` in report.ts). These paths let two validations share one only
  * where grapoi's paths would too, and their length does not grow with the route. A shared one gives
- * all of its results (`validateShape` in validate.ts), so sharing changes no report.
+ * all of its results (`validateShape` in validate.ts), so sharing decides no verdict.
  *
  * Every step counts the edges it follows against the bound of the validation (`beginPaths`): a
  * repetition step each edge of its walk, any other step each path it makes.

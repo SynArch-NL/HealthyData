@@ -412,8 +412,8 @@ describe('the reports with repetition paths', () => {
       compared++;
       if (!grapoi.result!.valid) invalid++;
       // The worker replays a nested validation with all of its results (#102), so the paths that a
-      // step gives the values decide no report: grapoi's and HD's evaluations both give SHACL
-      // Core's.
+      // step gives the values decide no verdict: here grapoi's and HD's evaluations both give
+      // SHACL Core's report.
       expect({ seed, hd: results(hd), grapoi: results(grapoi) }).toEqual({
         seed,
         hd: results(shacl),

@@ -227,8 +227,8 @@ describe('generic SHACL Core adapter', () => {
     expect((await engine.validate(dataset(shapes + 'ex:a a ex:X, ex:Y.'))).errors).toHaveLength(2);
   });
   it('refuses sh:qualifiedValueShapesDisjoint true, which the engine can miscount', async () => {
-    // shacl-engine's result cache can make a sibling with a nested property shape look conforming, so a
-    // disjoint count leaves out a value it should count (#102): here a violation of ex:P1 that SHACL gives.
+    // The refusal stays, as ADR 0004's amendment after #102 decides; the same shapes without
+    // disjointness give the violation of ex:P1.
     const siblings = (disjoint: string) =>
       'ex:Hand a sh:NodeShape;sh:targetClass ex:Hand;sh:property ex:P2, ex:P3, ex:P1. ' +
       `ex:P2 sh:path ex:digit;sh:qualifiedValueShape [sh:property [sh:path ex:s;sh:minCount 1]];sh:qualifiedMaxCount 9;sh:qualifiedValueShapesDisjoint ${disjoint}. ` +

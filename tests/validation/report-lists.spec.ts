@@ -12,7 +12,7 @@ import type { WorkerResponse } from '../../src/validation/shacl/worker/protocol'
 import * as report from '../../src/validation/shacl/worker/report';
 import {
   inOrder,
-  reported,
+  runResults,
   share,
   type Validation,
 } from '../../src/validation/shacl/worker/report';
@@ -124,6 +124,13 @@ const keyOf = (r: EngineResult) =>
     r.constraintComponent.value,
     ['NamedNode', (r.value!.term as Term).value, '', ''].join(' '),
   ].join(' ');
+
+/** The results of the runs whose reports are `reports`, as the report lists them. */
+function reported(reports: readonly EngineReport[], subject: string | undefined) {
+  const results = runResults(subject);
+  for (const one of reports) results.add(one);
+  return results.lists();
+}
 
 /** A validation that has ended, with its parts. */
 const validation = (results: EngineResult[], parts: Validation[]): Validation => ({

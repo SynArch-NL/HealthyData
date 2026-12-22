@@ -15,7 +15,7 @@ import {
   toNT,
   Validator,
 } from '../../src/validation/shacl/worker/engine';
-import { inOrder, nestedResults, reported } from '../../src/validation/shacl/worker/report';
+import { inOrder, nestedResults, runResults } from '../../src/validation/shacl/worker/report';
 import { WORKER_CONSTRAINTS } from '../../src/validation/shacl/worker/validate';
 
 // The worker validates a value against shapes with constraints of its own: sh:node, sh:not, sh:and,
@@ -77,7 +77,9 @@ async function resultsOf(store: Iterable<Quad>, constraints: 'worker' | 'engine'
         : WORKER_CONSTRAINTS.filter(([parameter]) => !REPLACED.includes(parameter.value)),
   });
   if (constraints === 'worker') {
-    const { violations, others } = reported([await validator.validate({ dataset })], undefined);
+    const results = runResults(undefined);
+    results.add(await validator.validate({ dataset }));
+    const { violations, others } = results.lists();
     return [...inOrder(violations), ...inOrder(others)];
   }
   replaceShapeValidation(again);

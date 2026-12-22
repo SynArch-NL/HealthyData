@@ -812,16 +812,6 @@ export function runResults(subject: string | undefined): RunResults {
   };
 }
 
-/** The results of the runs whose reports are `reports`, as {@link runResults} gives them. */
-export function reported(
-  reports: readonly EngineReport[],
-  subject: string | undefined,
-): { readonly violations: Listing; readonly others: Listing } {
-  const results = runResults(subject);
-  for (const report of reports) results.add(report);
-  return results.lists();
-}
-
 // A block: what walk() lists from a validation, made once, for a validation that the walks of
 // more than one validation of a root shape can reach. After the validation's own results, its
 // items, in the order of the walk, each with the number of results before it: a validation whose

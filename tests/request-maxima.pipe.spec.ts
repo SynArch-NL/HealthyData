@@ -31,15 +31,27 @@ type Metatype = NonNullable<Parameters<RequestMaximaPipe['transform']>[1]['metat
 const body = (metatype: Metatype, value: unknown) =>
   pipe.transform(value, { type: 'body', metatype });
 
+/** Throws for an index of an array, which `unread` does not let be read or looked for. */
+const refuseIndex = (key: string | symbol): void => {
+  if (typeof key === 'string' && /^\d+$/.test(key)) throw new Error(`element ${key} was read`);
+};
+
 /**
- * An array of the longest length JavaScript has, whose elements throw when they are read: one that
- * the pipe refuses at once reads no element, so its time does not grow with their number.
+ * An array of the longest length JavaScript has, whose elements throw when they are read or looked
+ * for: one that the pipe refuses at once reads no element, so its time does not grow with their
+ * number. `reduce`, `forEach` and `some` look for each element before they read it and skip one
+ * that is missing, as every element here is; without the `has` trap they would read none and go on
+ * through every index.
  */
 const unread = (length = 2 ** 32 - 1): unknown[] =>
   new Proxy(new Array<unknown>(length), {
     get(target, key, receiver) {
-      if (typeof key === 'string' && /^\d+$/.test(key)) throw new Error(`element ${key} was read`);
+      refuseIndex(key);
       return Reflect.get(target, key, receiver);
+    },
+    has(target, key) {
+      refuseIndex(key);
+      return Reflect.has(target, key);
     },
   });
 

@@ -27,9 +27,10 @@ export type ConstructReads =
   /** `sh:qualifiedValueShape`: a shape applied to the values of the path. */
   | 'qualified shape'
   /**
-   * `sh:qualifiedValueShapesDisjoint`: `true` applies the sibling shapes to the values of the path
-   * as well, the qualified value shapes of the other property shapes of the shapes that have it.
-   * The read analysis does not model them, so such shapes validate in full.
+   * `sh:qualifiedValueShapesDisjoint`: `true` beside `sh:qualifiedValueShape` applies the sibling
+   * shapes to the values of the path as well, the qualified value shapes of the other property
+   * shapes of the shapes that have it. The read analysis does not model them, so such shapes
+   * validate in full.
    */
   | 'sibling shapes'
   /** Only the terms of the value nodes, or their number: what the path reads. */

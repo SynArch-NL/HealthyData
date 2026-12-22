@@ -130,13 +130,14 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
   private readonly logger = new Logger(DatabaseService.name);
   private active: PoolGeneration;
   private readonly retiring = new Set<PoolGeneration>();
-  /** The TLS files and their reload; a replacement that fails to load is reported once. */
+  /** The TLS files and their reload, which reports a replacement that fails to load. */
   private readonly files: WatchedPemMaterial<PgSslMaterial>;
   private readonly fileWatch: FileWatch | undefined;
   private serverCertificateNotAfter: string | null = null;
   private reloading: Promise<boolean> | undefined;
   /**
-   * Content of the last replacement that loaded but could not connect, so the error is logged once.
+   * Content of the last replacement that loaded but could not connect, so that the error is logged
+   * once while the files hold it. A check that finds other files forgets it.
    */
   private unconnectedDigest: string | undefined;
   private destroyed = false;
@@ -401,6 +402,11 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
     }
 
     const replacement = this.files.replacement(current.material);
+    if (replacement.status !== 'loaded') {
+      // The files no longer hold the replacement that could not connect: if it returns, it is
+      // logged again.
+      this.unconnectedDigest = undefined;
+    }
     if (replacement.status === 'failed') {
       this.logger.error(
         `Cannot load the replaced database TLS files; keeping the current pool${describeClientCertificate(current.material)}: ${escapeLogText(boundedText(errorMessage(replacement.error)))}`,

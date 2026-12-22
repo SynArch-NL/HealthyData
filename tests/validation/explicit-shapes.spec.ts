@@ -5,7 +5,7 @@ import type { DatabaseService } from '../../src/infrastructure/db/database.servi
 import { METADATA_NAMESPACE } from '../../src/infrastructure/onedb-triples/triple-rdf-metadata';
 import type { CoreDatasetRepository, CoreTriple } from '../../src/validation/shacl/core-dataset';
 import { CoreValidationService } from '../../src/validation/shacl/core-validation.service';
-import { RDF_FIRST } from '../../src/validation/shacl/shacl.constants';
+import { RDF_FIRST, XSD_STRING } from '../../src/validation/shacl/shacl.constants';
 import type {
   ShapeDefinition,
   ShapePropertyDefinition,
@@ -231,5 +231,61 @@ describe('a legacy JSON shape', () => {
         )
       ).valid,
     ).toBe(true);
+  });
+});
+
+// #206: the path of a JSON shape is the predicate it names. List or path triples stored on that IRI
+// would make it a list or path to the validator, so the route refuses such a path and names it.
+describe('a legacy JSON shape whose path carries stored list or path triples', () => {
+  const nodes =
+    '@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>. @prefix sh: <http://www.w3.org/ns/shacl#>. ';
+  const definition = shape({ path: `${EX}status`, minCount: 1 });
+
+  it.each([
+    ['a list', 'ex:status rdf:first ex:a; rdf:rest rdf:nil.'],
+    [
+      'a list of two',
+      'ex:status rdf:first ex:a; rdf:rest ex:l2. ex:l2 rdf:first ex:b; rdf:rest rdf:nil.',
+    ],
+    [
+      'a list, on a predicate in use',
+      'ex:status rdf:first ex:a; rdf:rest rdf:nil. ex:o2 ex:status "final".',
+    ],
+    ['a path operator', 'ex:status sh:inversePath ex:a.'],
+    ['the rest of a list', 'ex:status rdf:rest rdf:nil.'],
+  ])('is refused for %s, with its path named', async (_, triples) => {
+    await expect(
+      validate(`${nodes} ex:o1 a ex:Observation. ${triples}`, definition),
+    ).rejects.toMatchObject({
+      response: {
+        code: 'InvalidShapesGraph',
+        message: `The path ${EX}status carries stored rdf:first, rdf:rest or path-operator triples, which would make it a list or path instead of the predicate it names`,
+      },
+    });
+  });
+
+  it('is judged as the predicate it names when a list holds it as a member', async () => {
+    const result = await validate(
+      `${nodes} ex:o1 a ex:Observation. ex:l rdf:first ex:status; rdf:rest rdf:nil.`,
+      definition,
+    );
+    expect(result.errors).toEqual([
+      expect.objectContaining({ code: 'MinCountViolation', path: `${EX}status` }),
+    ]);
+  });
+
+  it('is judged as the predicate it names beside a literal subject of the same spelling', async () => {
+    stored = [
+      ...parse('ex:o1 a ex:Observation.'),
+      {
+        id: '100',
+        subject: { type: 'literal', value: `${EX}status`, datatype: XSD_STRING },
+        predicate: { type: 'iri', value: RDF_FIRST },
+        object: { type: 'iri', value: `${EX}a` },
+      },
+    ];
+    expect((await core.explicit(`${EX}o1`, definition)).errors).toEqual([
+      expect.objectContaining({ code: 'MinCountViolation', path: `${EX}status` }),
+    ]);
   });
 });

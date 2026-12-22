@@ -26,7 +26,7 @@ import {
   type DatasetChange,
 } from './core-incremental';
 import { analyzeShapes, isShapeChange, type ReadModel } from './core-read-patterns';
-import { STRUCTURE_PREDICATES, UNSUPPORTED_CONSTRUCTS } from './shacl-constructs';
+import { PATH_OPERATORS, STRUCTURE_PREDICATES, UNSUPPORTED_CONSTRUCTS } from './shacl-constructs';
 import {
   RDF_FIRST,
   RDF_NIL,
@@ -355,6 +355,21 @@ export class CoreValidationService implements OnModuleDestroy {
         warnings: [],
         appliedShapeIds: [shape.id],
       };
+    // A path of the JSON shape is the predicate it names (#206). The validator reads an IRI with
+    // stored rdf:first or path-operator triples as the list or path that they make, so a path with
+    // such triples, or with rdf:rest, is refused, as a shape write that takes them over is (#163).
+    const paths = new Set(shape.properties.map((property) => property.path));
+    const listed = data.find(
+      (t) =>
+        t.subject.type === 'iri' &&
+        paths.has(t.subject.value) &&
+        PATH_NODE_PREDICATES.has(t.predicate.value),
+    );
+    if (listed)
+      throw new BadRequestException({
+        code: 'InvalidShapesGraph',
+        message: `The path ${listed.subject.value} carries stored rdf:first, rdf:rest or path-operator triples, which would make it a list or path instead of the predicate it names`,
+      });
     const shapes: CoreTriple[] = [];
     const add = (
       s: string,
@@ -767,6 +782,8 @@ export function workerProgram(file = __filename): string[] {
 
 /** The predicates that shape the structure of the shapes' lists and paths. */
 const STRUCTURE = new Set(STRUCTURE_PREDICATES);
+/** The predicates that extend the structure from a node: those of a list node or a path node. */
+const PATH_NODE_PREDICATES: ReadonlySet<string> = new Set([RDF_FIRST, RDF_REST, ...PATH_OPERATORS]);
 
 /**
  * A write as the caller made it: the deleted triples, the IDs of the inserted ones, and

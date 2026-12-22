@@ -409,8 +409,8 @@ The validation routes are:
 
 | Field | Meaning |
 | --- | --- |
-| `validation` | `incremental`: a write that does not touch the shapes validates only what it can affect. `full`: every write validates in full, because incremental validation is off or the analysis does not bound what the shapes read. `unknown`: this instance has not read the stored shapes since it started or since they last changed, as another instance can change them; it stays so until the next full validation of a write that commits, or a dry run or an audit, reads them. |
-| `reason` | Present unless `validation` is `incremental`: why not, such as `incremental validation is off`, `a path of unbounded length`, `a recursive shape`, `a disjoint qualified value shape`, `the shapes are not known yet` or `the stored shapes have changed since they were read`. A text for people; its wording may change. |
+| `validation` | `incremental`: a write that does not touch the shapes validates only what it can affect. `full`: every write validates in full, because incremental validation is off or the shapes read without bound. `unknown`: this instance has not read the stored shapes since it started or since they last changed, as another instance can change them; it stays so until the next full validation of a write that commits, or a dry run or an audit, reads them. |
+| `reason` | Present unless `validation` is `incremental`: why not, such as `incremental validation is off`, `a path of unbounded length`, `a recursive shape`, `the shapes are not known yet` or `the stored shapes have changed since they were read`. A text for people; its wording may change. |
 
 Each HD instance answers for itself: an instance keeps the shapes that its last full validation found, with a fingerprint of the stored shapes ([Incremental SHACL validation](../architecture/incremental-validation.md#when-to-validate-in-full-after-all)).
 
@@ -428,14 +428,16 @@ Shapes are ordinary triples in the same store as the data, written through the s
 - The members of `sh:languageIn` are `xsd:string` literals in lower case (`"nl"`, `"en-us"`): HD stores language tags in lower case, so an upper-case member is refused with `InvalidShapesGraph`. So is the wildcard `"*"`, which the engine would match against no tag at all; to allow any language, leave `sh:languageIn` out. `sh:message`, `sh:name` and `sh:description` may be language-tagged; a validation report joins all messages of a result with `; `, whatever their language.
 - `sh:pattern` runs as a JavaScript regular expression, not in the XPath dialect that SHACL names. Character class subtraction and the classes `\i` and `\c` do not exist, and `\p{Lu}` is not a Unicode class, because the `u` flag is not accepted. `sh:flags` takes only `i`, `m` and `s`. A pattern that can take exponential time on some values is refused with `InvalidShapesGraph`: one in which a part that repeats (`*`, `+`, `{2,}`, `{25}`) holds a quantifier whose count varies (`*`, `+`, `?`, `{1,3}`), as `^(a+)+$` and `^(a?){25}a{25}$` do; one with more than 25 varying quantifiers; and one with syntax the check cannot read, such as lookbehind. An optional part and a fixed count are fine: `^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$` and `^[1-9][0-9]{3}( ?[A-Z]{2})?$` are accepted. The check is a heuristic. It also refuses `^[a-z]+(-[a-z]+)*$`, which runs in linear time; `^[a-z](-[a-z]|[a-z])*$` matches the same values and is accepted. It lets `^(a|a)*$` and polynomial patterns such as `.*.*=.*` through, which the mutation timeout then bounds ([ADR 0006](../architecture/adr-0006-deviations-from-shacl-core.md)).
 
-SPARQL, scripts, AF, imports and recursive shapes are rejected (a disjoint qualified value shape,
-`sh:qualifiedValueShapesDisjoint true`, refers to the qualified value shapes of its siblings, so a sibling
-that leads back to it makes the shapes recursive). So are a property path that nests path operators, `sh:flags` other than `i`, `m` and `s`,
+SPARQL, scripts, AF, imports and recursive shapes are rejected, and so is
+`sh:qualifiedValueShapesDisjoint true` until the engine counts disjoint qualified values correctly
+([ADR 0004](../architecture/adr-0004-refuse-disjoint-qualified-value-shapes.md),
+[#102](https://github.com/SynArch-NL/HealthyData/issues/102)). So are a property path that nests path operators, `sh:flags` other than `i`, `m` and `s`,
 a `sh:pattern` that can backtrack exponentially, and a `sh:languageIn` member with an upper-case letter or the
 wildcard `*`, where the engine's verdict would be wrong or costly
 ([ADR 0006](../architecture/adr-0006-deviations-from-shacl-core.md); see the rules above
 and the deviations that are documented instead below). A dataset that already holds such a shape answers
-400 to every validated write until a write with `shapes:write` removes or corrects the refused triple: it changes the path, the pattern or the flags. A `sh:languageIn` member is replaced
+400 to every validated write until a write with `shapes:write` removes or corrects the refused triple: it sets
+`sh:qualifiedValueShapesDisjoint` to `false`, or changes the path, the pattern or the flags. A `sh:languageIn` member is replaced
 in the same transaction, or the `sh:languageIn` triple is deleted; deleting only the member's `rdf:first` leaves a
 malformed list.
 `InvalidShapesGraph` (400) distinguishes schema errors from data violations.

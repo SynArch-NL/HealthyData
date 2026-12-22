@@ -68,14 +68,11 @@ describe('bodyValuesByRoute', () => {
     expect(countJson(largestComponent(0))).toEqual(COMPONENT_MAX);
     expect(countJson(largestInValue(0))).toEqual(IN_VALUE_MAX);
     expect(countJson(largestBestEffortItem(0))).toEqual(BEST_EFFORT_ITEM_MAX);
-    expect(countJson(DENSEST_BEST_EFFORT_ITEM)).toEqual(BEST_EFFORT_ITEM_MAX);
-    // With its comma in an array; an item of a best-effort batch has no fewer bytes per value.
-    for (const item of [DENSEST_TRIPLE, DENSEST_BEST_EFFORT_ITEM]) {
-      const bytes = JSON.stringify(item).length + 1;
-      const densest = countJson(item);
-      for (const kind of KINDS) {
-        expect(bytes / densest[kind], kind).toBeGreaterThanOrEqual(TRIPLE_MIN_BYTES_PER[kind]);
-      }
+    // With its comma in an array.
+    const bytes = JSON.stringify(DENSEST_TRIPLE).length + 1;
+    const densest = countJson(DENSEST_TRIPLE);
+    for (const kind of KINDS) {
+      expect(bytes / densest[kind], kind).toBeGreaterThanOrEqual(TRIPLE_MIN_BYTES_PER[kind]);
     }
   });
 
@@ -179,6 +176,22 @@ describe('bodyValuesByRoute', () => {
           most[kind] - BODY_VALUES_MARGIN[kind],
         );
       }
+    }
+  });
+
+  it('takes a best-effort batch of the densest items at its maximum, whatever the body limit', () => {
+    // Items that fail alone can have fewer bytes per object than a triple that HD stores: the
+    // body limit does not bound their count, the maximum of a best-effort batch does.
+    const config = settings({ TRIPLE_BATCH_BEST_EFFORT_MAX_ITEMS: 10_000 });
+    for (const [bodyLimit, item] of [
+      [512 * 1024, DENSEST_BEST_EFFORT_ITEM],
+      [64 * 1024 * 1024, largestBestEffortItem(0)],
+    ] as const) {
+      const body = { mode: 'best-effort', items: times(10_000, () => item) };
+      expect(JSON.stringify(body).length).toBeLessThanOrEqual(bodyLimit);
+      const counted = countJson(body);
+      const most = bodyValuesByRoute(config, bodyLimit).get('POST /triples/batch')!;
+      for (const kind of KINDS) expect(counted[kind], kind).toBeLessThanOrEqual(most[kind]);
     }
   });
 

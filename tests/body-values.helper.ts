@@ -71,14 +71,10 @@ export const largestBestEffortItem = (index: number) => ({
 });
 
 /**
- * An item of a best-effort batch of the most values in the fewest bytes per value: no such item
- * that the ValidationPipe takes has fewer.
+ * An item of a best-effort batch in the fewest bytes, which the ValidationPipe takes and which fails
+ * alone: four objects in 41 bytes, fewer per object than a triple that HD stores.
  */
-export const DENSEST_BEST_EFFORT_ITEM = {
-  subject: { type: '', value: 0, term: '', termType: '', datatype: '', language: '' },
-  predicate: { type: '', value: 0, term: '', termType: '', datatype: '', language: '' },
-  object: { type: '', value: 0, term: '', termType: '', datatype: '', language: '' },
-};
+export const DENSEST_BEST_EFFORT_ITEM = { subject: {}, predicate: {}, object: {} };
 
 /** The triple of the fewest bytes per value. */
 export const DENSEST_TRIPLE = {

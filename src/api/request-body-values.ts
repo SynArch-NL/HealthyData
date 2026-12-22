@@ -32,7 +32,9 @@ export const IN_VALUE_MAX: BodyValues = { values: 7, containers: 1 };
  * The most JSON values of an item of a best-effort batch that HD takes: an item whose components
  * have all six fields of `TripleComponentDto`, seven values each with the component. The
  * ValidationPipe takes such an item, and its parse refuses it, which in a best-effort batch fails
- * that item only. Four of them are objects, as in `TRIPLE_MAX`.
+ * that item only. Four of them are objects, as in `TRIPLE_MAX`. Such items can have fewer bytes
+ * per value than `TRIPLE_MIN_BYTES_PER` (`{"subject":{},"predicate":{},"object":{}}`), so the body
+ * limit does not bound their count; `TRIPLE_BATCH_BEST_EFFORT_MAX_ITEMS`, at most 10,000, does.
  */
 export const BEST_EFFORT_ITEM_MAX: BodyValues = { values: 1 + 3 * 7, containers: 4 };
 
@@ -107,7 +109,7 @@ const sum = (...parts: BodyValues[]): BodyValues => ({
  * - the triples of a batch or of a transaction, `TRIPLE_MAX` for each up to their maximum, but no
  *   more than one per `TRIPLE_MIN_BYTES_PER` bytes of the body limit, and the IDs of the deletions
  *   of a transaction; for a batch, at least `BEST_EFFORT_ITEM_MAX` for each item of a best-effort
- *   batch at its maximum, within the same bytes;
+ *   batch at its maximum, which the body limit does not bound;
  * - the patterns and the objects of a subject search;
  * - the properties and the `in` values of a JSON shape.
  *
@@ -117,10 +119,13 @@ export function bodyValuesByRoute(
   settings: BodyValueSettings,
   bodyLimit: number,
 ): ReadonlyMap<string, BodyValues> {
-  const triples = (count: number, each: BodyValues = TRIPLE_MAX): BodyValues => ({
-    values: Math.min(count * each.values, Math.floor(bodyLimit / TRIPLE_MIN_BYTES_PER.values)),
+  const triples = (count: number): BodyValues => ({
+    values: Math.min(
+      count * TRIPLE_MAX.values,
+      Math.floor(bodyLimit / TRIPLE_MIN_BYTES_PER.values),
+    ),
     containers: Math.min(
-      count * each.containers,
+      count * TRIPLE_MAX.containers,
       Math.floor(bodyLimit / TRIPLE_MIN_BYTES_PER.containers),
     ),
   });
@@ -130,7 +135,7 @@ export function bodyValuesByRoute(
       'POST /triples/batch',
       largest(
         triples(settings.TRIPLE_BATCH_MAX_ITEMS),
-        triples(settings.TRIPLE_BATCH_BEST_EFFORT_MAX_ITEMS, BEST_EFFORT_ITEM_MAX),
+        times(settings.TRIPLE_BATCH_BEST_EFFORT_MAX_ITEMS, BEST_EFFORT_ITEM_MAX),
       ),
     ],
     [

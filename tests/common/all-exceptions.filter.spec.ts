@@ -13,8 +13,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { configureHttpApp } from '../../src/app.setup';
 import { createHttpAdapter } from '../../src/http-adapter';
 import { AllExceptionsFilter } from '../../src/common/filters/all-exceptions.filter';
+import { ConfigModule } from '../../src/config/config.module';
 import { InvalidValueError } from '../../src/domain/invalid-value.error';
 import { ValidationFailedException } from '../../src/validation/shacl/validation.exception';
+import { testConfig } from '../test-config.helper';
 
 /** Characters a log line must never carry raw: controls (C0 other than line feed and tab, C1), format characters, separators. */
 const RAW_DISGUISING = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\p{Cf}\p{Zl}\p{Zp}]/u;
@@ -25,6 +27,13 @@ class WriteController {
     return { ok: true };
   }
 }
+
+/** A module of WriteController with HD's configuration, which `configureHttpApp` reads. */
+const writeModule = () =>
+  Test.createTestingModule({
+    imports: [ConfigModule.forRoot(testConfig())],
+    controllers: [WriteController],
+  }).compile();
 
 describe('AllExceptionsFilter', () => {
   afterEach(() => {
@@ -257,7 +266,7 @@ describe('AllExceptionsFilter', () => {
   });
 
   it('keeps a header the caller chose out of the log of a real refused request', async () => {
-    const moduleRef = await Test.createTestingModule({ controllers: [WriteController] }).compile();
+    const moduleRef = await writeModule();
     const app = moduleRef.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
     // The filter and the onError hook that logs what Fastify refused, as the application sets them.
     configureHttpApp(app, { enableSwagger: false });
@@ -287,7 +296,7 @@ describe('AllExceptionsFilter', () => {
   });
 
   it('logs each request Fastify refuses once, with its code, and answers with a fixed text', async () => {
-    const moduleRef = await Test.createTestingModule({ controllers: [WriteController] }).compile();
+    const moduleRef = await writeModule();
     const app = moduleRef.createNestApplication<NestFastifyApplication>(
       createHttpAdapter({ HTTP_BODY_LIMIT_BYTES: 1024 }),
     );

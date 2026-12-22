@@ -8,7 +8,7 @@ import {
   TripleTransactionResponseDto,
   toTripleTransactionResponseDto,
 } from './triples.contracts';
-import { assertAtMost, toCreateTripleInput } from './triples.request-mapper';
+import { assertTransactionMaxima, toCreateTripleInput } from './triples.request-mapper';
 import type { AppConfig } from '../../config/env.schema';
 import {
   ApiErrorResponses,
@@ -43,13 +43,12 @@ export class TripleTransactionController {
     503: WRITE_UNAVAILABLE,
   })
   async execute(@Body() body: TripleTransactionDto): Promise<TripleTransactionResponseDto> {
-    assertAtMost(body.insert, this.config.TRIPLE_TRANSACTION_MAX_INSERTS, 'insert', 'triples');
-    assertAtMost(
-      body.deleteTripleIds,
-      this.config.TRIPLE_TRANSACTION_MAX_DELETES,
-      'deleteTripleIds',
-      'IDs',
-    );
+    // RequestMaximaPipe has counted them before the ValidationPipe; this check stays for a caller
+    // without the pipes.
+    assertTransactionMaxima(body.insert, body.deleteTripleIds, {
+      maxInserts: this.config.TRIPLE_TRANSACTION_MAX_INSERTS,
+      maxDeletes: this.config.TRIPLE_TRANSACTION_MAX_DELETES,
+    });
     const result = await this.triples.mutateTriples({
       deleteTripleIds: body.deleteTripleIds,
       insert: body.insert.map(toCreateTripleInput),

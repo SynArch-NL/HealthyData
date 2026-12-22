@@ -2,7 +2,7 @@ import { BadRequestException } from '@nestjs/common';
 
 import { asHttpError } from '../../common/errors/http-error.util';
 import { parseTripleBodyComponent } from '../triples/triple-rdf-term';
-import { assertAtMost } from '../triples/triples.request-mapper';
+import { arrayOf, assertAtMost } from '../triples/triples.request-mapper';
 import { integerFromDecimalDigits } from '../../validation/decimal-digits.transform';
 import type { ShapeDefinition } from '../../validation/shacl/shape-definition';
 import { ValidateSubjectAgainstShapeDto } from './validation.contracts';
@@ -16,14 +16,18 @@ export interface ShapeDefinitionLimits {
   maxInValues: number;
 }
 
-export function toShapeDefinition(
-  dto: ValidateSubjectAgainstShapeDto['shape'],
+/**
+ * Refuses the properties of a JSON shape above their maxima, and their `in` values together; counts
+ * them only, and reads the `in` values of at most `maxProperties` properties.
+ */
+export function assertShapeMaxima(
+  properties: readonly unknown[],
   limits: ShapeDefinitionLimits,
-): ShapeDefinition {
-  assertAtMost(dto.properties, limits.maxProperties, 'shape.properties', 'properties');
+): void {
+  assertAtMost(properties, limits.maxProperties, 'shape.properties', 'properties');
   // Every value counts as sent, repeated ones too, as the objects of the subject search.
-  const inValues = dto.properties.reduce(
-    (total, property) => total + (property.in?.length ?? 0),
+  const inValues = properties.reduce<number>(
+    (total, property) => total + arrayOf(property, 'in').length,
     0,
   );
   if (inValues > limits.maxInValues) {
@@ -31,6 +35,15 @@ export function toShapeDefinition(
       `shape.properties must contain at most ${limits.maxInValues} in values together`,
     );
   }
+}
+
+export function toShapeDefinition(
+  dto: ValidateSubjectAgainstShapeDto['shape'],
+  limits: ShapeDefinitionLimits,
+): ShapeDefinition {
+  // RequestMaximaPipe has counted them before the ValidationPipe; this check stays for a caller
+  // without the pipes.
+  assertShapeMaxima(dto.properties, limits);
 
   return {
     id: dto.id,

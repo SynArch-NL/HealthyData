@@ -383,6 +383,8 @@ interface Sorted {
   readonly keys: readonly string[];
   /** Where each result was before the sort, or its rank among the results of a report. */
   readonly at: readonly number[];
+  /** The number of results: of a merge, also those that it has not given yet (see {@link Merge}). */
+  readonly size: number;
 }
 /** A list of results in the order of the report, whose results rank from `base` on. */
 interface List {
@@ -418,6 +420,7 @@ function sortedOf(results: readonly EngineResult[], ranks?: readonly number[]): 
     results: keyed.map(([, i]) => results[i]!),
     keys: keyed.map(([k]) => k),
     at: keyed.map(([, i]) => (ranks ? ranks[i]! : i)),
+    size: keyed.length,
   };
 }
 // The own results of a report, sorted once.
@@ -425,42 +428,118 @@ const sorted = (results: readonly EngineResult[]): Sorted =>
   once(results, 'sorted', () => sortedOf(results));
 
 /**
- * The results of the lists of `listing`, in the order of the report, as far as they are read: by
- * their keys and, for the same key, by their ranks. A merge of the lists, each sorted.
+ * A merge of lists of results, sorted: their results by their keys and, for the same key, by their
+ * ranks. It gives them as they are read, each once, and reads of each list as far as it gives
+ * them. A list may be a merge itself: a merge whose next result needs the next one of such a list
+ * has that list give it first, one after another, without a call for each.
  */
-export function* inOrder(listing: Listing): Generator<EngineResult> {
-  const lists = listing.filter((list) => list.sorted.results.length > 0);
-  const next = lists.map(() => 0),
-    heap = lists.map((_, i) => i);
-  const before = (a: number, b: number) => {
-    const x = lists[a]!,
-      y = lists[b]!;
-    const i = next[a]!,
-      j = next[b]!;
+class Merge implements Sorted {
+  readonly results: EngineResult[] = [];
+  readonly keys: string[] = [];
+  readonly at: number[] = [];
+  readonly size: number;
+  private readonly lists: readonly List[];
+  // Of each list, the place of its first result that the merge has not given.
+  private readonly next: number[];
+  // The lists that have results left, the one with the next result first; until the first result,
+  // none.
+  private heap: number[] | undefined;
+  // Whether the list of the last result has to take its place again, by its next result.
+  private moved = false;
+
+  constructor(listing: Listing) {
+    this.lists = listing.filter((list) => list.sorted.size > 0);
+    this.next = this.lists.map(() => 0);
+    this.size = this.lists.reduce((sum, list) => sum + list.sorted.size, 0);
+  }
+
+  upTo(i: number): void {
+    const waiting: Merge[] = [];
+    while (this.results.length <= i && this.results.length < this.size) {
+      waiting.push(this);
+      while (waiting.length > 0) {
+        const merge = waiting.at(-1)!;
+        const first = merge.waitsFor();
+        if (first) waiting.push(first);
+        else merge.give(), waiting.pop();
+      }
+    }
+  }
+
+  // A merge whose next result this one needs and that has not given it, or none.
+  private waitsFor(): Merge | undefined {
+    const { lists, next } = this;
+    const missing = (list: number) => {
+      const { sorted } = lists[list]!;
+      return sorted instanceof Merge && sorted.results.length <= next[list]! ? sorted : undefined;
+    };
+    if (!this.heap) {
+      for (let list = 0; list < lists.length; list++) {
+        const merge = missing(list);
+        if (merge) return merge;
+      }
+      this.heap = lists.map((_, i) => i);
+      for (let i = (this.heap.length >> 1) - 1; i >= 0; i--) this.down(i);
+      return undefined;
+    }
+    if (!this.moved) return undefined;
+    const heap = this.heap,
+      list = heap[0]!;
+    if (next[list] === lists[list]!.sorted.size) {
+      const last = heap.pop()!;
+      if (heap.length > 0) heap[0] = last;
+    } else {
+      const merge = missing(list);
+      if (merge) return merge;
+    }
+    this.moved = false;
+    if (heap.length > 0) this.down(0);
+    return undefined;
+  }
+
+  // Gives the next result, once each list has its next one.
+  private give(): void {
+    const list = this.heap![0]!;
+    const { sorted, base } = this.lists[list]!;
+    const i = this.next[list]!++;
+    this.results.push(sorted.results[i]!);
+    this.keys.push(sorted.keys[i]!);
+    this.at.push(base + sorted.at[i]!);
+    this.moved = true;
+  }
+
+  private before(a: number, b: number): boolean {
+    const x = this.lists[a]!,
+      y = this.lists[b]!;
+    const i = this.next[a]!,
+      j = this.next[b]!;
     const p = x.sorted.keys[i]!,
       q = y.sorted.keys[j]!;
     return p < q || (p === q && x.base + x.sorted.at[i]! < y.base + y.sorted.at[j]!);
-  };
-  const down = (from: number) => {
+  }
+
+  private down(from: number): void {
+    const heap = this.heap!;
     for (let i = from; ; ) {
       let first = i;
       for (const child of [2 * i + 1, 2 * i + 2])
-        if (child < heap.length && before(heap[child]!, heap[first]!)) first = child;
+        if (child < heap.length && this.before(heap[child]!, heap[first]!)) first = child;
       if (first === i) return;
       [heap[i], heap[first]] = [heap[first]!, heap[i]!];
       i = first;
     }
-  };
-  for (let i = (heap.length >> 1) - 1; i >= 0; i--) down(i);
-  while (heap.length > 0) {
-    const list = heap[0]!;
-    yield lists[list]!.sorted.results[next[list]!++]!;
-    if (next[list] === lists[list]!.sorted.results.length) {
-      const last = heap.pop()!;
-      if (heap.length === 0) return;
-      heap[0] = last;
-    }
-    down(0);
+  }
+}
+
+/**
+ * The results of the lists of `listing`, in the order of the report, as far as they are read: by
+ * their keys and, for the same key, by their ranks. A merge of the lists, each sorted.
+ */
+export function* inOrder(listing: Listing): Generator<EngineResult> {
+  const merge = new Merge(listing);
+  for (let i = 0; i < merge.size; i++) {
+    merge.upTo(i);
+    yield merge.results[i]!;
   }
 }
 
@@ -590,81 +669,423 @@ function distinctOf(validations: readonly Validation[]): EngineResult[] {
   return all;
 }
 
+// The own results of each validation that `validation` reaches, as lists in the order of the report,
+// one after another, each with the number of results before it; a validation without results gives
+// none.
+const reachedLists = (validation: Validation) =>
+  once(validation, 'lists', () => {
+    const lists: List[] = [];
+    let base = 0;
+    walk(validation, (one) => {
+      if (one.results.length > 0) lists.push({ sorted: sorted(one.results), base });
+      base += one.results.length;
+    });
+    return { lists, size: base };
+  });
+
 // The details of a result, as lists in the order of the report: of each validation that setDetails
 // gave it, the own results of each validation that it reaches, or else the result's own details.
 function detailsOf(result: EngineResult): Listing {
   const validations = detailsFrom.get(result);
   if (!validations) return [{ sorted: sorted(result.results), base: 0 }];
+  if (validations.length === 1) return reachedLists(validations[0]!).lists;
   const lists: List[] = [];
   let base = 0;
-  for (const validation of validations)
-    for (const one of once(validation, 'reached', () => {
-      const reached: Validation[] = [];
-      walk(validation, (each) => reached.push(each));
-      return reached;
-    })) {
-      lists.push({ sorted: sorted(one.results), base });
-      base += one.results.length;
-    }
+  for (const validation of validations) {
+    const reached = reachedLists(validation);
+    for (const list of reached.lists) lists.push({ sorted: list.sorted, base: base + list.base });
+    base += reached.size;
+  }
   return lists;
 }
 
+/** The two kinds of the results of a report: the violations, which it keeps first, and the others. */
+const KINDS = ['violations', 'others'] as const;
+type Kind = (typeof KINDS)[number];
+const kindOf = (r: EngineResult): Kind =>
+  r.severity.value === SH + 'Violation' ? 'violations' : 'others';
+
+/** The results of the runs of the validator, as the report reads them: see {@link runResults}. */
+export interface RunResults {
+  /** Takes a run that has ended, by its report, and keeps of it what the report reads. */
+  add(report: EngineReport): void;
+  /** The violations and the others, as lists that the report reads in its order. */
+  lists(): { readonly violations: Listing; readonly others: Listing };
+}
+
 /**
- * The results of the runs of the validator whose reports are `reports`, of the focus node `subject`
- * or of all: their violations, and the others, in the order of the report. The reports' own
- * results, and for each validation of a root shape at a target the distinct results that it
- * reaches, one after another, as the runs gave them: a validation that more than one of those
- * reaches gives its results for each.
+ * The results of the runs of the validator, of the focus node `subject` or of all, in the order of
+ * the report: each run's own results, and for each validation of a root shape at a target the
+ * distinct results that it reaches, one after another, as the runs gave them. A validation that
+ * more than one of those reaches gives its results for each, and the report lists it once, as a
+ * block that each of them refers to (see {@link walksOf}). A run is taken when it has ended: what
+ * the report reads of it is kept, and its validations are not.
  */
-export function reported(
-  reports: readonly EngineReport[],
-  subject: string | undefined,
-): { readonly violations: Listing; readonly others: Listing } {
+export function runResults(subject: string | undefined): RunResults {
   const relevant = (r: EngineResult) => !subject || nameOf(r.focusNode.term) === subject;
-  const isViolation = (r: EngineResult) => r.severity.value === SH + 'Violation';
-  // The results of each validation the first time that the runs reach it, by their ranks; for a
-  // validation that they reach again, a list of its results with the ranks of that place.
+  // The results of each validation that a walk lists for the first time, by their ranks; and lists
+  // of their own: of a validation that a walk lists again, and of a block.
   const first = { violations: [] as EngineResult[], others: [] as EngineResult[] };
   const ranks = { violations: [] as number[], others: [] as number[] };
-  const again = { violations: [] as List[], others: [] as List[] };
-  const met = new Set<readonly EngineResult[]>();
+  const more = { violations: [] as List[], others: [] as List[] };
   let rank = 0;
-  const add = (results: readonly EngineResult[]) => {
-    if (results.length === 0) return;
-    if (!met.has(results)) {
-      met.add(results);
-      for (const r of results) {
-        if (!relevant(r)) continue;
-        const kind = isViolation(r) ? 'violations' : 'others';
-        first[kind].push(r);
-        ranks[kind].push(rank++);
-      }
-      return;
-    }
-    const split = once(results, 'again', () => {
-      const all = results.filter(relevant);
-      const kind = (violations: boolean) => {
+  // The relevant results of a validation, by kind, each with its place among them, sorted once.
+  const own = (results: readonly EngineResult[]) =>
+    once(results, 'own', () => {
+      const all = subject ? results.filter(relevant) : results;
+      const of = (kind: Kind) => {
         const places: number[] = [];
-        all.forEach((r, i) => isViolation(r) === violations && places.push(i));
+        all.forEach((r, i) => kindOf(r) === kind && places.push(i));
         return sortedOf(
           places.map((i) => all[i]!),
           places,
         );
       };
-      return { violations: kind(true), others: kind(false), size: all.length };
+      return { violations: of('violations'), others: of('others'), size: all.length };
     });
-    for (const kind of ['violations', 'others'] as const)
-      if (split[kind].results.length > 0) again[kind].push({ sorted: split[kind], base: rank });
-    rank += split.size;
-  };
-  for (const report of reports) {
-    add(report.results);
-    for (const validation of sharedWith.get(report)?.parts ?? NONE)
-      walk(validation, (one) => add(one.results));
+  const count = (results: readonly EngineResult[]) =>
+    subject ? once(results, 'relevant', () => results.filter(relevant).length) : results.length;
+
+  function add(report: EngineReport): void {
+    const met = new Set<readonly EngineResult[]>();
+    const list = (results: readonly EngineResult[]) => {
+      if (results.length === 0) return;
+      if (!met.has(results)) {
+        met.add(results);
+        for (const r of results) {
+          if (!relevant(r)) continue;
+          const kind = kindOf(r);
+          first[kind].push(r);
+          ranks[kind].push(rank++);
+        }
+        return;
+      }
+      const lists = own(results);
+      for (const kind of KINDS)
+        if (lists[kind].size > 0) more[kind].push({ sorted: lists[kind], base: rank });
+      rank += lists.size;
+    };
+    list(report.results);
+    const roots = sharedWith.get(report)?.parts ?? NONE;
+    if (roots.length === 0) return;
+    const walks = walksOf(roots, (validation) => count(validation.results), own);
+    // The validations that the walks of the earlier roots listed, and the blocks that each lists,
+    // with the rank of their first result.
+    const old = new Set<Validation>();
+    const placed: { readonly block: Block; readonly base: number }[] = [];
+    for (const root of roots) {
+      const listed: Validation[] = [];
+      walks.list([root], walks.shared(old), (one) => {
+        if (!isBlock(one)) {
+          listed.push(one);
+          list(one.results);
+          return;
+        }
+        placed.push({ block: one, base: rank });
+        rank += one.size;
+      });
+      for (const one of listed) old.add(one);
+    }
+    for (const { block, base } of placed) {
+      const merge = walks.mergeOf(block);
+      for (const kind of KINDS) {
+        const list = merge[kind];
+        if (list) more[kind].push({ sorted: list.sorted, base: base + list.base });
+      }
+    }
   }
-  const listing = (kind: 'violations' | 'others'): Listing =>
-    first[kind].length + again[kind].length === 0
-      ? []
-      : [{ sorted: sortedOf(first[kind], ranks[kind]), base: 0 }, ...again[kind]];
-  return { violations: listing('violations'), others: listing('others') };
+
+  return {
+    add,
+    lists() {
+      const listing = (kind: Kind): Listing =>
+        first[kind].length + more[kind].length === 0
+          ? []
+          : [{ sorted: sortedOf(first[kind], ranks[kind]), base: 0 }, ...more[kind]];
+      return { violations: listing('violations'), others: listing('others') };
+    },
+  };
+}
+
+/** The results of the runs whose reports are `reports`, as {@link runResults} gives them. */
+export function reported(
+  reports: readonly EngineReport[],
+  subject: string | undefined,
+): { readonly violations: Listing; readonly others: Listing } {
+  const results = runResults(subject);
+  for (const report of reports) results.add(report);
+  return results.lists();
+}
+
+// A block: what walk() lists from a validation, made once, for a validation that the walks of
+// more than one validation of a root shape can reach. After the validation's own results, its
+// items, in the order of the walk, each with the number of results before it: a validation whose
+// own results the walk lists, or a block that it lists whole. `size` counts the results.
+interface Block {
+  readonly validation: Validation;
+  readonly items: readonly { readonly one: Validation | Block; readonly offset: number }[];
+  readonly size: number;
+}
+const isBlock = (one: Validation | Block): one is Block => 'items' in one;
+
+// Numbers in ranges: sorted, apart, each from `starts[i]` to `ends[i]`.
+interface Ranges {
+  readonly starts: readonly number[];
+  readonly ends: readonly number[];
+}
+// The first range of `ranges` that ends at `number` or after it.
+function rangeFrom(ranges: Ranges, number: number): number {
+  let low = 0,
+    high = ranges.ends.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (ranges.ends[middle]! < number) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+const holds = (ranges: Ranges, number: number) => {
+  const i = rangeFrom(ranges, number);
+  return i < ranges.starts.length && ranges.starts[i]! <= number;
+};
+function overlap(a: Ranges, b: Ranges): boolean {
+  const [few, many] = a.starts.length <= b.starts.length ? [a, b] : [b, a];
+  for (let i = 0; i < few.starts.length; i++) {
+    const j = rangeFrom(many, few.starts[i]!);
+    if (j < many.starts.length && many.starts[j]! <= few.ends[i]!) return true;
+  }
+  return false;
+}
+// The numbers of all of `lists`, as ranges.
+function union(lists: readonly Ranges[]): Ranges {
+  const all: [number, number][] = [];
+  for (const ranges of lists)
+    for (let i = 0; i < ranges.starts.length; i++) all.push([ranges.starts[i]!, ranges.ends[i]!]);
+  all.sort((x, y) => x[0] - y[0]);
+  const starts: number[] = [],
+    ends: number[] = [];
+  for (const [start, end] of all)
+    if (ends.length > 0 && start <= ends.at(-1)! + 1)
+      ends[ends.length - 1] = Math.max(ends.at(-1)!, end);
+    else starts.push(start), ends.push(end);
+  return { starts, ends };
+}
+
+/**
+ * The walks of a run's validations of root shapes, as walk() goes from each, and the blocks that
+ * they share. Two walks reach one validation only through one that is a part of more than one (a
+ * merge), or one that an earlier walk listed. A walk lists such a validation as its block when it
+ * has listed nothing that the block holds, and does not go into it; else by its own results. It
+ * finds that out by numbers: a walk from the roots numbers each validation after those that it
+ * reaches first, so that what a validation reaches has the numbers of a few ranges (rangesOf),
+ * and a walk keeps the ranges of what it has listed of the shared validations.
+ */
+function walksOf(
+  roots: readonly Validation[],
+  size: (validation: Validation) => number,
+  own: (results: readonly EngineResult[]) => Record<Kind, Sorted>,
+) {
+  // The number of validations of which each is a part. And a number for each: a walk from the
+  // roots numbers a validation once it has numbered its parts, so that what it numbers from the
+  // moment it meets a validation until it numbers that one is reached by that one. Those have the
+  // numbers from `firsts` of its number on to its number.
+  const parents = new Map<Validation, number>();
+  const numbers = new Map<Validation, number>();
+  const firsts: number[] = [];
+  let count = 0;
+  for (const root of roots) {
+    if (numbers.has(root)) continue;
+    // A validation that the walk has met and not numbered reaches the one on top of `next`, so it
+    // is not a part of that one (no shape reaches itself).
+    const next = [{ one: root, part: 0, first: count }];
+    while (next.length > 0) {
+      const top = next.at(-1)!;
+      const part = top.one.parts[top.part++];
+      if (part) {
+        parents.set(part, (parents.get(part) ?? 0) + 1);
+        if (!numbers.has(part)) next.push({ one: part, part: 0, first: count });
+        continue;
+      }
+      next.pop();
+      firsts.push(top.first);
+      numbers.set(top.one, count++);
+    }
+  }
+  const merge = (one: Validation) => (parents.get(one) ?? 0) > 1;
+  const numberOf = (one: Validation) => numbers.get(one)!;
+
+  // The numbers of what each validation reaches, itself included, as ranges: its own and those of
+  // its parts, after those of its parts.
+  const reaches = new Map<Validation, Ranges>();
+  function rangesOf(start: Validation): Ranges {
+    const next = [start];
+    while (next.length > 0) {
+      const one = next.at(-1)!;
+      if (reaches.has(one)) {
+        next.pop();
+        continue;
+      }
+      const waiting = next.length;
+      for (const part of one.parts) if (!reaches.has(part)) next.push(part);
+      if (next.length > waiting) continue;
+      next.pop();
+      const number = numberOf(one);
+      reaches.set(
+        one,
+        union([
+          { starts: [firsts[number]!], ends: [number] },
+          ...one.parts.map((part) => reaches.get(part)!),
+        ]),
+      );
+    }
+    return reaches.get(start)!;
+  }
+
+  // The blocks, each made once, and the number of blocks and walks that refer to each.
+  const blocks = new Map<Validation, Block>();
+  const references = new Map<Block, number>();
+
+  // The block of `start`, after those of every validation that it reaches, each after those of its
+  // parts.
+  function blockOf(start: Validation): Block {
+    const next = [start];
+    while (next.length > 0) {
+      const one = next.at(-1)!;
+      if (blocks.has(one)) {
+        next.pop();
+        continue;
+      }
+      const waiting = next.length;
+      for (const part of one.parts) if (!blocks.has(part)) next.push(part);
+      if (next.length > waiting) continue;
+      next.pop();
+      const items: { one: Validation | Block; offset: number }[] = [];
+      let total = size(one);
+      list(
+        one.parts,
+        (part) => blocks.get(part),
+        (item) => {
+          items.push({ one: item, offset: total });
+          total += isBlock(item) ? item.size : size(item);
+        },
+      );
+      blocks.set(one, { validation: one, items, size: total });
+    }
+    return blocks.get(start)!;
+  }
+
+  /**
+   * Lists what a walk from the validations `from`, in their order, meets, as walk() does: each
+   * validation once, by its own results. A validation that `blockFor` gives a block for is listed
+   * as that block instead, when the walk has listed nothing that the block holds, and the walk does
+   * not go into it.
+   */
+  function list(
+    from: readonly Validation[],
+    blockFor: (one: Validation) => Block | undefined,
+    take: (one: Validation | Block) => void,
+  ): void {
+    const next: Validation[] = [];
+    for (let i = from.length - 1; i >= 0; i--) next.push(from[i]!);
+    const listed = new Set<Validation>();
+    // The numbers of what the walk has listed of the validations that have blocks, as ranges, once
+    // it meets a second one: until then, the first block that it took. A validation without a block
+    // is a part of one validation at most, so a block that holds it holds the one before it too, and
+    // so on up to one that has a block, whose number the ranges keep: the validation where the walk
+    // began reaches the block, so the block does not hold it.
+    let first: Validation | undefined;
+    let seen: Ranges | undefined;
+    const takeBlock = (block: Block) => {
+      references.set(block, (references.get(block) ?? 0) + 1);
+      take(block);
+    };
+    while (next.length > 0) {
+      const one = next.pop()!;
+      if (listed.has(one)) continue;
+      const block = blockFor(one);
+      if (block) {
+        if (!first) {
+          first = one;
+          takeBlock(block);
+          continue;
+        }
+        seen ??= rangesOf(first);
+        const number = numberOf(one);
+        if (holds(seen, number)) continue;
+        const reach = rangesOf(one);
+        const taken = !overlap(reach, seen);
+        seen = union([seen, taken ? reach : { starts: [number], ends: [number] }]);
+        if (taken) {
+          takeBlock(block);
+          continue;
+        }
+      }
+      listed.add(one);
+      take(one);
+      for (let i = one.parts.length - 1; i >= 0; i--) next.push(one.parts[i]!);
+    }
+  }
+
+  // The results of a block, by kind, with their ranks from the block's first result on, in the
+  // order of the report, as they are read: a merge of the own results of the validations that it
+  // lists and of the blocks that it holds. A block that only one block or walk refers to is taken
+  // into it; any other has a merge of its own, made before those of the blocks that hold it.
+  const merged = new Map<Block, Record<Kind, List | undefined>>();
+  function mergeOf(top: Block): Record<Kind, List | undefined> {
+    const next = [top];
+    while (next.length > 0) {
+      const block = next.at(-1)!;
+      if (merged.has(block)) {
+        next.pop();
+        continue;
+      }
+      const waiting = next.length;
+      const lists = { violations: [] as List[], others: [] as List[] };
+      const ownOf = ({ results }: Validation, base: number) => {
+        if (results.length === 0) return;
+        const sorted = own(results);
+        for (const kind of KINDS)
+          if (sorted[kind].size > 0) lists[kind].push({ sorted: sorted[kind], base });
+      };
+      const inner: [Block, number][] = [[block, 0]];
+      while (inner.length > 0) {
+        const [one, base] = inner.pop()!;
+        ownOf(one.validation, base);
+        for (const { one: item, offset } of one.items) {
+          if (!isBlock(item)) ownOf(item, base + offset);
+          else if ((references.get(item) ?? 0) < 2) inner.push([item, base + offset]);
+          else {
+            const merge = merged.get(item);
+            if (!merge) next.push(item);
+            else
+              for (const kind of KINDS) {
+                const list = merge[kind];
+                if (list)
+                  lists[kind].push({ sorted: list.sorted, base: base + offset + list.base });
+              }
+          }
+        }
+      }
+      if (next.length > waiting) continue;
+      next.pop();
+      // A merge of one list is that list.
+      const of = (kind: Kind): List | undefined =>
+        lists[kind].length < 2 ? lists[kind][0] : { sorted: new Merge(lists[kind]), base: 0 };
+      merged.set(block, { violations: of('violations'), others: of('others') });
+    }
+    return merged.get(top)!;
+  }
+
+  return {
+    list,
+    mergeOf,
+    /**
+     * The block of a validation that the walk of an earlier root listed, that is a merge, or that
+     * one of those reaches: the walks of more than one root can reach it.
+     */
+    shared:
+      (old: ReadonlySet<Validation>) =>
+      (one: Validation): Block | undefined =>
+        blocks.get(one) ?? (old.has(one) || merge(one) ? blockOf(one) : undefined),
+  };
 }

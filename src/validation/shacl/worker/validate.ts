@@ -4,7 +4,6 @@ import {
   type CompiledConstraint,
   type ConstraintContext,
   type EngineContext,
-  type EngineReport,
   type EngineShape,
   type EngineValidator,
   factory,
@@ -26,7 +25,7 @@ import {
   endReport,
   keep,
   nameOf,
-  reported,
+  runResults,
   setDetails,
   settle,
   sha256,
@@ -407,19 +406,19 @@ export async function validate(
     const counts = (t: Term) =>
       (!subject || nameOf(t) === subject) && (!focusSet || focusSet.has(keyOf(t)));
     const appliedShapeIds: string[] = [];
-    // The reports of the runs: one for all shapes, or one for each shape.
-    const runReports: EngineReport[] = [];
+    // The results of the runs, one for all shapes or one for each shape, each taken when it ends,
+    // so that a run keeps only what the report reads. For one subject (the resolved route), the
+    // report and its verdicts are those of that subject.
+    const results = runResults(subject);
     for (const shape of [...validator.shapes.values()]) {
       const targets = (await shape.resolveTargets(targetContext)).terms.filter(counts);
       if (shape.deactivated || targets.length === 0) continue;
       appliedShapeIds.push(nameOf(shape.ptr.term));
       if (focusSet)
-        runReports.push(await validator.validate({ dataset: data, terms: targets }, [shape.ptr]));
+        results.add(await validator.validate({ dataset: data, terms: targets }, [shape.ptr]));
     }
-    if (!focusSet) runReports.push(await validator.validate({ dataset: data }));
-    // For one subject (the resolved route), the report and its verdicts are those of that
-    // subject.
-    const { violations, others } = reported(runReports, subject);
+    if (!focusSet) results.add(await validator.validate({ dataset: data }));
+    const { violations, others } = results.lists();
     // Violations first: the report keeps what blocks a write when it has to leave results out.
     const budget = budgetOf(maxResults);
     const errors = keep(violations, budget);

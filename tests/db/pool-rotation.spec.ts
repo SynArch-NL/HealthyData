@@ -324,6 +324,38 @@ describe('database pool rotation on a renewed client certificate', () => {
     await waitFor(() => fake.pools[0]!.ended);
   });
 
+  it('logs replaced files that cannot connect again when they return after the files in use were restored', async () => {
+    const refused = () => {
+      fake.FakePool.failNextQuery = new Error('certificate authentication failed for user "onedb"');
+    };
+
+    // The renewed files load, but PostgreSQL refuses them: one line.
+    install(renewed);
+    refused();
+    expect(await service.reload()).toBe(false);
+    expect(errors).toHaveBeenCalledTimes(1);
+    // Tried again while they stay, and not logged again.
+    refused();
+    expect(await service.reload()).toBe(false);
+    expect(errors).toHaveBeenCalledTimes(1);
+    // The files in use written back: nothing to try and nothing to log.
+    install(first);
+    expect(await service.reload()).toBe(false);
+    expect(errors).toHaveBeenCalledTimes(1);
+    // The same renewed files once more, still refused: logged again.
+    install(renewed);
+    refused();
+    expect(await service.reload()).toBe(false);
+    expect(errors).toHaveBeenCalledTimes(2);
+    for (const [line] of errors.mock.calls) {
+      expect(String(line)).toContain('Cannot connect with the replaced database TLS files');
+    }
+    // Each pool built for them is ended; the first one serves.
+    expect(fake.pools).toHaveLength(4);
+    await waitFor(() => fake.pools.slice(1).every((pool) => pool.ended));
+    expect(fake.pools[0]!.ended).toBe(false);
+  });
+
   it('notices a renewal by itself', async () => {
     install(renewed);
     await waitFor(() => fake.pools.length === 2 && fake.pools[0]!.ended);

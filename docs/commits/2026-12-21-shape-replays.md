@@ -33,7 +33,7 @@ What changes for a dataset:
   - `tests/validation/rdf-list.spec.ts`: the check of the shapes takes a `sh:or` of 130,000 members, more than a call takes arguments.
   - `tests/validation/repetition-paths.spec.ts`: the reports of HD's step and of grapoi's are now those of SHACL Core on every seed, where they could miss results before; the hand case gives both results for both steps.
   - `tests/validation/engine-fields.spec.ts` checks the new engine fields on the engine's own objects, and that a child context has a report of its own, the run's `processed` and the same id; `tests/source-rules.spec.ts` lists the engine module that the worker now loads.
-- Documents: [ADR 0006](../architecture/adr-0006-deviations-from-shacl-core.md) (the replaced validation, its consequences and the options not chosen; status and its row in the index) and `AGENTS.md` (#76 is no longer a known difference of the modes).
+- Documents: [ADR 0006](../architecture/adr-0006-deviations-from-shacl-core.md) (the replaced validation, its consequences and the options not chosen; status and its row in the index), [ADR 0004](../architecture/adr-0004-refuse-disjoint-qualified-value-shapes.md) (amended: the refusal stays after #102; status and its row in the index), `docs/api/api-layer.md` (the refusal no longer waits for #102) and `AGENTS.md` (#76 is no longer a known difference of the modes).
 
 ## Verification
 

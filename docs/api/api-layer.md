@@ -429,9 +429,8 @@ Shapes are ordinary triples in the same store as the data, written through the s
 - `sh:pattern` runs as a JavaScript regular expression, not in the XPath dialect that SHACL names. Character class subtraction and the classes `\i` and `\c` do not exist, and `\p{Lu}` is not a Unicode class, because the `u` flag is not accepted. `sh:flags` takes only `i`, `m` and `s`. A pattern that can take exponential time on some values is refused with `InvalidShapesGraph`: one in which a part that repeats (`*`, `+`, `{2,}`, `{25}`) holds a quantifier whose count varies (`*`, `+`, `?`, `{1,3}`), as `^(a+)+$` and `^(a?){25}a{25}$` do; one with more than 25 varying quantifiers; and one with syntax the check cannot read, such as lookbehind. An optional part and a fixed count are fine: `^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$` and `^[1-9][0-9]{3}( ?[A-Z]{2})?$` are accepted. The check is a heuristic. It also refuses `^[a-z]+(-[a-z]+)*$`, which runs in linear time; `^[a-z](-[a-z]|[a-z])*$` matches the same values and is accepted. It lets `^(a|a)*$` and polynomial patterns such as `.*.*=.*` through, which the mutation timeout then bounds ([ADR 0006](../architecture/adr-0006-deviations-from-shacl-core.md)).
 
 SPARQL, scripts, AF, imports and recursive shapes are rejected, and so is
-`sh:qualifiedValueShapesDisjoint true` until the engine counts disjoint qualified values correctly
-([ADR 0004](../architecture/adr-0004-refuse-disjoint-qualified-value-shapes.md),
-[#102](https://github.com/SynArch-NL/HealthyData/issues/102)). So are a property path that nests path operators, `sh:flags` other than `i`, `m` and `s`,
+`sh:qualifiedValueShapesDisjoint true`
+([ADR 0004](../architecture/adr-0004-refuse-disjoint-qualified-value-shapes.md)). So are a property path that nests path operators, `sh:flags` other than `i`, `m` and `s`,
 a `sh:pattern` that can backtrack exponentially, and a `sh:languageIn` member with an upper-case letter or the
 wildcard `*`, where the engine's verdict would be wrong or costly
 ([ADR 0006](../architecture/adr-0006-deviations-from-shacl-core.md); see the rules above

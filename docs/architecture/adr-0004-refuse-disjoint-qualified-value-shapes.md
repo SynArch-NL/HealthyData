@@ -1,6 +1,6 @@
 # ADR 0004: HD refuses `sh:qualifiedValueShapesDisjoint true` until the engine counts it correctly
 
-- Status: accepted (2026-11-15)
+- Status: accepted (2026-11-15; amended 2026-12-22: the refusal stays after #102)
 - Date: 2026-11-15
 - Related: [#91](https://github.com/SynArch-NL/HealthyData/issues/91), [#102](https://github.com/SynArch-NL/HealthyData/issues/102), [#76](https://github.com/SynArch-NL/HealthyData/issues/76), `src/validation/shacl/worker/shapes.ts` (`checkShapes`), `docs/commits/2026-11-15-shacl-engine-1.1.3.md`
 
@@ -15,6 +15,8 @@ The known consumers' shapes do not use the construct.
 ## Decision
 
 The SHACL worker refuses a shapes graph in which `sh:qualifiedValueShapesDisjoint` is `true` (or `"1"^^xsd:boolean`) with `InvalidShapesGraph` (400), wherever the triple occurs in the shapes graph. `false` is accepted as before. `/validation/capabilities` lists `sh:qualifiedValueShapesDisjoint true` as unsupported. The refusal ends when shacl-engine counts disjoint qualified values correctly: #102 accepts the construct again, and a new decision supersedes this one.
+
+*Amended 2026-12-22:* the SHACL worker now gives every validation that reaches a shape again all of its results ([#102](https://github.com/SynArch-NL/HealthyData/issues/102), [ADR 0006](adr-0006-deviations-from-shacl-core.md)), which also closes the other forms of the cache under "Consequences". The owner decided to keep refusing `sh:qualifiedValueShapesDisjoint true`, because supporting it needs a design of its own: the refusal no longer ends with #102, and a new decision would supersede this one.
 
 ## Consequences
 

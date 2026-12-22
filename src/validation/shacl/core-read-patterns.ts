@@ -38,7 +38,10 @@ export interface ReadPattern {
 
 /** What validating a focus node can read, derived from the shapes (see {@link analyzeShapes}). */
 export interface ReadModel {
-  /** False when a shape can read without bound or uses a construct the analysis does not cover. */
+  /**
+   * False when a shape can read without bound or uses a construct the analysis does not cover, or
+   * when the analysis exceeds its bound ({@link READ_ANALYSIS_MAX_WORK}).
+   */
   readonly incremental: boolean;
   readonly reason?: string;
   readonly patterns: readonly ReadPattern[];
@@ -47,6 +50,14 @@ export interface ReadModel {
 }
 
 class Unbounded extends Error {}
+
+/**
+ * The most work that {@link analyzeShapes} does before it gives up and the shapes validate in full
+ * (#77). Each step sequence and read pattern that it builds counts one unit plus its path steps.
+ * Each time it collects a shape at a node counts one unit plus the path steps to the node, the
+ * triples of the shape and the shapes that it is nested in.
+ */
+export const READ_ANALYSIS_MAX_WORK = 100_000;
 
 /** The path operators that the analysis follows as a step: those the description reads as one. */
 type StepOperator = {
@@ -84,7 +95,8 @@ const UNBOUNDED_STEPS = parametersThatRead('unbounded path step');
  * only through `rdf:type`. The term kind of a node does not depend on its own triples: the worker
  * turns only the RDF lists and paths of the shapes into blank nodes, and those are part of the
  * shape triples. A SHACL parameter that the description does not have ends the analysis, as a
- * malformed list does: the worker refuses both.
+ * malformed list does: the worker refuses both. It collects a shape once per node that it applies
+ * at, and gives up when its work exceeds {@link READ_ANALYSIS_MAX_WORK}.
  */
 export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
   const bySubject = new Map<string, CoreTriple[]>();
@@ -115,12 +127,27 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
   };
   const listOf = (node: string) => list({ type: 'iri', value: node });
 
+  let work = 0;
+  /** Counts one unit of work plus `size`, and gives up above the bound. */
+  const spend = (size: number) => {
+    work += 1 + size;
+    if (work > READ_ANALYSIS_MAX_WORK)
+      throw new Unbounded(
+        `the read analysis exceeds its bound of ${READ_ANALYSIS_MAX_WORK} units of work`,
+      );
+  };
+  /** A step sequence of a path, made of `parts`, counted before it is built. */
+  const sequence = (...parts: (readonly PathStep[])[]): PathStep[] => {
+    spend(parts.reduce((length, part) => length + part.length, 0));
+    return parts.flat();
+  };
+
   /** The step sequences of each path step operator, from its operand. */
   const steps: Record<StepOperator, (operand: CoreTerm, inverse: boolean) => PathStep[][]> = {
     alternativePath: (operand, inverse) =>
       list(operand).flatMap((member) => branches(member, inverse)),
     inversePath: (operand, inverse) => branches(operand.value, !inverse),
-    zeroOrOnePath: (operand, inverse) => [[], ...branches(operand.value, inverse)],
+    zeroOrOnePath: (operand, inverse) => [sequence(), ...branches(operand.value, inverse)],
   };
   /** The step sequences that a path can take; every alternative is one sequence. */
   const branches = (path: string, inverse: boolean): PathStep[][] => {
@@ -130,7 +157,7 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
       const members = listOf(path);
       for (const member of inverse ? [...members].reverse() : members) {
         const next = branches(member, inverse);
-        result = result.flatMap((prefix) => next.map((branch) => [...prefix, ...branch]));
+        result = result.flatMap((prefix) => next.map((branch) => sequence(prefix, branch)));
       }
       return result;
     }
@@ -141,22 +168,32 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
     if (definitions.some((t) => UNBOUNDED_STEPS.includes(t.predicate.value))) {
       throw new Unbounded('a path of unbounded length');
     }
-    return [[{ predicate: path, inverse }]];
+    return [sequence([{ predicate: path, inverse }])];
   };
 
   const patterns = new Map<string, ReadPattern>();
   const add = (steps: readonly PathStep[], predicate: string | undefined, inverse: boolean) => {
+    spend(steps.length);
     const pattern = { steps: [...steps], predicate, inverse };
     patterns.set(JSON.stringify(pattern), pattern);
   };
   const listMembersOf = (shape: string, predicates: readonly string[]) =>
     predicates.flatMap((predicate) => terms(shape, predicate).flatMap((head) => list(head)));
 
+  /** The shapes collected, each with the steps to the node that it applies at. */
+  const collected = new Set<string>();
   /** The reads of a shape applied to the node that `prefix` reaches. Shapes are not recursive. */
   const collect = (shape: string, prefix: readonly PathStep[], stack: ReadonlySet<string>) => {
     if (stack.has(shape)) throw new Unbounded('a recursive shape');
-    const inner = new Set([...stack, shape]);
     const constraints = bySubject.get(shape) ?? [];
+    spend(prefix.length + constraints.length + stack.size);
+    // What a shape reads at a node follows from the shape and the steps to the node alone, so a
+    // shape reached again at the same node, along another route or by another parameter, adds
+    // nothing. Without this, such a shape at every level doubles the work per level.
+    const node = JSON.stringify([shape, prefix]);
+    if (collected.has(node)) return;
+    collected.add(node);
+    const inner = new Set([...stack, shape]);
     for (const triple of constraints) {
       const predicate = triple.predicate.value;
       if (!predicate.startsWith(SH)) continue;

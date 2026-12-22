@@ -12,8 +12,8 @@ import { ValidateSubjectAgainstShapeDto } from '../src/api/validation/validation
 import { testConfig } from './test-config.helper';
 
 // #251: the pipe counts the arrays of a body against their maxima before the ValidationPipe
-// validates their items. The e2e side, that the ValidationPipe never gets such a body, is in
-// tests/request-bounds.e2e-spec.ts.
+// validates their items, and then refuses an array where a DTO declares an object. The e2e side,
+// that the ValidationPipe never gets such a body, is in tests/request-bounds.e2e-spec.ts.
 
 const pipe = new RequestMaximaPipe(
   testConfig({
@@ -96,14 +96,37 @@ describe('RequestMaximaPipe', () => {
   });
 
   it('passes a body within its maxima on as it is, for the ValidationPipe', () => {
+    const objects = (count: number) => Array.from({ length: count }, () => ({}));
     const within: [Metatype, unknown][] = [
-      [CreateTripleBatchDto, { items: unread(3) }],
-      [CreateTripleBatchDto, { mode: 'best-effort', items: unread(2) }],
-      [TripleTransactionDto, { insert: unread(3), deleteTripleIds: unread(2) }],
-      [SubjectGraphSearchDto, { patterns: [{ objects: unread(2) }, { objects: unread(1) }] }],
-      [ValidateSubjectAgainstShapeDto, { shape: { properties: [{ in: unread(3) }, {}] } }],
+      [CreateTripleBatchDto, { items: objects(3) }],
+      [CreateTripleBatchDto, { mode: 'best-effort', items: objects(2) }],
+      // Not a DTO's array: its elements are not read.
+      [TripleTransactionDto, { insert: objects(3), deleteTripleIds: unread(2) }],
+      [SubjectGraphSearchDto, { patterns: [{ objects: objects(2) }, { objects: objects(1) }] }],
+      [ValidateSubjectAgainstShapeDto, { shape: { properties: [{ in: objects(3) }, {}] } }],
     ];
     for (const [metatype, value] of within) expect(body(metatype, value)).toBe(value);
+  });
+
+  it('refuses an array where a DTO of a body within its maxima declares an object', () => {
+    // tests/request-body-shape.spec.ts checks every place; here, that the pipe looks for one.
+    const cases: [Metatype, unknown, string][] = [
+      [CreateTripleDto, { subject: [{}] }, 'subject must be an object'],
+      [CreateTripleBatchDto, { items: [{}, [{}]] }, 'items.1 must be an object'],
+      [
+        SubjectGraphSearchDto,
+        { patterns: [[1, 2, 3, 4], { objects: 'four' }] },
+        'patterns.0 must be an object',
+      ],
+      [
+        ValidateSubjectAgainstShapeDto,
+        { shape: [{ properties: unread() }] },
+        'shape must be an object',
+      ],
+    ];
+    for (const [metatype, value, message] of cases) {
+      expect(() => body(metatype, value), message).toThrow(new BadRequestException(message));
+    }
   });
 
   it('leaves what is not an array of a known body to the ValidationPipe', () => {
@@ -113,11 +136,10 @@ describe('RequestMaximaPipe', () => {
       [CreateTripleBatchDto, [1, 2, 3, 4]],
       [CreateTripleBatchDto, { items: { length: 4 } }],
       [TripleTransactionDto, { insert: 'four', deleteTripleIds: null }],
-      [SubjectGraphSearchDto, { patterns: [[1, 2, 3, 4], { objects: 'four' }] }],
-      [ValidateSubjectAgainstShapeDto, { shape: [{ properties: unread() }] }],
+      [SubjectGraphSearchDto, { patterns: [1, { objects: 'four' }] }],
       [ValidateSubjectAgainstShapeDto, { shape: { properties: [null, { in: { length: 4 } }] } }],
       // An unknown mode has the maximum of every batch; the ValidationPipe refuses the mode.
-      [CreateTripleBatchDto, { mode: 'some-mode', items: unread(3) }],
+      [CreateTripleBatchDto, { mode: 'some-mode', items: [{}, {}, {}] }],
       // A body of another DTO.
       [CreateTripleDto, { items: unread() }],
     ];

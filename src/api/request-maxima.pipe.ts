@@ -1,7 +1,14 @@
-import { type ArgumentMetadata, Inject, Injectable, type PipeTransform } from '@nestjs/common';
+import {
+  type ArgumentMetadata,
+  BadRequestException,
+  Inject,
+  Injectable,
+  type PipeTransform,
+} from '@nestjs/common';
 
 import { APP_CONFIG } from '../config/config.constants';
 import type { AppConfig } from '../config/env.schema';
+import { arrayWhereObjectDeclared } from './request-body-shape';
 import {
   CreateTripleBatchDto,
   SubjectGraphSearchDto,
@@ -28,6 +35,11 @@ import { assertShapeMaxima } from './validation/validation.request-mapper';
  * empty and is left to the ValidationPipe, as is an invalid `mode`, which only the maximum of every
  * batch bounds. The checks read the lengths of the arrays and no element beyond the bounded ones
  * whose arrays count together (the patterns of a search, the properties of a JSON shape).
+ *
+ * Within the maxima, the pipe then checks that the fields of the body have the shape that its DTOs
+ * declare before it is validated: it refuses with `400` an array where a DTO declares an object
+ * (`arrayWhereObjectDeclared`), with its path as the ValidationPipe names a field
+ * (`items.0 must be an object`).
  *
  * A global pipe of the application (`APP_PIPE`): Nest runs those before the pipes that
  * `configureHttpApp` adds, the ValidationPipe among them.
@@ -65,6 +77,11 @@ export class RequestMaximaPipe implements PipeTransform<unknown, unknown> {
         });
         break;
     }
+    const refusal =
+      typeof metadata.metatype === 'function'
+        ? arrayWhereObjectDeclared(value, metadata.metatype)
+        : undefined;
+    if (refusal !== undefined) throw new BadRequestException(refusal);
     return value;
   }
 }

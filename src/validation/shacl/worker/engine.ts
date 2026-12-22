@@ -158,8 +158,15 @@ export interface ConstraintContext {
   readonly valueOrNode: NodePtr;
   /** The report that a result of the constraint goes to: the last of its results, after a test. */
   readonly report: EngineReport;
-  /** The same context at another focus node, as a constraint validates a node against a shape. */
-  create(options: { readonly focusNode: NodePtr; readonly value?: NodePtr }): EngineContext;
+  /**
+   * The same context at another focus node, as a constraint validates a node against a shape;
+   * with `valuePaths`, without the paths by which the context reached its value.
+   */
+  create(options: {
+    readonly focusNode: NodePtr;
+    readonly value?: NodePtr;
+    readonly valuePaths?: readonly never[];
+  }): EngineContext;
   /** Adds a result when `success` is false; without a value, the result has the context's. */
   test(
     success: boolean,

@@ -100,9 +100,12 @@ function shapesOf(shape: EngineShape, name: string, lists = false): EngineShape[
 }
 
 // The validation of `shape` at the value or focus node of a constraint's context, as the engine's
-// constraints validate one: with the paths of the value of the context.
+// constraints validate one, but without the paths by which the context reached it: the results of
+// the shape at a node do not depend on them, so every context that validates the shape there shares
+// one validation in a run. The engine's results keep those paths only for what a report covers,
+// which HD does not read.
 const atValue = (shape: EngineShape, context: ConstraintContext) =>
-  validationOf(shape, context.create({ focusNode: context.valueOrNode }));
+  validationOf(shape, context.create({ focusNode: context.valueOrNode, valuePaths: [] }));
 
 // A test of a constraint, whose result, when it fails, has the distinct results of `validations`
 // as its details.
@@ -207,7 +210,7 @@ function compileQualifiedValueShape(shape: EngineShape): CompiledConstraint {
     property: async (context) => {
       const validations = await Promise.all(
         Array.from(context.values, (value) =>
-          validationOf(valueShape!, context.create({ focusNode: value, value })),
+          validationOf(valueShape!, context.create({ focusNode: value, value, valuePaths: [] })),
         ),
       );
       const number = validations.filter((validation) => validation.conforms).length;

@@ -225,7 +225,9 @@ describe("the worker's constraints that validate a value against shapes", () => 
   // F focus nodes share one value v, where a qualified value shape ex:Q fails with K results of its
   // nested property shape. ex:Q is validated at v once, and a context that reaches it again gets its
   // results by reference: the reports hold its K results once, and a count that fails holds one
-  // result, whose details are made only when the report reads them.
+  // result, whose details are made only when the report reads them. A constraint validates a shape
+  // at a node without the paths by which its context reached the node, so the focus nodes share
+  // the validation also under sh:node and the logical constraints of a property shape.
   it('hold the results of a shape that the contexts reach again once', async () => {
     const F = 30,
       K = 20;
@@ -248,6 +250,16 @@ describe("the worker's constraints that validate a value against shapes", () => 
     ]) {
       let turtle = `ex:I sh:nodeKind sh:IRI. ex:Q sh:property ex:X. ex:Q2 sh:property ex:X. ex:X sh:path ex:r; sh:datatype ex:Integer. ex:S0 sh:targetNode ex:v; sh:property ex:X. `;
       for (let k = 0; k < F; k++) turtle += `ex:S${k + 1} sh:targetNode ex:v; ${constraint}. `;
+      for (let k = 0; k < K; k++) turtle += `ex:v ex:r "v${k}". `;
+      expect({ constraint, held: await held(quads(turtle)) }).toEqual({
+        constraint,
+        held: K + F,
+      });
+    }
+    // So in a property shape, whose focus nodes reach the value by paths of their own.
+    for (const constraint of ['sh:node ex:Q', 'sh:or (ex:Q ex:Q2)', 'sh:xone (ex:Q ex:Q2)']) {
+      let turtle = `ex:Q sh:property ex:X. ex:Q2 sh:property ex:X. ex:X sh:path ex:r; sh:datatype ex:Integer. ex:S sh:targetClass ex:A; sh:property [sh:path ex:p; ${constraint}]. `;
+      for (let k = 0; k < F; k++) turtle += `ex:a${k} a ex:A; ex:p ex:v. `;
       for (let k = 0; k < K; k++) turtle += `ex:v ex:r "v${k}". `;
       expect({ constraint, held: await held(quads(turtle)) }).toEqual({
         constraint,

@@ -222,19 +222,20 @@ describe('the lists of a report', () => {
     expect(lists).toBeGreaterThan(3000);
   }, 60_000);
 
-  // R validations of root shapes reach one validation P, which reaches K validations with a result
-  // each. The report lists P once: what it reads of P and of the validations below it, and the
-  // lists that it builds for them, do not grow with R.
+  // R validations of root shapes reach one validation P, which reaches 50 validations with a result
+  // each; or two, P and P2, which both reach those 50. The report lists P once: what it reads of
+  // the validations that the roots share, and the lists that it builds for them, do not grow with
+  // R. A walk that has taken P lists of P2 only P2 itself, as the walk before it did.
   it('list a validation that the validations of many root shapes reach once', () => {
-    const counted = (R: number) => {
-      let read = 0;
+    const counted = (R: number, two: boolean) => {
+      const read = { results: 0, parts: 0 };
       const counting = (one: Validation): Validation => ({
         get results() {
-          read++;
+          read.results++;
           return one.results;
         },
         get parts() {
-          read++;
+          read.parts++;
           return one.parts;
         },
         at: one.at,
@@ -243,19 +244,25 @@ describe('the lists of a report', () => {
       const below = Array.from({ length: 50 }, (_, k) =>
         counting(validation([result('v' + k, 'Q', 'x', false)], [])),
       );
-      const shared = counting(validation([], below));
+      const shared = [counting(validation([], below))];
+      if (two) shared.push(counting(validation([], below)));
       const engineReport = { results: [] } as unknown as EngineReport;
       for (let i = 0; i < R; i++)
-        share(engineReport, validation([result('a', 'R' + i, 'x', true)], [shared]));
+        share(engineReport, validation([result('a', 'R' + i, 'x', true)], shared));
       const listing = reported([engineReport], undefined);
       expect([...inOrder(listing.others)]).toHaveLength(50 * R);
       report.endReport();
       return { read, lists: listing.others.length };
     };
-    const few = counted(4),
-      many = counted(40);
-    expect(many.read).toBe(few.read);
+    const few = counted(4, false),
+      many = counted(40, false);
+    expect(many.read).toEqual(few.read);
     expect(many.lists).toBeLessThanOrEqual(41);
+    // P2's own results are read once for each root, as they are listed for each.
+    const fewTwo = counted(4, true),
+      manyTwo = counted(40, true);
+    expect(manyTwo.read).toEqual({ ...fewTwo.read, results: fewTwo.read.results + 36 });
+    expect(manyTwo.lists).toBeLessThanOrEqual(41);
   });
 
   // A result whose details hold 500 results, in a report of 10: the report reads 9 of them, and

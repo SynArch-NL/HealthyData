@@ -871,6 +871,19 @@ function union(lists: readonly Ranges[]): Ranges {
   return { starts, ends };
 }
 
+// The numbers that both `a` and `b` hold, as text.
+function common(a: Ranges, b: Ranges): string {
+  const text: string[] = [];
+  for (let i = 0, j = 0; i < a.starts.length && j < b.starts.length; ) {
+    const start = Math.max(a.starts[i]!, b.starts[j]!),
+      end = Math.min(a.ends[i]!, b.ends[j]!);
+    if (start <= end) text.push(start + '-' + end);
+    if (a.ends[i]! < b.ends[j]!) i++;
+    else j++;
+  }
+  return text.join(',');
+}
+
 /**
  * The walks of a run's validations of root shapes, as walk() goes from each, and the blocks that
  * they share. Two walks reach one validation only through one that is a part of more than one (a
@@ -944,6 +957,9 @@ function walksOf(
   // The blocks, each made once, and the number of blocks and walks that refer to each.
   const blocks = new Map<Validation, Block>();
   const references = new Map<Block, number>();
+  // What a walk lists from a validation whose block it does not take, by the numbers of what it
+  // has listed of what the validation reaches.
+  const rests = new Map<Validation, Map<string, readonly (Validation | Block)[]>>();
 
   // The block of `start`, after those of every validation that it reaches, each after those of its
   // parts.
@@ -978,50 +994,71 @@ function walksOf(
    * Lists what a walk from the validations `from`, in their order, meets, as walk() does: each
    * validation once, by its own results. A validation that `blockFor` gives a block for is listed
    * as that block instead, when the walk has listed nothing that the block holds, and the walk does
-   * not go into it.
+   * not go into it. Otherwise it lists from that validation what an earlier walk listed from it
+   * that had listed the same of what it reaches, which depends on nothing else. With `seen`, the
+   * numbers of what such a walk has listed, it lists from one validation for that walk.
    */
   function list(
     from: readonly Validation[],
     blockFor: (one: Validation) => Block | undefined,
     take: (one: Validation | Block) => void,
+    seen?: Ranges,
   ): void {
     const next: Validation[] = [];
     for (let i = from.length - 1; i >= 0; i--) next.push(from[i]!);
     const listed = new Set<Validation>();
+    // A walk that lists for an earlier one refers to no block itself: the walks that take what it
+    // lists do.
+    const again = !seen;
+    const taking = again
+      ? (item: Validation | Block) => {
+          if (isBlock(item)) references.set(item, (references.get(item) ?? 0) + 1);
+          take(item);
+        }
+      : take;
     // The numbers of what the walk has listed of the validations that have blocks, as ranges, once
     // it meets a second one: until then, the first block that it took. A validation without a block
     // is a part of one validation at most, so a block that holds it holds the one before it too, and
     // so on up to one that has a block, whose number the ranges keep: the validation where the walk
     // began reaches the block, so the block does not hold it.
     let first: Validation | undefined;
-    let seen: Ranges | undefined;
-    const takeBlock = (block: Block) => {
-      references.set(block, (references.get(block) ?? 0) + 1);
-      take(block);
-    };
     while (next.length > 0) {
       const one = next.pop()!;
       if (listed.has(one)) continue;
       const block = blockFor(one);
       if (block) {
-        if (!first) {
+        if (!first && !seen) {
           first = one;
-          takeBlock(block);
+          taking(block);
           continue;
         }
-        seen ??= rangesOf(first);
+        seen ??= rangesOf(first!);
         const number = numberOf(one);
         if (holds(seen, number)) continue;
         const reach = rangesOf(one);
-        const taken = !overlap(reach, seen);
-        seen = union([seen, taken ? reach : { starts: [number], ends: [number] }]);
-        if (taken) {
-          takeBlock(block);
+        if (!overlap(reach, seen)) {
+          seen = union([seen, reach]);
+          taking(block);
           continue;
         }
+        if (again) {
+          const key = common(seen, reach);
+          let rest = rests.get(one);
+          if (!rest) rests.set(one, (rest = new Map()));
+          let items = rest.get(key);
+          if (!items) {
+            const taken: (Validation | Block)[] = [];
+            list([one], blockFor, (item) => taken.push(item), seen);
+            rest.set(key, (items = taken));
+          }
+          for (const item of items) taking(item);
+          seen = union([seen, reach]);
+          continue;
+        }
+        seen = union([seen, { starts: [number], ends: [number] }]);
       }
       listed.add(one);
-      take(one);
+      taking(one);
       for (let i = one.parts.length - 1; i >= 0; i--) next.push(one.parts[i]!);
     }
   }

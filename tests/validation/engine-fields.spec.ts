@@ -29,6 +29,7 @@ import {
   type Term,
   toNT,
   Validator,
+  type ValuesContext,
 } from '../../src/validation/shacl/worker/engine';
 import { contextId } from '../../src/validation/shacl/worker/report';
 
@@ -101,6 +102,7 @@ const SHAPE = {
   deactivated: 'boolean?',
   message: 'array',
   shapeValidator: 'object',
+  validator: 'object',
   resolveTargets: 'function',
 } as const satisfies Record<keyof EngineShape, Field>;
 const SHAPE_VALIDATOR = {
@@ -131,8 +133,14 @@ const REPORT = {
 } as const satisfies Record<keyof EngineReport, Field>;
 const CONSTRAINT_CONTEXT = {
   valueOrNode: 'object',
+  report: 'object',
+  create: 'function',
   test: 'function',
 } as const satisfies Record<keyof ConstraintContext, Field>;
+const VALUES_CONTEXT = {
+  ...CONSTRAINT_CONTEXT,
+  values: 'object',
+} as const satisfies Record<keyof ValuesContext, Field>;
 
 function kindOf(value: unknown): string {
   if (Array.isArray(value)) return 'array';
@@ -189,6 +197,9 @@ describe('the objects of shacl-engine', () => {
       return contextId.call(this, options);
     });
     const constraintContexts: ConstraintContext[] = [];
+    const valuesContexts: ValuesContext[] = [];
+    // The result that each failed test added, as the last of its context's report.
+    const tested: EngineResult[] = [];
     const compiled: EngineShape[] = [];
     const dataset = factory.dataset(quads(SHAPES));
     const validator = new Validator(dataset, {
@@ -208,6 +219,10 @@ describe('the objects of shacl-engine', () => {
                   message: [factory.literal('Value does not match')],
                   value: context.valueOrNode,
                 });
+                tested.push(context.report.results.at(-1)!);
+              },
+              property: async (context) => {
+                valuesContexts.push(context);
               },
             };
           },
@@ -270,6 +285,7 @@ describe('the objects of shacl-engine', () => {
       REPORT,
     );
     expectFields('constraint context', constraintContexts, CONSTRAINT_CONTEXT);
+    expectFields('values context', valuesContexts, VALUES_CONTEXT);
     expectFields(
       // A literal, which has all four.
       'literal',
@@ -287,6 +303,23 @@ describe('the objects of shacl-engine', () => {
     expect(child.report.results).toEqual([]);
     expect(child.processed).toBe(contexts[0]!.processed);
     expect(child.id()).toBe(contexts[0]!.id());
+
+    // What the worker's constraints that validate a value against shapes do with their contexts
+    // (worker/validate.ts): a failed test adds its result as the last of the context's report, a
+    // context at another focus node keeps the run, and the values are pointers at one term each.
+    expect(tested.map((result) => result.constraintComponent.value)).toEqual(
+      tested.map(() => `${SH}PatternConstraintComponent`),
+    );
+    expect(results).toEqual(expect.arrayContaining(tested));
+    const [values] = valuesContexts;
+    const at = [...values!.values];
+    expect(at.map((value) => value.terms.map(toNT)).sort()).toEqual([[`"y"@en`], [`<${EX}v>`]]);
+    const valueContext = values!.create({ focusNode: at[0]!, value: at[0]! });
+    expect(valueContext.focusNode.term).toBe(at[0]!.term);
+    expect(valueContext.processed).toBe(contexts[0]!.processed);
+    const node = shapes[0]!.validator.shape(shapes[0]!.ptr.node([factory.namedNode(`${EX}N`)]));
+    expect(node.ptr.value).toBe(`${EX}N`);
+    expect(shapes[0]!.validator.shape(shapes[0]!.ptr.node([node.ptr.term]))).toBe(node);
 
     // What the worker does with them: the targets, a path from the focus node, a list, a message.
     expect(targets.flatMap((target) => target.terms.map(toNT))).toContain(`<${EX}a>`);

@@ -5,6 +5,7 @@ import type { ShapeValidationError } from '../validation.types';
 import { RDF_NAMESPACE, SHACL_NAMESPACE as SH, XSD_NAMESPACE } from '../shacl.constants';
 import {
   type EngineContext,
+  type EngineReport,
   type EngineResult,
   type EngineShape,
   factory,
@@ -14,7 +15,8 @@ import {
 } from './engine';
 
 // The report of a validation: its results as HD returns them, in a fixed order, within the limits
-// of the report (#129, #222), and the names of the nodes of the shapes' lists and paths in it.
+// of the report (#129, #222), and the names of the nodes of the shapes' lists and paths in it. The
+// results of the validations of a run, which the validations that reach a shape share (#102).
 
 /**
  * The `code` of a report result, by the local name of its SHACL constraint component without
@@ -363,7 +365,7 @@ export function serialize(result: EngineResult, budget: Budget): ShapeValidation
   budget.left--;
   budget.characters -= size;
   const details: ShapeValidationError[] = [];
-  for (const nested of sortedResults(result.results)) {
+  for (const nested of inOrder(detailsOf(result))) {
     const kept = serialize(nested, budget);
     if (!kept) break;
     details.push(kept);
@@ -375,11 +377,30 @@ export function serialize(result: EngineResult, budget: Budget): ShapeValidation
   } as ShapeValidationError;
 }
 
+/** Results in the order of the report, with the key that orders each and its place before. */
+interface Sorted {
+  readonly results: readonly EngineResult[];
+  readonly keys: readonly string[];
+  /** Where each result was before the sort, or its rank among the results of a report. */
+  readonly at: readonly number[];
+}
+/** A list of results in the order of the report, whose results rank from `base` on. */
+interface List {
+  readonly sorted: Sorted;
+  readonly base: number;
+}
+/**
+ * Lists of results, which the report reads as one: as all their results in the order of their
+ * ranks, sorted (see {@link inOrder}).
+ */
+export type Listing = readonly List[];
+
 // Results in a fixed order (focus node, shape, path, component, then the value, which only orders
 // them and is not reported), so that a cut report keeps the same results whichever order the engine
 // found them in, in full and in incremental validation. Texts that are the same for LONG characters
-// have the order of their hashes.
-export function sortedResults(results: readonly EngineResult[]): EngineResult[] {
+// have the order of their hashes. Results with the same key keep the order of their ranks, or of
+// their places.
+function sortedOf(results: readonly EngineResult[], ranks?: readonly number[]): Sorted {
   const path = (steps: readonly PathStep[] | null) =>
     steps?.length ? once(steps, 'order', () => brief(pathText(steps))) : '';
   const key = (r: EngineResult) =>
@@ -390,19 +411,260 @@ export function sortedResults(results: readonly EngineResult[]): EngineResult[] 
       r.constraintComponent.value,
       r.value ? briefOf(r.value.term, 'key', termKey) : '',
     ].join(' ');
-  return results
-    .map((r): [string, EngineResult] => [key(r), r])
-    .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
-    .map(([, r]) => r);
+  const keyed = results
+    .map((r, i): [string, number] => [key(r), i])
+    .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  return {
+    results: keyed.map(([, i]) => results[i]!),
+    keys: keyed.map(([k]) => k),
+    at: keyed.map(([, i]) => (ranks ? ranks[i]! : i)),
+  };
+}
+// The own results of a report, sorted once.
+const sorted = (results: readonly EngineResult[]): Sorted =>
+  once(results, 'sorted', () => sortedOf(results));
+
+/**
+ * The results of the lists of `listing`, in the order of the report, as far as they are read: by
+ * their keys and, for the same key, by their ranks. A merge of the lists, each sorted.
+ */
+export function* inOrder(listing: Listing): Generator<EngineResult> {
+  const lists = listing.filter((list) => list.sorted.results.length > 0);
+  const next = lists.map(() => 0),
+    heap = lists.map((_, i) => i);
+  const before = (a: number, b: number) => {
+    const x = lists[a]!,
+      y = lists[b]!;
+    const i = next[a]!,
+      j = next[b]!;
+    const p = x.sorted.keys[i]!,
+      q = y.sorted.keys[j]!;
+    return p < q || (p === q && x.base + x.sorted.at[i]! < y.base + y.sorted.at[j]!);
+  };
+  const down = (from: number) => {
+    for (let i = from; ; ) {
+      let first = i;
+      for (const child of [2 * i + 1, 2 * i + 2])
+        if (child < heap.length && before(heap[child]!, heap[first]!)) first = child;
+      if (first === i) return;
+      [heap[i], heap[first]] = [heap[first]!, heap[i]!];
+      i = first;
+    }
+  };
+  for (let i = (heap.length >> 1) - 1; i >= 0; i--) down(i);
+  while (heap.length > 0) {
+    const list = heap[0]!;
+    yield lists[list]!.sorted.results[next[list]!++]!;
+    if (next[list] === lists[list]!.sorted.results.length) {
+      const last = heap.pop()!;
+      if (heap.length === 0) return;
+      heap[0] = last;
+    }
+    down(0);
+  }
 }
 
-/** The results that fit in the budget, in the order of {@link sortedResults}. */
-export function keep(results: readonly EngineResult[], budget: Budget): ShapeValidationError[] {
+/** The results of `listing` that fit in the budget, in the order of the report. */
+export function keep(listing: Listing, budget: Budget): ShapeValidationError[] {
   const kept: ShapeValidationError[] = [];
-  for (const r of sortedResults(results)) {
+  for (const r of inOrder(listing)) {
     const one = serialize(r, budget);
     if (!one) break;
     kept.push(one);
   }
   return kept;
+}
+
+// The results of a run of the validator, shared (#102). A validation of a shape at a focus node,
+// with the paths of the value, has a report of its own (see validateShape in validate.ts). Its
+// results are those of the shape's own constraints; the validations of the shapes that it reaches
+// by sh:property are its parts, which it shares with every other validation that reaches them,
+// without a copy of their results. Its distinct results are those of every validation that it
+// reaches through its parts, itself included, each once. A constraint that validates a value
+// against shapes (sh:node, sh:not, sh:and, sh:or, sh:xone, sh:qualifiedValueShape) holds those
+// validations as the details of its result, and the report reads them as far as it keeps them. So
+// what a validation that reaches a shape adds does not grow with the results of that shape.
+
+/**
+ * A validation of a shape that has ended: the results of the shape's own constraints, the
+ * validations that it reached, each with the number of its own results before it, and whether it
+ * conforms.
+ */
+export interface Validation {
+  readonly results: readonly EngineResult[];
+  readonly parts: readonly Validation[];
+  readonly at: readonly number[];
+  readonly conforms: boolean;
+}
+// The validations that a report of a validation that runs, or of a run, shares, by the number of
+// its own results before each.
+const sharedWith = new WeakMap<EngineReport, { parts: Validation[]; at: number[] }>();
+// The details of a result: the validations whose distinct results they are, one after another.
+const detailsFrom = new WeakMap<EngineResult, readonly Validation[]>();
+
+/** Shares the results of `validation` with `report`. */
+export function share(report: EngineReport, validation: Validation): void {
+  if (validation === EMPTY) return;
+  let shared = sharedWith.get(report);
+  if (!shared) sharedWith.set(report, (shared = { parts: [], at: [] }));
+  shared.parts.push(validation);
+  shared.at.push(report.results.length);
+}
+
+// The severities by which the engine's report does not conform.
+const SEVERITIES = new Set(['Violation', 'Warning', 'Info'].map((name) => SH + name));
+const NONE: readonly never[] = [];
+// A validation without results, which every such validation is: it conforms and shares nothing.
+const EMPTY: Validation = { results: NONE, parts: NONE, at: NONE, conforms: true };
+
+/**
+ * Ends the validation whose report is `report`, and whose parts have ended. It conforms, as the
+ * engine's report counts it, when none of its own results has the severity of a violation, a
+ * warning or an info, and its parts conform.
+ */
+export function settle(report: EngineReport): Validation {
+  const { parts, at } = sharedWith.get(report) ?? { parts: NONE, at: NONE };
+  if (report.results.length === 0 && parts.length === 0) return EMPTY;
+  return {
+    results: report.results,
+    parts,
+    at,
+    conforms:
+      !report.results.some(
+        ({ severity }) => severity.termType === 'NamedNode' && SEVERITIES.has(severity.value),
+      ) && parts.every((part) => part.conforms),
+  };
+}
+
+// Visits the validations that `validation` reaches through its parts, itself first, each once, in
+// the order in which a walk of the parts in their order first meets them.
+function walk(validation: Validation, visit: (one: Validation) => void): void {
+  if (validation.parts.length === 0) return visit(validation);
+  const seen = new Set<Validation>(),
+    next = [validation];
+  while (next.length > 0) {
+    const one = next.pop()!;
+    if (seen.has(one)) continue;
+    seen.add(one);
+    visit(one);
+    for (let i = one.parts.length - 1; i >= 0; i--) next.push(one.parts[i]!);
+  }
+}
+
+/**
+ * Gives `result` the distinct results of `validations`, one after another, as its details, which
+ * the report reads as far as it keeps them. The result's own `results` stay empty; see
+ * {@link nestedResults}.
+ */
+export function setDetails(result: EngineResult, validations: readonly Validation[]): void {
+  detailsFrom.set(result, validations);
+}
+
+/** The details of a result, all of them: those that setDetails gave it, or else its `results`. */
+export function nestedResults(result: EngineResult): readonly EngineResult[] {
+  const validations = detailsFrom.get(result);
+  return validations ? distinctOf(validations) : result.results;
+}
+
+// The distinct results of each validation, one validation after another, each in the order in
+// which the results came to the validation and its parts.
+function distinctOf(validations: readonly Validation[]): EngineResult[] {
+  const all: EngineResult[] = [];
+  for (const validation of validations) {
+    const seen = new Set([validation]);
+    const path = [{ validation, part: 0, result: 0 }];
+    while (path.length > 0) {
+      const step = path.at(-1)!;
+      const { results, parts, at } = step.validation;
+      const part = parts[step.part];
+      for (const to = part ? at[step.part]! : results.length; step.result < to; step.result++)
+        all.push(results[step.result]!);
+      step.part++;
+      if (!part) path.pop();
+      else if (!seen.has(part)) {
+        seen.add(part);
+        path.push({ validation: part, part: 0, result: 0 });
+      }
+    }
+  }
+  return all;
+}
+
+// The details of a result, as lists in the order of the report: of each validation that setDetails
+// gave it, the own results of each validation that it reaches, or else the result's own details.
+function detailsOf(result: EngineResult): Listing {
+  const validations = detailsFrom.get(result);
+  if (!validations) return [{ sorted: sorted(result.results), base: 0 }];
+  const lists: List[] = [];
+  let base = 0;
+  for (const validation of validations)
+    for (const one of once(validation, 'reached', () => {
+      const reached: Validation[] = [];
+      walk(validation, (each) => reached.push(each));
+      return reached;
+    })) {
+      lists.push({ sorted: sorted(one.results), base });
+      base += one.results.length;
+    }
+  return lists;
+}
+
+/**
+ * The results of the runs of the validator whose reports are `reports`, of the focus node `subject`
+ * or of all: their violations, and the others, in the order of the report. The reports' own
+ * results, and for each validation of a root shape at a target the distinct results that it
+ * reaches, one after another, as the runs gave them: a validation that more than one of those
+ * reaches gives its results for each.
+ */
+export function reported(
+  reports: readonly EngineReport[],
+  subject: string | undefined,
+): { readonly violations: Listing; readonly others: Listing } {
+  const relevant = (r: EngineResult) => !subject || nameOf(r.focusNode.term) === subject;
+  const isViolation = (r: EngineResult) => r.severity.value === SH + 'Violation';
+  // The results of each validation the first time that the runs reach it, by their ranks; for a
+  // validation that they reach again, a list of its results with the ranks of that place.
+  const first = { violations: [] as EngineResult[], others: [] as EngineResult[] };
+  const ranks = { violations: [] as number[], others: [] as number[] };
+  const again = { violations: [] as List[], others: [] as List[] };
+  const met = new Set<readonly EngineResult[]>();
+  let rank = 0;
+  const add = (results: readonly EngineResult[]) => {
+    if (results.length === 0) return;
+    if (!met.has(results)) {
+      met.add(results);
+      for (const r of results) {
+        if (!relevant(r)) continue;
+        const kind = isViolation(r) ? 'violations' : 'others';
+        first[kind].push(r);
+        ranks[kind].push(rank++);
+      }
+      return;
+    }
+    const split = once(results, 'again', () => {
+      const all = results.filter(relevant);
+      const kind = (violations: boolean) => {
+        const places: number[] = [];
+        all.forEach((r, i) => isViolation(r) === violations && places.push(i));
+        return sortedOf(
+          places.map((i) => all[i]!),
+          places,
+        );
+      };
+      return { violations: kind(true), others: kind(false), size: all.length };
+    });
+    for (const kind of ['violations', 'others'] as const)
+      if (split[kind].results.length > 0) again[kind].push({ sorted: split[kind], base: rank });
+    rank += split.size;
+  };
+  for (const report of reports) {
+    add(report.results);
+    for (const validation of sharedWith.get(report)?.parts ?? NONE)
+      walk(validation, (one) => add(one.results));
+  }
+  const listing = (kind: 'violations' | 'others'): Listing =>
+    first[kind].length + again[kind].length === 0
+      ? []
+      : [{ sorted: sortedOf(first[kind], ranks[kind]), base: 0 }, ...again[kind]];
+  return { violations: listing('violations'), others: listing('others') };
 }

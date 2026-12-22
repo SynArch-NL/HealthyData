@@ -172,10 +172,12 @@ describe('the replays of a shape that a validation reaches again', () => {
     expect(copies).toBeGreaterThan(50);
   }, 120_000);
 
-  // The worker replaces the engine's Shape.prototype.validate, and checkShapes refuses the shapes
-  // that would make a validation of a shape wait for itself, by the constraints that validate other
-  // shapes. An update of the engine that changes one of these files has to be looked at again; the
-  // contexts are Context.js, which report-contract.spec.ts holds to its hash.
+  // The worker replaces the engine's Shape.prototype.validate and its constraints that validate a
+  // value against shapes, and checkShapes refuses the shapes that would make a validation of a shape
+  // wait for itself, by those constraints. A validation's verdict is that of the engine's report
+  // (Report.js), and a result's details are where the engine's results keep them (Result.js). An
+  // update of the engine that changes one of these files has to be looked at again; the contexts are
+  // Context.js, which report-contract.spec.ts holds to its hash.
   it('replaces a method of the engine that is as it was when it was replaced', () => {
     const hash = (file: string) =>
       createHash('sha256')
@@ -187,6 +189,8 @@ describe('the replays of a shape that a validation reaches again', () => {
           'Validator.js',
           'lib/Shape.js',
           'lib/ShapeValidator.js',
+          'lib/Report.js',
+          'lib/Result.js',
           'lib/validations/shape.js',
           'lib/validations/logical.js',
         ].map((file) => [file, hash(file)]),
@@ -195,6 +199,8 @@ describe('the replays of a shape that a validation reaches again', () => {
       'Validator.js': '0c87b9c73794fe78e8be693a5f791e3360189de37cc76eeb6133172717aa1f4f',
       'lib/Shape.js': '68c2d9fdde0389ab3e93254e1907945c7a006c118a2a7142b1c9736d87fadc67',
       'lib/ShapeValidator.js': '826dc1c14225e9da4456876e1e30fd6470144174f2fde51309e5a72009bd9ef2',
+      'lib/Report.js': '14c70b76105e3922e9da57f41e3b9b639696d61399a92a75d8f35d11846d4ec7',
+      'lib/Result.js': '874da768eede8fef19a020df82f3601df5f3675839b56b28ee6ec45eb3982912',
       'lib/validations/shape.js':
         'e3f7c4cf2a3dc27f06567c24e7169e02691a065977a6bb484cc94899b1b03ada',
       'lib/validations/logical.js':

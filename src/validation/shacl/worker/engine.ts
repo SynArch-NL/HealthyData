@@ -119,6 +119,8 @@ export interface EngineShape {
   readonly message: readonly Term[];
   /** What validates it: its constraints, at the focus node of a context, into its report. */
   readonly shapeValidator: EngineShapeValidator;
+  /** The validator of its shapes graph, which gives the shape of a node of it. */
+  readonly validator: { shape(ptr: Ptr): EngineShape };
   resolveTargets(context: { readonly focusNode: Ptr }): Promise<Ptr>;
 }
 
@@ -135,6 +137,10 @@ export interface EngineResult {
   readonly focusNode: NodePtr;
   /** The steps of its path; none for a node shape. */
   readonly path: readonly PathStep[] | null;
+  /**
+   * The results of nested shapes, of a constraint of the engine. The worker's constraints that
+   * validate a value against shapes keep theirs beside the result (`nestedResults` in report.ts).
+   */
   readonly results: readonly EngineResult[];
   readonly severity: Term;
   /** Its shape; reassigned for a moment to read the message of the constraint alone. */
@@ -144,22 +150,40 @@ export interface EngineResult {
   readonly value: NodePtr | undefined;
 }
 
-/** The context of a constraint, as the engine gives it to a validation of its registry. */
+/**
+ * The context of a constraint, as the engine gives it to a validation of its registry: for a value
+ * or a focus node (`generic`), or for all values of a property shape at once (`property`).
+ */
 export interface ConstraintContext {
   readonly valueOrNode: NodePtr;
+  /** The report that a result of the constraint goes to: the last of its results, after a test. */
+  readonly report: EngineReport;
+  /** The same context at another focus node, as a constraint validates a node against a shape. */
+  create(options: { readonly focusNode: NodePtr; readonly value?: NodePtr }): EngineContext;
+  /** Adds a result when `success` is false; without a value, the result has the context's. */
   test(
     success: boolean,
     constraintComponent: Term,
-    result: { args: Record<string, unknown>; message: Term[]; value: NodePtr },
+    result: { args?: Record<string, unknown>; message?: Term[]; value?: NodePtr },
   ): void;
+}
+
+/** The context of the constraints of a property shape that read all of its values at once. */
+export interface ValuesContext extends ConstraintContext {
+  /** The values of the property shape at the focus node, each once. */
+  readonly values: Iterable<NodePtr>;
 }
 
 /** A constraint compiled for a shape, as a validation of the engine's registry gives it. */
 export interface CompiledConstraint {
-  generic(context: ConstraintContext): void;
+  generic?(context: ConstraintContext): void | Promise<void>;
+  property?(context: ValuesContext): Promise<void>;
 }
 
-/** The results of a validation, or of the shapes that a constraint validates a node against. */
+/**
+ * The report of a validation, or of a run of the validator: the results that its contexts added.
+ * The results that the worker shares with it are not among them (`share` in report.ts).
+ */
 export interface EngineReport {
   readonly results: EngineResult[];
 }
@@ -185,10 +209,11 @@ export interface EngineContext {
 export interface EngineValidator {
   /** Every shape of the shapes graph, by its term. */
   readonly shapes: { values(): Iterable<EngineShape> };
+  /** A run of the validator, whose report it gives. */
   validate(
     data: { readonly dataset: Dataset; readonly terms?: readonly Term[] },
     shapes?: readonly Ptr[],
-  ): Promise<{ readonly results: readonly EngineResult[] }>;
+  ): Promise<EngineReport>;
 }
 
 export interface ValidatorOptions {

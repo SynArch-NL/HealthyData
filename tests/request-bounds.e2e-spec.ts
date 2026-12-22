@@ -12,6 +12,7 @@ import {
   DENSEST_TRIPLE,
   largestComponent,
   largestShapeProperty,
+  largestBestEffortItem,
   largestTriple,
 } from './body-values.helper';
 import { resetOneDbTestData } from './onedb-test-db';
@@ -244,14 +245,15 @@ describe('request bounds', () => {
 
   it('refuses a body above the JSON values that its route takes before the ValidationPipe sees it (#251)', async () => {
     // With BOUNDS, each is the margin of 100 for the fields beside the arrays, plus: one triple of
-    // the most values, 12 values of which 4 objects; three in a batch, and in a transaction with
-    // its two deletions; two patterns of 7 values, 3 of them objects and arrays, and three objects
+    // the most values, 12 values of which 4 objects; three in a batch, but two items of a
+    // best-effort batch of 22 values, 4 of them objects, where they have more; three in a
+    // transaction with its two deletions; two patterns of 7 values, 3 of them objects and arrays, and three objects
     // of 5 values, 1 of them an object; two properties of 8 values, 2 of them objects and arrays,
     // and three in values of 7, 1 of them an object.
     const byRoute = bodyValuesByRoute(app.get<AppConfig>(APP_CONFIG), BODY_LIMIT);
     expect(Object.fromEntries(byRoute)).toEqual({
       'POST /triples': { values: 112, containers: 104 },
-      'POST /triples/batch': { values: 136, containers: 112 },
+      'POST /triples/batch': { values: 144, containers: 112 },
       'POST /triples/transaction': { values: 138, containers: 112 },
       'POST /triples/subjects/search': { values: 129, containers: 109 },
       'POST /validation/subjects/:subjectValueListId': { values: 137, containers: 107 },
@@ -364,6 +366,13 @@ describe('request bounds', () => {
     const ids = batch
       .json<{ items: { triple: { tripleId: string } }[] }>()
       .items.map((item) => item.triple.tripleId);
+    // An item whose components have all six fields fails alone in a best-effort batch.
+    const bestEffort = await taken(
+      '/triples/batch',
+      { mode: 'best-effort', items: [largestTriple(6), largestBestEffortItem(7)] },
+      201,
+    );
+    expect(bestEffort.json()).toMatchObject({ total: 2, succeeded: 1, failed: 1 });
     await taken(
       '/triples/transaction',
       {

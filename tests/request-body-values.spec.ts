@@ -10,6 +10,7 @@ import { describe, expect, it } from 'vitest';
 
 import { collectControllers } from '../scripts/dto-validation-metadata';
 import {
+  BEST_EFFORT_ITEM_MAX,
   BODY_VALUES_MARGIN,
   bodyValuesByRoute,
   COMPONENT_MAX,
@@ -28,7 +29,9 @@ import { ValidateSubjectAgainstShapeDto } from '../src/api/validation/validation
 import { AppModule } from '../src/app.module';
 import {
   countJson,
+  DENSEST_BEST_EFFORT_ITEM,
   DENSEST_TRIPLE,
+  largestBestEffortItem,
   largestComponent,
   largestInValue,
   largestShapeProperty,
@@ -47,6 +50,7 @@ const KINDS = ['values', 'containers'] as const;
 const settings = (maxima: Record<string, number>) =>
   testConfig({
     TRIPLE_BATCH_MAX_ITEMS: '1',
+    TRIPLE_BATCH_BEST_EFFORT_MAX_ITEMS: '1',
     TRIPLE_TRANSACTION_MAX_INSERTS: '1',
     TRIPLE_TRANSACTION_MAX_DELETES: '1',
     TRIPLE_SEARCH_MAX_PATTERNS: '1',
@@ -63,11 +67,15 @@ describe('bodyValuesByRoute', () => {
     expect(countJson(largestTriple(0))).toEqual(TRIPLE_MAX);
     expect(countJson(largestComponent(0))).toEqual(COMPONENT_MAX);
     expect(countJson(largestInValue(0))).toEqual(IN_VALUE_MAX);
-    // With its comma in an array.
-    const bytes = JSON.stringify(DENSEST_TRIPLE).length + 1;
-    const densest = countJson(DENSEST_TRIPLE);
-    for (const kind of KINDS) {
-      expect(bytes / densest[kind], kind).toBeGreaterThanOrEqual(TRIPLE_MIN_BYTES_PER[kind]);
+    expect(countJson(largestBestEffortItem(0))).toEqual(BEST_EFFORT_ITEM_MAX);
+    expect(countJson(DENSEST_BEST_EFFORT_ITEM)).toEqual(BEST_EFFORT_ITEM_MAX);
+    // With its comma in an array; an item of a best-effort batch has no fewer bytes per value.
+    for (const item of [DENSEST_TRIPLE, DENSEST_BEST_EFFORT_ITEM]) {
+      const bytes = JSON.stringify(item).length + 1;
+      const densest = countJson(item);
+      for (const kind of KINDS) {
+        expect(bytes / densest[kind], kind).toBeGreaterThanOrEqual(TRIPLE_MIN_BYTES_PER[kind]);
+      }
     }
   });
 
@@ -113,6 +121,12 @@ describe('bodyValuesByRoute', () => {
         'POST /triples/batch',
         settings({ TRIPLE_BATCH_MAX_ITEMS: 1000 }),
         { mode: 'all-or-nothing', includeItems: false, items: times(1000, largestTriple) },
+      ],
+      [
+        // Items that fail alone, each with the most values that the ValidationPipe takes.
+        'POST /triples/batch',
+        settings({ TRIPLE_BATCH_MAX_ITEMS: 1000, TRIPLE_BATCH_BEST_EFFORT_MAX_ITEMS: 1000 }),
+        { mode: 'best-effort', includeItems: false, items: times(1000, largestBestEffortItem) },
       ],
       [
         'POST /triples/transaction',

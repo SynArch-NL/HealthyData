@@ -29,6 +29,14 @@ export const COMPONENT_MAX: BodyValues = { values: 5, containers: 1 };
 export const IN_VALUE_MAX: BodyValues = { values: 7, containers: 1 };
 
 /**
+ * The most JSON values of an item of a best-effort batch that HD takes: an item whose components
+ * have all six fields of `TripleComponentDto`, seven values each with the component. The
+ * ValidationPipe takes such an item, and its parse refuses it, which in a best-effort batch fails
+ * that item only. Four of them are objects, as in `TRIPLE_MAX`.
+ */
+export const BEST_EFFORT_ITEM_MAX: BodyValues = { values: 1 + 3 * 7, containers: 4 };
+
+/**
  * The fewest bytes of JSON per value, and per object, of the triples of a body that HD takes. The
  * densest triple, `{"subject":{"term":"<a:>"},"predicate":{"term":"<a:>"},"object":{"term":"1"}}`
  * with its comma in an array, has 78 bytes for 7 values, of which 4 objects; every other form has
@@ -64,6 +72,7 @@ export const BODY_VALUES_MARGIN: BodyValues = { values: 100, containers: 100 };
 export type BodyValueSettings = Pick<
   AppConfig,
   | 'TRIPLE_BATCH_MAX_ITEMS'
+  | 'TRIPLE_BATCH_BEST_EFFORT_MAX_ITEMS'
   | 'TRIPLE_TRANSACTION_MAX_INSERTS'
   | 'TRIPLE_TRANSACTION_MAX_DELETES'
   | 'TRIPLE_SEARCH_MAX_PATTERNS'
@@ -75,6 +84,11 @@ export type BodyValueSettings = Pick<
 const times = (count: number, each: BodyValues): BodyValues => ({
   values: count * each.values,
   containers: count * each.containers,
+});
+
+const largest = (...parts: BodyValues[]): BodyValues => ({
+  values: Math.max(...parts.map((part) => part.values)),
+  containers: Math.max(...parts.map((part) => part.containers)),
 });
 
 const sum = (...parts: BodyValues[]): BodyValues => ({
@@ -92,7 +106,8 @@ const sum = (...parts: BodyValues[]): BodyValues => ({
  * - one triple, `TRIPLE_MAX`;
  * - the triples of a batch or of a transaction, `TRIPLE_MAX` for each up to their maximum, but no
  *   more than one per `TRIPLE_MIN_BYTES_PER` bytes of the body limit, and the IDs of the deletions
- *   of a transaction;
+ *   of a transaction; for a batch, at least `BEST_EFFORT_ITEM_MAX` for each item of a best-effort
+ *   batch at its maximum, within the same bytes;
  * - the patterns and the objects of a subject search;
  * - the properties and the `in` values of a JSON shape.
  *
@@ -102,19 +117,22 @@ export function bodyValuesByRoute(
   settings: BodyValueSettings,
   bodyLimit: number,
 ): ReadonlyMap<string, BodyValues> {
-  const triples = (count: number): BodyValues => ({
-    values: Math.min(
-      count * TRIPLE_MAX.values,
-      Math.floor(bodyLimit / TRIPLE_MIN_BYTES_PER.values),
-    ),
+  const triples = (count: number, each: BodyValues = TRIPLE_MAX): BodyValues => ({
+    values: Math.min(count * each.values, Math.floor(bodyLimit / TRIPLE_MIN_BYTES_PER.values)),
     containers: Math.min(
-      count * TRIPLE_MAX.containers,
+      count * each.containers,
       Math.floor(bodyLimit / TRIPLE_MIN_BYTES_PER.containers),
     ),
   });
   const routes: [string, BodyValues][] = [
     ['POST /triples', TRIPLE_MAX],
-    ['POST /triples/batch', triples(settings.TRIPLE_BATCH_MAX_ITEMS)],
+    [
+      'POST /triples/batch',
+      largest(
+        triples(settings.TRIPLE_BATCH_MAX_ITEMS),
+        triples(settings.TRIPLE_BATCH_BEST_EFFORT_MAX_ITEMS, BEST_EFFORT_ITEM_MAX),
+      ),
+    ],
     [
       'POST /triples/transaction',
       sum(

@@ -50,6 +50,36 @@ export const largestTriple = (index: number) => ({
   object: largestComponent(index),
 });
 
+/**
+ * A component with all six fields, which the ValidationPipe takes and the parse refuses: an item of
+ * a best-effort batch with three of them fails alone.
+ */
+const fullComponent = (index: number) => ({
+  type: 'uri',
+  value: `https://example.org/Full/${index}`,
+  term: `<https://example.org/Full/${index}>`,
+  termType: 'iri',
+  datatype: 'xsd:string',
+  language: 'nl',
+});
+
+/** An item of a best-effort batch of the most values. */
+export const largestBestEffortItem = (index: number) => ({
+  subject: fullComponent(index),
+  predicate: fullComponent(index),
+  object: fullComponent(index),
+});
+
+/**
+ * An item of a best-effort batch of the most values in the fewest bytes per value: no such item
+ * that the ValidationPipe takes has fewer.
+ */
+export const DENSEST_BEST_EFFORT_ITEM = {
+  subject: { type: '', value: 0, term: '', termType: '', datatype: '', language: '' },
+  predicate: { type: '', value: 0, term: '', termType: '', datatype: '', language: '' },
+  object: { type: '', value: 0, term: '', termType: '', datatype: '', language: '' },
+};
+
 /** The triple of the fewest bytes per value. */
 export const DENSEST_TRIPLE = {
   subject: { term: '<a:>' },

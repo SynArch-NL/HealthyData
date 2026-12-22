@@ -85,7 +85,7 @@ export class TripleComponentDto {
 
   @ApiPropertyOptional({
     description:
-      'Turtle-like RDF term. Examples: <https://example.org/Patient/1>, 2, true, "text", "tekst"@nl, "2026-04-15T13:45:00Z"^^xsd:dateTime. An IRI is absolute and holds no whitespace, control characters or <>"{}|^`\\, and a % only in a percent-encoding; an xsd:anyURI literal may be relative (ADR 0009).',
+      'Turtle-like RDF term. Examples: <https://example.org/Patient/1>, 2, true, "text", "tekst"@nl, "2026-04-15T13:45:00Z"^^xsd:dateTime. An IRI is absolute and holds no whitespace, control, line or paragraph separator or bidirectional formatting characters or <>"{}|^`\\, and a % only in a percent-encoding; an xsd:anyURI literal may be relative (ADR 0009).',
   })
   @IfPresent()
   @IsString()
@@ -572,7 +572,10 @@ export class TripleBatchItemResponseDto {
   @ApiProperty()
   index!: number;
 
-  @ApiProperty()
+  @ApiProperty({
+    description:
+      'Whether the item committed. With includeItems, an item that succeeded has its triple as stored; a best-effort item that committed and could not be read back afterwards succeeded without it (docs/api/api-layer.md, "Batch Behavior").',
+  })
   success!: boolean;
 
   @ApiPropertyOptional({ type: TripleResponseDto })
@@ -626,7 +629,7 @@ function toTripleBatchItemResponseDto(item: TripleBatchResultItem): TripleBatchI
     return {
       index: item.index,
       success: true,
-      triple: toTripleResponseDto(item.triple),
+      ...(item.triple ? { triple: toTripleResponseDto(item.triple) } : {}),
     };
   }
 

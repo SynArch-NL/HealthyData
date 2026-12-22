@@ -6,6 +6,13 @@ import { NestFastifyApplication } from '@nestjs/platform-fastify';
 
 import { AppModule } from './app.module';
 import { configureHttpApp } from './app.setup';
+import { errorMessage } from './common/errors/error-message';
+import {
+  boundedText,
+  escapeLogText,
+  LONG_LOG_TEXT_MAX_LENGTH,
+  stackForLog,
+} from './common/log-text';
 import { createLogLevels } from './common/logging/log-levels';
 import { createHttpAdapter } from './http-adapter';
 import { TlsContextService } from './infrastructure/tls/tls-context.service';
@@ -38,7 +45,12 @@ async function bootstrap(): Promise<void> {
 }
 
 bootstrap().catch((error: unknown) => {
-  const message = error instanceof Error ? (error.stack ?? error.message) : String(error);
+  // The stack, or a value that is no error with a stack as text: escaped, and its first line cut.
+  // The text is HD's and its configuration's, not a caller's: the error of an invalid configuration
+  // names every problem on one line, with what the operator has to do, so it is cut only far out.
+  const message =
+    stackForLog(error, LONG_LOG_TEXT_MAX_LENGTH) ??
+    escapeLogText(boundedText(errorMessage(error), LONG_LOG_TEXT_MAX_LENGTH));
 
   Logger.error(message, undefined, 'Bootstrap');
   process.exitCode = 1;

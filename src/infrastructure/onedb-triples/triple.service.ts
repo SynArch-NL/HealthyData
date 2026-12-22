@@ -5,11 +5,17 @@ import {
   Inject,
   Injectable,
   InternalServerErrorException,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 
+import { boundedText, escapeLogText } from '../../common/log-text';
 import { scopeRequiredMessage } from '../../config/auth.config';
-import { currentRequestClient, markCommitted } from '../../common/request-context';
+import {
+  currentRequestClient,
+  markCommitted,
+  markNotProcessed,
+} from '../../common/request-context';
 import { buildRdfTerm } from '../../domain/rdf/rdf-term-renderer';
 import {
   toHttpErrorSummary,
@@ -30,7 +36,7 @@ import {
   type CoreTerm,
   type CoreTriple,
 } from '../../validation/shacl/core-dataset';
-import { UnreadableNode, uniqueTerms } from '../../validation/shacl/core-incremental';
+import { uniqueTerms } from '../../validation/shacl/core-incremental';
 import { CoreValidationService } from '../../validation/shacl/core-validation.service';
 import { containsShapeTriples, listNodeSubjects } from '../../validation/shacl/core-read-patterns';
 import { isReservedMetadataTriple, RESERVED_NAMESPACE_MESSAGE } from './triple-rdf-metadata';
@@ -59,6 +65,8 @@ import type { TripleCreateInput, TripleValueInput } from '../../domain/triples/t
 
 @Injectable()
 export class TripleService {
+  private readonly logger = new Logger(TripleService.name);
+
   constructor(
     @Inject(DatabaseService)
     private readonly databaseService: DatabaseService,
@@ -157,24 +165,20 @@ export class TripleService {
   }
 
   /**
-   * The graphs of a transaction's touched subjects, read by term, for its state hash. A literal
-   * subject that cannot be looked up by its value (UnreadableNode) is found in the whole dataset,
-   * as full validation reads it; `whole` is then that read.
+   * The graphs of a transaction's touched subjects, for its state hash. IRI subjects are read by
+   * their IRIs. With a literal subject, which only an older HD or SQL outside the API stored (ADR
+   * 0009), the whole dataset is read, as full validation reads it: the reader finds a literal by
+   * its value, and SQL outside the API can store one in a form that the lookup does not find, or
+   * in several forms that read back as the same term (#258). `whole` is then that read.
    */
   private async touchedGraphs(
     executor: QueryExecutor,
     subjects: readonly CoreTerm[],
   ): Promise<{ graphs: CoreTriple[]; whole?: CoreTriple[] }> {
-    try {
+    if (subjects.every((subject) => subject.type === 'iri'))
       return { graphs: await this.core.datasets.reader(executor).triplesOfSubjects(subjects) };
-    } catch (error: unknown) {
-      if (!(error instanceof UnreadableNode)) throw error;
-      const whole = await this.core.datasets.read(
-        executor,
-        this.core.config.SHACL_MAX_DATA_TRIPLES,
-      );
-      return { graphs: whole, whole };
-    }
+    const whole = await this.core.datasets.read(executor, this.core.config.SHACL_MAX_DATA_TRIPLES);
+    return { graphs: whole, whole };
   }
 
   /**
@@ -220,7 +224,7 @@ export class TripleService {
       return this.createAllOrNothingBatch(items, input.includeItems ?? true);
     }
 
-    return this.createBestEffortBatch(items, input.includeItems ?? true);
+    return this.createBestEffortBatch(items, input.includeItems ?? true, input.requestClosed);
   }
 
   async getExpandedTriplesBySubject(
@@ -536,6 +540,7 @@ export class TripleService {
   private async createBestEffortBatch(
     items: TripleBatchPreparedItem[],
     includeItems: boolean,
+    requestClosed: (() => boolean) | undefined,
   ): Promise<TripleBatchCreateResult> {
     // The whole batch is refused before its first item is written. Each item checks again in its
     // own transaction, under the lock, in case the shapes change in between.
@@ -546,9 +551,18 @@ export class TripleService {
         .map((item, index) => inputTriple(item.input, `pending-${index}`)),
     );
     const resultItems: Array<TripleBatchResultSuccessItem | TripleBatchResultFailureItem> = [];
+    let processed = 0;
     let succeeded = 0;
 
     for (const [index, item] of items.entries()) {
+      // A client that is gone waits for no answer: the items after the one that ran are neither
+      // validated nor written, so that they no longer hold every other write back (#252).
+      if (requestClosed?.()) {
+        markNotProcessed(items.length - index);
+        break;
+      }
+      processed += 1;
+
       if (isPreparedBatchFailure(item)) {
         resultItems.push({
           index,
@@ -558,22 +572,24 @@ export class TripleService {
         continue;
       }
 
+      let tripleId: string;
       try {
-        const tripleId = await this.createValidatedTriple(item.input);
-        succeeded += 1;
-
-        if (includeItems) {
-          resultItems.push({
-            index,
-            success: true,
-            triple: await this.readExpandedTripleById(tripleId),
-          });
-        }
+        tripleId = await this.createValidatedTriple(item.input);
       } catch (error: unknown) {
         resultItems.push({
           index,
           success: false,
           error: toBatchItemError(error),
+        });
+        continue;
+      }
+      succeeded += 1;
+
+      if (includeItems) {
+        resultItems.push({
+          index,
+          success: true,
+          ...(await this.readCommittedItem(index, tripleId)),
         });
       }
     }
@@ -582,9 +598,32 @@ export class TripleService {
       mode: 'best-effort',
       total: items.length,
       succeeded,
-      failed: items.length - succeeded,
+      failed: processed - succeeded,
       items: resultItems,
     };
+  }
+
+  /**
+   * The triple of a best-effort item that committed, read back after its commit. The item stays a
+   * success when that read fails, without its triple (#272), and a warning names the item and why;
+   * an unexpected error of HD is logged with its stack as well.
+   */
+  private async readCommittedItem(
+    index: number,
+    tripleId: string,
+  ): Promise<{ triple?: ExpandedTriple }> {
+    try {
+      return { triple: await this.readExpandedTripleById(tripleId) };
+    } catch (error: unknown) {
+      const { statusCode, message } = toHttpErrorSummary(
+        error,
+        'Unexpected error reading a committed batch item back',
+      );
+      this.logger.warn(
+        `Batch item ${index} committed as triple ${tripleId}, but reading it back failed: ${statusCode} ${escapeLogText(boundedText(message))}`,
+      );
+      return {};
+    }
   }
 
   /**

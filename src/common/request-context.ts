@@ -64,6 +64,7 @@ const clientsByRequest = new WeakMap<object, RequestClient>();
 const authenticatedBeforeParsing = new WeakMap<object, RequestClient>();
 const audited = new WeakSet<object>();
 const committedByClient = new WeakSet<RequestClient>();
+const notProcessedByClient = new WeakMap<RequestClient, number>();
 
 /**
  * Records that the current request committed a write, so that its audit line says so whatever its
@@ -78,6 +79,21 @@ export function markCommitted(): void {
 /** Whether the request of this client committed a write. */
 export function wasCommitted(client: RequestClient): boolean {
   return committedByClient.has(client);
+}
+
+/**
+ * Records that the current request, a best-effort batch, stopped with `count` of its items neither
+ * validated nor written because its client closed the connection, for its audit line. Outside a
+ * request it does nothing.
+ */
+export function markNotProcessed(count: number): void {
+  const client = storage.getStore();
+  if (client && client !== SYSTEM_CLIENT) notProcessedByClient.set(client, count);
+}
+
+/** The items that the request of this client left unprocessed (`markNotProcessed`), if any. */
+export function notProcessed(client: RequestClient): number | undefined {
+  return notProcessedByClient.get(client);
 }
 
 /**

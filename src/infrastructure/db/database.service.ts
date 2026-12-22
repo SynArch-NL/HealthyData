@@ -13,7 +13,7 @@ import { Pool, types } from 'pg';
 import { currentRequestClient, type RequestClient } from '../../common/request-context';
 import { errorMessage } from '../../common/errors/error-message';
 import { asHttpError } from '../../common/errors/http-error.util';
-import { fingerprintForLog, stackForLog } from '../../common/log-text';
+import { boundedText, escapeLogText, fingerprintForLog, stackForLog } from '../../common/log-text';
 import { isTlsSocket } from '../../common/tls-socket';
 import type {
   DatabaseHealthStatus,
@@ -130,13 +130,14 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
   private readonly logger = new Logger(DatabaseService.name);
   private active: PoolGeneration;
   private readonly retiring = new Set<PoolGeneration>();
-  /** The TLS files and their reload; a replacement that fails to load is reported once. */
+  /** The TLS files and their reload, which reports a replacement that fails to load. */
   private readonly files: WatchedPemMaterial<PgSslMaterial>;
   private readonly fileWatch: FileWatch | undefined;
   private serverCertificateNotAfter: string | null = null;
   private reloading: Promise<boolean> | undefined;
   /**
-   * Content of the last replacement that loaded but could not connect, so the error is logged once.
+   * Content of the last replacement that loaded but could not connect, so that the error is logged
+   * once while the files hold it. A check that finds other files forgets it.
    */
   private unconnectedDigest: string | undefined;
   private destroyed = false;
@@ -156,7 +157,9 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
     this.fileWatch = this.files.watch(
       () =>
         void this.reload().catch((error: unknown) =>
-          this.logger.error(`Reloading the database TLS files failed: ${errorMessage(error)}`),
+          this.logger.error(
+            `Reloading the database TLS files failed: ${escapeLogText(boundedText(errorMessage(error)))}`,
+          ),
         ),
       (message) => this.logger.warn(message),
     );
@@ -399,9 +402,14 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
     }
 
     const replacement = this.files.replacement(current.material);
+    if (replacement.status !== 'loaded') {
+      // The files no longer hold the replacement that could not connect: if it returns, it is
+      // logged again.
+      this.unconnectedDigest = undefined;
+    }
     if (replacement.status === 'failed') {
       this.logger.error(
-        `Cannot load the replaced database TLS files; keeping the current pool${describeClientCertificate(current.material)}: ${errorMessage(replacement.error)}`,
+        `Cannot load the replaced database TLS files; keeping the current pool${describeClientCertificate(current.material)}: ${escapeLogText(boundedText(errorMessage(replacement.error)))}`,
       );
       return false;
     }
@@ -424,7 +432,7 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
       if (this.unconnectedDigest !== material.digest) {
         this.unconnectedDigest = material.digest;
         this.logger.error(
-          `Cannot connect with the replaced database TLS files${describeClientCertificate(material)}; keeping the current pool and trying again: ${errorMessage(error)}`,
+          `Cannot connect with the replaced database TLS files${describeClientCertificate(material)}; keeping the current pool and trying again: ${escapeLogText(boundedText(errorMessage(error)))}`,
         );
       }
       return false;
@@ -527,7 +535,9 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
       try {
         await pool.end();
       } catch (error: unknown) {
-        this.logger.warn(`Ending a database pool failed: ${errorMessage(error)}`);
+        this.logger.warn(
+          `Ending a database pool failed: ${escapeLogText(boundedText(errorMessage(error)))}`,
+        );
       }
     }
   }
@@ -699,7 +709,7 @@ export class DatabaseService implements OnModuleDestroy, QueryExecutor {
 
       this.logger.error(
         `PostgreSQL rollback failed${sqlState ? ` (SQLSTATE ${sqlState})` : ''}`,
-        rollbackError instanceof Error ? rollbackError.stack : undefined,
+        stackForLog(rollbackError),
       );
     }
   }

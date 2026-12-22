@@ -1,6 +1,7 @@
 import { createHash, createPrivateKey, X509Certificate } from 'node:crypto';
 
 import { errorMessage } from '../../common/errors/error-message';
+import { escapeLogText } from '../../common/log-text';
 import { type FileWatch, watchFiles } from '../files/watch-files';
 
 /**
@@ -34,7 +35,10 @@ export function currentDigest(read: () => readonly (Buffer | undefined)[]): stri
 
 /** A certificate as HD's log and `/health` describe it. */
 export interface CertificateSummary {
-  /** The subject on one line. */
+  /**
+   * The subject on one line, as a log line writes it: its line feeds become `, ` and the characters
+   * that can disguise a line are escaped (`escapeLogText`).
+   */
   subject: string;
   notAfter: Date;
   /** Node's `fingerprint256` (`AB:CD:…`); a log line prints it with `fingerprintForLog`. */
@@ -65,7 +69,7 @@ export function checkCertificatePair(
     throw new Error(`the key in ${files.key} does not belong to the certificate in ${files.cert}`);
   }
   return {
-    subject: certificate.subject.replace(/\n/g, ', '),
+    subject: escapeLogText(certificate.subject.replace(/\n/g, ', ')),
     notAfter: new Date(certificate.validTo),
     fingerprint: certificate.fingerprint256,
   };
@@ -88,9 +92,10 @@ export type PemReplacement<T> =
   | { status: 'loaded'; material: T };
 
 /**
- * Watched PEM files and their reload. A replacement that fails to load is reported once, and the
- * same content is not tried again until another replacement loads, so a periodic check of broken
- * files costs a hash and nothing more.
+ * Watched PEM files and their reload. A replacement that fails to load is reported, and the same
+ * content is not tried again while a check finds the files unchanged, so a periodic check of broken
+ * files costs a hash and nothing more. A check that finds other content (another replacement, or
+ * the files in use written back) forgets it, so broken files that return are reported again.
  */
 export class WatchedPemMaterial<T extends { readonly digest: string }> {
   /** Content of the last replacement that failed to load. */
@@ -105,11 +110,16 @@ export class WatchedPemMaterial<T extends { readonly digest: string }> {
 
   /**
    * Loads the files again when their content differs from `current`'s and from the last
-   * replacement that failed to load. `failed` comes once for the same content.
+   * replacement that failed to load. `failed` comes once for the same content, until a check finds
+   * other content: `current`'s, or another replacement.
    */
   replacement(current: T): PemReplacement<T> {
     const digest = this.digest();
-    if (digest === current.digest || digest === this.failedDigest) {
+    if (digest === current.digest) {
+      this.failedDigest = undefined;
+      return { status: 'unchanged' };
+    }
+    if (digest === this.failedDigest) {
       return { status: 'unchanged' };
     }
 

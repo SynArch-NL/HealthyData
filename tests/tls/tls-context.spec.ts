@@ -12,15 +12,27 @@ import { fingerprintForLog } from '../../src/common/log-text';
 import { createHttpAdapter } from '../../src/http-adapter';
 import {
   httpsServerOptions,
+  type TlsMaterial,
   TlsContextService,
 } from '../../src/infrastructure/tls/tls-context.service';
+import type { WatchedPemMaterial } from '../../src/infrastructure/tls/watched-pem-material';
 import {
   type CertificateFiles,
   certificateFiles,
   opensslFingerprint,
+  rootCa,
   selfSigned,
+  signedBy,
 } from '../test-certificates.helper';
 import { testConfig } from '../test-config.helper';
+
+/** Controls, format characters and separators, line feed included: a log line holds none of them raw. */
+const DISGUISING = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+
+/** An error whose message has a line break, a bidirectional override and more than 256 characters. */
+const refused = (): Error => new Error(`refused: x\u202e\n[Nest] forged ${'z'.repeat(300)}`);
+/** Its message as a log line writes it: escaped, and cut to 256 characters. */
+const REFUSED_IN_LOG = `refused: x\\u202e\\u000a[Nest] forged ${'z'.repeat(230)}…[truncated]`;
 
 const dir = mkdtempSync(join(tmpdir(), 'hd-tls-'));
 const certFile = join(dir, 'tls.crt');
@@ -209,6 +221,89 @@ describe('TLS listener and certificate reload', () => {
       status: 200,
       fingerprint: first.fingerprint,
     });
+  });
+
+  it('tries and logs a broken replacement again when it returns after the served files were restored', async () => {
+    await serve(second);
+    const errors = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    /** Writes `cert` into the certificate file, next to it and then renamed, and checks the files. */
+    const replaceCertificate = (cert: string): boolean => {
+      writeFileSync(`${certFile}.new`, readFileSync(cert));
+      renameSync(`${certFile}.new`, certFile);
+      return service.reload();
+    };
+
+    try {
+      // A certificate with a key that is not its own.
+      expect(replaceCertificate(first.cert)).toBe(false);
+      expect(errors).toHaveBeenCalledTimes(1);
+      // The served files written back: nothing to load and nothing to log.
+      expect(replaceCertificate(second.cert)).toBe(false);
+      expect(errors).toHaveBeenCalledTimes(1);
+      // The same broken files once more: tried and logged again.
+      expect(replaceCertificate(first.cert)).toBe(false);
+      expect(errors).toHaveBeenCalledTimes(2);
+      for (const [line] of errors.mock.calls) {
+        expect(String(line)).toContain('does not belong to the certificate');
+      }
+      // A periodic check of the same broken files still logs once.
+      expect(service.reload()).toBe(false);
+      expect(errors).toHaveBeenCalledTimes(2);
+      expect(service.current()?.fingerprint).toBe(second.fingerprint);
+    } finally {
+      // The served files back, for the tests that follow.
+      install(second);
+    }
+  });
+
+  it('logs a replacement it cannot load or apply on one line, with its error escaped and cut', () => {
+    const target = { setSecureContext: vi.fn() };
+    const other = new TlsContextService(config);
+    other.attach(target);
+    const files = (other as unknown as { files: WatchedPemMaterial<TlsMaterial> }).files;
+    const replacement = vi.spyOn(files, 'replacement');
+    const errors = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    try {
+      replacement.mockReturnValueOnce({ status: 'failed', error: refused() });
+      expect(other.reload()).toBe(false);
+
+      const current = other.current()!;
+      replacement.mockReturnValueOnce({
+        status: 'loaded',
+        material: { ...current, digest: `${current.digest}-renewed` },
+      });
+      target.setSecureContext.mockImplementationOnce(() => {
+        throw refused();
+      });
+      expect(other.reload()).toBe(false);
+    } finally {
+      other.onModuleDestroy();
+    }
+
+    const lines = errors.mock.calls.map(([line]) => String(line));
+    expect(lines).toEqual([
+      `Cannot load the replaced TLS certificate; still serving ${fingerprintForLog(other.current()!.fingerprint)} (valid until ${other.current()!.notAfter.toISOString()}): ${REFUSED_IN_LOG}`,
+      `Cannot apply the replaced TLS certificate; keeping the current one: ${REFUSED_IN_LOG}`,
+    ]);
+    for (const line of lines) expect(line).not.toMatch(DISGUISING);
+  });
+
+  it('logs the subject of a renewed certificate on one line, with its disguising characters escaped', async () => {
+    const ca = rootCa(certificateFiles(dir, 'subject-ca'), 'subject-ca');
+    const disguised = signedBy(
+      ca,
+      certificateFiles(dir, 'disguised'),
+      '/CN=renewed\u202e evil\u0085[Nest] forged\u009b2J',
+      ['subjectAltName=DNS:localhost'],
+    );
+    const logs = vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    await serve({ ...disguised, fingerprint: opensslFingerprint(disguised.cert) });
+
+    const renewal = String(logs.mock.calls.at(-1)?.[0]);
+    expect(renewal).not.toMatch(DISGUISING);
+    expect(renewal).toContain(
+      'Serving the renewed TLS certificate for CN=renewed\\u202e evil\\u0085[Nest] forged\\u009b2J, valid until ',
+    );
   });
 
   it('refuses to start with unreadable or mismatched files', () => {

@@ -5,7 +5,7 @@ import type { ServerOptions } from 'node:https';
 import { createSecureContext, type SecureContextOptions } from 'node:tls';
 
 import { errorMessage } from '../../common/errors/error-message';
-import { fingerprintForLog } from '../../common/log-text';
+import { boundedText, escapeLogText, fingerprintForLog } from '../../common/log-text';
 import type { TlsHealthStatus } from '../../domain/health/health-status';
 import type { AppConfig } from '../../config/env.schema';
 import { APP_CONFIG } from '../../config/config.constants';
@@ -201,7 +201,7 @@ export class TlsContextService implements OnModuleDestroy {
     const replacement = this.files.replacement(this.material);
     if (replacement.status === 'failed') {
       this.logger.error(
-        `Cannot load the replaced TLS certificate; still serving ${fingerprintForLog(this.material.fingerprint)} (valid until ${this.material.notAfter.toISOString()}): ${errorMessage(replacement.error)}`,
+        `Cannot load the replaced TLS certificate; still serving ${fingerprintForLog(this.material.fingerprint)} (valid until ${this.material.notAfter.toISOString()}): ${escapeLogText(boundedText(errorMessage(replacement.error)))}`,
       );
       return false;
     }
@@ -214,7 +214,7 @@ export class TlsContextService implements OnModuleDestroy {
       this.target.setSecureContext(this.secureContextOptions(next));
     } catch (error: unknown) {
       this.logger.error(
-        `Cannot apply the replaced TLS certificate; keeping the current one: ${errorMessage(error)}`,
+        `Cannot apply the replaced TLS certificate; keeping the current one: ${escapeLogText(boundedText(errorMessage(error)))}`,
       );
       return false;
     }

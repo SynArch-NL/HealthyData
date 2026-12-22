@@ -839,18 +839,6 @@ function rangeFrom(ranges: Ranges, number: number): number {
   }
   return low;
 }
-const holds = (ranges: Ranges, number: number) => {
-  const i = rangeFrom(ranges, number);
-  return i < ranges.starts.length && ranges.starts[i]! <= number;
-};
-function overlap(a: Ranges, b: Ranges): boolean {
-  const [few, many] = a.starts.length <= b.starts.length ? [a, b] : [b, a];
-  for (let i = 0; i < few.starts.length; i++) {
-    const j = rangeFrom(many, few.starts[i]!);
-    if (j < many.starts.length && many.starts[j]! <= few.ends[i]!) return true;
-  }
-  return false;
-}
 // The numbers of all of `lists`, as ranges.
 function union(lists: readonly Ranges[]): Ranges {
   const all: [number, number][] = [];
@@ -866,17 +854,217 @@ function union(lists: readonly Ranges[]): Ranges {
   return { starts, ends };
 }
 
-// The numbers that both `a` and `b` hold, as text.
-function common(a: Ranges, b: Ranges): string {
-  const text: string[] = [];
-  for (let i = 0, j = 0; i < a.starts.length && j < b.starts.length; ) {
-    const start = Math.max(a.starts[i]!, b.starts[j]!),
-      end = Math.min(a.ends[i]!, b.ends[j]!);
-    if (start <= end) text.push(start + '-' + end);
-    if (a.ends[i]! < b.ends[j]!) i++;
-    else j++;
+// A range of a RangeSet: a node of its tree, by `start`.
+interface Span {
+  start: number;
+  end: number;
+  left: Span | undefined;
+  right: Span | undefined;
+}
+
+// Splays the tree `top` at `start` (Sleator and Tarjan, top-down): the range with that start, or
+// else the last range on the way to it, the one right before or right after it, becomes the top.
+// `less` and `more` collect the ranges before and after it, under `sides`.
+function splay(top: Span, start: number): Span {
+  const sides: Span = { start: 0, end: 0, left: undefined, right: undefined };
+  let less = sides,
+    more = sides;
+  for (;;) {
+    if (start < top.start) {
+      if (!top.left) break;
+      if (start < top.left.start) {
+        const left: Span = top.left;
+        top.left = left.right;
+        left.right = top;
+        top = left;
+        if (!top.left) break;
+      }
+      more.left = top;
+      more = top;
+      top = top.left;
+    } else if (start > top.start) {
+      if (!top.right) break;
+      if (start > top.right.start) {
+        const right: Span = top.right;
+        top.right = right.left;
+        right.left = top;
+        top = right;
+        if (!top.right) break;
+      }
+      less.right = top;
+      less = top;
+      top = top.right;
+    } else break;
   }
-  return text.join(',');
+  less.right = top.left;
+  more.left = top.right;
+  top.left = sides.right;
+  top.right = sides.left;
+  return top;
+}
+
+/**
+ * Numbers in ranges that are apart, to which ranges are added: a splay tree of the ranges by their
+ * starts. Adding a range, and finding whether it holds a number or a number of a range, take
+ * amortised logarithmic time in the number of its ranges, besides the ranges that an added one
+ * meets, which leave the tree. Nothing is copied for an added range. The ranges that it is made
+ * with stay as they are until it is asked more than whether it holds a number.
+ */
+class RangeSet {
+  // The ranges that it was made with, until its tree is built from them.
+  private ranges: Ranges | undefined;
+  private top: Span | undefined;
+  // The number of ranges.
+  private size: number;
+
+  constructor(ranges: Ranges) {
+    this.ranges = ranges;
+    this.size = ranges.starts.length;
+  }
+
+  // The tree of the ranges that it was made with, built once it is needed.
+  private grow(): void {
+    const ranges = this.ranges;
+    if (!ranges) return;
+    const tree = (low: number, high: number): Span | undefined => {
+      if (low > high) return undefined;
+      const middle = (low + high) >> 1;
+      const left = tree(low, middle - 1);
+      return {
+        start: ranges.starts[middle]!,
+        end: ranges.ends[middle]!,
+        left,
+        right: tree(middle + 1, high),
+      };
+    };
+    this.top = tree(0, ranges.starts.length - 1);
+    this.ranges = undefined;
+  }
+
+  // The range with the greatest start at `number` or below it, at the top; without one, the first
+  // range is at the top.
+  private before(number: number): Span | undefined {
+    if (!this.top) return undefined;
+    let top = splay(this.top, number);
+    if (top.start > number && top.left) {
+      const below = splay(top.left, Infinity);
+      top.left = undefined;
+      below.right = top;
+      top = below;
+    }
+    this.top = top;
+    return top.start <= number ? top : undefined;
+  }
+
+  // The range with the least start above `number`, at the top.
+  private after(number: number): Span | undefined {
+    const span = this.before(number);
+    if (!span) return this.top;
+    if (!span.right) return undefined;
+    const above = splay(span.right, -Infinity);
+    span.right = undefined;
+    above.left = span;
+    this.top = above;
+    return above;
+  }
+
+  // The ranges in their order, for a set that has no more ranges than the one it is compared with.
+  private spans(): Span[] {
+    const all: Span[] = [],
+      next: Span[] = [];
+    for (let span = this.top; span || next.length > 0; ) {
+      for (; span; span = span.left) next.push(span);
+      const one = next.pop()!;
+      all.push(one);
+      span = one.right;
+    }
+    return all;
+  }
+
+  /** Whether it holds `number`. */
+  has(number: number): boolean {
+    if (this.ranges) {
+      const i = rangeFrom(this.ranges, number);
+      return i < this.ranges.starts.length && this.ranges.starts[i]! <= number;
+    }
+    const span = this.before(number);
+    return span !== undefined && span.end >= number;
+  }
+
+  /** Whether it holds a number of `ranges`. */
+  meets(ranges: Ranges): boolean {
+    this.grow();
+    if (this.size <= ranges.starts.length) {
+      for (const { start, end } of this.spans()) {
+        const j = rangeFrom(ranges, start);
+        if (j < ranges.starts.length && ranges.starts[j]! <= end) return true;
+      }
+      return false;
+    }
+    for (let i = 0; i < ranges.starts.length; i++) {
+      const span = this.before(ranges.ends[i]!);
+      if (span && span.end >= ranges.starts[i]!) return true;
+    }
+    return false;
+  }
+
+  /** The numbers that it and `ranges` both hold, as text. */
+  common(ranges: Ranges): string {
+    const text: string[] = [];
+    const both = (start: number, end: number) => text.push(start + '-' + end);
+    this.grow();
+    if (this.size <= ranges.starts.length) {
+      for (const span of this.spans())
+        for (
+          let j = rangeFrom(ranges, span.start);
+          j < ranges.starts.length && ranges.starts[j]! <= span.end;
+          j++
+        )
+          both(Math.max(span.start, ranges.starts[j]!), Math.min(span.end, ranges.ends[j]!));
+      return text.join(',');
+    }
+    for (let i = 0; i < ranges.starts.length; i++) {
+      const start = ranges.starts[i]!,
+        end = ranges.ends[i]!;
+      const first = this.before(start);
+      if (first && first.end >= start) both(start, Math.min(end, first.end));
+      for (let span = this.after(start); span && span.start <= end; span = this.after(span.start))
+        both(span.start, Math.min(end, span.end));
+    }
+    return text.join(',');
+  }
+
+  /** Adds the numbers from `start` to `end`. */
+  addRange(start: number, end: number): void {
+    this.grow();
+    const span = this.before(end + 1);
+    if (!span || span.end < start - 1) {
+      this.top = { start, end, left: span, right: span ? span.right : this.top };
+      if (span) span.right = undefined;
+      this.size++;
+      return;
+    }
+    // `span` and the ranges before it that reach `start - 1` become one.
+    let low = Math.min(start, span.start);
+    while (span.left) {
+      const below = splay(span.left, Infinity);
+      if (below.end < start - 1) {
+        span.left = below;
+        break;
+      }
+      low = Math.min(low, below.start);
+      span.left = below.left;
+      this.size--;
+    }
+    span.start = low;
+    span.end = Math.max(end, span.end);
+  }
+
+  /** Adds the numbers of `ranges`. */
+  add(ranges: Ranges): void {
+    for (let i = 0; i < ranges.starts.length; i++)
+      this.addRange(ranges.starts[i]!, ranges.ends[i]!);
+  }
 }
 
 /**
@@ -885,8 +1073,11 @@ function common(a: Ranges, b: Ranges): string {
  * merge), or one that an earlier walk listed. A walk lists such a validation as its block when it
  * has listed nothing that the block holds, and does not go into it; else by its own results. It
  * finds that out by numbers: a walk from the roots numbers each validation after those that it
- * reaches first, so that what a validation reaches has the numbers of a few ranges (rangesOf),
- * and a walk keeps the ranges of what it has listed of the shared validations.
+ * reaches first, so that what a validation reaches has the numbers from the one that the walk
+ * numbered first after it met the validation up to its own, and those of what its parts that had
+ * numbers by then reach (rangesOf). A walk keeps the numbers of what it has listed of the shared
+ * validations in a RangeSet, which can hold a range for each block that the walk took, and which
+ * it extends and asks in amortised logarithmic time.
  */
 function walksOf(
   roots: readonly Validation[],
@@ -991,13 +1182,14 @@ function walksOf(
    * as that block instead, when the walk has listed nothing that the block holds, and the walk does
    * not go into it. Otherwise it lists from that validation what an earlier walk listed from it
    * that had listed the same of what it reaches, which depends on nothing else. With `seen`, the
-   * numbers of what such a walk has listed, it lists from one validation for that walk.
+   * numbers of what such a walk has listed, it lists from one validation for that walk, and adds
+   * the numbers of what it lists, which that validation reaches, to `seen`.
    */
   function list(
     from: readonly Validation[],
     blockFor: (one: Validation) => Block | undefined,
     take: (one: Validation | Block) => void,
-    seen?: Ranges,
+    seen?: RangeSet,
   ): void {
     const next: Validation[] = [];
     for (let i = from.length - 1; i >= 0; i--) next.push(from[i]!);
@@ -1027,17 +1219,17 @@ function walksOf(
           taking(block);
           continue;
         }
-        seen ??= rangesOf(first!);
+        seen ??= new RangeSet(rangesOf(first!));
         const number = numberOf(one);
-        if (holds(seen, number)) continue;
+        if (seen.has(number)) continue;
         const reach = rangesOf(one);
-        if (!overlap(reach, seen)) {
-          seen = union([seen, reach]);
+        if (!seen.meets(reach)) {
+          seen.add(reach);
           taking(block);
           continue;
         }
         if (again) {
-          const key = common(seen, reach);
+          const key = seen.common(reach);
           let rest = rests.get(one);
           if (!rest) rests.set(one, (rest = new Map()));
           let items = rest.get(key);
@@ -1047,10 +1239,10 @@ function walksOf(
             rest.set(key, (items = taken));
           }
           for (const item of items) taking(item);
-          seen = union([seen, reach]);
+          seen.add(reach);
           continue;
         }
-        seen = union([seen, { starts: [number], ends: [number] }]);
+        seen.addRange(number, number);
       }
       listed.add(one);
       taking(one);

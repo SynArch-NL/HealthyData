@@ -272,6 +272,57 @@ describe('the lists of a report', () => {
     expect(manyTwo.lists).toBeLessThanOrEqual(41);
   });
 
+  // Two validations of root shapes, each with b parts of its own, each of which has one of b
+  // validations that both share as its part: a walk takes those b as blocks whose numbers are
+  // apart. In the second case each also has b more parts, each with one of b more shared
+  // validations, which have one of the first b and one of their own as parts: blocks that a walk
+  // cannot take, as it has taken some of what they reach. What the report's lists add to arrays
+  // grows as b does: a walk keeps what it has taken without copying it for each block.
+  it('keep what a walk has taken without copying it for each block', () => {
+    const added = (b: number, overlapping: boolean) => {
+      const shared = Array.from({ length: b }, (_, h) =>
+        validation([result('z' + h, 'Z', 'x', false)], []),
+      );
+      if (overlapping)
+        for (let h = 0; h < b; h++)
+          shared.push(
+            validation(
+              [result('w' + h, 'W', 'x', false)],
+              [shared[h]!, validation([result('u' + h, 'U', 'x', false)], [])],
+            ),
+          );
+      const engineReport = { results: [] } as unknown as EngineReport;
+      const root = () =>
+        validation(
+          [],
+          shared.map((one) => validation([], [one])),
+        );
+      share(engineReport, root());
+      share(engineReport, root());
+      const results = runResults(undefined);
+      const push = Array.prototype.push;
+      let count = 0;
+      Array.prototype.push = function (this: unknown[], ...items: unknown[]) {
+        count += items.length;
+        return push.apply(this, items);
+      };
+      try {
+        results.add(engineReport);
+      } finally {
+        Array.prototype.push = push;
+      }
+      expect([...inOrder(results.lists().others)]).toHaveLength((overlapping ? 6 : 2) * b);
+      report.endReport();
+      return count;
+    };
+    // For four times the blocks, about four times as many; with a copy for each block, sixteen.
+    const growth = [false, true].map((overlapping) => ({
+      overlapping,
+      factor: Math.round(added(1000, overlapping) / added(250, overlapping)),
+    }));
+    expect(growth.filter(({ factor }) => factor >= 6)).toEqual([]);
+  });
+
   // A result whose details hold 500 results, in a report of 10: the report reads 9 of them, and
   // the one that no longer fits.
   it('read the details of a result as far as the report keeps them', async () => {

@@ -1,22 +1,20 @@
+import { createHash } from 'node:crypto';
 import { type NestFastifyApplication } from '@nestjs/platform-fastify';
 import { beforeAll, afterAll, beforeEach, describe, it, expect, vi } from 'vitest';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
 import { CoreDatasetRepository } from '../src/validation/shacl/core-dataset';
-import { APP_CONFIG } from '../src/config/config.constants';
-import type { AppConfig } from '../src/config/env.schema';
 import { resetOneDbTestData } from './onedb-test-db';
 import { startTestApp } from './test-app.helper';
 import { t } from './triple-terms.helper';
 
 const base = 'https://transaction.test/',
   SH = 'http://www.w3.org/ns/shacl#',
-  RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
+  RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#',
+  XSD = 'http://www.w3.org/2001/XMLSchema#';
 describe('Core validation and atomic triple transactions', () => {
-  let app: NestFastifyApplication, db: DatabaseService, config: AppConfig;
+  let app: NestFastifyApplication, db: DatabaseService;
   beforeAll(async () => {
-    const started = await startTestApp();
-    ({ app, db } = started);
-    config = started.module.get(APP_CONFIG);
+    ({ app, db } = await startTestApp());
   });
   beforeEach(async () => {
     await resetOneDbTestData(db);
@@ -125,35 +123,6 @@ describe('Core validation and atomic triple transactions', () => {
         })
       ).statusCode,
     ).toBe(409);
-  });
-  // Full validation, the default, reads the whole dataset to validate, and incremental validation
-  // does not read it; the transaction itself reads only the deleted triples and the touched
-  // subjects' graphs (#143).
-  it('reads the whole dataset once for a dry run and once for a commit, in full validation', async () => {
-    const reads = config.SHACL_INCREMENTAL_VALIDATION ? 0 : 1;
-    await maxOne();
-    const old = (await batch([t(base + 'a', base + 'value', 'old', true)])).json().items[0].triple
-      .tripleId;
-    const request = {
-      deleteTripleIds: [old],
-      insert: [t(base + 'a', base + 'value', 'new', true)],
-    };
-    const read = vi.spyOn(CoreDatasetRepository.prototype, 'read');
-    try {
-      const preview = await mutate({ ...request, dryRun: true });
-      expect(preview.statusCode).toBe(200);
-      expect(read).toHaveBeenCalledTimes(reads);
-      read.mockClear();
-      const commit = await mutate({
-        ...request,
-        dryRun: false,
-        expectedStateHash: preview.json().expectedStateHash,
-      });
-      expect(commit.statusCode).toBe(200);
-      expect(read).toHaveBeenCalledTimes(reads);
-    } finally {
-      read.mockRestore();
-    }
   });
   it('writes a triple that a commit sends twice once', async () => {
     const twice = [
@@ -293,3 +262,91 @@ describe('Core validation and atomic triple transactions', () => {
     );
   });
 });
+
+// The transaction itself reads only the deleted triples and the graphs of the touched IRI subjects
+// by their IRIs (#143): full validation reads the whole dataset once to validate, and incremental
+// validation does not read it. A literal subject, which only an older HD or SQL outside the API
+// stored, is hashed from the whole dataset (#258, tests/literal-nodes.e2e-spec.ts).
+describe.each([false, true])(
+  'The state hash of IRI subjects, with incremental validation %s',
+  (incremental) => {
+    let app: NestFastifyApplication, db: DatabaseService;
+    beforeAll(async () => {
+      process.env.SHACL_INCREMENTAL_VALIDATION = String(incremental);
+      ({ app, db } = await startTestApp());
+    });
+    beforeEach(async () => {
+      await resetOneDbTestData(db);
+    });
+    afterAll(async () => {
+      await app?.close();
+      delete process.env.SHACL_INCREMENTAL_VALIDATION;
+    });
+    const mutate = async (body: object) =>
+      app.inject({ method: 'POST', url: '/triples/transaction', payload: body });
+
+    it('reads the whole dataset only to validate in full, and hashes the graphs of the subjects as before', async () => {
+      const reads = incremental ? 0 : 1;
+      // A shape that applies to the subject, so that incremental validation validates it.
+      const written = await app.inject({
+        method: 'POST',
+        url: '/triples/batch',
+        payload: {
+          mode: 'all-or-nothing',
+          items: [
+            t(base + 'S', RDF + 'type', SH + 'NodeShape'),
+            t(base + 'S', SH + 'targetNode', base + 'a'),
+            t(base + 'S', SH + 'property', base + 'P'),
+            t(base + 'P', SH + 'path', base + 'value'),
+            { ...t(base + 'P', SH + 'maxCount', '1', true), object: { term: '1' } },
+            t(base + 'a', base + 'value', 'old', true),
+            t(base + 'b', base + 'value', 'untouched', true),
+          ],
+        },
+      });
+      expect(written.statusCode, written.body).toBe(201);
+      const old = written.json().items[5].triple.tripleId as string;
+      const request = {
+        deleteTripleIds: [old],
+        insert: [t(base + 'a', base + 'value', 'new', true)],
+      };
+      const read = vi.spyOn(CoreDatasetRepository.prototype, 'read');
+      let preview, commit;
+      try {
+        preview = await mutate({ ...request, dryRun: true });
+        expect(preview.statusCode, preview.body).toBe(200);
+        expect(read).toHaveBeenCalledTimes(reads);
+        read.mockClear();
+        commit = await mutate({
+          ...request,
+          dryRun: false,
+          expectedStateHash: preview.json().expectedStateHash,
+        });
+        expect(commit.statusCode, commit.body).toBe(200);
+        expect(read).toHaveBeenCalledTimes(reads);
+      } finally {
+        read.mockRestore();
+      }
+      // The SHA-256 of the touched subjects, by value and sorted, and of their stored triples in the
+      // order of their IDs, with the terms as the validator reads them.
+      const hash = (triples: Array<{ id: string; value: string }>) =>
+        createHash('sha256')
+          .update(
+            JSON.stringify({
+              subjects: [base + 'a'],
+              triples: triples.map(({ id, value }) => ({
+                id,
+                subject: { type: 'iri', value: base + 'a' },
+                predicate: { type: 'iri', value: base + 'value' },
+                object: { type: 'literal', value, datatype: XSD + 'string' },
+              })),
+            }),
+          )
+          .digest('hex');
+      expect(preview.json().expectedStateHash).toBe(hash([{ id: old, value: 'old' }]));
+      expect(commit.json().stateHash).toBe(
+        hash([{ id: commit.json().insertedTripleIds[0], value: 'new' }]),
+      );
+    });
+  },
+);

@@ -79,6 +79,12 @@ describe('the refusals of RDF lists', () => {
       node(`sh:in "${RDF_NIL}"`),
       `Malformed RDF list at the literal ${RDF_NIL}`,
     ],
+    [
+      'a literal spelled like rdf:nil at the end of a sequence path',
+      node('sh:property ex:P') +
+        ` ex:P sh:path ex:l1. ex:l1 rdf:first ex:p; rdf:rest ex:l2. ex:l2 rdf:first ex:q; rdf:rest "${RDF_NIL}".`,
+      `Malformed RDF list at the literal ${RDF_NIL}`,
+    ],
     ['a node without list triples', node('sh:in ex:l1'), MALFORMED_NODE],
     ['a node without rdf:rest', node('sh:in ex:l1') + ' ex:l1 rdf:first "a".', MALFORMED_NODE],
     ['a node without rdf:first', node('sh:in ex:l1') + ' ex:l1 rdf:rest rdf:nil.', MALFORMED_NODE],

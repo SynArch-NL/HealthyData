@@ -295,6 +295,18 @@ describe('a list that ends in a literal spelled like rdf:nil', () => {
     });
   });
 
+  it('ends the read analysis as a malformed list when the literal stands in for the whole list', () => {
+    const nil = `"${RDF_NIL}"`;
+    for (const shape of [
+      `ex:S sh:targetNode ex:x; sh:or ${nil}.`,
+      `ex:S sh:targetNode ex:x; sh:path ex:p. ex:p sh:alternativePath ${nil}.`,
+    ])
+      expect(analyzeShapes(triples(shape)), shape).toMatchObject({
+        incremental: false,
+        reason: 'malformed RDF list',
+      });
+  });
+
   it('gives shapeNodes the nodes of the list up to the literal, as the structure of the worker', () => {
     for (const parameter of ['in', 'or', 'path']) {
       const all = shapes(parameter);

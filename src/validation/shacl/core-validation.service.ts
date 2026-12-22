@@ -355,9 +355,9 @@ export class CoreValidationService implements OnModuleDestroy {
         warnings: [],
         appliedShapeIds: [shape.id],
       };
-    // A path of the JSON shape is the predicate it names (#206). The validator reads an IRI with
-    // stored rdf:first or path-operator triples as the list or path that they make, so a path with
-    // such triples, or with rdf:rest, is refused, as a shape write that takes them over is (#163).
+    // A path of the JSON shape is the predicate it names (#206). The validator takes an IRI with
+    // stored rdf:first or path-operator triples as a node of a list or path of the shapes, which
+    // the request does not define, so the route refuses such a path and names it.
     const paths = new Set(shape.properties.map((property) => property.path));
     const listed = data.find(
       (t) =>
@@ -368,7 +368,7 @@ export class CoreValidationService implements OnModuleDestroy {
     if (listed)
       throw new BadRequestException({
         code: 'InvalidShapesGraph',
-        message: `The path ${listed.subject.value} carries stored rdf:first, rdf:rest or path-operator triples, which would make it a list or path instead of the predicate it names`,
+        message: `The path ${listed.subject.value} carries stored rdf:first or path-operator triples, which make it a node of a list or path of the shapes instead of the predicate it names`,
       });
     const shapes: CoreTriple[] = [];
     const add = (
@@ -782,8 +782,11 @@ export function workerProgram(file = __filename): string[] {
 
 /** The predicates that shape the structure of the shapes' lists and paths. */
 const STRUCTURE = new Set(STRUCTURE_PREDICATES);
-/** The predicates that extend the structure from a node: those of a list node or a path node. */
-const PATH_NODE_PREDICATES: ReadonlySet<string> = new Set([RDF_FIRST, RDF_REST, ...PATH_OPERATORS]);
+/**
+ * The predicates that make a path a node of a list or path of the shapes, as the worker's structure
+ * of the shapes takes them: `rdf:first` makes it a list, a path operator a path.
+ */
+const PATH_NODE_PREDICATES: ReadonlySet<string> = new Set([RDF_FIRST, ...PATH_OPERATORS]);
 
 /**
  * A write as the caller made it: the deleted triples, the IDs of the inserted ones, and

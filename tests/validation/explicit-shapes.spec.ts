@@ -234,8 +234,9 @@ describe('a legacy JSON shape', () => {
   });
 });
 
-// #206: the path of a JSON shape is the predicate it names. List or path triples stored on that IRI
-// would make it a list or path to the validator, so the route refuses such a path and names it.
+// #206: the path of a JSON shape is the predicate it names. Stored rdf:first or path-operator triples
+// on that IRI would make it a node of a list or path of the shapes, so the route refuses such a path
+// and names it.
 describe('a legacy JSON shape whose path carries stored list or path triples', () => {
   const nodes =
     '@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>. @prefix sh: <http://www.w3.org/ns/shacl#>. ';
@@ -251,17 +252,46 @@ describe('a legacy JSON shape whose path carries stored list or path triples', (
       'a list, on a predicate in use',
       'ex:status rdf:first ex:a; rdf:rest rdf:nil. ex:o2 ex:status "final".',
     ],
+    ['the first of a list alone', 'ex:status rdf:first ex:a.'],
     ['a path operator', 'ex:status sh:inversePath ex:a.'],
-    ['the rest of a list', 'ex:status rdf:rest rdf:nil.'],
   ])('is refused for %s, with its path named', async (_, triples) => {
     await expect(
       validate(`${nodes} ex:o1 a ex:Observation. ${triples}`, definition),
     ).rejects.toMatchObject({
       response: {
         code: 'InvalidShapesGraph',
-        message: `The path ${EX}status carries stored rdf:first, rdf:rest or path-operator triples, which would make it a list or path instead of the predicate it names`,
+        message: `The path ${EX}status carries stored rdf:first or path-operator triples, which make it a node of a list or path of the shapes instead of the predicate it names`,
       },
     });
+  });
+
+  it('is refused when another property than the first has it', async () => {
+    await expect(
+      validate(
+        `${nodes} ex:o1 a ex:Observation; ex:code "c". ex:status rdf:first ex:a; rdf:rest rdf:nil.`,
+        shape({ path: `${EX}code`, minCount: 1 }, { path: `${EX}status`, minCount: 1 }),
+      ),
+    ).rejects.toMatchObject({
+      response: { code: 'InvalidShapesGraph', message: expect.stringContaining(`${EX}status`) },
+    });
+  });
+
+  it('leaves a subject without the target class its TargetClassMismatch', async () => {
+    const result = await validate(
+      `${nodes} ex:o1 a ex:Other. ex:status rdf:first ex:a; rdf:rest rdf:nil.`,
+      definition,
+    );
+    expect(result.errors).toEqual([expect.objectContaining({ code: 'TargetClassMismatch' })]);
+  });
+
+  it('is judged as the predicate it names with rdf:rest alone, which makes no list', async () => {
+    const result = await validate(
+      `${nodes} ex:o1 a ex:Observation. ex:status rdf:rest rdf:nil.`,
+      definition,
+    );
+    expect(result.errors).toEqual([
+      expect.objectContaining({ code: 'MinCountViolation', path: `${EX}status` }),
+    ]);
   });
 
   it('is judged as the predicate it names when a list holds it as a member', async () => {

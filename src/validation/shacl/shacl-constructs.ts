@@ -26,12 +26,7 @@ export type ConstructReads =
   | 'shape list'
   /** `sh:qualifiedValueShape`: a shape applied to the values of the path. */
   | 'qualified shape'
-  /**
-   * `sh:qualifiedValueShapesDisjoint`: `true` beside `sh:qualifiedValueShape` applies the sibling
-   * shapes to the values of the path as well, the qualified value shapes of the other property
-   * shapes of the shapes that have it. The read analysis does not model them, so such shapes
-   * validate in full.
-   */
+  /** `sh:qualifiedValueShapesDisjoint`: `true` compares each value with the sibling shapes. */
   | 'sibling shapes'
   /** Only the terms of the value nodes, or their number: what the path reads. */
   | 'values'
@@ -73,7 +68,10 @@ export const SHACL_CORE_CONSTRUCTS = {
   qualifiedValueShape: { reads: 'qualified shape' },
   qualifiedMinCount: { reads: 'values' },
   qualifiedMaxCount: { reads: 'values' },
-  qualifiedValueShapesDisjoint: { reads: 'sibling shapes' },
+  qualifiedValueShapesDisjoint: {
+    reads: 'sibling shapes',
+    refused: ['sh:qualifiedValueShapesDisjoint true'],
+  },
   // Constraints on the value nodes.
   class: { reads: 'types' },
   datatype: { reads: 'values' },

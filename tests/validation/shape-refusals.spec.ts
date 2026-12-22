@@ -165,6 +165,17 @@ describe('the refusals of constructs outside SHACL Core', () => {
   ])('%s', async (_case, shapes, message) => {
     await refused(shapes, message);
   });
+
+  it('sh:qualifiedValueShapesDisjoint true', async () => {
+    for (const value of ['true', '"1"^^xsd:boolean']) {
+      await refused(
+        property(
+          `sh:qualifiedValueShape ex:Q; sh:qualifiedMinCount 1; sh:qualifiedValueShapesDisjoint ${value}`,
+        ) + ' ex:Q sh:class ex:C.',
+        'Unsupported SHACL construct sh:qualifiedValueShapesDisjoint true: the engine can miscount disjoint qualified values',
+      );
+    }
+  });
 });
 
 describe('the refusals of parameter values', () => {
@@ -301,22 +312,6 @@ describe('the refusals of the form of a shape', () => {
       'ex:S a sh:NodeShape; sh:node ex:T. ex:T sh:not ex:U. ex:U sh:or (ex:S ex:V). ex:V sh:class ex:C.',
       `Recursive shape dependency at ${EX}S`,
     ],
-    // A disjoint qualified value shape applies the qualified value shapes of its siblings to its
-    // values; here one of them has the disjoint shape as a property shape again.
-    ...['true', '"1"^^xsd:boolean'].map(
-      (disjoint) =>
-        [
-          `a disjoint qualified value shape (${disjoint}) whose sibling leads back to it`,
-          `ex:S a sh:NodeShape; sh:targetClass ex:A; sh:property ex:P, ex:P2. ex:P sh:path ex:p; sh:qualifiedValueShape ex:Q; sh:qualifiedMinCount 1; sh:qualifiedValueShapesDisjoint ${disjoint}. ex:P2 sh:path ex:p; sh:qualifiedValueShape ex:Q2. ex:Q sh:class ex:C. ex:Q2 sh:property ex:P.`,
-          `Recursive shape dependency at ${EX}P`,
-        ] as [string, string, string],
-    ),
-    // The same, where the check reaches the siblings first from another disjoint shape of ex:S.
-    [
-      'a disjoint qualified value shape whose sibling leads back to it, after another disjoint one',
-      'ex:S a sh:NodeShape; sh:targetClass ex:A; sh:property ex:P1, ex:P, ex:P2. ex:P1 sh:path ex:p; sh:qualifiedValueShape ex:Q1; sh:qualifiedMinCount 1; sh:qualifiedValueShapesDisjoint true. ex:P sh:path ex:p; sh:qualifiedValueShape ex:Q; sh:qualifiedMinCount 1; sh:qualifiedValueShapesDisjoint true. ex:P2 sh:path ex:p; sh:qualifiedValueShape ex:Q2. ex:Q1 sh:class ex:C. ex:Q sh:class ex:C. ex:Q2 sh:property ex:P.',
-      `Recursive shape dependency at ${EX}P`,
-    ],
     [
       'a property shape without a path, by sh:property',
       'ex:S a sh:NodeShape; sh:targetNode ex:a; sh:property ex:P. ex:P sh:class ex:C.',
@@ -354,15 +349,6 @@ describe('the refusals of the form of a shape', () => {
     ],
   ])('%s', async (_case, shapes, message) => {
     await refused(shapes, message);
-  });
-
-  // The engine reads the disjointness only beside sh:qualifiedValueShape, so without one a shape has
-  // no siblings to refer to: nothing recurses here.
-  it('accepts a disjoint shape without a qualified value shape whose sibling leads to it', async () => {
-    for (const disjoint of ['true', '"1"^^xsd:boolean'])
-      await accepted(
-        `ex:S a sh:NodeShape; sh:targetClass ex:A; sh:property ex:P0, ex:P2. ex:P0 sh:path ex:p; sh:minCount 1; sh:qualifiedValueShapesDisjoint ${disjoint}. ex:P2 sh:path ex:p; sh:qualifiedValueShape ex:Q2; sh:qualifiedMinCount 1. ex:Q2 sh:node ex:P0.`,
-      );
   });
 
   it.each([

@@ -31,7 +31,7 @@ import type { Dataset, Quad, Term } from './engine';
 import type { StructureChange } from './protocol';
 import { iriOf, nameOf } from './report';
 
-// The checks of the shapes graph before the engine compiles it (ADR 0005, 0006): what the
+// The checks of the shapes graph before the engine compiles it (ADR 0004, 0005, 0006): what the
 // validator refuses, and which nodes of the shapes are blank nodes to the engine.
 
 /** A refusal of the shapes graph: `InvalidShapesGraph`, a `400`. */
@@ -171,17 +171,10 @@ const isType = (q: Quad, iri: string) =>
 export function checkShapes(dataset: Dataset): { quads: Quad[] } {
   const all = [...dataset];
   const bySubject = new Map<string, Quad[]>();
-  // The shapes that have a shape as sh:property, by that shape.
-  const parentsOf = new Map<string, string[]>();
   for (const q of all) {
     const a = bySubject.get(q.subject.value) || [];
     a.push(q);
     bySubject.set(q.subject.value, a);
-    if (q.predicate.value === SH + 'property' && q.object.termType !== 'Literal') {
-      const parents = parentsOf.get(q.object.value) || [];
-      parents.push(q.subject.value);
-      parentsOf.set(q.object.value, parents);
-    }
   }
   const roots = new Set(
     all
@@ -258,36 +251,13 @@ export function checkShapes(dataset: Dataset): { quads: Quad[] } {
       members.forEach((member) => path(member, 'operand', next));
     } else path(def.object, 'operand', next);
   }
-  const objectsOf = (subject: string, name: string) =>
-    (bySubject.get(subject) || [])
-      .filter((q) => q.predicate.value === SH + name && q.object.termType !== 'Literal')
-      .map((q) => q.object.value);
-  // The shapes and the parents whose siblings are being visited, on the way to the current one.
-  const active = new Set<string>(),
-    activeParents = new Set<string>(),
-    visitedParents = new Set<string>();
-  // The sibling shapes of a disjoint qualified value shape, as the engine finds them (SHACL 4.7.3),
-  // are the qualified value shapes of the other property shapes of each shape that has it as
-  // sh:property. A disjoint shape refers to the qualified value shapes of all property shapes of
-  // such a parent, its own included, to which it refers anyway: they are visited once for each
-  // parent, not once for each of its disjoint shapes. `from` is the disjoint shape.
-  function visitSiblings(parent: string, from: string) {
-    if (activeParents.has(parent)) fail('Recursive shape dependency at ' + iriOf(from));
-    if (visitedParents.has(parent)) return;
-    visitedParents.add(parent);
-    activeParents.add(parent);
-    for (const property of objectsOf(parent, 'property'))
-      for (const shape of objectsOf(property, 'qualifiedValueShape')) visit(shape);
-    activeParents.delete(parent);
-  }
-  function visit(id: string) {
-    if (active.has(id)) fail('Recursive shape dependency at ' + iriOf(id));
+  function visit(id: string, stack: ReadonlySet<string> = new Set()) {
+    if (stack.has(id)) fail('Recursive shape dependency at ' + iriOf(id));
     if (shapeNodes.has(id)) return;
     shapeNodes.add(id);
-    active.add(id);
+    const next = new Set([...stack, id]);
     const qs = bySubject.get(id) || [];
-    const refs: string[] = [],
-      siblingParents: string[] = [];
+    const refs: string[] = [];
     for (const q of qs) {
       shapeQuads.add(q);
       if (!q.predicate.value.startsWith(SH)) continue;
@@ -316,15 +286,13 @@ export function checkShapes(dataset: Dataset): { quads: Quad[] } {
           !['true', 'false', '1', '0'].includes(q.object.value))
       )
         fail('Invalid SHACL boolean ' + name);
-      // A disjoint qualified value shape validates its values against the qualified value shapes
-      // of its siblings as well, so it refers to them: a sibling that leads back to it makes the
-      // shapes recursive. Without sh:qualifiedValueShape the engine reads no disjointness.
-      if (
-        name === 'qualifiedValueShapesDisjoint' &&
-        ['true', '1'].includes(q.object.value) &&
-        qs.some((each) => each.predicate.value === SH + 'qualifiedValueShape')
-      )
-        for (const parent of parentsOf.get(id) || []) siblingParents.push(parent);
+      // Until shacl-engine's result cache stops replaying a nested failure as conforming, a
+      // disjoint count can leave out a value it should count, so the construct is refused rather
+      // than trusted.
+      if (name === 'qualifiedValueShapesDisjoint' && ['true', '1'].includes(q.object.value))
+        fail(
+          'Unsupported SHACL construct sh:qualifiedValueShapesDisjoint true: the engine can miscount disjoint qualified values',
+        );
       if (name === 'path') path(q.object);
       if (IRI_VALUED_PROPERTIES.includes(parameter) && q.object.termType !== 'NamedNode')
         fail('SHACL ' + name + ' requires an IRI');
@@ -394,9 +362,7 @@ export function checkShapes(dataset: Dataset): { quads: Quad[] } {
           'SHACL pattern refused: a repeated part with a varying quantifier, more than 25 varying quantifiers, or syntax outside the supported dialect',
         );
     }
-    for (const ref of refs) visit(ref);
-    for (const parent of siblingParents) visitSiblings(parent, id);
-    active.delete(id);
+    refs.forEach((ref) => visit(ref, next));
   }
   roots.forEach((root) => visit(root));
   // Reject extension declarations even if they have no conventional target.

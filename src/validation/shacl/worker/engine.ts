@@ -53,8 +53,6 @@ export interface Ptr {
   /** The value of the term, when it points at exactly one. */
   readonly value: string | undefined;
   out(predicates: readonly Term[]): Ptr;
-  /** The subjects of the quads with one of the predicates and a term of it as object. */
-  in(predicates: readonly Term[]): Ptr;
   node(terms: readonly Term[]): Ptr;
   /** The members of the RDF list it points at, or nothing when it points at no list. */
   list(): Iterable<Ptr> | undefined;
@@ -121,11 +119,7 @@ export interface EngineShape {
   readonly message: readonly Term[];
   /** What validates it: its constraints, at the focus node of a context, into its report. */
   readonly shapeValidator: EngineShapeValidator;
-  /** The validator of the shapes graph that it is a shape of. */
-  readonly validator: { shape(ptr: Ptr): EngineShape };
   resolveTargets(context: { readonly focusNode: Ptr }): Promise<Ptr>;
-  /** Validates it at the focus node of a context, as the worker's validateShape does. */
-  validate(context: EngineContext): Promise<EngineContext>;
 }
 
 /** The validator of one shape (the engine's ShapeValidator). */
@@ -160,35 +154,10 @@ export interface ConstraintContext {
   ): void;
 }
 
-/**
- * The context of a constraint on the values of a property shape together, as the engine gives it
- * to the `property` function of a validation of its registry.
- */
-export interface ValuesContext {
-  /** A pointer at each value node of the path. */
-  readonly values: Iterable<NodePtr>;
-  /** The report that the results of its tests go to, each at its end. */
-  readonly report: EngineReport;
-  /** The context of a value node as a focus node; with `child`, with a report of its own. */
-  create(options: {
-    readonly child?: true;
-    readonly focusNode: NodePtr;
-    readonly value: NodePtr;
-  }): EngineContext;
-  test(
-    success: boolean,
-    constraintComponent: Term,
-    result: { args: Record<string, unknown>; message: Term[]; results: readonly EngineResult[] },
-  ): void;
+/** A constraint compiled for a shape, as a validation of the engine's registry gives it. */
+export interface CompiledConstraint {
+  generic(context: ConstraintContext): void;
 }
-
-/**
- * A constraint compiled for a shape, as a validation of the engine's registry gives it: on each
- * value node (`generic`), or on the values of a property shape together (`property`).
- */
-export type CompiledConstraint =
-  | { generic(context: ConstraintContext): void }
-  | { property(context: ValuesContext): Promise<void> };
 
 /** The results of a validation, or of the shapes that a constraint validates a node against. */
 export interface EngineReport {

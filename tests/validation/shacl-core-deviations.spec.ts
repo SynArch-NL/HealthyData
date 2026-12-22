@@ -239,12 +239,10 @@ describe('sh:qualifiedValueShapesDisjoint', () => {
     expect(analyzeShapes(dataset(shapes('false')))).toMatchObject({ incremental: true });
   });
 
-  // true also applies the qualified value shapes of the siblings to each value, which the read
-  // analysis does not model.
-  it('validates in full for true', () => {
+  it('validates in full for true, which the worker refuses (ADR 0004)', () => {
     expect(analyzeShapes(dataset(shapes('true')))).toMatchObject({
       incremental: false,
-      reason: 'a disjoint qualified value shape',
+      reason: 'sh:qualifiedValueShapesDisjoint',
     });
   });
 });
@@ -301,18 +299,12 @@ describe('the capabilities', () => {
   it('list the constructs HD refuses', () => {
     expect(service.capabilities().unsupported).toEqual(
       expect.arrayContaining([
+        'sh:qualifiedValueShapesDisjoint true',
         'sh:flags other than i, m and s',
         'sh:pattern with a repeated part that holds a varying quantifier, more than 25 varying quantifiers, or lookbehind',
         'sh:languageIn tags with upper-case letters',
         'sh:languageIn wildcard *',
       ]),
     );
-  });
-
-  // The worker validates disjoint qualified value shapes as SHACL does again (#102).
-  it('do not list sh:qualifiedValueShapesDisjoint', () => {
-    expect(
-      service.capabilities().unsupported.filter((each) => each.includes('qualifiedValueShapes')),
-    ).toEqual([]);
   });
 });

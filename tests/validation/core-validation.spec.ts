@@ -226,10 +226,9 @@ describe('generic SHACL Core adapter', () => {
     ]);
     expect((await engine.validate(dataset(shapes + 'ex:a a ex:X, ex:Y.'))).errors).toHaveLength(2);
   });
-  it('counts disjoint qualified values as SHACL does', async () => {
-    // A sibling with a nested property shape that the engine had already validated at the value
-    // looked conforming when it was replayed, so a disjoint count left out a value it should count
-    // (#102): here a violation of ex:P1 that SHACL gives, also when ex:P1 comes last.
+  it('refuses sh:qualifiedValueShapesDisjoint true, which the engine can miscount', async () => {
+    // shacl-engine's result cache can make a sibling with a nested property shape look conforming, so a
+    // disjoint count leaves out a value it should count (#102): here a violation of ex:P1 that SHACL gives.
     const siblings = (disjoint: string) =>
       'ex:Hand a sh:NodeShape;sh:targetClass ex:Hand;sh:property ex:P2, ex:P3, ex:P1. ' +
       `ex:P2 sh:path ex:digit;sh:qualifiedValueShape [sh:property [sh:path ex:s;sh:minCount 1]];sh:qualifiedMaxCount 9;sh:qualifiedValueShapesDisjoint ${disjoint}. ` +
@@ -237,23 +236,17 @@ describe('generic SHACL Core adapter', () => {
       `ex:P1 sh:path ex:digit;sh:qualifiedValueShape [sh:class ex:Bad];sh:qualifiedMaxCount 0;sh:qualifiedValueShapesDisjoint ${disjoint}. ` +
       'ex:h a ex:Hand;ex:digit ex:d. ex:d a ex:Bad.';
     const engine = service();
-    const violation = expect.objectContaining({
-      code: 'QualifiedMaxCountViolation',
-      sourceShape: 'https://generic.test/P1',
-      focusNode: 'https://generic.test/h',
+    await expect(engine.validate(dataset(siblings('true')))).rejects.toMatchObject({
+      response: { code: 'InvalidShapesGraph' },
     });
-    // With disjointness and without: ex:d conforms to no sibling, so it counts for ex:P1.
-    for (const disjoint of ['true', '"1"^^xsd:boolean', 'false'])
-      expect((await engine.validate(dataset(siblings(disjoint)))).errors, disjoint).toEqual([
-        violation,
-      ]);
-    // A value that conforms to a sibling does not count with disjointness.
-    expect((await engine.validate(dataset(siblings('true') + ' ex:d ex:s ex:x.'))).errors).toEqual(
-      [],
-    );
-    expect((await engine.validate(dataset(siblings('false') + ' ex:d ex:s ex:x.'))).errors).toEqual(
-      [violation],
-    );
+    // Without disjointness the count is plain, and the violation is reported.
+    expect((await engine.validate(dataset(siblings('false')))).errors).toEqual([
+      expect.objectContaining({
+        code: 'QualifiedMaxCountViolation',
+        sourceShape: 'https://generic.test/P1',
+        focusNode: 'https://generic.test/h',
+      }),
+    ]);
   });
   it('reports the version of the installed shacl-engine in its capabilities', () => {
     const installed = JSON.parse(

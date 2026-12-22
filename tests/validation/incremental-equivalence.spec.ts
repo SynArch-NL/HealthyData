@@ -187,12 +187,7 @@ interface ConstructSample {
   readonly deletes?: readonly [subject: string, predicate: string];
   readonly insert?: string;
   readonly valid: boolean;
-  /** Why the shapes do not validate incrementally, if they do not. */
-  readonly fallback?: string;
 }
-
-/** The reason why shapes with a disjoint qualified value shape validate in full. */
-const DISJOINT = 'a disjoint qualified value shape';
 
 describe('incremental validation is equivalent to full validation', () => {
   const config = (incremental: boolean) =>
@@ -273,15 +268,13 @@ describe('incremental validation is equivalent to full validation', () => {
    * Validates a change of a valid dataset in full and incrementally (written and planned) through
    * `CoreValidationService`, expects the same errors, and returns the full result. The change must not
    * touch the shapes, so that the incremental service does validate incrementally. `deletes` picks the
-   * deleted triples from the data. With `fallback`, the shapes do not validate incrementally, for
-   * that reason, and the incremental service validates the change in full.
+   * deleted triples from the data.
    */
   const expectSameErrors = async (
     shapesTurtle: string,
     dataTurtle: string,
     deletes: (t: CoreTriple) => boolean,
     insertTurtle = '',
-    fallback?: string,
   ) => {
     const shapes = parse(shapesTurtle, 1);
     const data = parse(dataTurtle, 1000);
@@ -290,9 +283,7 @@ describe('incremental validation is equivalent to full validation', () => {
       deleted: data.filter(deletes),
       inserted: insertTurtle ? parse(insertTurtle, 2000) : [],
     };
-    expect(model).toMatchObject(
-      fallback === undefined ? { incremental: true } : { incremental: false, reason: fallback },
-    );
+    expect(model.incremental).toBe(true);
     expect([...change.deleted, ...change.inserted].some((t) => isShapeChange(t, model))).toBe(
       false,
     );
@@ -760,38 +751,18 @@ describe('incremental validation is equivalent to full validation', () => {
     ).toBe(false);
   });
 
-  // A disjoint qualified value shape applies the qualified value shapes of its siblings to its values
-  // as well, which the analysis does not model, so such shapes validate in full; false counts every
-  // qualified value, as without the parameter.
-  it.each([
-    ['true', { incremental: false, reason: DISJOINT }],
-    ['"1"^^xsd:boolean', { incremental: false, reason: DISJOINT }],
-    ['false', { incremental: true }],
-  ] as const)(
-    'decides on incremental validation for sh:qualifiedValueShapesDisjoint %s',
-    (value, model) => {
-      expect(
-        analyzeShapes(
-          parse(
-            `${owner}ex:P1, ex:P2. ex:P1 sh:path ex:p; sh:qualifiedValueShape [sh:class ex:B]; sh:qualifiedMinCount 1; sh:qualifiedValueShapesDisjoint ${value}. ` +
-              'ex:P2 sh:path ex:r; sh:qualifiedValueShape [sh:property [sh:path ex:q; sh:minCount 1]].',
-            1,
-          ),
-        ),
-      ).toMatchObject(model);
-    },
-  );
-
-  // The worker reads the disjointness only beside sh:qualifiedValueShape, and so does the analysis:
-  // a shape with it and without a qualified value shape validates incrementally.
-  it.each(['true', '"1"^^xsd:boolean'])(
-    'validates sh:qualifiedValueShapesDisjoint %s without sh:qualifiedValueShape incrementally',
-    async (value) => {
-      const shapes = `${owner}ex:P1, ex:P2. ex:P1 sh:path ex:p; sh:minCount 1; sh:qualifiedValueShapesDisjoint ${value}. ex:P2 sh:path ex:p; sh:qualifiedValueShape [sh:class ex:B]; sh:qualifiedMinCount 1.`;
-      const data = 'ex:n a ex:A; ex:p ex:v. ex:v a ex:B.';
-      expect((await expectSameErrors(shapes, data, about('v', 'a'))).valid).toBe(false);
-    },
-  );
+  // A disjoint qualified value shape compares each value with the sibling shapes, which the analysis
+  // does not model, so such shapes validate in full (the worker refuses the construct while it is true).
+  it('validates disjoint qualified value shapes in full', () => {
+    const model = analyzeShapes(
+      parse(
+        owner +
+          '[sh:path ex:p; sh:qualifiedValueShape [sh:class ex:B]; sh:qualifiedMinCount 1; sh:qualifiedValueShapesDisjoint true].',
+        1,
+      ),
+    );
+    expect(model).toMatchObject({ incremental: false, reason: 'sh:qualifiedValueShapesDisjoint' });
+  });
 
   // shacl-engine validates a shape once for each focus node and paths of the value in a run, and
   // replayed it without the results of its nested property shapes, so a shape that failed only
@@ -832,17 +803,6 @@ describe('incremental validation is equivalent to full validation', () => {
       [['Xone', 'S']],
     ],
     [
-      'disjoint qualified value shapes (#102)',
-      'ex:H a sh:NodeShape; sh:targetClass ex:Hand; sh:property ex:P2, ex:P3, ex:P1. ' +
-        'ex:P2 sh:path ex:digit; sh:qualifiedValueShape [sh:property [sh:path ex:s; sh:minCount 1]]; sh:qualifiedMaxCount 9; sh:qualifiedValueShapesDisjoint true. ' +
-        'ex:P3 sh:path ex:digit; sh:qualifiedValueShape [sh:class ex:Other]; sh:qualifiedMaxCount 9; sh:qualifiedValueShapesDisjoint true. ' +
-        'ex:P1 sh:path ex:digit; sh:qualifiedValueShape [sh:class ex:Bad]; sh:qualifiedMaxCount 0; sh:qualifiedValueShapesDisjoint true.',
-      'ex:h a ex:Hand; ex:digit ex:d.',
-      () => false,
-      'ex:d a ex:Bad.',
-      [['QualifiedMaxCount', 'P1']],
-    ],
-    [
       'one named qualified value shape on two sibling property shapes (#102)',
       'ex:Q sh:property ex:QP. ex:QP sh:path ex:s; sh:minCount 1. ex:H sh:targetClass ex:Hand; sh:property ex:Pa, ex:Pb. ' +
         'ex:Pa sh:path ex:digit; sh:qualifiedValueShape ex:Q; sh:qualifiedMaxCount 9. ex:Pb sh:path ex:digit; sh:qualifiedValueShape ex:Q; sh:qualifiedMinCount 1.',
@@ -878,11 +838,7 @@ describe('incremental validation is equivalent to full validation', () => {
   ] as const)(
     'gives the violations of SHACL for %s',
     async (_form, shapes, data, deletes, insert, violations) => {
-      // Disjoint qualified value shapes validate in full.
-      const fallback = shapes.includes('sh:qualifiedValueShapesDisjoint true')
-        ? DISJOINT
-        : undefined;
-      const full = await expectSameErrors(shapes, data, deletes, insert, fallback);
+      const full = await expectSameErrors(shapes, data, deletes, insert);
       expect(
         full.errors.map((error) => [
           error.constraintComponent!.slice(SH.length).replace('ConstraintComponent', ''),
@@ -1243,15 +1199,12 @@ describe('incremental validation is equivalent to full validation', () => {
       insert: 'ex:w a ex:C.',
       valid: false,
     },
-    // The sibling's qualified value shape, applied to the values of ex:p: ex:v conforms to it once it
-    // has an ex:q, so it no longer counts. The analysis does not model the siblings, so these shapes
-    // validate in full.
+    // true is refused (ADR 0004); false counts as without it.
     qualifiedValueShapesDisjoint: {
-      shapes: `${A} ex:P1, ex:P2. ex:P1 sh:path ex:p; sh:qualifiedValueShape [sh:class ex:C]; sh:qualifiedMinCount 1; sh:qualifiedValueShapesDisjoint true. ex:P2 sh:path ex:r; sh:qualifiedValueShape [sh:property [sh:path ex:q; sh:minCount 1]].`,
+      shapes: `${A} [sh:path ex:p; sh:qualifiedValueShape [sh:class ex:C]; sh:qualifiedMinCount 1; sh:qualifiedValueShapesDisjoint false].`,
       data: 'ex:a a ex:A; ex:p ex:v. ex:v a ex:C.',
-      insert: 'ex:v ex:q ex:w.',
+      deletes: ['v', 'a'],
       valid: false,
-      fallback: DISJOINT,
     },
     class: {
       shapes: `${A} [sh:path ex:p; sh:class ex:C].`,
@@ -1507,13 +1460,7 @@ describe('incremental validation is equivalent to full validation', () => {
         expect(errorKeys(result.written)).toEqual(errorKeys(result.full));
         expect(errorKeys(result.planned)).toEqual(errorKeys(result.full));
       } else {
-        const result = await expectSameErrors(
-          sample.shapes,
-          sample.data,
-          deletes,
-          sample.insert,
-          sample.fallback,
-        );
+        const result = await expectSameErrors(sample.shapes, sample.data, deletes, sample.insert);
         expect(result.valid).toBe(sample.valid);
       }
     },

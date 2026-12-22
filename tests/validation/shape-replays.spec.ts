@@ -110,8 +110,8 @@ const distinct = (response: WorkerResponse) => {
 describe('the replays of a shape that a validation reaches again', () => {
   // ex:N fails only through its nested property shape; ex:M through its nested property shape or
   // its class. The shapes reach them more than once: from two root shapes, from two property shapes
-  // on one path, from the members of a logical constraint side by side, and as qualified value shapes
-  // and their siblings.
+  // on one path, from the members of a logical constraint side by side, and as qualified value
+  // shapes.
   const NESTED =
     'ex:N sh:property [sh:path ex:q; sh:minCount 1]. ex:M sh:class ex:B; sh:property [sh:path ex:r; sh:maxCount 1]. ';
   const SHAPES = [
@@ -121,7 +121,6 @@ describe('the replays of a shape that a validation reaches again', () => {
     'ex:S4 sh:targetClass ex:A; sh:xone (ex:N ex:M).',
     'ex:S5 sh:targetClass ex:B; sh:property [sh:path ex:p; sh:node ex:N], [sh:path ex:p; sh:or (ex:N ex:M)].',
     'ex:S6 sh:targetClass ex:B; sh:property [sh:path ex:p; sh:qualifiedValueShape ex:N; sh:qualifiedMinCount 1], [sh:path ex:p; sh:qualifiedValueShape ex:N; sh:qualifiedMaxCount 1].',
-    'ex:S7 sh:targetClass ex:C; sh:property ex:D1, ex:D2, ex:D3. ex:D1 sh:path ex:p; sh:qualifiedValueShape ex:N; sh:qualifiedMaxCount 1; sh:qualifiedValueShapesDisjoint true. ex:D2 sh:path ex:p; sh:qualifiedValueShape ex:M; sh:qualifiedMinCount 1; sh:qualifiedValueShapesDisjoint true. ex:D3 sh:path ex:p; sh:qualifiedValueShape [sh:class ex:B]; sh:qualifiedMaxCount 0; sh:qualifiedValueShapesDisjoint true.',
     'ex:S8 sh:targetClass ex:C; sh:and (ex:M1 ex:M2). ex:M1 sh:node ex:N. ex:M2 sh:or (ex:N ex:M).',
     'ex:S9 sh:targetSubjectsOf ex:p; sh:property [sh:path ex:p; sh:not ex:N; sh:severity sh:Warning].',
     'ex:S10 sh:targetClass ex:A; sh:property [sh:path [sh:inversePath ex:p]; sh:xone (ex:N [sh:class ex:C])].',
@@ -175,10 +174,8 @@ describe('the replays of a shape that a validation reaches again', () => {
 
   // The worker replaces the engine's Shape.prototype.validate, and checkShapes refuses the shapes
   // that would make a validation of a shape wait for itself, by the constraints that validate other
-  // shapes. The worker's sh:qualifiedValueShape is the engine's of validations/shape.js, but for when
-  // it works out the siblings (qualified-value-shapes.spec.ts). An update of the engine that changes
-  // one of these files has to be looked at again; the contexts are Context.js, which
-  // report-contract.spec.ts holds to its hash.
+  // shapes. An update of the engine that changes one of these files has to be looked at again; the
+  // contexts are Context.js, which report-contract.spec.ts holds to its hash.
   it('replaces a method of the engine that is as it was when it was replaced', () => {
     const hash = (file: string) =>
       createHash('sha256')

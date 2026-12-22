@@ -1,9 +1,19 @@
-import { ValidationPipe } from '@nestjs/common';
+import { Logger, ValidationPipe } from '@nestjs/common';
 import { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { maxBodyValues } from '../src/api/request-body-values';
 import { SHAPE_IRI_MAX_LENGTH } from '../src/api/validation/validation.contracts';
+import { APP_CONFIG } from '../src/config/config.constants';
+import type { AppConfig } from '../src/config/env.schema';
 import { DatabaseService } from '../src/infrastructure/db/database.service';
+import {
+  countJson,
+  DENSEST_TRIPLE,
+  largestComponent,
+  largestShapeProperty,
+  largestTriple,
+} from './body-values.helper';
 import { resetOneDbTestData } from './onedb-test-db';
 import { startTestApp } from './test-app.helper';
 
@@ -29,6 +39,7 @@ const triple = (index: number, subject = SUBJECT) => ({
   object: { type: 'integer', value: String(index) },
 });
 const triples = (count: number) => Array.from({ length: count }, (_, index) => triple(index));
+const BODY_LIMIT = 8 * 1024 * 1024;
 
 describe('request bounds', () => {
   let app!: NestFastifyApplication;
@@ -36,7 +47,7 @@ describe('request bounds', () => {
 
   beforeAll(async () => {
     Object.assign(process.env, BOUNDS);
-    ({ app, db: databaseService } = await startTestApp({ bodyLimit: 8 * 1024 * 1024 }));
+    ({ app, db: databaseService } = await startTestApp({ bodyLimit: BODY_LIMIT }));
   });
 
   beforeEach(async () => {
@@ -94,8 +105,9 @@ describe('request bounds', () => {
 
   it('counts the arrays against their maxima before the ValidationPipe sees an item (#251)', async () => {
     // Every item is one that the ValidationPipe refuses, and the answer names the maximum all the
-    // same: the pipe never gets the body, so a refusal does no work per item above the maximum,
-    // however many there are.
+    // same: the pipe never gets the body, so a refusal does no work per item above the maximum.
+    // Up to the JSON values that BOUNDS allow; a body with more is refused before, as the next test
+    // shows.
     const pipe = vi.spyOn(ValidationPipe.prototype, 'transform');
     const bodiesValidated = () =>
       pipe.mock.calls.filter(([, metadata]) => metadata.type === 'body').length;
@@ -154,7 +166,7 @@ describe('request bounds', () => {
 
     try {
       for (const [url, body, message] of cases) {
-        for (const above of [1, 20_000]) {
+        for (const above of [1, 40]) {
           expectRefused(await post(url, body(above)), message);
           expect(bodiesValidated(), `${url}: ${message}, ${above} above`).toBe(0);
         }
@@ -162,6 +174,140 @@ describe('request bounds', () => {
     } finally {
       pipe.mockRestore();
     }
+  });
+
+  it('refuses a body above the JSON values that its settings allow before the ValidationPipe sees it (#251)', async () => {
+    // With BOUNDS: 138 values, the 36 of three triples of the most values, the two deletions of a
+    // transaction and the margin of 100 for the fields beside the arrays; and 112 objects and
+    // arrays, the 12 of three triples and the margin.
+    const most = maxBodyValues(app.get<AppConfig>(APP_CONFIG), BODY_LIMIT);
+    expect(most).toEqual({ values: 138, containers: 112 });
+    const refusals = {
+      values: `Request body has too many values: at most ${most.values} JSON values are allowed`,
+      containers: `Request body has too many objects and arrays: at most ${most.containers} are allowed`,
+    };
+    const codes = { values: 'HD_BODY_TOO_MANY_VALUES', containers: 'HD_BODY_TOO_MANY_CONTAINERS' };
+    const pipe = vi.spyOn(ValidationPipe.prototype, 'transform');
+    const bodiesValidated = () =>
+      pipe.mock.calls.filter(([, metadata]) => metadata.type === 'body').length;
+    const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    // Bodies with an array `junk` where RequestMaximaPipe counts nothing.
+    const item = triple(0);
+    const bodies: [string, string, (junk: unknown[]) => object][] = [
+      ['an unknown field', '/triples/batch', (junk) => ({ items: [item], junk })],
+      ['an unknown field of an item', '/triples/batch', (junk) => ({ items: [{ ...item, junk }] })],
+      [
+        'an unknown field of an object of a subject search',
+        '/triples/subjects/search',
+        (junk) => ({
+          patterns: [{ predicate: { term: `<${SUBJECT}>` }, objects: [{ term: '1', junk }] }],
+        }),
+      ],
+      ['items as an object', '/triples/batch', (junk) => ({ items: { junk } })],
+      ['a body that is an array', '/triples/batch', (junk) => [item, ...junk]],
+      [
+        'an array as the value of a component',
+        '/triples/batch',
+        (junk) => ({ items: [{ ...item, subject: { type: 'uri', value: junk } }] }),
+      ],
+    ];
+    // The body with `junk` filled to `count` values (numbers) or objects and arrays (empty objects).
+    const filled = (
+      kind: 'values' | 'containers',
+      count: number,
+      body: (junk: unknown[]) => object,
+    ) =>
+      body(
+        Array.from({ length: count - countJson(body([]))[kind] }, () =>
+          kind === 'values' ? 0 : {},
+        ),
+      );
+
+    try {
+      for (const [name, url, body] of bodies) {
+        for (const kind of ['values', 'containers'] as const) {
+          pipe.mockClear();
+          const atMost = await post(url, filled(kind, most[kind], body));
+          expect(atMost.statusCode, `${name}: ${kind}`).toBe(400);
+          expect(atMost.json<{ message: string }>().message, `${name}: ${kind}`).not.toMatch(
+            /^Request body has too many/,
+          );
+          expect(bodiesValidated(), `${name}: at the most ${kind}`).toBe(1);
+          for (const count of [most[kind] + 1, 20_000]) {
+            pipe.mockClear();
+            warn.mockClear();
+            expectRefused(await post(url, filled(kind, count, body)), refusals[kind]);
+            expect(bodiesValidated(), `${name}: ${count} ${kind}`).toBe(0);
+            expect(warn.mock.calls.map(([line]) => String(line))).toContain(
+              `Refused request 400 on POST ${url}: ${codes[kind]}`,
+            );
+          }
+        }
+      }
+    } finally {
+      pipe.mockRestore();
+      warn.mockRestore();
+    }
+  });
+
+  it('takes the largest requests that its settings allow, in the forms of the most values (#251)', async () => {
+    const times = <T>(count: number, make: (index: number) => T): T[] =>
+      Array.from({ length: count }, (_, index) => make(index));
+    const most = maxBodyValues(app.get<AppConfig>(APP_CONFIG), BODY_LIMIT);
+    const taken = async (url: string, body: object, status: number) => {
+      const counted = countJson(body);
+      expect(counted.values, url).toBeLessThanOrEqual(most.values);
+      expect(counted.containers, url).toBeLessThanOrEqual(most.containers);
+      const response = await post(url, body);
+      expect(response.statusCode, `${url}: ${response.body}`).toBe(status);
+      return response;
+    };
+
+    await taken('/triples', DENSEST_TRIPLE, 201);
+    const batch = await taken(
+      '/triples/batch',
+      { mode: 'all-or-nothing', includeItems: true, items: times(3, largestTriple) },
+      201,
+    );
+    const ids = batch
+      .json<{ items: { triple: { tripleId: string } }[] }>()
+      .items.map((item) => item.triple.tripleId);
+    await taken(
+      '/triples/transaction',
+      {
+        insert: times(3, (index) => largestTriple(index + 3)),
+        deleteTripleIds: ids.slice(0, 2),
+        dryRun: true,
+      },
+      200,
+    );
+    const predicate = { termType: 'iri', value: largestTriple(0).predicate.value };
+    await taken(
+      '/triples/subjects/search',
+      {
+        patterns: [
+          { predicate, objects: [largestComponent(0), largestComponent(1)] },
+          { predicate, objects: [largestComponent(0)] },
+        ],
+        limit: 10,
+        includeMetadata: true,
+      },
+      200,
+    );
+    const subjectId = await storedSubjectId();
+    await taken(
+      `/validation/subjects/${subjectId}`,
+      {
+        shape: {
+          id: 'https://example.org/shapes/Bounds',
+          targetClass: 'https://example.org/Bounds',
+          properties: [largestShapeProperty(2), largestShapeProperty(1)],
+          source: 'code',
+          description: 'A JSON shape at its maxima',
+        },
+      },
+      200,
+    );
   });
 
   it('takes an offset up to TRIPLE_QUERY_MAX_OFFSET and points deeper pages to the cursor', async () => {

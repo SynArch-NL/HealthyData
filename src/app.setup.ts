@@ -2,9 +2,12 @@ import { ValidationPipe } from '@nestjs/common';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 
+import { maxBodyValues } from './api/request-body-values';
 import { BEARER_SCHEME_DESCRIPTION, documentAuthentication } from './auth/openapi-security';
 import { AllExceptionsFilter, logRefusedRequests } from './common/filters/all-exceptions.filter';
-import { limitBodyDepth } from './common/json-depth';
+import { limitJsonBodies } from './common/json-depth';
+import { APP_CONFIG } from './config/config.constants';
+import type { AppConfig } from './config/env.schema';
 
 interface ConfigureHttpAppOptions {
   enableSwagger?: boolean;
@@ -15,9 +18,16 @@ export function configureHttpApp(
   options: ConfigureHttpAppOptions = {},
 ): void {
   app.useGlobalFilters(new AllExceptionsFilter());
-  logRefusedRequests(app.getHttpAdapter().getInstance());
-  // Before the ValidationPipe, which walks a body recursively.
-  limitBodyDepth(app.getHttpAdapter().getInstance());
+  const fastify = app.getHttpAdapter().getInstance();
+  logRefusedRequests(fastify);
+  // Before the ValidationPipe, which walks a body recursively and whose work grows with its values:
+  // at most the values of the largest body that HD takes, by its settings and the body limit that
+  // Fastify applies (HTTP_BODY_LIMIT_BYTES).
+  const config = app.get<AppConfig>(APP_CONFIG);
+  limitJsonBodies(
+    fastify,
+    maxBodyValues(config, fastify.initialConfig.bodyLimit ?? config.HTTP_BODY_LIMIT_BYTES),
+  );
   // After the global pipes of the modules (APP_PIPE), which Nest runs first: RequestMaximaPipe
   // counts the arrays of a body against their maxima before this pipe validates their items.
   app.useGlobalPipes(

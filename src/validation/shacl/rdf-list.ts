@@ -9,6 +9,11 @@ export interface ListGraph<T> {
   objects(node: T, predicate: string): readonly T[];
   /** Whether the term is a literal, which is no node of a list. */
   isLiteral(term: T): boolean;
+  /**
+   * The key by which a walk knows the node: a number that the caller gives each node, for example.
+   * Without it, the walk knows a node by its value.
+   */
+  key?(node: T): unknown;
 }
 
 /** A node of a list, with its `rdf:first` and `rdf:rest` values: one each in a well-formed list. */
@@ -44,22 +49,24 @@ export interface ListWalk<T> {
  * has walked, or at a node without `rdf:rest`. A term whose value is the IRI of `rdf:nil` ends the
  * list, also a literal of that spelling, as it did in each walk before. Every node reached is a
  * node of the list; whether the list is well-formed is {@link listDefect}, and its members are
- * {@link listMembers}. `walked` is the set of the values of the nodes walked, which the caller may
- * share between walks; the walk adds the nodes it reaches, and calls `reached` with each before it
- * goes on, so that what the caller walks from a node can end the walk of the list.
+ * {@link listMembers}. `walked` is the set of the nodes walked, by their keys (`graph.key`, or else
+ * their values), which the caller may share between walks; the walk adds the nodes it reaches, and
+ * calls `reached` with each before it goes on, so that what the caller walks from a node can end
+ * the walk of the list.
  */
 export function walkList<T extends { readonly value: string }>(
   head: T,
   graph: ListGraph<T>,
-  walked: Set<string> = new Set(),
+  walked: Set<unknown> = new Set(),
   reached?: (node: ListNode<T>) => void,
 ): ListWalk<T> {
   const nodes: ListNode<T>[] = [];
   for (let term = head; ; ) {
     if (term.value === RDF_NIL) return { nodes, end: { at: 'nil' } };
     if (graph.isLiteral(term)) return { nodes, end: { at: 'literal', term } };
-    if (walked.has(term.value)) return { nodes, end: { at: 'walked', term } };
-    walked.add(term.value);
+    const key = graph.key ? graph.key(term) : term.value;
+    if (walked.has(key)) return { nodes, end: { at: 'walked', term } };
+    walked.add(key);
     const firsts = graph.objects(term, RDF_FIRST);
     const rests = graph.objects(term, RDF_REST);
     const node = { node: term, firsts, rests };

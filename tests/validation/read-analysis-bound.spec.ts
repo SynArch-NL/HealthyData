@@ -6,10 +6,13 @@ import type { TripleCreateInput, TripleValueInput } from '../../src/domain/tripl
 import type { CoreTriple } from '../../src/validation/shacl/core-dataset';
 import {
   analyzeShapes,
+  isShapeChange,
   type ReadPattern,
   readAnalysisBound,
 } from '../../src/validation/shacl/core-read-patterns';
+import { VALUE_KEY_MAX_LENGTH, ValueSet, valueDigest } from '../../src/validation/shacl/value-set';
 import { InMemoryOneDb } from '../onedb-triples/in-memory-onedb.helper';
+import { keysOf, longest } from './map-keys.helper';
 
 // The read analysis of incremental validation runs on HD's main thread, outside the validation
 // worker and its time limit. It collects each shape once per node that it applies at, and gives up
@@ -20,8 +23,9 @@ const EX = 'https://read-analysis.test/';
 const SH = 'http://www.w3.org/ns/shacl#';
 const RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
 const RDF_TYPE = RDF + 'type';
+const RDFS = 'http://www.w3.org/2000/01/rdf-schema#';
 const XSD = 'http://www.w3.org/2001/XMLSchema#';
-const PREFIXES = `@prefix sh: <${SH}>. @prefix rdf: <${RDF}>. @prefix xsd: <${XSD}>. @prefix ex: <${EX}>. `;
+const PREFIXES = `@prefix sh: <${SH}>. @prefix rdf: <${RDF}>. @prefix rdfs: <${RDFS}>. @prefix xsd: <${XSD}>. @prefix ex: <${EX}>. `;
 /** The reason of an analysis that exceeds its bound, for `triples` shape triples. */
 const bound = (triples: number) =>
   `the read analysis exceeds its bound of ${readAnalysisBound(triples)} units of work`;
@@ -122,7 +126,7 @@ describe('the bound on the read analysis', () => {
       incremental: false,
       reason: bound(triples.length),
       patterns: [],
-      shapeSubjects: expect.any(Set),
+      shapeSubjects: expect.any(ValueSet),
     });
   });
 
@@ -219,28 +223,9 @@ describe('the bound on the read analysis', () => {
         object.value,
       ]),
     );
+    const { keys, result: model } = keysOf(() => analyzeShapes(triples));
     // Every string that the analysis keeps as a key and that is not a value of the triples.
-    const made: string[] = [];
-    const keep = (key: unknown) => {
-      if (typeof key === 'string' && !given.has(key)) made.push(key);
-    };
-    const { add } = Set.prototype;
-    const { set } = Map.prototype;
-    Set.prototype.add = function (this: Set<unknown>, value: unknown) {
-      keep(value);
-      return add.call(this, value);
-    };
-    Map.prototype.set = function (this: Map<unknown, unknown>, key: unknown, value: unknown) {
-      keep(key);
-      return set.call(this, key, value);
-    };
-    let model: ReturnType<typeof analyzeShapes>;
-    try {
-      model = analyzeShapes(triples);
-    } finally {
-      Set.prototype.add = add;
-      Map.prototype.set = set;
-    }
+    const made = keys.filter((key) => !given.has(key));
     expect(model).toMatchObject({ incremental: true });
     expect(model.patterns).toContainEqual({
       steps: Array.from({ length: DEPTH + 1 }, () => ({ predicate: long, inverse: false })),
@@ -248,7 +233,82 @@ describe('the bound on the read analysis', () => {
       inverse: false,
     });
     expect(made.length).toBeGreaterThan(DEPTH);
-    expect(Math.max(...made.map((key) => key.length))).toBeLessThan(100);
+    expect(longest(made)).toBeLessThan(100);
+  });
+});
+
+// The analysis keys its maps and sets by numbers, or by a value of at most VALUE_KEY_MAX_LENGTH
+// characters or the digest of a longer one (value-set.ts), so that a lookup does not depend on the
+// length of the other values. It numbers only the values that it follows.
+describe('the keys of the read analysis', () => {
+  const LENGTH = 20_000;
+  /** `count` values of LENGTH characters that begin with `start` and differ in their last four. */
+  const long = (count: number, start: string) =>
+    Array.from(
+      { length: count },
+      (_, index) => start + 'x'.repeat(LENGTH - start.length - 4) + String(index).padStart(4, '0'),
+    );
+  const literals = (values: string[]) => values.map((value) => `"${value}"`);
+
+  it('numbers no object that it does not follow', () => {
+    const labels = long(5, 'label');
+    const members = long(5, 'member');
+    const required = long(5, 'required');
+    const triples = shapes(
+      `ex:A rdfs:subClassOf ex:B; ex:label ${literals(labels).join(', ')}. ex:S sh:targetClass ex:A; sh:property ex:P. ex:P sh:path ex:p; sh:in (${literals(members).join(' ')}); sh:hasValue ${literals(required).join(', ')}.`,
+    );
+    const { keys, result: model } = keysOf(() => analyzeShapes(triples));
+    expect(model).toMatchObject({ incremental: true });
+    expect(model.patterns).toEqual([after(0, undefined), after(0, EX + 'p')]);
+    expect(longest(keys)).toBeLessThanOrEqual(VALUE_KEY_MAX_LENGTH);
+    // Not by a digest either: the analysis gives them no number.
+    const digests = new Set([...labels, ...members, ...required].map(valueDigest));
+    expect(keys.filter((key) => digests.has(key))).toEqual([]);
+  });
+
+  it('walks a list by the numbers of its nodes', () => {
+    const nodes = long(5, EX + 'node');
+    const list = nodes
+      .map(
+        (node, index) =>
+          `<${node}> rdf:first ex:M; rdf:rest ${nodes[index + 1] ? `<${nodes[index + 1]}>` : 'rdf:nil'}.`,
+      )
+      .join(' ');
+    const triples = shapes(
+      `ex:S sh:targetClass ex:A; sh:property [sh:path [sh:alternativePath (ex:q0 ex:q1 ex:q2)]; sh:node ex:R]. ex:R sh:and <${nodes[0]}>. ${list} ex:M sh:class ex:B.`,
+    );
+    const { keys, result: model } = keysOf(() => analyzeShapes(triples));
+    expect(model).toMatchObject({ incremental: true });
+    for (const step of ['q0', 'q1', 'q2'])
+      expect(model.patterns).toContainEqual({
+        steps: [{ predicate: EX + step, inverse: false }],
+        predicate: RDF_TYPE,
+        inverse: false,
+      });
+    expect(longest(keys)).toBeLessThanOrEqual(VALUE_KEY_MAX_LENGTH);
+  });
+
+  it('keys the subjects of the shape triples by short keys', () => {
+    const classes = long(5, EX + 'class');
+    const triples = shapes(
+      `${classes.map((name) => `<${name}> rdfs:subClassOf ex:B.`).join(' ')} ex:S sh:targetClass ex:A; sh:class ex:B.`,
+    );
+    const { keys, result: model } = keysOf(() => analyzeShapes(triples));
+    expect(model).toMatchObject({ incremental: true });
+    expect([...model.shapeSubjects]).toEqual([...classes, EX + 'S']);
+    expect(longest(keys)).toBeLessThanOrEqual(VALUE_KEY_MAX_LENGTH);
+    // A change to the triples of such a subject changes the shapes; one of an IRI of the same
+    // length that differs only in its last character does not.
+    const change = (subject: string): CoreTriple => ({
+      id: '0',
+      subject: { type: 'iri', value: subject },
+      predicate: { type: 'iri', value: EX + 'label' },
+      object: { type: 'literal', value: 'x', datatype: XSD + 'string' },
+    });
+    const first = classes[0] ?? '';
+    expect(
+      [first, first.slice(0, -1) + 'y'].map((subject) => isShapeChange(change(subject), model)),
+    ).toEqual([true, false]);
   });
 });
 

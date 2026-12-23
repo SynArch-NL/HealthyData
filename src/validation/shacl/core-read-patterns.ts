@@ -1,4 +1,4 @@
-import type { CoreTerm, CoreTriple } from './core-dataset';
+import type { CoreTriple } from './core-dataset';
 import { listDefect, listMembers, walkList, type ListGraph } from './rdf-list';
 import {
   constructOf,
@@ -16,6 +16,7 @@ import {
   SH_PROPERTY_SHAPE_URI,
   SHACL_NAMESPACE,
 } from './shacl.constants';
+import { type ReadonlyValueSet, ValueSet } from './value-set';
 
 /**
  * One step of a SHACL path: from a node to the objects (forward) or subjects (inverse) of a
@@ -46,7 +47,7 @@ export interface ReadModel {
   readonly reason?: string;
   readonly patterns: readonly ReadPattern[];
   /** The subjects of the shape triples: a change to their triples is a change to the shapes. */
-  readonly shapeSubjects: ReadonlySet<string>;
+  readonly shapeSubjects: ReadonlyValueSet;
 }
 
 class Unbounded extends Error {}
@@ -81,19 +82,33 @@ const ROOT_PARAMETERS = [
   ...iris('property', 'path'),
 ];
 const NODE_READS = new Set(parametersThatRead('node triples'));
-const TYPE_READS = parametersThatRead('types');
-const NESTED_SHAPES = parametersThatRead('shape');
-const NESTED_LISTS = parametersThatRead('shape list');
-const QUALIFIED_SHAPES = parametersThatRead('qualified shape');
-const PATHS = parametersThatRead('path');
-const REFERRER_TARGETS = parametersThatRead('referrers');
-const UNBOUNDED_STEPS = parametersThatRead('unbounded path step');
 
-/** A value of the shape triples, as a subject or an object, with the number that names it. */
+/** The predicates whose objects the analysis looks up, each with the number that it gives it. */
+const LOOKUPS = new Map<string, number>();
+const lookUp = (predicate: string): number => {
+  const number = LOOKUPS.get(predicate) ?? LOOKUPS.size;
+  LOOKUPS.set(predicate, number);
+  return number;
+};
+const FIRST = lookUp(RDF_FIRST);
+// The walk of a list (rdf-list.ts) looks up rdf:rest as well, and a path its step operators.
+for (const predicate of [RDF_REST, ...parametersThatRead('path step')]) lookUp(predicate);
+const TYPE_READS = parametersThatRead('types').map(lookUp);
+const NESTED_SHAPES = parametersThatRead('shape').map(lookUp);
+const NESTED_LISTS = parametersThatRead('shape list').map(lookUp);
+const QUALIFIED_SHAPES = parametersThatRead('qualified shape').map(lookUp);
+const PATHS = parametersThatRead('path').map(lookUp);
+const REFERRER_TARGETS = parametersThatRead('referrers').map(lookUp);
+const UNBOUNDED_STEPS = parametersThatRead('unbounded path step').map(lookUp);
+
+/**
+ * A value that the analysis can follow: an object of a predicate that it looks up. It gets its
+ * number, `id`, when the analysis first follows it.
+ */
 interface Value {
-  readonly id: number;
   readonly value: string;
   readonly literal: boolean;
+  id?: number;
 }
 
 /**
@@ -111,64 +126,52 @@ interface Value {
  * shape triples. A SHACL parameter that the description does not have ends the analysis, as a
  * malformed list does: the worker refuses both.
  *
- * It collects a shape once per node that it applies at, and counts its work in units, each of which
- * stands for a bounded amount of time and memory. Each path or path operand that it expands counts
- * one unit, and each RDF list that it walks one plus its nodes. Each step sequence that it builds
- * counts one plus its steps, and so does each read pattern that is new; a read pattern found again
- * comes from a step, a triple or a step sequence that is counted already. Each time that it
- * collects a shape at a node counts one when it has collected the shape there before, and otherwise
- * one plus the triples of the shape and the shapes that it is nested in. It names each value of
- * the shape triples and each sequence of steps by a number, and looks the objects of a subject up
- * by predicate, so that no key or lookup grows with the length of an IRI or a path, or with the
- * other triples of a subject. Above {@link readAnalysisBound} it gives up.
+ * It collects a shape once per node that it applies at, and counts its work in units. Each path or
+ * path operand that it expands counts one unit, and each RDF list that it walks one plus its nodes.
+ * Each step sequence that it builds counts one plus its steps, and so does each read pattern that
+ * is new; a read pattern found again comes from a step, a triple or a step sequence that is counted
+ * already. Each time that it collects a shape at a node counts one when it has collected the shape
+ * there before, and otherwise one plus the triples of the shape and the shapes that it is nested
+ * in. Above {@link readAnalysisBound} it gives up.
+ *
+ * It numbers the subjects of the shape triples, and any other value when it first follows it: a
+ * shape, a path or list node, or a predicate that a path or a target names. A value that it does
+ * not follow, such as a member of `sh:in` or the value of `sh:hasValue`, gets no number. A step
+ * sequence is a number too, and the objects of a subject are kept by predicate, for the predicates
+ * that the analysis looks up. Its maps and sets are keyed by these numbers, or by a value of at
+ * most `VALUE_KEY_MAX_LENGTH` characters or the digest of a longer one (value-set.ts): numbering a
+ * value takes time in proportion to its length, once for each triple that holds it, and every unit
+ * then stands for a bounded amount of time and memory, whatever the length of a value or the
+ * number of triples of a subject.
  */
 export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
-  const ids = new Map<string, number>();
-  /** The value that each number names: the first string of each value among the triples. */
-  const values: string[] = [];
-  const idOf = (value: string): number => {
-    let id = ids.get(value);
-    if (id === undefined) {
-      id = values.length;
-      ids.set(value, id);
-      values.push(value);
-    }
-    return id;
-  };
-  const valueOf = (term: CoreTerm): Value => {
-    const id = idOf(term.value);
-    return { id, value: values[id] ?? term.value, literal: term.type === 'literal' };
-  };
-  /** The triples of each subject, and their objects by predicate, in the order of the triples. */
-  const bySubject = new Map<number, CoreTriple[]>();
-  const objectsBySubject = new Map<number, Map<number, Value[]>>();
+  // The subjects, numbered in the order of the triples, with their triples and, by predicate, the
+  // objects that the analysis can look up.
+  const shapeSubjects = new ValueSet();
+  const triplesOf: CoreTriple[][] = [];
+  const objectsOf: Value[][][] = [];
   for (const triple of shapeTriples) {
-    const subject = idOf(triple.subject.value);
-    const predicate = idOf(triple.predicate.value);
-    const triples = bySubject.get(subject);
-    if (triples) triples.push(triple);
-    else bySubject.set(subject, [triple]);
-    let byPredicate = objectsBySubject.get(subject);
-    if (!byPredicate) objectsBySubject.set(subject, (byPredicate = new Map()));
-    const objects = byPredicate.get(predicate);
-    if (objects) objects.push(valueOf(triple.object));
-    else byPredicate.set(predicate, [valueOf(triple.object)]);
+    const subject = shapeSubjects.add(triple.subject.value);
+    (triplesOf[subject] ??= []).push(triple);
+    const predicate = LOOKUPS.get(triple.predicate.value);
+    if (predicate !== undefined)
+      ((objectsOf[subject] ??= [])[predicate] ??= []).push({
+        value: triple.object.value,
+        literal: triple.object.type === 'literal',
+      });
   }
-  const shapeSubjects = new Set(shapeTriples.map((triple) => triple.subject.value));
-  const terms = (subject: number, predicate: number): readonly Value[] =>
-    objectsBySubject.get(subject)?.get(predicate) ?? [];
+  // A value that the analysis follows and that is no subject gets a number after the subjects.
+  const subjects = shapeSubjects.size;
+  const others = new ValueSet();
+  const numberOf = (value: string) => shapeSubjects.find(value) ?? subjects + others.add(value);
+  const idOf = (node: Value): number => (node.id ??= numberOf(node.value));
+  const valueOf = (id: number): string =>
+    (id < subjects ? shapeSubjects.at(id) : others.at(id - subjects)) ?? '';
+  const terms = (subject: number, predicate: number | undefined): readonly Value[] =>
+    (predicate === undefined ? undefined : objectsOf[subject]?.[predicate]) ?? [];
   const objects = (subject: number, predicates: readonly number[]) =>
     predicates.flatMap((predicate) => terms(subject, predicate));
-  const named = (predicates: readonly string[]) => predicates.map(idOf);
-  const FIRST = idOf(RDF_FIRST);
-  const TYPE = idOf(RDF_TYPE);
-  const typeReads = named(TYPE_READS);
-  const nestedShapes = named(NESTED_SHAPES);
-  const nestedLists = named(NESTED_LISTS);
-  const qualifiedShapes = named(QUALIFIED_SHAPES);
-  const pathParameters = named(PATHS);
-  const referrerTargets = named(REFERRER_TARGETS);
-  const unboundedSteps = named(UNBOUNDED_STEPS);
+  const TYPE = numberOf(RDF_TYPE);
 
   const bound = readAnalysisBound(shapeTriples.length);
   let work = 0;
@@ -180,8 +183,9 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
   };
 
   const graph: ListGraph<Value> = {
-    objects: (node, predicate) => terms(node.id, idOf(predicate)),
+    objects: (node, predicate) => terms(idOf(node), LOOKUPS.get(predicate)),
     isLiteral: (term) => term.literal,
+    key: idOf,
   };
   /** The members of a list; the analysis gives up on a malformed one, which the worker refuses. */
   const list = (head: Value): Value[] => {
@@ -209,13 +213,14 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
     inversePath: (operand, inverse) => branches(operand, !inverse),
     zeroOrOnePath: (operand, inverse) => [sequence(), ...branches(operand, inverse)],
   };
-  const operatorsById = Object.entries(operators).map(
-    ([operator, stepsOf]) => [idOf(SH + operator), stepsOf] as const,
+  const operatorsByPredicate = Object.entries(operators).map(
+    ([operator, stepsOf]) => [LOOKUPS.get(SH + operator), stepsOf] as const,
   );
   /** The step sequences that a path can take; every alternative is one sequence. */
   const branches = (path: Value, inverse: boolean): number[][] => {
     spend(0);
-    if (terms(path.id, FIRST).length > 0) {
+    const id = idOf(path);
+    if (terms(id, FIRST).length > 0) {
       let result: number[][] = [[]];
       const members = list({ ...path, literal: false });
       for (const member of inverse ? [...members].reverse() : members) {
@@ -224,14 +229,14 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
       }
       return result;
     }
-    for (const [operator, stepsOf] of operatorsById) {
-      const operand = terms(path.id, operator)[0];
+    for (const [operator, stepsOf] of operatorsByPredicate) {
+      const operand = terms(id, operator)[0];
       if (operand !== undefined) return stepsOf(operand, inverse);
     }
-    if (unboundedSteps.some((parameter) => terms(path.id, parameter).length > 0)) {
+    if (UNBOUNDED_STEPS.some((parameter) => terms(id, parameter).length > 0)) {
       throw new Unbounded('a path of unbounded length');
     }
-    return [sequence([step(path.id, inverse)])];
+    return [sequence([step(id, inverse)])];
   };
 
   // A prefix, the steps from a focus node to the node that a shape applies at, is a number: 0 for
@@ -256,7 +261,7 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
   const pathStep = (id: number): PathStep => {
     let known = pathSteps.get(id);
     if (known === undefined) {
-      known = { predicate: values[Math.floor(id / 2)] ?? '', inverse: id % 2 === 1 };
+      known = { predicate: valueOf(Math.floor(id / 2)), inverse: id % 2 === 1 };
       pathSteps.set(id, known);
     }
     return known;
@@ -274,7 +279,7 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
     spend(lengths[prefix] ?? 0);
     patterns.set(key, {
       steps: stepsOf(prefix),
-      predicate: predicate === undefined ? undefined : values[predicate],
+      predicate: predicate === undefined ? undefined : valueOf(predicate),
       inverse,
     });
   };
@@ -295,7 +300,7 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
       return;
     }
     collected.add(node);
-    const constraints = bySubject.get(shape) ?? [];
+    const constraints = triplesOf[shape] ?? [];
     spend(constraints.length + stack.size);
     const inner = new Set([...stack, shape]);
     for (const triple of constraints) {
@@ -313,19 +318,19 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
       // node's term.
       if (NODE_READS.has(predicate)) add(prefix, undefined, false);
     }
-    const hasClass = objects(shape, typeReads).length > 0;
+    const hasClass = objects(shape, TYPE_READS).length > 0;
     // Like sh:node, sh:property applies to the value nodes: the focus node of a node shape, the
     // path values of a property shape.
-    const nested = [...objects(shape, nestedShapes), ...listMembersOf(shape, nestedLists)];
-    const paths = objects(shape, pathParameters);
+    const nested = [...objects(shape, NESTED_SHAPES), ...listMembersOf(shape, NESTED_LISTS)];
+    const paths = objects(shape, PATHS);
     if (paths.length === 0) {
       if (hasClass) add(prefix, TYPE, false);
-      for (const member of nested) collect(member.id, prefix, inner);
+      for (const member of nested) collect(idOf(member), prefix, inner);
     }
     // Since shacl-engine 1.1.3 a qualified value shape, like the nested shapes, applies to the
     // values themselves (below a value node, 1.1.2 applied it to the value node of the enclosing
     // context).
-    const valueShapes = [...nested, ...objects(shape, qualifiedShapes)];
+    const valueShapes = [...nested, ...objects(shape, QUALIFIED_SHAPES)];
     for (const branch of paths.flatMap((path) => branches(path, false))) {
       let reached = prefix;
       for (const next of branch) {
@@ -333,24 +338,24 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
         reached = extend(reached, next);
       }
       if (hasClass) add(reached, TYPE, false);
-      for (const member of valueShapes) collect(member.id, reached, inner);
+      for (const member of valueShapes) collect(idOf(member), reached, inner);
     }
     // An object target reads the triples that point at the focus node.
-    for (const predicate of objects(shape, referrerTargets)) add(prefix, predicate.id, true);
+    for (const predicate of objects(shape, REFERRER_TARGETS)) add(prefix, idOf(predicate), true);
   };
 
   try {
-    const roots = [...bySubject.entries()]
-      .filter(([, triples]) =>
-        triples.some(
-          (t) =>
-            (t.predicate.value === RDF_TYPE &&
-              t.object.type === 'iri' &&
-              (t.object.value === SH_NODE_SHAPE_URI || t.object.value === SH_PROPERTY_SHAPE_URI)) ||
-            ROOT_PARAMETERS.includes(t.predicate.value),
-        ),
+    const roots = triplesOf.flatMap((triples, subject) =>
+      triples.some(
+        (t) =>
+          (t.predicate.value === RDF_TYPE &&
+            t.object.type === 'iri' &&
+            (t.object.value === SH_NODE_SHAPE_URI || t.object.value === SH_PROPERTY_SHAPE_URI)) ||
+          ROOT_PARAMETERS.includes(t.predicate.value),
       )
-      .map(([subject]) => subject);
+        ? [subject]
+        : [],
+    );
     add(0, undefined, false);
     for (const root of roots) collect(root, 0, new Set());
   } catch (error) {

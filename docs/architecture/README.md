@@ -18,7 +18,7 @@ The one entry point for the decisions of this repository. A new decision that to
 | [ADR 0010](adr-0010-reference-production-image.md) | HD ships a reference production image, which its Docker stack runs: the build under `NODE_ENV=production`, as an unprivileged user, without the seed | accepted (2026-11-24; completed 2026-12-18; built 2026-12-19; decision 3 amended 2026-12-19) |
 | [ADR 0011](adr-0011-fail-closed-without-node-env.md) | HD runs as production unless `NODE_ENV` is `development` or `test`, and loads `.env` only in `npm run dev` and `npm run seed` | accepted (2026-11-24; completed 2026-12-18; built 2026-12-19) |
 | [ADR 0012](adr-0012-validation-in-a-child-process.md) | The validation runs in a child process of HD, so that running out of its heap ends that process and not HD | accepted (2026-12-19; decision 1 amended 2026-12-20) |
-| [ADR 0013](adr-0013-validate-each-visit-of-a-shape.md) | The worker validates a shape wherever a validation reaches it, instead of letting shacl-engine replay its results, and bounds the visits of shapes in a validation by `SHACL_MAX_SHAPE_VISITS` | accepted (2026-12-23; amended the same day for a bound on the results of a validation, `SHACL_MAX_RESULTS`, #302) |
+| [ADR 0013](adr-0013-validate-each-visit-of-a-shape.md) | The worker validates a shape wherever a validation reaches it, instead of letting shacl-engine replay its results, and bounds the visits of shapes in a validation by `SHACL_MAX_SHAPE_VISITS` | accepted (2026-12-23; amended the same day for a bound on the results of a validation, `SHACL_MAX_HELD_RESULTS`, #302) |
 
 ## Other decisions and decision sections
 

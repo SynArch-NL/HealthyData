@@ -53,24 +53,67 @@ validateEachVisit(() => {
 });
 
 /**
- * The worker's refusal of a validation that builds more results than the request allows (#302),
+ * The worker's refusal of a validation that holds more results than the request allows (#302),
  * nested results included.
  */
 export class ResultLimit extends Error {
   constructor() {
-    super('The validation built more results than its limit');
+    super('The validation held more results than its limit');
   }
 }
 
-// The results that the current validation may still build. The engine builds every result of a
+// The results that the current validation may still hold. The engine builds the results of a
 // validation, and the worker holds them until its report keeps SHACL_MAX_REPORT_RESULTS of them, so
-// their number decides the worker's heap. As with the visits, every later result of a validation
-// over its bound fails too.
+// their number decides the worker's heap. A result that the engine drops, because the constraint
+// whose nested validation built it holds, is given back with the results it holds. As with the
+// visits, every later result of a validation over its bound fails too.
 let resultsLeft = Infinity;
-countEachResult(() => {
-  resultsLeft -= 1;
+// The results that a verdict has kept, and those given back. A qualified shape hands the same
+// results to its sh:qualifiedMaxCount and its sh:qualifiedMinCount: they are kept when either does
+// not hold, whichever comes first, and a result held by two others is given back once.
+let kept = new WeakSet<EngineResult>(),
+  givenBack = new WeakSet<EngineResult>();
+function takeResults(count: number): void {
+  resultsLeft -= count;
   if (resultsLeft < 0) throw new ResultLimit();
-});
+}
+countEachResult(
+  () => takeResults(1),
+  (holds, results) => {
+    for (const result of results) {
+      if (holds) {
+        if (!kept.has(result)) resultsLeft += giveBack(result);
+      } else {
+        if (givenBack.has(result)) takeResults(takeBack(result));
+        kept.add(result);
+      }
+    }
+  },
+);
+
+/** Gives back `result` and the results it holds, at any depth, that are not given back yet. */
+function giveBack(result: EngineResult): number {
+  let count = 0;
+  const pending = [result];
+  for (let next = pending.pop(); next; next = pending.pop()) {
+    if (givenBack.has(next)) continue;
+    givenBack.add(next);
+    count += 1;
+    for (const nested of next.results) pending.push(nested);
+  }
+  return count;
+}
+
+/** Takes back the given-back results among `result` and the results it holds, at any depth. */
+function takeBack(result: EngineResult): number {
+  let count = 0;
+  const pending = [result];
+  for (let next = pending.pop(); next; next = pending.pop()) {
+    if (givenBack.delete(next)) count += 1;
+    for (const nested of next.results) pending.push(nested);
+  }
+  return count;
+}
 
 // The validator of the shapes of the last validation, by a hash of their triples.
 let cachedHash: string | undefined, cachedValidator: EngineValidator | undefined;
@@ -295,7 +338,7 @@ function compilePattern(shape: EngineShape): CompiledConstraint {
 /**
  * Validates `request` and sends the answer: the result, the refusal of the shapes
  * (`InvalidShapesGraph`), the end of a validation whose paths followed more edges, that visited
- * more shapes or that built more results than its bound (`ValidationWorkLimit`), or any other
+ * more shapes or that held more results than its bound (`ValidationWorkLimit`), or any other
  * error as an engine failure.
  */
 export async function validate(
@@ -309,14 +352,16 @@ export async function validate(
     maxResults,
     maxPathEdges,
     maxShapeVisits,
-    maxBuiltResults,
+    maxHeldResults,
   }: WorkerRequest,
   send: (response: WorkerResponse) => void,
 ): Promise<void> {
   try {
     beginPaths(maxPathEdges);
     visitsLeft = maxShapeVisits;
-    resultsLeft = maxBuiltResults;
+    resultsLeft = maxHeldResults;
+    kept = new WeakSet();
+    givenBack = new WeakSet();
     const structuralNodes = shapeStructure([...triples, ...(explicitShapes || [])]);
     if (change) refuseTakeover(triples, structuralNodes, change);
     beginReport(structuralNodes);

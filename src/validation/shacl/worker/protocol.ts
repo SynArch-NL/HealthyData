@@ -40,10 +40,11 @@ export interface WorkerRequest {
    */
   readonly maxShapeVisits: number;
   /**
-   * The most results that the validation builds, nested results included, before its report keeps
-   * `maxResults` of them (SHACL_MAX_RESULTS); above it, the worker answers `ValidationWorkLimit`.
+   * The most results that the validation holds, nested results included (SHACL_MAX_HELD_RESULTS):
+   * those that the engine makes, less those that it drops because their constraint holds. Above it,
+   * the worker answers `ValidationWorkLimit`. Not `maxResults`, which cuts the report.
    */
-  readonly maxBuiltResults: number;
+  readonly maxHeldResults: number;
   readonly change?: StructureChange;
 }
 

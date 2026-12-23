@@ -489,7 +489,7 @@ export class CoreValidationService implements OnModuleDestroy {
                 response.error.limit === 'shapeVisits'
                   ? ['shape visit', 'SHACL_MAX_SHAPE_VISITS', this.config.SHACL_MAX_SHAPE_VISITS]
                   : response.error.limit === 'results'
-                    ? ['result', 'SHACL_MAX_RESULTS', this.config.SHACL_MAX_RESULTS]
+                    ? ['result', 'SHACL_MAX_HELD_RESULTS', this.config.SHACL_MAX_HELD_RESULTS]
                     : ['path edge', 'SHACL_MAX_PATH_EDGES', this.config.SHACL_MAX_PATH_EDGES];
               this.logger.warn(
                 `SHACL validation exceeded its ${limit} limit of ${value} (${setting}); the worker ended it`,
@@ -550,7 +550,7 @@ export class CoreValidationService implements OnModuleDestroy {
           maxResults: this.config.SHACL_MAX_REPORT_RESULTS,
           maxPathEdges: this.config.SHACL_MAX_PATH_EDGES,
           maxShapeVisits: this.config.SHACL_MAX_SHAPE_VISITS,
-          maxBuiltResults: this.config.SHACL_MAX_RESULTS,
+          maxHeldResults: this.config.SHACL_MAX_HELD_RESULTS,
           ...(change ? { change } : {}),
         };
         worker.send(request, (error) => {

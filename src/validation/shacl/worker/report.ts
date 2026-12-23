@@ -230,7 +230,8 @@ function messageParts(text: string, names: readonly string[]): MessagePart[] {
   const parts: MessagePart[] = [];
   let from = 0;
   for (const { at, length, i } of places) {
-    parts.push(...named(text.slice(from, at)), i);
+    for (const part of named(text.slice(from, at))) parts.push(part);
+    parts.push(i);
     from = at + length;
   }
   return [...parts, ...named(text.slice(from))];

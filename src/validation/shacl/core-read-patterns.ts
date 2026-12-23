@@ -56,15 +56,31 @@ class Unbounded extends Error {}
 export const READ_ANALYSIS_BASE_WORK = 100_000;
 /** The units of work of {@link readAnalysisBound} for each shape triple. */
 export const READ_ANALYSIS_WORK_PER_TRIPLE = 20;
+/**
+ * The largest {@link readAnalysisBound} (#310): the bound for 250,000 shape triples, the default
+ * of `SHACL_MAX_DATA_TRIPLES`. Shapes of more triples get no larger bound, so that whatever the
+ * setting, the work that the analysis counts takes no more time and memory than at the default,
+ * and the maps and sets whose entries it counts stay below the largest size of a JavaScript `Map`
+ * or `Set` (2^24 entries).
+ */
+export const READ_ANALYSIS_MAX_WORK =
+  READ_ANALYSIS_BASE_WORK + READ_ANALYSIS_WORK_PER_TRIPLE * 250_000;
+
+/** Why the analysis gave up when it ran out of the stack or of the size of a set (#310). */
+export const READ_ANALYSIS_EXHAUSTED =
+  'the read analysis ran out of stack or of the largest size of a set';
 
 /**
  * The bound on the work of {@link analyzeShapes} (#77), in units of work, for `shapeTriples` shape
  * triples: a base, and a share for each triple, so that larger shapes may take longer in proportion
- * to their size. Above it the analysis gives up, and the shapes validate in full. See
- * {@link analyzeShapes} for what a unit is.
+ * to their size, up to {@link READ_ANALYSIS_MAX_WORK}. Above it the analysis gives up, and the
+ * shapes validate in full. See {@link analyzeShapes} for what a unit is.
  */
 export function readAnalysisBound(shapeTriples: number): number {
-  return READ_ANALYSIS_BASE_WORK + READ_ANALYSIS_WORK_PER_TRIPLE * shapeTriples;
+  return Math.min(
+    READ_ANALYSIS_BASE_WORK + READ_ANALYSIS_WORK_PER_TRIPLE * shapeTriples,
+    READ_ANALYSIS_MAX_WORK,
+  );
 }
 
 /** The path operators that the analysis follows as a step: those the description reads as one. */
@@ -361,6 +377,13 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
   } catch (error) {
     if (error instanceof Unbounded) {
       return { incremental: false, reason: error.message, patterns: [], shapeSubjects };
+    }
+    // The nesting of the shapes has no bound of its own: with the bound at its maximum, a chain of
+    // a few thousand nested shapes takes more of the stack than the bound on the work leaves, and
+    // a structure that the bound does not count can pass the largest size of a Set. The shapes
+    // then validate in full as well, as the worker can.
+    if (error instanceof RangeError) {
+      return { incremental: false, reason: READ_ANALYSIS_EXHAUSTED, patterns: [], shapeSubjects };
     }
     throw error;
   }

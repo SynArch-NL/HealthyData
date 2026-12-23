@@ -454,6 +454,24 @@ function longLinesOf(file: ts.SourceFile, width: number): string[] {
   return found;
 }
 
+// ----------------------------------------------------------------------------- spreads into push
+
+/**
+ * The spread arguments of the calls of `push` in src/: such a call gets each element of the list as
+ * an argument, and V8 refuses a call with more than about 125,000 arguments (#300). One line per
+ * spread: the file and the start of what it spreads.
+ */
+export function spreadsIntoPush(source: Source): string[] {
+  return collect(source, (node, path) =>
+    ts.isSpreadElement(node) &&
+    ts.isCallExpression(node.parent) &&
+    ts.isPropertyAccessExpression(node.parent.expression) &&
+    node.parent.expression.name.text === 'push'
+      ? `${path}: ${start(node.getText())}`
+      : undefined,
+  );
+}
+
 // ------------------------------------------------------------------------------------------ logs
 
 const LOG_METHODS = new Set(['log', 'info', 'warn', 'error', 'debug', 'verbose', 'trace', 'fatal']);

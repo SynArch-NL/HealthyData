@@ -23,10 +23,10 @@ import {
 } from '../../src/validation/shacl/shacl.constants';
 import { testConfig } from '../test-config.helper';
 
-// The worker validates a shape wherever a validation reaches it (#102), so the visits of shapes grow
-// with the routes from the targets to each shape: they double with each level of shapes that reach
-// the next level twice. SHACL_MAX_SHAPE_VISITS bounds them, summed over the shapes and focus nodes of
-// one validation.
+// The worker validates a shape wherever a validation reaches it (#102), unless it knows that the shape
+// conforms there (#312), so the visits of shapes grow with the routes from the targets to each shape
+// that fails: they double with each level of failing shapes that reach the next level twice.
+// SHACL_MAX_SHAPE_VISITS bounds them, summed over the shapes and focus nodes of one validation.
 
 const EX = 'https://shape-visit-limit.test/';
 const prefixes = `@prefix ex: <${EX}>. @prefix sh: <${SH}>. `;
@@ -54,17 +54,39 @@ function parse(turtle: string): CoreTriple[] {
 
 /**
  * Two property shapes on one path at each of `depth` levels, each nesting the next level's pair, on
- * a node with an edge to itself: a validation visits 2^(depth + 2) - 1 shapes. The last level asks
- * for a class that the node has, so the data conforms and the visits keep no results.
+ * a node with an edge to itself. In the pairs that fail, every shape fails on its own `sh:nodeKind`
+ * and has the next pair under `sh:not`, so a validation visits each along every route to it:
+ * 2^(depth + 2) - 1 visits. `sh:not` drops their results, so the data conforms and the visits keep
+ * none. In the pairs that conform, with the next pair under `sh:property`, each is visited once.
  */
-const pairs = (depth: number) => {
-  let shapes = 'ex:S sh:targetNode ex:x; sh:property ex:B0a, ex:B0b. ';
-  for (let i = 0; i < depth; i++)
+const pairs = (depth: number, conform = false) => {
+  const [kind, nest] = conform ? ['sh:IRI', 'sh:property'] : ['sh:Literal', 'sh:not'];
+  let shapes = `ex:S sh:targetNode ex:x; ${nest} ex:B0a, ex:B0b. `;
+  for (let i = 0; i <= depth; i++)
     for (const x of ['a', 'b'])
-      shapes += `ex:B${i}${x} sh:path ex:p; sh:property ex:B${i + 1}a, ex:B${i + 1}b. `;
-  for (const x of ['a', 'b']) shapes += `ex:B${depth}${x} sh:path ex:p; sh:class ex:C. `;
-  return parse(`${shapes} ex:x ex:p ex:x; a ex:C.`);
+      shapes += `ex:B${i}${x} sh:path ex:p; sh:nodeKind ${kind}${i < depth ? `; ${nest} ex:B${i + 1}a, ex:B${i + 1}b` : ''}. `;
+  return parse(`${shapes} ex:x ex:p ex:x.`);
 };
+
+/**
+ * `persons` that share one employer with `count` departments, under two levels of `sh:node`; the
+ * names of the first `failing` departments are integers, where ex:DeptShape asks for strings.
+ */
+const departments = (persons: number, count: number, failing: number) =>
+  parse(
+    `ex:PersonShape sh:targetClass ex:Person; sh:property ex:employed. ex:employed sh:path ex:employer; sh:node ex:OrgShape.
+     ex:OrgShape sh:property ex:divided. ex:divided sh:path ex:department; sh:node ex:DeptShape.
+     ex:DeptShape sh:property ex:named. ex:named sh:path ex:name; sh:datatype <${XSD}string>; sh:maxCount 1. ` +
+      Array.from({ length: persons }, (_, i) => `ex:person${i} a ex:Person; ex:employer ex:org.`)
+        .concat(
+          Array.from(
+            { length: count },
+            (_, i) =>
+              `ex:org ex:department ex:d${i}. ex:d${i} ex:name ${i < failing ? i : `"d${i}"`}.`,
+          ),
+        )
+        .join(' '),
+  );
 
 const services: CoreValidationService[] = [];
 function service(env: Record<string, string> = {}) {
@@ -123,50 +145,51 @@ describe('the bound on the visits of shapes in one validation', () => {
     expect(workerOf(validator)).toBe(worker);
   });
 
+  // Two root shapes over the same targets each reach ex:N there: 2 x (1 + 1) visits per target where
+  // ex:N fails, and one less where it conforms.
   it('counts the visits of every root shape and of every incremental validation alike', async () => {
-    // Two root shapes over the same targets each visit ex:N there: 2 x (1 + 1) visits per target.
-    const shared = (targets: number) =>
-      parse(
-        'ex:S1 sh:targetClass ex:A; sh:node ex:N. ex:S2 sh:targetClass ex:A; sh:node ex:N. ex:N sh:nodeKind sh:IRI. ' +
-          Array.from({ length: targets }, (_, i) => `ex:a${i} a ex:A.`).join(' '),
-      );
     const validator = service({ SHACL_MAX_SHAPE_VISITS: '100' });
-    await expect(validator.validate(shared(25))).resolves.toMatchObject({ valid: true });
-    await expect(validator.validate(shared(26))).rejects.toMatchObject(WORK_LIMIT);
-    // Incremental validation validates each shape on its own at its focus nodes, within one bound.
     const focus = (count: number) =>
       Array.from({ length: count }, (_, i) => ({ type: 'iri' as const, value: `${EX}a${i}` }));
-    await expect(validator.validate(shared(30), { focus: focus(25) })).resolves.toMatchObject({
-      valid: true,
-    });
-    await expect(validator.validate(shared(30), { focus: focus(26) })).rejects.toMatchObject(
-      WORK_LIMIT,
-    );
+    for (const [kind, valid, most] of [
+      ['sh:Literal', false, 25],
+      ['sh:IRI', true, 33],
+    ] as const) {
+      const shared = (targets: number) =>
+        parse(
+          `ex:S1 sh:targetClass ex:A; sh:node ex:N. ex:S2 sh:targetClass ex:A; sh:node ex:N. ex:N sh:nodeKind ${kind}. ` +
+            Array.from({ length: targets }, (_, i) => `ex:a${i} a ex:A.`).join(' '),
+        );
+      await expect(validator.validate(shared(most))).resolves.toMatchObject({ valid });
+      await expect(validator.validate(shared(most + 1))).rejects.toMatchObject(WORK_LIMIT);
+      // Incremental validation validates each shape on its own at its focus nodes, within one bound.
+      await expect(validator.validate(shared(40), { focus: focus(most) })).resolves.toMatchObject({
+        valid,
+      });
+      await expect(
+        validator.validate(shared(40), { focus: focus(most + 1) }),
+      ).rejects.toMatchObject(WORK_LIMIT);
+    }
   });
 
-  // The data makes routes too (#312): ex:DeptShape and its property shape are validated at each
-  // department once for each person that reaches the shared employer, so m persons and k
-  // departments take m·(4+2k) visits: ex:PersonShape, its property shape, ex:OrgShape and its
-  // property shape for each person, and two for each department and person.
-  it('counts the visits of nested shapes over a node that many focus nodes share, once for each', async () => {
-    const shapes = `ex:PersonShape sh:targetClass ex:Person; sh:property [sh:path ex:employer; sh:node ex:OrgShape].
-      ex:OrgShape sh:property [sh:path ex:department; sh:node ex:DeptShape].
-      ex:DeptShape sh:property [sh:path ex:name; sh:datatype <http://www.w3.org/2001/XMLSchema#string>; sh:maxCount 1].`;
-    const store = parse(
-      `${shapes} ${Array.from({ length: 10 }, (_, i) => `ex:person${i} a ex:Person; ex:employer ex:org.`).join(' ')} ` +
-        Array.from(
-          { length: 7 },
-          (_, i) => `ex:org ex:department ex:d${i}. ex:d${i} ex:name "d${i}".`,
-        ).join(' '),
-    );
-    await expect(service({ SHACL_MAX_SHAPE_VISITS: '180' }).validate(store)).resolves.toMatchObject(
-      {
-        valid: true,
-      },
-    );
-    await expect(service({ SHACL_MAX_SHAPE_VISITS: '179' }).validate(store)).rejects.toMatchObject(
-      WORK_LIMIT,
-    );
+  // The data makes routes too (#312): m persons that share an employer with k departments, f of
+  // which fail. Each person takes two visits, of ex:PersonShape and its property shape. While no
+  // department fails, ex:OrgShape conforms at the employer and is visited once, with its property
+  // shape, and so are ex:DeptShape and its property shape at each department: 2m + 2 + 2k. When one
+  // fails, ex:OrgShape fails too, and each person takes the visits of the four shapes that fail
+  // again: m·(4 + 2f) + 2(k - f).
+  it('counts the visits of nested shapes over a node that many focus nodes share, again only where they fail', async () => {
+    for (const [failing, visits] of [
+      [0, 36],
+      [1, 72],
+      [7, 180],
+    ] as const) {
+      const triples = departments(10, 7, failing);
+      const bounded = (most: number) =>
+        service({ SHACL_MAX_SHAPE_VISITS: String(most) }).validate(triples);
+      await expect(bounded(visits), `${failing}`).resolves.toMatchObject({ valid: failing === 0 });
+      await expect(bounded(visits - 1), `${failing}`).rejects.toMatchObject(WORK_LIMIT);
+    }
   });
 
   // Each target takes five visits under sh:and (ex:S, ex:N twice and its property shape twice) and
@@ -191,8 +214,8 @@ describe('the bound on the visits of shapes in one validation', () => {
     expect(workerOf(validator)).toBe(worker);
   });
 
-  // Pairs nested 30 levels deep would visit 2^32 shapes; with a bound of 20,000 the validation ends
-  // at once.
+  // Pairs that fail, nested 30 levels deep, would visit 2^32 shapes; with a bound of 20,000 the
+  // validation ends at once.
   it('ends a validation whose visits double with each level within a fraction of its time limit', async () => {
     const validator = service({ SHACL_MAX_SHAPE_VISITS: '20000' });
     await validator.validate(parse('ex:Warm sh:targetNode ex:warm.'));
@@ -203,6 +226,23 @@ describe('the bound on the visits of shapes in one validation', () => {
     // Twelve levels visit 2^14 - 1 shapes, within the bound.
     await expect(validator.validate(pairs(12))).resolves.toMatchObject({ valid: true });
   }, 30_000);
+
+  // ex:S and the 31 pairs, each shape once (#312). But the engine validates the members of sh:and,
+  // sh:or and sh:xone, and the values of a qualified shape, side by side: both visits of ex:N start
+  // before either has ended, and visit its property shape, so ex:T takes five.
+  it('visits a shape once where it conforms, but for the visits that start before the first has ended', async () => {
+    const members =
+      'ex:T sh:targetNode ex:x; sh:and (ex:N ex:N). ex:N sh:property [sh:path ex:p; sh:maxCount 1]. ex:x ex:p ex:x.';
+    for (const [triples, visits] of [
+      [pairs(30, true), 63],
+      [parse(members), 5],
+    ] as const) {
+      const bounded = (most: number) =>
+        service({ SHACL_MAX_SHAPE_VISITS: String(most) }).validate(triples);
+      await expect(bounded(visits)).resolves.toMatchObject({ valid: true });
+      await expect(bounded(visits - 1)).rejects.toMatchObject(WORK_LIMIT);
+    }
+  });
 
   // With the default, the pairs end after about 13 s in the worker's function on a free machine,
   // before the mutation timeout of 30 s; with the engine's replay they took 20 ms. The time limit
@@ -298,6 +338,44 @@ function store(size: number): CoreTriple[] {
 }
 
 describe('the default bound on the visits of shapes', () => {
+  // The example of #312: 2,000 persons that share an employer with 250 departments. Visiting every
+  // shape along every route would take 1,008,000 visits, more than the default bound.
+  it('leaves nested shapes over a node that many focus nodes share untouched', async () => {
+    const validator = service();
+    await expect(validator.validate(departments(2000, 250, 0))).resolves.toEqual({
+      valid: true,
+      conforms: true,
+      errors: [],
+      warnings: [],
+      appliedShapeIds: [`${EX}PersonShape`],
+    });
+    // Each person's employer fails through the department that fails, and through no other: three
+    // results for each, cut at SHACL_MAX_REPORT_RESULTS.
+    const report = await validator.validate(departments(2000, 250, 1));
+    expect(report).toMatchObject({ valid: false, truncated: true, warnings: [] });
+    const [first, second] = report.errors;
+    for (const [error, person] of [
+      [first, 'person0'],
+      [second, 'person1'],
+    ] as const)
+      expect(error).toMatchObject({
+        code: 'NodeViolation',
+        focusNode: EX + person,
+        sourceShape: `${EX}employed`,
+        details: [
+          {
+            code: 'NodeViolation',
+            focusNode: `${EX}org`,
+            sourceShape: `${EX}divided`,
+            details: [
+              { code: 'DatatypeMismatch', focusNode: `${EX}d0`, sourceShape: `${EX}named` },
+            ],
+          },
+        ],
+      });
+    expect(report.errors).toHaveLength(334);
+  }, 60_000);
+
   // About 390,000 visits at the default triple limit: the default leaves them with a margin of
   // two and a half, and a bound of 300,000 does not. The time limit is raised, so that a loaded
   // machine answers by the bound and not by the time.
@@ -318,8 +396,9 @@ describe('the default bound on the visits of shapes', () => {
 
 // The worker replaces the engine's Shape.prototype.validate, which the engine calls wherever a
 // validation reaches a shape: at a target (Validator.js) and from the nesting parameters
-// (lib/validations/shape.js and logical.js); its replacement calls the shape's ShapeValidator. An
-// update of the engine that changes one of these files has to be looked at again.
+// (lib/validations/shape.js and logical.js); its replacement calls the shape's ShapeValidator. That
+// it may leave out a visit where the shape conforms (#312) follows from the contexts that these files
+// make. An update of the engine that changes one of them has to be looked at again.
 describe('the validation of a shape at each visit', () => {
   it('replaces a method of the engine that is as it was when it was replaced', () => {
     const source = (file: string) =>

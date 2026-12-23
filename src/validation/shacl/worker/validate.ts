@@ -3,6 +3,7 @@ import { SHACL_NAMESPACE as SH, XSD_STRING } from '../shacl.constants';
 import {
   type CompiledConstraint,
   compareTerms,
+  type ConformingShapes,
   countEachResult,
   type EachValueConstraint,
   type EngineReport,
@@ -20,6 +21,7 @@ import {
   validateEachVisit,
   Validator,
   type ValidatorOptions,
+  type VisitedShape,
 } from './engine';
 import { beginPaths, PathEdgeLimit, takeStep } from './paths';
 import type { WorkerRequest, WorkerResponse } from './protocol';
@@ -43,16 +45,34 @@ export class ShapeVisitLimit extends Error {
   }
 }
 
+// The nodes at which the current validation found that a shape conforms (#312), by their IRIs. It
+// keeps no results, so a shape that fails at a node is validated there again. Nor does it keep a
+// literal: the visits multiply below a node that many others reach, and few triples lead on from a
+// literal, so a key for each would cost memory and save little.
+const conformingNodes = new Map<VisitedShape, Set<string>>();
+/** The shapes that the current validation knows to conform at a node, none when it starts. */
+export const conforming: ConformingShapes = {
+  has: (shape, { termType, value }) =>
+    termType === 'NamedNode' && conformingNodes.get(shape)?.has(value) === true,
+  add: (shape, { termType, value }) => {
+    if (termType !== 'NamedNode') return;
+    const nodes = conformingNodes.get(shape);
+    if (nodes) nodes.add(value);
+    else conformingNodes.set(shape, new Set([value]));
+  },
+};
+
 // The visits of shapes that the current validation may still make. The engine validates a shape
-// wherever a validation reaches it (validateEachVisit), so their number grows with the routes from
-// the targets to each shape: it doubles with each level of shapes that reach the next level twice.
+// wherever a validation reaches it, unless it is known to conform there (validateEachVisit), so
+// their number grows with the routes from the targets to each shape that fails, or that branches
+// side by side reach: it doubles with each level of such shapes that reach the next level twice.
 // Once a validation is over its bound, every later visit of it fails as well, also one that the
 // engine has started beside the visit that failed.
 let visitsLeft = Infinity;
 validateEachVisit(() => {
   visitsLeft -= 1;
   if (visitsLeft < 0) throw new ShapeVisitLimit();
-});
+}, conforming);
 
 /**
  * The worker's refusal of a validation that holds more results than the request allows (#302),
@@ -419,6 +439,7 @@ export async function validate(
   try {
     beginPaths(maxPathEdges);
     visitsLeft = maxShapeVisits;
+    conformingNodes.clear();
     resultsLeft = maxHeldResults;
     kept = new WeakSet();
     givenBack = new WeakSet();
@@ -553,6 +574,8 @@ export async function validate(
           },
     });
   } finally {
+    // They take no memory while the worker waits, or reads the data of the next validation.
+    conformingNodes.clear();
     endReport();
   }
 }

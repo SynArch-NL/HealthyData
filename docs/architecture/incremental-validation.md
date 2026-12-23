@@ -32,7 +32,7 @@ The stored dataset conforms before the write. Every validated write and the audi
   - The subjects of all changed triples always belong to them.
   - A label change of a node thus affects only that node. Referrers through an `sh:class` path are affected only when the `rdf:type` changes, also when the `sh:class` sits in a nested shape.
 - **Subgraph** (`focusSubgraph`). All triples of the affected nodes and of every node their patterns reach going forward, plus the triples that point to a reached node for inverse reads.
-- **Validation.** The worker validates the subgraph against the known shapes. Per shape it validates only the targets that are affected, with everything that follows from them. This is because results of nested shapes name the value node as `focusNode`, not the affected node.
+- **Validation.** The worker validates the subgraph against the known shapes. Per shape it validates only the targets that are affected, with everything that follows from them. This is because results of nested shapes name the value node as `focusNode`, not the affected node. In both modes the worker validates a shape wherever a validation reaches it ([ADR 0013](adr-0013-validate-each-visit-of-a-shape.md)). shacl-engine validated a shape once for each focus node and value paths in a run and replayed its results where the run reached it there again, without the results of its nested property shapes. A full validation runs every root shape in one run and an incremental one each shape on its own, so where root shapes or focus nodes shared a nested shape the two modes could differ (#76).
 
 ## Literals as nodes
 
@@ -97,6 +97,7 @@ Random cases rarely build the structure that some reads need, so separate tests 
 - every step of a sequence path is read, and so is the value node before a nested `sh:zeroOrOnePath`;
 - shapes that read without bound, and a planned `rdfs:subClassOf`, are validated in full;
 - `isShapeChange` recognizes each kind of shape change, and not a literal that spells a SHACL term;
+- shapes that a validation reaches more than once at a focus node give SHACL's errors in both modes, where the engine's replay of a shape decided them: thirteen cases, of `sh:or`, `sh:node`, `sh:not` and `sh:xone` of one shape in one or two root shapes, two property shapes on one path, one qualified value shape on two sibling property shapes, two focus nodes that share a qualified value, a shape that two members of `sh:or` share, and two controls (#102, #76);
 - literal object targets, a literal target node and the uniqueness idiom `sh:path (ex:id [sh:inversePath ex:id])`, each next to an IRI or a literal of the same spelling, give the same errors in both modes, and so does a planned path through a literal value to a node of another item; a target that only shares its spelling with a focus node is not validated.
 
 `tests/incremental-orchestration.e2e-spec.ts` checks the decisions against the database, with two instances that share it:

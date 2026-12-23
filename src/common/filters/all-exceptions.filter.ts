@@ -49,11 +49,17 @@ export class AllExceptionsFilter implements ExceptionFilter {
         this.logger.warn(
           `Handled HTTP exception ${statusCode} on ${request.method} ${route}: ${escapeLogText(boundedText(message))}`,
         );
+      } else if (refusedByTheAdapter(exception.cause)) {
+        // Since NestJS 12 the adapter also hands over a request that the client aborted as an
+        // HttpException, with the error of the request as its cause and without a FastifyError,
+        // which logRefusedRequests would log. The line names the code of the cause only.
+        logRefusedRequest(request, statusCode, exception.cause);
       }
     } else if (statusCode < HttpStatus.INTERNAL_SERVER_ERROR) {
-      // A refused request whose error is not a FastifyError (those arrive as an HttpException since
-      // NestJS 11 and are logged by logRefusedRequests): the caller's error, not HD's. Its message
-      // can quote a header the caller chose, so the line names only its code.
+      // A refused request whose error is no HttpException: the caller's error, not HD's. A
+      // FastifyError and an aborted request arrive as an HttpException since NestJS 11 and 12, and
+      // are logged above or by logRefusedRequests. Its message can quote a header the caller chose,
+      // so the line names only its code.
       this.logger.warn(
         `Refused request ${statusCode} on ${request.method} ${route}: ${errorCode(exception)}`,
       );
@@ -110,6 +116,19 @@ export function logRefusedRequests(fastify: FastifyInstance): void {
       logRefusedRequest(request, statusCode, error);
     }
   });
+}
+
+/**
+ * Whether the cause of a 4xx `HttpException` is an error of the request that the adapter mapped,
+ * such as a request that the client aborted: an error with a status of its own, and no
+ * `FastifyError`, which `logRefusedRequests` logs.
+ */
+function refusedByTheAdapter(cause: unknown): cause is Error {
+  return (
+    cause instanceof Error &&
+    cause.name !== 'FastifyError' &&
+    typeof (cause as { statusCode?: unknown }).statusCode === 'number'
+  );
 }
 
 const refusedRequestLogger = new Logger(AllExceptionsFilter.name);

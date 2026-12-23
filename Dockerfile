@@ -17,10 +17,13 @@ RUN npm ci
 COPY . .
 RUN npm run build && npm run check:build
 
-# The production dependencies only.
+# The production dependencies only. A development dependency that a production package declares
+# as an optional peer (`typescript`, of @nestjs/swagger) is marked devOptional in the lock, and only
+# omitting the optional packages as well removes it. The one optional production package,
+# pg-cloudflare, is loaded by pg only in Cloudflare Workers.
 FROM build AS production-dependencies
 
-RUN npm prune --omit=dev
+RUN npm prune --omit=dev --omit=optional
 
 FROM node:22-bookworm-slim
 

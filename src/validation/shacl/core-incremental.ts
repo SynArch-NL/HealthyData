@@ -1,5 +1,5 @@
 import type { CoreTerm, CoreTriple } from './core-dataset';
-import type { ReadModel } from './core-read-patterns';
+import type { PathStep, ReadModel } from './core-read-patterns';
 import { XSD_STRING } from './shacl.constants';
 import { VALUE_KEY_MAX_LENGTH, ValueSet, valueDigest } from './value-set';
 
@@ -97,6 +97,128 @@ export function plannedReader(reader: GraphReader, change: DatasetChange): Graph
 }
 
 /**
+ * Sequences of steps as a tree: the sequences that begin with the same steps share them. Nested
+ * shapes can have thousands of read patterns, most of which begin alike, so a write follows the
+ * tree from the nodes that it reaches, and reads those once, instead of once for each pattern
+ * (#319). Most sequences end where nothing follows, so a map is made when a step needs it.
+ */
+interface StepTree {
+  /** By predicate, what follows a step from a node to its objects. */
+  forward: Map<string, StepTree> | undefined;
+  /** By predicate, what follows a step from a node to the subjects that point at it. */
+  inverse: Map<string, StepTree> | undefined;
+  /** Whether the nodes that the steps up to here reach are among those looked for. */
+  wanted: boolean;
+}
+const stepTree = (): StepTree => ({ forward: undefined, inverse: undefined, wanted: false });
+
+/** The tree after one step more, made when it is not there. */
+function extend(tree: StepTree, { predicate, inverse }: PathStep): StepTree {
+  const next = inverse ? (tree.inverse ??= new Map()) : (tree.forward ??= new Map());
+  let following = next.get(predicate);
+  if (following === undefined) {
+    following = stepTree();
+    next.set(predicate, following);
+  }
+  return following;
+}
+
+/**
+ * Follows the tree from `nodes` as far as the dataset goes, with at most two reads after each
+ * sequence of steps that reaches a node, whatever the number of steps that can follow. `reach` gets
+ * the nodes that each sequence reaches, and the triples of its last step.
+ */
+async function follow(
+  tree: StepTree,
+  nodes: readonly CoreTerm[],
+  reader: GraphReader,
+  reach: (tree: StepTree, nodes: readonly CoreTerm[], triples: readonly CoreTriple[]) => void,
+): Promise<void> {
+  const go = async (
+    steps: ReadonlyMap<string, StepTree>,
+    triples: readonly CoreTriple[],
+    end: 'subject' | 'object',
+  ) => {
+    for (const [predicate, read] of byPredicate(triples)) {
+      const next = steps.get(predicate);
+      if (next === undefined) continue;
+      const reached = uniqueTerms(read.map((triple) => triple[end]));
+      reach(next, reached, read);
+      await follow(next, reached, reader, reach);
+    }
+  };
+  if (tree.forward) await go(tree.forward, await reader.triplesOfSubjects(nodes), 'object');
+  if (tree.inverse)
+    await go(
+      tree.inverse,
+      await reader.triplesWithObjects([...tree.inverse.keys()], nodes),
+      'subject',
+    );
+}
+
+/** The triples by their predicate, an IRI. */
+function byPredicate(triples: readonly CoreTriple[]): Map<string, CoreTriple[]> {
+  const grouped = new Map<string, CoreTriple[]>();
+  for (const triple of triples) {
+    if (triple.predicate.type !== 'iri') continue;
+    const same = grouped.get(triple.predicate.value);
+    if (same) same.push(triple);
+    else grouped.set(triple.predicate.value, [triple]);
+  }
+  return grouped;
+}
+
+/** The read patterns of a model as trees. */
+interface PatternTrees {
+  /**
+   * From a focus node along the steps of each pattern: every node on the way is wanted. A pattern
+   * that ends with a backward read has that read as one more step, for its triples; the subjects
+   * that it finds are not wanted.
+   */
+  readonly reads: StepTree;
+  /**
+   * From the subject or the object of a changed triple, by its predicate, back along the steps of
+   * each pattern that reads it: the nodes where a pattern begins are wanted.
+   */
+  readonly affected: Record<'subject' | 'object', Map<string, StepTree>>;
+}
+
+/** The predicate of a pattern that reads every one of them; no IRI is empty. */
+const ANY = '';
+/** The trees of each model, made at its first use: the shapes stay the same over many writes. */
+const treesByModel = new WeakMap<ReadModel, PatternTrees>();
+
+function patternTrees(model: ReadModel): PatternTrees {
+  const known = treesByModel.get(model);
+  if (known !== undefined) return known;
+  const reads = stepTree();
+  const affected = { subject: new Map<string, StepTree>(), object: new Map<string, StepTree>() };
+  for (const { steps, predicate, inverse } of model.patterns) {
+    let at = reads;
+    for (const step of steps) {
+      at = extend(at, step);
+      at.wanted = true;
+    }
+    if (inverse && predicate !== undefined) extend(at, { predicate, inverse });
+
+    const starts = affected[inverse ? 'object' : 'subject'];
+    let back = starts.get(predicate ?? ANY);
+    if (back === undefined) {
+      back = stepTree();
+      starts.set(predicate ?? ANY, back);
+    }
+    for (let index = steps.length - 1; index >= 0; index--) {
+      const step = steps[index]!;
+      back = extend(back, { predicate: step.predicate, inverse: !step.inverse });
+    }
+    back.wanted = true;
+  }
+  const trees = { reads, affected };
+  treesByModel.set(model, trees);
+  return trees;
+}
+
+/**
  * The focus nodes whose validation a change can affect, in the dataset after the change that
  * `reader` gives. A changed triple matters to every read pattern that reads it: the pattern's
  * steps, walked back from the node it reads, lead to the focus nodes. The subjects of the
@@ -110,30 +232,20 @@ export async function affectedFocusNodes(
   reader: GraphReader,
 ): Promise<CoreTerm[]> {
   const changed = [...change.deleted, ...change.inserted];
+  if (changed.length === 0) return [];
   const focus: CoreTerm[] = [];
-  for (const pattern of model.patterns) {
-    let frontier = uniqueTerms(
-      changed
-        .filter(
-          (triple) => pattern.predicate === undefined || isIri(triple.predicate, pattern.predicate),
-        )
-        .map((triple) => (pattern.inverse ? triple.object : triple.subject)),
-    );
-    for (let index = pattern.steps.length - 1; index >= 0 && frontier.length > 0; index--) {
-      const step = pattern.steps[index]!;
-      frontier = step.inverse
-        ? uniqueTerms(
-            (await reader.triplesOfSubjects(frontier))
-              .filter((triple) => isIri(triple.predicate, step.predicate))
-              .map((triple) => triple.object),
-          )
-        : uniqueTerms(
-            (await reader.triplesWithObjects([step.predicate], frontier)).map(
-              (triple) => triple.subject,
-            ),
-          );
+  const reach = (tree: StepTree, nodes: readonly CoreTerm[]) => {
+    if (tree.wanted) for (const node of nodes) focus.push(node);
+  };
+  const { affected } = patternTrees(model);
+  for (const [predicate, triples] of [[ANY, changed] as const, ...byPredicate(changed)]) {
+    for (const end of ['subject', 'object'] as const) {
+      const tree = affected[end].get(predicate);
+      if (tree === undefined) continue;
+      const nodes = uniqueTerms(triples.map((triple) => triple[end]));
+      reach(tree, nodes);
+      await follow(tree, nodes, reader, reach);
     }
-    for (const node of frontier) focus.push(node);
   }
   return uniqueTerms(focus);
 }
@@ -149,34 +261,15 @@ export async function focusSubgraph(
   reader: GraphReader,
 ): Promise<CoreTriple[]> {
   const nodes = new Map(focus.map((node) => [termKey(node), node]));
-  const backwardReads: Array<{ predicate: string; nodes: CoreTerm[] }> = [];
-  for (const pattern of model.patterns) {
-    let frontier = [...focus];
-    for (const step of pattern.steps) {
-      if (frontier.length === 0) break;
-      frontier = step.inverse
-        ? uniqueTerms(
-            (await reader.triplesWithObjects([step.predicate], frontier)).map(
-              (triple) => triple.subject,
-            ),
-          )
-        : uniqueTerms(
-            (await reader.triplesOfSubjects(frontier))
-              .filter((triple) => isIri(triple.predicate, step.predicate))
-              .map((triple) => triple.object),
-          );
-      for (const node of frontier) nodes.set(termKey(node), node);
-    }
-    if (pattern.inverse && pattern.predicate !== undefined && frontier.length > 0) {
-      backwardReads.push({ predicate: pattern.predicate, nodes: frontier });
-    }
-  }
   const triples = new Map<string, CoreTriple>();
-  for (const triple of await reader.triplesOfSubjects([...nodes.values()]))
-    triples.set(triple.id, triple);
-  for (const read of backwardReads) {
-    for (const triple of await reader.triplesWithObjects([read.predicate], read.nodes))
-      triples.set(triple.id, triple);
-  }
+  const add = (read: readonly CoreTriple[]) => {
+    for (const triple of read) triples.set(triple.id, triple);
+  };
+  if (focus.length > 0)
+    await follow(patternTrees(model).reads, focus, reader, (tree, reached, read) => {
+      if (tree.wanted) for (const node of reached) nodes.set(termKey(node), node);
+      add(read);
+    });
+  add(await reader.triplesOfSubjects([...nodes.values()]));
   return [...triples.values()];
 }

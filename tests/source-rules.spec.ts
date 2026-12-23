@@ -14,6 +14,7 @@ import {
   patternCopies,
   probedCollaborators,
   type Source,
+  spreadsIntoPush,
   sqlOutsideAdapters,
   unescapedErrorsInLogs,
 } from './source-rules.helper';
@@ -156,6 +157,20 @@ describe('The rules for the code of src/', () => {
       accepted: {
         'src/common/filters/all-exceptions.filter.ts: "Unhandled exception on … …: …" with exception, message, exception.message':
           "only an error that is no HttpException and has a status of 500 or above reaches that line, so its message is always 'Internal server error'",
+      },
+    });
+  });
+
+  // A list without a bound is added to an array with a loop: a spread into push passes each of its
+  // elements as an argument, and V8 refuses a call with more than about 125,000 (#300).
+  it('a list is spread into push only with a bound', () => {
+    expectOnly(spreadsIntoPush(source), {
+      known: {
+        // The worker's results: #302 changes how the worker collects them.
+        '#302': [
+          `${SHACL}/worker/validate.ts: ...(await validator.validate({ dataset: data })).results`,
+          `${SHACL}/worker/validate.ts: ...(await validator.validate({ dataset: data, terms: targets }, [shape`,
+        ],
       },
     });
   });
@@ -314,6 +329,16 @@ describe('The rules for the code of src/', () => {
         export const d = /^\\d+$/;
         export const e = '[+-]?(?:\\\\d+(?:\\\\.\\\\d*)?|\\\\.\\\\d+)';
         export const f = new RegExp(\`^\\\\d{2}:\\\\d{2}:\\\\d{2}(?:\\\\.\\\\d{1,6})?$\`);`,
+      'src/api/spreads.sample.ts': `
+        export function f(a: number[], b: number[], c?: number[]): number[] {
+          a.push(...b);
+          a.push(1, ...b.map((x) => x + 1));
+          c?.push(
+            ...a,
+          );
+          a.push(b.length);
+          return [...a, ...b];
+        }`,
       'src/api/logs.sample.ts': `
         import { ConsoleLogger, Logger } from '@nestjs/common';
         import { boundedText, escapeLogText, stackForLog } from '../common/log-text';
@@ -447,6 +472,13 @@ describe('The rules for the code of src/', () => {
         'advisory locks',
         advisoryLocks,
         ['184702', 'pg_try_advisory_lock'].map((name) => `src/api/constants.sample.ts: ${name}`),
+      ],
+      [
+        'spreads into push',
+        spreadsIntoPush,
+        ['...a', '...b', '...b.map((x) => x + 1)'].map(
+          (spread) => `src/api/spreads.sample.ts: ${spread}`,
+        ),
       ],
       [
         'error texts in logs',

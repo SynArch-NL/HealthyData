@@ -11,6 +11,7 @@ import {
   type EachValueConstraint,
   Edge,
   type EngineContext,
+  type EngineReport,
   type EngineResult,
   type EngineShape,
   type EngineValidator,
@@ -21,14 +22,18 @@ import {
   type GraphEdge,
   type GraphPath,
   identifyContexts,
+  type LogicalConstraint,
+  type LogicalContext,
   type MatchDataset,
   type NodeOrValueContext,
+  type NodePtr,
   PathList,
   type PathStep,
   pointerAt,
   type PropertyValuesContext,
   type Ptr,
   type Quad,
+  type ReportContext,
   type ResultStore,
   type StepPtr,
   type Term,
@@ -75,6 +80,7 @@ const PTR = {
   node: 'function',
   list: 'function',
   executeAll: 'function',
+  [Symbol.iterator]: 'function',
 } as const satisfies Record<keyof Ptr, Field>;
 const STEP = {
   predicates: 'array',
@@ -101,13 +107,16 @@ const GRAPH_EDGE = {
 } as const satisfies Record<keyof GraphEdge, Field>;
 const VALIDATOR = {
   shapes: 'object',
+  shape: 'function',
   validate: 'function',
 } as const satisfies Record<keyof EngineValidator, Field>;
 const SHAPE = {
   ptr: 'object',
   deactivated: 'boolean?',
   message: 'array',
+  validator: 'object',
   resolveTargets: 'function',
+  validate: 'function',
 } as const satisfies Record<keyof EngineShape, Field>;
 const RESULT = {
   args: 'object',
@@ -155,18 +164,24 @@ function kindOf(value: unknown): string {
 }
 
 /** Checks the fields of `objects`, getters of their class included, against the table. */
-function expectFields(name: string, objects: readonly object[], fields: Record<string, Field>) {
+function expectFields(
+  name: string,
+  objects: readonly object[],
+  fields: Record<string | symbol, Field>,
+) {
   expect(objects.length, `${name}: none to check`).toBeGreaterThan(0);
-  for (const [field, kind] of Object.entries(fields)) {
+  // Symbols too: a pointer's iterator.
+  for (const field of Reflect.ownKeys(fields)) {
+    const kind = fields[field]!;
     const values = objects.map((object) => {
-      expect(field in object, `${name}.${field}`).toBe(true);
-      return (object as Record<string, unknown>)[field];
+      expect(field in object, `${name}.${String(field)}`).toBe(true);
+      return (object as Record<string | symbol, unknown>)[field];
     });
     const defined = values.filter((value) => value !== undefined && value !== null);
-    if (kind.endsWith('?')) expect(defined.length, `${name}.${field} defined`).toBeGreaterThan(0);
-    else expect(defined.length, `${name}.${field} defined`).toBe(values.length);
-    for (const value of defined)
-      expect(kindOf(value), `${name}.${field}`).toBe(kind.replace('?', ''));
+    const label = `${name}.${String(field)}`;
+    if (kind.endsWith('?')) expect(defined.length, `${label} defined`).toBeGreaterThan(0);
+    else expect(defined.length, `${label} defined`).toBe(values.length);
+    for (const value of defined) expect(kindOf(value), label).toBe(kind.replace('?', ''));
   }
 }
 
@@ -413,5 +428,99 @@ describe('the contexts of the constraints that the worker runs for each value', 
     expect(compareTerms(integer('1'), integer('2'))).toBeLessThan(0);
     expect(compareTerms(integer('2'), integer('2'))).toBe(0);
     expect(compareTerms(factory.namedNode(`${EX}a`), integer('2'))).toBeNull();
+  });
+});
+
+// The context of the constraints that the worker runs for each list of sh:and, sh:or and sh:xone
+// (#301), as the engine gives it to a validation of its registry, the validation of a shape of a
+// list in a child context, and the report that it gives back.
+const LOGICAL_CONTEXT = {
+  valueOrNode: 'object',
+  create: 'function',
+  test: 'function',
+} as const satisfies Record<keyof LogicalContext, Field>;
+const REPORT_CONTEXT = {
+  report: 'object',
+} as const satisfies Record<keyof ReportContext, Field>;
+const REPORT = {
+  conforms: 'boolean',
+  results: 'array',
+} as const satisfies Record<keyof EngineReport, Field>;
+
+describe('the context of the constraints that the worker runs for each list', () => {
+  it('has the fields that the validation worker reads', async () => {
+    const contexts: LogicalContext[] = [];
+    const lists: NodePtr[] = [];
+    const members: EngineShape[] = [];
+    const reports: ReportContext[] = [];
+    const dataset = factory.dataset(
+      quads(`
+        @prefix sh: <http://www.w3.org/ns/shacl#>. @prefix ex: <${EX}>.
+        ex:N sh:targetNode ex:a; sh:or ( ex:M ex:K ), ( ex:K ).
+        ex:S sh:targetNode ex:a; sh:property ex:P. ex:P sh:path ex:p; sh:or ( ex:M ).
+        ex:M sh:class ex:C. ex:K sh:nodeKind sh:IRI.
+        ex:a ex:p ex:v.
+      `),
+    );
+    const validator = new Validator(dataset, {
+      factory,
+      details: true,
+      validations: [
+        [
+          factory.namedNode(`${SH}or`),
+          (shape): LogicalConstraint => {
+            const each = [...shape.ptr.out([factory.namedNode(`${SH}or`)])];
+            lists.push(...each);
+            const shapes = each.flatMap((list) =>
+              [...list.list()!].map((member) => shape.validator.shape(member)),
+            );
+            members.push(...shapes);
+            return {
+              generic: async (context) => {
+                contexts.push(context);
+                for (const member of shapes)
+                  reports.push(
+                    await member.validate(
+                      context.create({ child: true, focusNode: context.valueOrNode }),
+                    ),
+                  );
+              },
+            };
+          },
+        ],
+      ],
+    });
+    await validator.validate({ dataset });
+
+    expectFields('logical context', contexts, LOGICAL_CONTEXT);
+    expectFields('list', lists, PTR);
+    expectFields('shape of a list', members, { ptr: SHAPE.ptr, validate: SHAPE.validate });
+    expectFields('report context', reports, REPORT_CONTEXT);
+    expectFields(
+      'report',
+      reports.map((context) => context.report),
+      REPORT,
+    );
+
+    // What the worker does with them: a pointer for each list of a shape, the shapes of its
+    // members, which are the validator's own, and a report of their own for each, whose results
+    // the logical result holds.
+    expect(lists.map((list) => list.terms.length)).toEqual([1, 1, 1]);
+    expect(members.map((member) => member.ptr.value).sort()).toEqual(
+      [`${EX}K`, `${EX}K`, `${EX}M`, `${EX}M`].sort(),
+    );
+    expect(members.every((member) => [...validator.shapes.values()].includes(member))).toBe(true);
+    expect(contexts.map((context) => toNT(context.valueOrNode.term)).sort()).toEqual(
+      [`<${EX}a>`, `<${EX}v>`].sort(),
+    );
+    const conforms = reports.map((context) => context.report.conforms);
+    expect(conforms).toContain(true);
+    expect(conforms).toContain(false);
+    expect(
+      reports.flatMap((context) =>
+        context.report.results.map((result) => result.constraintComponent.value),
+      ),
+    ).toContain(`${SH}ClassConstraintComponent`);
+    expect(new Set(reports.map((context) => context.report)).size).toBe(reports.length);
   });
 });

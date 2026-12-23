@@ -46,8 +46,11 @@ export interface DatasetCore {
   add(quad: Quad): unknown;
 }
 
-/** A pointer into a graph (grapoi): the terms it points at, and the steps from them. */
-export interface Ptr {
+/**
+ * A pointer into a graph (grapoi): the terms it points at, and the steps from them. It iterates a
+ * pointer for each of its paths, at the term of that path.
+ */
+export interface Ptr extends Iterable<NodePtr> {
   /** The term, when it points at exactly one. */
   readonly term: Term | undefined;
   readonly terms: readonly Term[];
@@ -56,7 +59,7 @@ export interface Ptr {
   out(predicates: readonly Term[]): Ptr;
   node(terms: readonly Term[]): Ptr;
   /** The members of the RDF list it points at, or nothing when it points at no list. */
-  list(): Iterable<Ptr> | undefined;
+  list(): Iterable<NodePtr> | undefined;
   /** Every node that the path reaches. */
   executeAll(path: readonly PathStep[]): Ptr;
 }
@@ -118,7 +121,11 @@ export interface EngineShape {
   readonly deactivated: boolean | undefined;
   /** Its `sh:message` values. */
   readonly message: readonly Term[];
+  /** The validator that the shape is of. */
+  readonly validator: EngineValidator;
   resolveTargets(context: { readonly focusNode: Ptr }): Promise<Ptr>;
+  /** Validates the shape in `context` (see validateEachVisit), and gives back the context. */
+  validate(context: VisitContext): Promise<ReportContext>;
 }
 
 /** A result of the validator, with the results of nested shapes. */
@@ -162,6 +169,8 @@ export interface EngineContext {
 export interface EngineValidator {
   /** Every shape of the shapes graph, by its term. */
   readonly shapes: { values(): Iterable<EngineShape> };
+  /** The shape of a node of the shapes graph, made when the validator has none for it yet. */
+  shape(ptr: NodePtr): EngineShape;
   validate(
     data: { readonly dataset: Dataset; readonly terms?: readonly Term[] },
     shapes?: readonly Ptr[],
@@ -174,7 +183,7 @@ export interface ValidatorOptions {
   /** Validations that replace the engine's own, by their parameter. */
   readonly validations: readonly [
     Term,
-    (shape: EngineShape) => CompiledConstraint | EachValueConstraint,
+    (shape: EngineShape) => CompiledConstraint | EachValueConstraint | LogicalConstraint,
   ][];
 }
 
@@ -210,6 +219,39 @@ export interface EachValueConstraint {
   node?(context: NodeOrValueContext): void;
   property?(context: PropertyValuesContext): void;
   generic?(context: NodeOrValueContext): void;
+}
+
+/** The report of a context: whether it conforms, and its results. */
+export interface EngineReport {
+  readonly conforms: boolean;
+  readonly results: readonly EngineResult[];
+}
+
+/** A context of the engine, by the report that its results go to. */
+export interface ReportContext {
+  readonly report: EngineReport;
+}
+
+/**
+ * The context of a constraint at the focus node of a node shape or at a value of a property shape,
+ * as the engine gives it to its sh:and, sh:or and sh:xone, which the worker runs for each list of
+ * the parameter (#301).
+ */
+export interface LogicalContext {
+  readonly valueOrNode: NodePtr;
+  /** A context at `focusNode` with a report of its own, as a child of this one. */
+  create(options: { readonly child: true; readonly focusNode: NodePtr }): VisitContext;
+  /** Adds a result when `success` is false, with the results of the shapes of the list. */
+  test(
+    success: boolean,
+    constraintComponent: Term,
+    result: { results: readonly EngineResult[]; value: NodePtr },
+  ): void;
+}
+
+/** A constraint compiled for a shape, as the engine's own sh:and, sh:or and sh:xone give it. */
+export interface LogicalConstraint {
+  generic(context: LogicalContext): Promise<void>;
 }
 
 export const Validator: new (dataset: Dataset, options: ValidatorOptions) => EngineValidator =

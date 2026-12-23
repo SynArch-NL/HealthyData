@@ -127,6 +127,24 @@ interface Value {
   id?: number;
 }
 
+/** What a shape reads from the node that it applies at: the same at every node. */
+interface ShapeReads {
+  /** The nodes that the analysis has collected it at, by their prefixes. */
+  readonly at: Set<number>;
+  /** Whether it reads all triples of the node. */
+  readonly node: boolean;
+  /** The step sequences to its value nodes. A shape without a path has one, without steps. */
+  readonly sequences: readonly (readonly number[])[];
+  /** Whether it reads the `rdf:type` of its value nodes. */
+  readonly types: boolean;
+  /** The shapes that apply at its value nodes. */
+  readonly valueShapes: readonly number[];
+  /** The predicates of its object targets. */
+  readonly referrers: readonly number[];
+  /** The units of work of collecting it at each node after the first. */
+  readonly units: number;
+}
+
 /**
  * Derives from the shape triples (the shapes, their lists and paths, and the `rdfs:subClassOf`
  * ontology, as the validation worker compiles them) every read that validating a focus node can
@@ -146,9 +164,13 @@ interface Value {
  * path operand that it expands counts one unit, and each RDF list that it walks one plus its nodes.
  * Each step sequence that it builds counts one plus its steps, and so does each read pattern that
  * is new; a read pattern found again comes from a step, a triple or a step sequence that is counted
- * already. Each time that it collects a shape at a node counts one when it has collected the shape
- * there before, and otherwise one plus the triples of the shape and the shapes that it is nested
- * in. Above {@link readAnalysisBound} it gives up.
+ * already. What a shape reads from its node is the same at every node, so the analysis works that
+ * out once, when it first collects the shape: that counts one plus the triples of the shape and the
+ * shapes that it is nested in, besides its lists and paths. Collecting it at another node counts
+ * one for each of its step sequences plus their steps, and one for each of its object targets, and
+ * at least one; collecting it again at the same node counts one. So the triples, lists and paths of
+ * a shape that others share count once, not at each node that it applies at (#309). Above
+ * {@link readAnalysisBound} it gives up.
  *
  * It numbers the subjects of the shape triples, and any other value when it first follows it: a
  * shape, a path or list node, or a predicate that a path or a target names. A value that it does
@@ -256,23 +278,12 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
   };
 
   // A prefix, the steps from a focus node to the node that a shape applies at, is a number: 0 for
-  // none, and each other by the prefix before its last step and that step.
-  const prefixes = new Map<string, number>();
+  // none, and each other by the prefix before its last step and that step. `extended` has it by
+  // that step and then by that prefix: a map keyed by numbers takes less than one keyed by text.
+  const extended: Map<number, number>[] = [];
   const before: number[] = [0];
   const lastStep: number[] = [0];
   const lengths: number[] = [0];
-  const extend = (prefix: number, next: number): number => {
-    const key = `${prefix} ${next}`;
-    let extended = prefixes.get(key);
-    if (extended === undefined) {
-      extended = before.length;
-      prefixes.set(key, extended);
-      before.push(prefix);
-      lastStep.push(next);
-      lengths.push((lengths[prefix] ?? 0) + 1);
-    }
-    return extended;
-  };
   const pathSteps = new Map<number, PathStep>();
   const pathStep = (id: number): PathStep => {
     let known = pathSteps.get(id);
@@ -283,9 +294,11 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
     return known;
   };
   const stepsOf = (prefix: number): PathStep[] => {
-    const steps: PathStep[] = [];
-    for (let at = prefix; at !== 0; at = before[at] ?? 0) steps.push(pathStep(lastStep[at] ?? 0));
-    return steps.reverse();
+    // Made at its length: an array that grows keeps room for more steps than most prefixes have.
+    const steps = new Array<PathStep>(lengths[prefix] ?? 0);
+    for (let at = prefix, left = steps.length; left > 0; at = before[at] ?? 0)
+      steps[--left] = pathStep(lastStep[at] ?? 0);
+    return steps;
   };
 
   const patterns = new Map<string, ReadPattern>();
@@ -299,26 +312,32 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
       inverse,
     });
   };
+  /** The prefix that a step after `prefix` makes. Making it adds the read of that step. */
+  const extend = (prefix: number, next: number): number => {
+    const byPrefix = (extended[next] ??= new Map());
+    let reached = byPrefix.get(prefix);
+    if (reached === undefined) {
+      add(prefix, Math.floor(next / 2), next % 2 === 1);
+      reached = before.length;
+      byPrefix.set(prefix, reached);
+      before.push(prefix);
+      lastStep.push(next);
+      lengths.push((lengths[prefix] ?? 0) + 1);
+    }
+    return reached;
+  };
   const listMembersOf = (shape: number, predicates: readonly number[]) =>
     predicates.flatMap((predicate) => terms(shape, predicate).flatMap((head) => list(head)));
 
-  /** The shapes collected, each with the prefix of the node that it applies at. */
-  const collected = new Set<string>();
-  /** The reads of a shape applied to the node that `prefix` reaches. Shapes are not recursive. */
-  const collect = (shape: number, prefix: number, stack: ReadonlySet<number>) => {
-    if (stack.has(shape)) throw new Unbounded('a recursive shape');
-    // What a shape reads at a node follows from the shape and the steps to the node alone, so a
-    // shape reached again at the same node, along another route or by another parameter, adds
-    // nothing. Without this, such a shape at every level doubles the work per level.
-    const node = `${shape} ${prefix}`;
-    if (collected.has(node)) {
-      spend(0);
-      return;
-    }
-    collected.add(node);
+  /** The shapes that are being collected for the first time, each nested in the one before. */
+  const open = new Set<number>();
+  /** Works out what a shape reads from the node that it applies at. */
+  const workOut = (shape: number): ShapeReads => {
     const constraints = triplesOf[shape] ?? [];
-    spend(constraints.length + stack.size);
-    const inner = new Set([...stack, shape]);
+    // The shapes around it count so that a chain of nested shapes ends in the bound before it
+    // exhausts the stack.
+    spend(constraints.length + open.size);
+    let node = false;
     for (const triple of constraints) {
       const predicate = triple.predicate.value;
       if (!predicate.startsWith(SH)) continue;
@@ -332,32 +351,62 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
       // Apart from the paths below and the rdf:type of sh:class, these are the only constraints
       // that read triples of the node the shape applies to; the others look only at the value
       // node's term.
-      if (NODE_READS.has(predicate)) add(prefix, undefined, false);
+      node ||= NODE_READS.has(predicate);
     }
-    const hasClass = objects(shape, TYPE_READS).length > 0;
     // Like sh:node, sh:property applies to the value nodes: the focus node of a node shape, the
     // path values of a property shape.
     const nested = [...objects(shape, NESTED_SHAPES), ...listMembersOf(shape, NESTED_LISTS)];
     const paths = objects(shape, PATHS);
-    if (paths.length === 0) {
-      if (hasClass) add(prefix, TYPE, false);
-      for (const member of nested) collect(idOf(member), prefix, inner);
-    }
+    const sequences = paths.length === 0 ? [[]] : paths.flatMap((path) => branches(path, false));
     // Since shacl-engine 1.1.3 a qualified value shape, like the nested shapes, applies to the
     // values themselves (below a value node, 1.1.2 applied it to the value node of the enclosing
-    // context).
-    const valueShapes = [...nested, ...objects(shape, QUALIFIED_SHAPES)];
-    for (const branch of paths.flatMap((path) => branches(path, false))) {
+    // context). Without a path it applies nowhere.
+    const valueShapes =
+      paths.length === 0 ? nested : [...nested, ...objects(shape, QUALIFIED_SHAPES)];
+    const referrers = objects(shape, REFERRER_TARGETS).map(idOf);
+    return {
+      at: new Set(),
+      node,
+      sequences,
+      types: objects(shape, TYPE_READS).length > 0,
+      valueShapes: valueShapes.map(idOf),
+      referrers,
+      units: Math.max(
+        1,
+        sequences.reduce((units, steps) => units + 1 + steps.length, referrers.length),
+      ),
+    };
+  };
+
+  /** What the shapes collected so far read. */
+  const worked: ShapeReads[] = [];
+  /** The reads of a shape applied to the node that `prefix` reaches. Shapes are not recursive. */
+  const collect = (shape: number, prefix: number) => {
+    // The first collection of a shape reaches every shape below it, so when it has ended, no later
+    // one can find a recursion there.
+    if (open.has(shape)) throw new Unbounded('a recursive shape');
+    const known = worked[shape];
+    // What a shape reads at a node follows from the shape and the steps to the node alone, so a
+    // shape reached again at the same node, along another route or by another parameter, adds
+    // nothing. Without this, such a shape at every level doubles the work per level.
+    if (known?.at.has(prefix)) {
+      spend(0);
+      return;
+    }
+    if (known) spend(known.units - 1);
+    const reads = known ?? (worked[shape] = workOut(shape));
+    reads.at.add(prefix);
+    if (!known) open.add(shape);
+    if (reads.node) add(prefix, undefined, false);
+    for (const steps of reads.sequences) {
       let reached = prefix;
-      for (const next of branch) {
-        add(reached, Math.floor(next / 2), next % 2 === 1);
-        reached = extend(reached, next);
-      }
-      if (hasClass) add(reached, TYPE, false);
-      for (const member of valueShapes) collect(idOf(member), reached, inner);
+      for (const next of steps) reached = extend(reached, next);
+      if (reads.types) add(reached, TYPE, false);
+      for (const member of reads.valueShapes) collect(member, reached);
     }
     // An object target reads the triples that point at the focus node.
-    for (const predicate of objects(shape, REFERRER_TARGETS)) add(prefix, idOf(predicate), true);
+    for (const predicate of reads.referrers) add(prefix, predicate, true);
+    if (!known) open.delete(shape);
   };
 
   try {
@@ -373,15 +422,15 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
         : [],
     );
     add(0, undefined, false);
-    for (const root of roots) collect(root, 0, new Set());
+    for (const root of roots) collect(root, 0);
   } catch (error) {
     if (error instanceof Unbounded) {
       return { incremental: false, reason: error.message, patterns: [], shapeSubjects };
     }
-    // The nesting of the shapes has no bound of its own: with the bound at its maximum, a chain of
-    // a few thousand nested shapes takes more of the stack than the bound on the work leaves, and
-    // a structure that the bound does not count can pass the largest size of a Set. The shapes
-    // then validate in full as well, as the worker can.
+    // The nesting of the shapes has no bound of its own: with the bound at its maximum, or at a
+    // node after the first, a chain of a few thousand nested shapes takes more of the stack than
+    // the bound on the work leaves, and a structure that the bound does not count can pass the
+    // largest size of a Set. The shapes then validate in full as well, as the worker can.
     if (error instanceof RangeError) {
       return { incremental: false, reason: READ_ANALYSIS_EXHAUSTED, patterns: [], shapeSubjects };
     }

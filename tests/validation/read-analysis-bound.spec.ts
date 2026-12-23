@@ -18,9 +18,9 @@ import { testConfig } from '../test-config.helper';
 import { keysOf, longest } from './map-keys.helper';
 
 // The read analysis of incremental validation runs on HD's main thread, outside the validation
-// worker and its time limit. It collects each shape once per node that it applies at, and gives up
-// above a bound on its work that grows with the shape triples up to a maximum, after which every
-// write validates in full (#77, #310).
+// worker and its time limit. It works out what each shape reads once, collects it once per node that
+// it applies at, and gives up above a bound on its work that grows with the shape triples up to a
+// maximum, after which every write validates in full (#77, #309, #310).
 
 const EX = 'https://read-analysis.test/';
 const SH = 'http://www.w3.org/ns/shacl#';
@@ -147,8 +147,8 @@ describe('the bound on the read analysis', () => {
     );
   });
 
-  // Each level of nesting counts the shapes around it, so a chain of nested shapes ends in the bound
-  // before its recursion exhausts the stack.
+  // The first collection of a shape counts the shapes around it, so a chain of nested shapes ends in
+  // the bound before its recursion exhausts the stack.
   it('gives up on a chain of thousands of nested shapes', () => {
     const depth = 5000;
     const triples = shapes(
@@ -165,6 +165,60 @@ describe('the bound on the read analysis', () => {
   it('looks for a recursive shape before it looks among the shapes collected at the node', () => {
     expect(
       analyzeShapes(shapes('ex:S sh:targetClass ex:A; sh:node ex:T. ex:T sh:and (ex:S).')),
+    ).toMatchObject({ incremental: false, reason: 'a recursive shape' });
+  });
+
+  // The analysis works out what ex:N reads at the focus node, and applies it again at the values of
+  // ex:p: every kind of read has to follow it there.
+  it('reads the same from every node that a shape applies at', () => {
+    const model = analyzeShapes(
+      shapes(
+        `ex:S sh:targetClass ex:A; sh:node ex:N; sh:property ex:P. ex:P sh:path ex:p; sh:node ex:N.
+        ex:N sh:class ex:B; sh:closed true; sh:targetObjectsOf ex:r; sh:and (ex:M); sh:property ex:Q.
+        ex:M sh:property ex:O. ex:O sh:path [sh:zeroOrOnePath ex:o]; sh:closed true.
+        ex:Q sh:path (ex:q [sh:inversePath ex:u]); sh:qualifiedValueShape ex:V; sh:qualifiedMinCount 1.
+        ex:V sh:class ex:B.`,
+      ),
+    );
+    expect(model).toMatchObject({ incremental: true });
+    const forward = (name: string) => ({ predicate: EX + name, inverse: false });
+    const q = forward('q');
+    const u = { predicate: EX + 'u', inverse: true };
+    /** The reads of ex:N from the node that `steps` reach. */
+    const reads = (...steps: ReadPattern['steps']): ReadPattern[] => [
+      { steps, predicate: undefined, inverse: false },
+      { steps, predicate: RDF_TYPE, inverse: false },
+      { steps, predicate: EX + 'r', inverse: true },
+      { steps, ...forward('o') },
+      { steps, ...q },
+      { steps: [...steps, q], ...u },
+      { steps: [...steps, q, u], predicate: RDF_TYPE, inverse: false },
+    ];
+    const expected = [...reads(), ...reads(forward('p')), { steps: [], ...forward('p') }];
+    expect(model.patterns).toHaveLength(expected.length);
+    expect(model.patterns).toEqual(expect.arrayContaining(expected));
+  });
+
+  it('reads nothing for a qualified value shape of a shape without a path', () => {
+    const model = analyzeShapes(
+      shapes(
+        'ex:S sh:targetClass ex:A; sh:qualifiedValueShape ex:V; sh:qualifiedMinCount 1. ex:V sh:class ex:B.',
+      ),
+    );
+    expect(model).toMatchObject({ incremental: true });
+    expect(model.patterns).toEqual([after(0, undefined)]);
+  });
+
+  // The analysis has worked out what ex:S reads when it reaches it again, two steps further on. It
+  // has not collected it at that node, nor at any that follows, so only the shapes around it show
+  // the recursion; without them, it would go on up to the bound.
+  it('finds a recursive shape below a shape that it has worked out, at another node', () => {
+    expect(
+      analyzeShapes(
+        shapes(
+          'ex:S sh:targetClass ex:A; sh:property ex:P. ex:P sh:path ex:p; sh:node ex:T. ex:T sh:property ex:Q. ex:Q sh:path ex:q; sh:node ex:S.',
+        ),
+      ),
     ).toMatchObject({ incremental: false, reason: 'a recursive shape' });
   });
 
@@ -212,6 +266,61 @@ describe('the bound on the read analysis', () => {
     expect(model).toMatchObject({ incremental: true });
     expect(model.patterns).toHaveLength(count);
   });
+
+  // Node shapes of `own` property shapes each, over 1,000 property IRIs. Each property shape names one
+  // of 20 shared node shapes, whose 6 property shapes each name one of 10 leaf shapes with 3 property
+  // shapes: the shared shapes apply at 1,000 nodes, three or four of them at each. With the triples,
+  // paths and nesting of a shape counted at every node, the analysis needed 3.6 to 3.8 times its bound
+  // (#309).
+  it.each([
+    [200, 20, 12_880],
+    [100, 30, 9_680],
+  ])(
+    'analyses %i node shapes of %i property shapes that share nested shapes',
+    (count, own, size) => {
+      const each = (length: number, turtle: (index: number) => string, separator = ' ') =>
+        Array.from({ length }, (_, index) => turtle(index)).join(separator);
+      const nodeShape = (name: string, properties: string) =>
+        `${name} a sh:NodeShape; sh:property ${properties}.`;
+      const triples = shapes(
+        [
+          each(count, (i) => `ex:S${i} sh:targetClass ex:C${i}.`),
+          each(count, (i) =>
+            nodeShape(
+              `ex:S${i}`,
+              each(own, (j) => `ex:P${i * own + j}`, ', '),
+            ),
+          ),
+          each(count * own, (i) => {
+            const shared = (i + Math.floor(i / 1000)) % 20;
+            return `ex:P${i} sh:path ex:p${i % 1000}; sh:node ex:Shared${shared}.`;
+          }),
+          each(20, (i) =>
+            nodeShape(
+              `ex:Shared${i}`,
+              each(6, (j) => `ex:Q${i * 6 + j}`, ', '),
+            ),
+          ),
+          each(120, (i) => `ex:Q${i} sh:path ex:q${i % 6}; sh:node ex:Leaf${i % 10}.`),
+          each(10, (i) =>
+            nodeShape(
+              `ex:Leaf${i}`,
+              each(3, (j) => `ex:R${i * 3 + j}`, ', '),
+            ),
+          ),
+          each(30, (i) => `ex:R${i} sh:path ex:r${i % 3}; sh:datatype xsd:string.`),
+        ].join(' '),
+      );
+      expect(triples).toHaveLength(size);
+      const model = analyzeInTime(triples);
+      expect(model).toMatchObject({ incremental: true });
+      // The number that the analysis gave before it had a bound: the triples of the focus node, and
+      // from it and from each value of the 1,000 properties the 6 properties of a shared shape and the
+      // 3 of a leaf shape after each. The property shapes are roots, so these start at the focus node
+      // too.
+      expect(model.patterns).toHaveLength(1 + 1000 + 1001 * (6 + 6 * 3) + 3);
+    },
+  );
 
   // A key that held the IRIs of a path would grow with their length and with the path.
   it('remembers shapes and read patterns by keys that do not grow with the length of an IRI', () => {
@@ -333,12 +442,6 @@ describe('the work that the read analysis counts', () => {
     });
   };
 
-  it('the triples of a shape, each time that it collects the shape at a node', () => {
-    givesUp(
-      `${atNodes(200, 'sh:node ex:M')} ex:M sh:class ex:B; ex:note ${terms(1000, String).replaceAll(' ', ', ')}.`,
-    );
-  });
-
   it('one unit for a shape that it has collected at the node before', () => {
     givesUp(
       `ex:S sh:targetClass ex:A; sh:property [sh:path [sh:alternativePath (${terms(400, () => 'ex:p')})]; sh:and (${terms(400, () => 'ex:M')})]. ex:M sh:class ex:B.`,
@@ -359,14 +462,66 @@ describe('the work that the read analysis counts', () => {
 
   it('each path and path operand that it expands', () => {
     givesUp(
-      `${atNodes(400, 'sh:node ex:P')} ex:P sh:path ${'[sh:inversePath '.repeat(500)}ex:p${']'.repeat(500)}.`,
+      `${terms(300, (i) => `ex:P${i} sh:path ex:inverse.`)} ex:inverse sh:inversePath ${'[sh:inversePath '.repeat(500)}ex:p${']'.repeat(500)}.`,
     );
   });
 
   it('the nodes of each RDF list that it walks', () => {
     givesUp(
-      `${atNodes(400, 'sh:node ex:R')} ex:R sh:path [sh:alternativePath ()]; sh:and (${terms(400, () => 'ex:M')}). ex:M sh:class ex:B.`,
+      `${terms(400, (i) => `ex:R${i} sh:path ex:none; sh:and ex:list.`)} ex:none sh:alternativePath (). ex:list rdf:first ex:M; rdf:rest (${terms(400, () => 'ex:M')}). ex:M sh:class ex:B.`,
     );
+  });
+
+  // The parts above count once for each shape, and so do its triples, which on their own stay below a
+  // bound that has a share for each of them. The parts below count for each node that a shape applies
+  // at after the first.
+  it('the steps of each step sequence of a shape, at another node', () => {
+    givesUp(
+      `${atNodes(60, `sh:property ${terms(30, (i) => `ex:P${i}`).replaceAll(' ', ', ')}`)} ${terms(30, (i) => `ex:P${i} sh:path ex:sequence.`)} ex:sequence rdf:first ex:s0; rdf:rest (${terms(39, (i) => `ex:s${i + 1}`)}).`,
+    );
+  });
+
+  it('each step sequence of a shape at another node, also one without steps', () => {
+    givesUp(
+      `${atNodes(400, 'sh:property ex:P')} ex:P sh:path [sh:alternativePath (${terms(400, () => 'ex:zero')})]. ex:zero sh:zeroOrOnePath [sh:alternativePath ()].`,
+    );
+  });
+
+  it('each object target of a shape, at another node', () => {
+    givesUp(
+      `${atNodes(50, `sh:node ${terms(40, (i) => `ex:N${i}`).replaceAll(' ', ', ')}`)} ${terms(40, (i) => `ex:N${i} sh:targetObjectsOf ${terms(100, (j) => `ex:r${j}`).replaceAll(' ', ', ')}.`)}`,
+    );
+  });
+
+  it('one unit at least for a shape at another node, also when its path leads nowhere', () => {
+    givesUp(
+      `${atNodes(500, `sh:property ${terms(500, (i) => `ex:P${i}`).replaceAll(' ', ', ')}`)} ${terms(500, (i) => `ex:P${i} sh:path ex:none.`)} ex:none sh:alternativePath ().`,
+    );
+  });
+
+  // Counted at each node, each of these exceeded the bound (#309).
+  it.each([
+    [
+      'triples',
+      `${atNodes(200, 'sh:node ex:M')} ex:M sh:class ex:B; ex:note ${terms(1000, String).replaceAll(' ', ', ')}.`,
+      // The triples of the focus node, and for each of the 200 values the step to it and its rdf:type.
+      1 + 2 * 200,
+    ],
+    [
+      'path operands',
+      `${atNodes(400, 'sh:node ex:P')} ex:P sh:path ${'[sh:inversePath '.repeat(500)}ex:p${']'.repeat(500)}.`,
+      // The same with the step of ex:P, which is a root too.
+      1 + 2 * 400 + 1,
+    ],
+    [
+      'lists',
+      `${atNodes(400, 'sh:node ex:R')} ex:R sh:path [sh:alternativePath ()]; sh:and (${terms(400, () => 'ex:M')}). ex:M sh:class ex:B.`,
+      1 + 400,
+    ],
+  ])('the %s of a shape once, however many nodes it applies at', (_, turtle, count) => {
+    const model = analyzeInTime(shapes(turtle));
+    expect(model).toMatchObject({ incremental: true });
+    expect(model.patterns).toHaveLength(count);
   });
 });
 
@@ -451,8 +606,8 @@ describe('the maximum of the bound on the read analysis', () => {
     expect([bound(triples.length), READ_ANALYSIS_EXHAUSTED]).toContain(model.reason);
   });
 
-  // The same failure, made certain: the set of the shapes collected refuses an entry, as a set at
-  // its largest size does, and the analysis gives up with its own reason.
+  // The same failure, made certain: the set of the nodes that a shape is collected at refuses an
+  // entry, as a set at its largest size does, and the analysis gives up with its own reason.
   it('gives up with its own reason when it runs out of the stack or of the size of a set', () => {
     const add = Set.prototype.add;
     for (const error of [
@@ -469,7 +624,7 @@ describe('the maximum of the bound on the read analysis', () => {
       try {
         const model = analyzeShapes(
           shapes(
-            `ex:S sh:targetClass ex:A; ${levels(30, (i) => `sh:property [sh:path ex:p${i}; sh:minCount 1];`)} sh:class ex:B.`,
+            `ex:S sh:targetClass ex:A; ${levels(30, (i) => `sh:property [sh:path ex:p${i}; sh:node ex:N];`)} sh:class ex:B. ex:N sh:class ex:B.`,
           ),
         );
         expect(model).toMatchObject({ incremental: false, reason: READ_ANALYSIS_EXHAUSTED });

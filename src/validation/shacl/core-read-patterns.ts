@@ -66,6 +66,10 @@ export const READ_ANALYSIS_WORK_PER_TRIPLE = 20;
 export const READ_ANALYSIS_MAX_WORK =
   READ_ANALYSIS_BASE_WORK + READ_ANALYSIS_WORK_PER_TRIPLE * 250_000;
 
+/** Why the analysis gave up when it ran out of the stack or of the size of a set (#310). */
+export const READ_ANALYSIS_EXHAUSTED =
+  'the read analysis ran out of stack or of the largest size of a set';
+
 /**
  * The bound on the work of {@link analyzeShapes} (#77), in units of work, for `shapeTriples` shape
  * triples: a base, and a share for each triple, so that larger shapes may take longer in proportion
@@ -373,6 +377,13 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
   } catch (error) {
     if (error instanceof Unbounded) {
       return { incremental: false, reason: error.message, patterns: [], shapeSubjects };
+    }
+    // The nesting of the shapes has no bound of its own: with the bound at its maximum, a chain of
+    // a few thousand nested shapes takes more of the stack than the bound on the work leaves, and
+    // a structure that the bound does not count can pass the largest size of a Set. The shapes
+    // then validate in full as well, as the worker can.
+    if (error instanceof RangeError) {
+      return { incremental: false, reason: READ_ANALYSIS_EXHAUSTED, patterns: [], shapeSubjects };
     }
     throw error;
   }

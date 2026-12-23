@@ -7,6 +7,7 @@ import type { CoreTriple } from '../../src/validation/shacl/core-dataset';
 import {
   analyzeShapes,
   isShapeChange,
+  READ_ANALYSIS_EXHAUSTED,
   READ_ANALYSIS_MAX_WORK,
   type ReadPattern,
   readAnalysisBound,
@@ -428,6 +429,55 @@ describe('the maximum of the bound on the read analysis', () => {
     });
     expect(model.reason).toContain(` ${READ_ANALYSIS_MAX_WORK} `);
   }, 30_000);
+
+  // The stack that a recursion of the analysis has depends on how far V8 has optimized it, so
+  // whether a chain of a few thousand nested shapes ends at the bound or at the stack differs from
+  // run to run. Either way the analysis gives up.
+  it('gives up on a chain of thousands of nested shapes at its maximum, at the bound or at the stack', () => {
+    const depth = 5000;
+    const chain = shapes(
+      `ex:S sh:targetClass ex:A; sh:node ex:N0. ${levels(depth, (i) => `ex:N${i} sh:node ex:N${i + 1}.`)} ex:N${depth} sh:class ex:B.`,
+    );
+    const other: CoreTriple = {
+      id: '0',
+      subject: { type: 'iri', value: EX + 'C' },
+      predicate: { type: 'iri', value: RDFS + 'subClassOf' },
+      object: { type: 'iri', value: EX + 'B' },
+    };
+    const triples = chain.concat(new Array<CoreTriple>(250_000 - chain.length).fill(other));
+    expect(readAnalysisBound(triples.length)).toBe(READ_ANALYSIS_MAX_WORK);
+    const model = analyzeShapes(triples);
+    expect(model).toMatchObject({ incremental: false, patterns: [] });
+    expect([bound(triples.length), READ_ANALYSIS_EXHAUSTED]).toContain(model.reason);
+  });
+
+  // The same failure, made certain: the set of the shapes collected refuses an entry, as a set at
+  // its largest size does, and the analysis gives up with its own reason.
+  it('gives up with its own reason when it runs out of the stack or of the size of a set', () => {
+    const add = Set.prototype.add;
+    for (const error of [
+      new RangeError('Maximum call stack size exceeded'),
+      new RangeError('Set maximum size exceeded'),
+    ]) {
+      const spy = vi.spyOn(Set.prototype, 'add').mockImplementation(function (
+        this: Set<unknown>,
+        value: unknown,
+      ) {
+        if (this.size >= 10) throw error;
+        return add.call(this, value);
+      });
+      try {
+        const model = analyzeShapes(
+          shapes(
+            `ex:S sh:targetClass ex:A; ${levels(30, (i) => `sh:property [sh:path ex:p${i}; sh:minCount 1];`)} sh:class ex:B.`,
+          ),
+        );
+        expect(model).toMatchObject({ incremental: false, reason: READ_ANALYSIS_EXHAUSTED });
+      } finally {
+        spy.mockRestore();
+      }
+    }
+  });
 });
 
 describe('shapes above the bound of the read analysis', () => {

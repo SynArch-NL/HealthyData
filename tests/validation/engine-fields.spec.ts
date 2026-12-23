@@ -5,7 +5,9 @@ import { describe, expect, it } from 'vitest';
 import { SHACL_NAMESPACE as SH } from '../../src/validation/shacl/shacl.constants';
 import {
   type ConstraintContext,
+  compareTerms,
   type DatasetCore,
+  type EachValueConstraint,
   Edge,
   type EngineContext,
   type EngineResult,
@@ -14,13 +16,16 @@ import {
   engineStep,
   type Factory,
   factory,
+  type FocusContext,
   type GraphEdge,
   type GraphPath,
   identifyContexts,
   type MatchDataset,
+  type NodeOrValueContext,
   PathList,
   type PathStep,
   pointerAt,
+  type PropertyValuesContext,
   type Ptr,
   type Quad,
   type StepPtr,
@@ -290,5 +295,89 @@ describe('the objects of shacl-engine', () => {
     expect((pointer.node([quad!.object]) as StepPtr).ptrs[0]!.dataset).toBe(path!.dataset);
     const step = engineStep.call(focus, { ...minCount!.path![0]! });
     expect(step.terms.map(toNT).sort()).toEqual([`"y"@en`, `<${EX}v>`]);
+  });
+});
+
+// The contexts of the constraints that the worker runs for each value of sh:hasValue, sh:equals,
+// sh:disjoint, sh:lessThan and sh:lessThanOrEquals (#78), as the engine gives them to the three ways
+// in of a validation of its registry, and the engine's comparison of two terms.
+const FOCUS_CONTEXT = {
+  focusNode: 'object',
+  test: 'function',
+} as const satisfies Record<keyof FocusContext, Field>;
+const NODE_OR_VALUE_CONTEXT = {
+  ...FOCUS_CONTEXT,
+  valueOrNode: 'object',
+} as const satisfies Record<keyof NodeOrValueContext, Field>;
+const PROPERTY_VALUES_CONTEXT = {
+  ...FOCUS_CONTEXT,
+  values: 'object',
+} as const satisfies Record<keyof PropertyValuesContext, Field>;
+
+describe('the contexts of the constraints that the worker runs for each value', () => {
+  it('have the fields that the validation worker reads', async () => {
+    const node: NodeOrValueContext[] = [];
+    const property: PropertyValuesContext[] = [];
+    const generic: NodeOrValueContext[] = [];
+    const dataset = factory.dataset(
+      quads(`
+        @prefix sh: <http://www.w3.org/ns/shacl#>. @prefix ex: <${EX}>.
+        ex:N sh:targetNode ex:a; sh:hasValue ex:a.
+        ex:S sh:targetNode ex:a; sh:property ex:P. ex:P sh:path ex:p; sh:hasValue ex:v.
+        ex:a ex:p ex:v.
+      `),
+    );
+    const validator = new Validator(dataset, {
+      factory,
+      details: true,
+      validations: [
+        [
+          factory.namedNode(`${SH}hasValue`),
+          (): EachValueConstraint => ({
+            node: (context) => node.push(context),
+            property: (context) => property.push(context),
+            generic: (context) => generic.push(context),
+          }),
+        ],
+      ],
+    });
+    await validator.validate({ dataset });
+
+    expectFields('node context', node, NODE_OR_VALUE_CONTEXT);
+    expectFields('generic context', generic, NODE_OR_VALUE_CONTEXT);
+    expectFields('property context', property, PROPERTY_VALUES_CONTEXT);
+    const contexts = [...node, ...generic, ...property];
+    expectFields(
+      'focus node',
+      contexts.map((context) => context.focusNode),
+      PTR,
+    );
+    expectFields(
+      'dataset of a focus node',
+      contexts.map((context) => context.focusNode.dataset),
+      MATCH_DATASET,
+    );
+    expectFields(
+      'values',
+      property.map((context) => context.values),
+      PTR,
+    );
+
+    // What the worker does with them: the values one at a time, the triples of the focus node, and
+    // the order of two literals.
+    expect([...property[0]!.values].map((value) => toNT(value.term))).toEqual([`<${EX}v>`]);
+    const { focusNode } = property[0]!;
+    const triples = focusNode.dataset.match(
+      focusNode.term,
+      factory.namedNode(`${EX}p`),
+      null,
+      null,
+    );
+    expect([...triples].map((triple) => toNT(triple.object))).toEqual([`<${EX}v>`]);
+    const integer = (value: string) =>
+      factory.literal(value, factory.namedNode('http://www.w3.org/2001/XMLSchema#integer'));
+    expect(compareTerms(integer('1'), integer('2'))).toBeLessThan(0);
+    expect(compareTerms(integer('2'), integer('2'))).toBe(0);
+    expect(compareTerms(factory.namedNode(`${EX}a`), integer('2'))).toBeNull();
   });
 });

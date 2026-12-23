@@ -10,8 +10,7 @@ import { testConfig } from '../test-config.helper';
 // only the code passes when another branch than the one meant refuses the shape (#135). Each branch has a
 // shape here that it refuses, with its message, which tells it from the others. The branches of the paths
 // the engine does not follow are in property-paths.spec.ts, those of sh:flags, sh:pattern and the tags of
-// sh:languageIn in shacl-core-deviations.spec.ts, the takeover of list triples in auth.e2e-spec.ts, and
-// the second value of a parameter that the engine reads as one value in core-validation.spec.ts (#78).
+// sh:languageIn in shacl-core-deviations.spec.ts, and the takeover of list triples in auth.e2e-spec.ts.
 
 const EX = 'https://refusals.test/';
 const SH = 'http://www.w3.org/ns/shacl#';

@@ -304,11 +304,6 @@ describe('the capabilities', () => {
         'sh:pattern with a repeated part that holds a varying quantifier, more than 25 varying quantifiers, or lookbehind',
         'sh:languageIn tags with upper-case letters',
         'sh:languageIn wildcard *',
-        'sh:hasValue with more than one value in a shape',
-        'sh:equals with more than one value in a shape',
-        'sh:disjoint with more than one value in a shape',
-        'sh:lessThan with more than one value in a shape',
-        'sh:lessThanOrEquals with more than one value in a shape',
       ]),
     );
   });

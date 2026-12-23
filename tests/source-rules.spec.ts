@@ -76,6 +76,7 @@ describe('The rules for the code of src/', () => {
       'ret',
       'shacl-engine',
       'shacl-engine/lib/Context.js',
+      'shacl-engine/lib/compareTerms.js',
       'src/domain/invalid-value.error.ts',
       'src/domain/lexical/uri.ts',
       'src/domain/rdf/rdf-namespaces.ts',

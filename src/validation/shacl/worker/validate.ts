@@ -2,16 +2,20 @@ import type { CoreTerm, CoreTriple } from '../core-dataset';
 import { SHACL_NAMESPACE as SH, XSD_STRING } from '../shacl.constants';
 import {
   type CompiledConstraint,
+  compareTerms,
+  type EachValueConstraint,
   type EngineResult,
   type EngineShape,
   type EngineValidator,
   factory,
   identifyContexts,
+  type NodePtr,
   PathList,
   replaceStep,
   type Term,
   toNT,
   Validator,
+  type ValidatorOptions,
 } from './engine';
 import { beginPaths, PathEdgeLimit, takeStep } from './paths';
 import type { WorkerRequest, WorkerResponse } from './protocol';
@@ -76,6 +80,146 @@ function compileLanguageIn(shape: EngineShape): CompiledConstraint {
     { languageIn: [...tags.values()] },
   );
 }
+
+// sh:hasValue, sh:equals, sh:disjoint, sh:lessThan and sh:lessThanOrEquals in place of the
+// engine's, which read one value of the parameter: with two, it fails on sh:hasValue and compares
+// the others with the values of every predicate of the focus node. In SHACL Core each value is a
+// constraint of its own (§2.1.1), so the worker runs the engine's check once for each value, with
+// that value in its results (#78). The checks are those of the engine (lib/validations/other.js
+// and pair.js), with the same components, arguments, messages, values and order, so a shape with
+// one value has the engine's report. test(false, …) is the engine's violation(…); its debug
+// results, which it adds only with an option that the worker does not set, are left out.
+function eachValue(name: string, compile: (value: Term) => Partial<EachValueConstraint>) {
+  return (shape: EngineShape): EachValueConstraint => {
+    const constraints = shape.ptr.out([factory.namedNode(SH + name)]).terms.map(compile);
+    return {
+      node: (context) => {
+        for (const constraint of constraints) constraint.node?.(context);
+      },
+      property: (context) => {
+        for (const constraint of constraints) constraint.property?.(context);
+      },
+      generic: (context) => {
+        for (const constraint of constraints) constraint.generic?.(context);
+      },
+    };
+  };
+}
+// Whether two terms are the same, as the engine's RDF/JS terms compare them (their equals).
+const same = (a: Term, b: Term) =>
+  a.termType === b.termType &&
+  a.value === b.value &&
+  (a.termType !== 'Literal' ||
+    (a.language === b.language && a.datatype!.value === b.datatype!.value));
+// Terms each once, in the order in which they first come, as the engine's TermSet has them.
+const termSet = (terms: readonly Term[]) => new Map(terms.map((term) => [toNT(term), term]));
+const compileHasValue = eachValue('hasValue', (hasValue) => {
+  const component = factory.namedNode(SH + 'HasValueConstraintComponent');
+  return {
+    node: (context) =>
+      context.test(same(hasValue, context.valueOrNode.term), component, {
+        args: { hasValue },
+        message: [factory.literal('Value must be {$hasValue}')],
+      }),
+    property: (context) =>
+      context.test(
+        Array.from(context.values).some((value) => same(hasValue, value.term)),
+        component,
+        { args: { hasValue }, message: [factory.literal('Missing expected value {$hasValue}')] },
+      ),
+  };
+});
+const compileDisjoint = eachValue('disjoint', (disjoint) => {
+  const component = factory.namedNode(SH + 'DisjointConstraintComponent');
+  return {
+    generic: (context) => {
+      const { focusNode, valueOrNode } = context;
+      const matches = focusNode.dataset.match(focusNode.term, disjoint, valueOrNode.term, null);
+      context.test([...matches].length === 0, component, {
+        args: { disjoint },
+        message: [factory.literal('Value node must not also be one of the values of {$disjoint}')],
+        value: valueOrNode,
+      });
+    },
+  };
+});
+const compileEquals = eachValue('equals', (equals) => {
+  const component = factory.namedNode(SH + 'EqualsConstraintComponent');
+  const message = () => [factory.literal('Must have same values as {$equals}')];
+  return {
+    node: (context) => {
+      const { focusNode } = context;
+      const references = focusNode.out([equals]).terms;
+      const notEqual = references.filter((term) => !same(term, focusNode.term));
+      context.test(references.length !== 0 && notEqual.length === 0, component, {
+        args: { equals },
+        message: message(),
+        value: notEqual[0] ? (focusNode.node([notEqual[0]]) as NodePtr) : focusNode,
+      });
+    },
+    property: (context) => {
+      const references = termSet(context.focusNode.out([equals]).terms);
+      const values = termSet(context.values.terms);
+      const differences = [
+        ...[...values].filter(([key]) => !references.has(key)),
+        ...[...references].filter(([key]) => !values.has(key)),
+      ];
+      for (const [, value] of differences)
+        context.test(false, component, {
+          args: { equals },
+          message: message(),
+          value: context.focusNode.node([value]) as NodePtr,
+        });
+    },
+  };
+});
+// sh:lessThan and sh:lessThanOrEquals: each value of the path against each value of the parameter.
+function comparison(
+  name: string,
+  component: string,
+  message: string,
+  fails: (c: number) => boolean,
+) {
+  return eachValue(name, (reference) => {
+    const constraintComponent = factory.namedNode(SH + component);
+    return {
+      property: (context) => {
+        const references = context.focusNode.out([reference]).terms;
+        for (const value of context.values)
+          for (const other of references) {
+            const c = compareTerms(value.term, other);
+            if (c === null || fails(c))
+              context.test(false, constraintComponent, {
+                args: { [name]: reference },
+                message: [factory.literal(message)],
+                value,
+              });
+          }
+      },
+    };
+  });
+}
+const compileLessThan = comparison(
+  'lessThan',
+  'LessThanConstraintComponent',
+  'Value is not less than value of {$lessThan}',
+  (c) => c >= 0,
+);
+const compileLessThanOrEquals = comparison(
+  'lessThanOrEquals',
+  'LessThanOrEqualsConstraintComponent',
+  'Value is not less than or equal to value of {$lessThanOrEquals}',
+  (c) => c > 0,
+);
+/** The constraints that the worker runs for each value of their parameter, by the parameter. */
+export const EACH_VALUE_CONSTRAINTS: ValidatorOptions['validations'] = [
+  [factory.namedNode(SH + 'hasValue'), compileHasValue],
+  [factory.namedNode(SH + 'equals'), compileEquals],
+  [factory.namedNode(SH + 'disjoint'), compileDisjoint],
+  [factory.namedNode(SH + 'lessThan'), compileLessThan],
+  [factory.namedNode(SH + 'lessThanOrEquals'), compileLessThanOrEquals],
+];
+
 // sh:pattern in place of the engine's, which tests the value of every term. The value of a blank
 // node, a node of the shapes' lists and paths, is its label, a hash of its IRI that no report
 // shows; in SHACL a blank node violates every pattern, as it does every sh:minLength and
@@ -161,6 +305,7 @@ export async function validate(
           [factory.namedNode(SH + 'pattern'), compilePattern],
           [factory.namedNode(SH + 'in'), compileIn],
           [factory.namedNode(SH + 'languageIn'), compileLanguageIn],
+          ...EACH_VALUE_CONSTRAINTS,
         ],
       });
       cachedHash = hash;

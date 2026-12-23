@@ -3,6 +3,7 @@ import datasets from '@rdfjs/dataset';
 import toNTriples from '@rdfjs/to-ntriples';
 import { Edge as GrapoiEdge, PathList as GrapoiPathList } from 'grapoi';
 import { Validator as ShaclValidator } from 'shacl-engine';
+import engineCompareTerms from 'shacl-engine/lib/compareTerms.js';
 import Context from 'shacl-engine/lib/Context.js';
 
 // The engine and its RDF/JS packages, typed by what the validation worker reads of them. They ship
@@ -173,6 +174,40 @@ export interface ValidatorOptions {
   readonly validations: readonly [Term, (shape: EngineShape) => CompiledConstraint][];
 }
 
+/** The context of a constraint at a focus node, with the data that the focus node is in. */
+export interface FocusContext {
+  readonly focusNode: NodePtr & { readonly dataset: MatchDataset };
+  /** Adds a result when `success` is false; without a value, the result has the context's. */
+  test(
+    success: boolean,
+    constraintComponent: Term,
+    result: { args: Record<string, unknown>; message: Term[]; value?: NodePtr },
+  ): void;
+}
+
+/** The context of a constraint at the focus node of a node shape, or at a value of a shape. */
+export interface NodeOrValueContext extends FocusContext {
+  readonly valueOrNode: NodePtr;
+}
+
+/** The context of a constraint that reads all values of a property shape at once. */
+export interface PropertyValuesContext extends FocusContext {
+  /** The values of the property shape at the focus node, each once. */
+  readonly values: Ptr & Iterable<NodePtr>;
+}
+
+/**
+ * A constraint compiled for a shape, as the engine's own sh:hasValue, sh:equals, sh:disjoint,
+ * sh:lessThan and sh:lessThanOrEquals give it, which the worker runs for each value of the
+ * parameter (#78). The engine calls `node` at the focus node of a node shape, `property` with all
+ * values of a property shape at once, and `generic` at each value or at the focus node.
+ */
+export interface EachValueConstraint extends CompiledConstraint {
+  node(context: NodeOrValueContext): void;
+  property(context: PropertyValuesContext): void;
+  generic(context: NodeOrValueContext): void;
+}
+
 export const Validator: new (dataset: Dataset, options: ValidatorOptions) => EngineValidator =
   ShaclValidator;
 
@@ -235,6 +270,12 @@ export function pointerAt(ptr: StepPtr, paths: readonly GraphPath[]): StepPtr {
 
 /** A term in N-Triples. */
 export const toNT: (term: Term) => string = toNTriples;
+
+/**
+ * The engine's comparison of two terms for sh:lessThan and sh:lessThanOrEquals: below zero, zero
+ * or above it, or `null` for terms that it does not compare.
+ */
+export const compareTerms: (a: Term, b: Term) => number | null = engineCompareTerms;
 
 /**
  * The number after which a dataset of the worker numbers its terms. The dataset keys its indexes,

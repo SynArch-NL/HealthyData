@@ -97,28 +97,13 @@ export const SHACL_CORE_CONSTRUCTS = {
     refused: ['sh:languageIn tags with upper-case letters', 'sh:languageIn wildcard *'],
   },
   uniqueLang: { reads: 'values' },
-  hasValue: {
-    reads: 'values',
-    refused: ['sh:hasValue with more than one value in a shape'],
-  },
+  hasValue: { reads: 'values' },
   in: { reads: 'values', list: true },
   // Constraints on the triples of the node.
-  equals: {
-    reads: 'node triples',
-    refused: ['sh:equals with more than one value in a shape'],
-  },
-  disjoint: {
-    reads: 'node triples',
-    refused: ['sh:disjoint with more than one value in a shape'],
-  },
-  lessThan: {
-    reads: 'node triples',
-    refused: ['sh:lessThan with more than one value in a shape'],
-  },
-  lessThanOrEquals: {
-    reads: 'node triples',
-    refused: ['sh:lessThanOrEquals with more than one value in a shape'],
-  },
+  equals: { reads: 'node triples' },
+  disjoint: { reads: 'node triples' },
+  lessThan: { reads: 'node triples' },
+  lessThanOrEquals: { reads: 'node triples' },
   closed: { reads: 'node triples' },
   ignoredProperties: { reads: 'nothing', list: true },
   // Without a verdict of their own.

@@ -178,7 +178,8 @@ describe('the callers of the walk', () => {
     return factory.quad(term(t.subject), term(t.predicate), term(t.object));
   };
   /** The nodes a caller returns, every one of them, by their local names. */
-  const names = (found: Set<string>) => [...found].map((node) => local({ value: node })).sort();
+  const names = (found: Iterable<string>) =>
+    [...found].map((node) => local({ value: node })).sort();
   const refusal = (list: readonly CoreTriple[]) => {
     try {
       checkShapes(factory.dataset(list.map(toQuad)));
@@ -269,7 +270,8 @@ describe('a list that ends in a literal spelled like rdf:nil', () => {
   };
   const checked = (list: readonly CoreTriple[]) => () =>
     checkShapes(factory.dataset(list.map(quad)));
-  const names = (found: Set<string>) => [...found].map((node) => local({ value: node })).sort();
+  const names = (found: Iterable<string>) =>
+    [...found].map((node) => local({ value: node })).sort();
   const shapes = (parameter: string) =>
     triples(`ex:S sh:targetNode ex:x; sh:${parameter} ex:l1. ${LIST}`);
 

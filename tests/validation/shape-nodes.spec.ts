@@ -2,6 +2,8 @@ import { Parser } from 'n3';
 import { describe, expect, it } from 'vitest';
 
 import { type CoreTriple, shapeNodes } from '../../src/validation/shacl/core-dataset';
+import { VALUE_KEY_MAX_LENGTH } from '../../src/validation/shacl/value-set';
+import { keysOf, longest } from './map-keys.helper';
 
 const EX = 'https://shape-nodes.test/';
 const PREFIXES = `@prefix sh: <http://www.w3.org/ns/shacl#>. @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>. @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>. @prefix ex: <${EX}>.`;
@@ -36,7 +38,7 @@ function orders(list: readonly CoreTriple[]): CoreTriple[][] {
   return result;
 }
 
-const names = (nodes: Set<string>) => [...nodes].map((node) => node.slice(EX.length)).sort();
+const names = (nodes: Iterable<string>) => [...nodes].map((node) => node.slice(EX.length)).sort();
 
 describe('shapeNodes', () => {
   it('finds the same nodes whatever the order of the triples', () => {
@@ -112,5 +114,31 @@ describe('shapeNodes', () => {
     const nodes = shapeNodes(triples(lines.join('\n')));
     expect(nodes.has(`${EX}n${depth}`)).toBe(true);
     expect(nodes.size).toBe(2 + 2 * depth + 1);
+  });
+
+  // Its maps and sets are keyed by numbers, or by a value of at most VALUE_KEY_MAX_LENGTH characters
+  // or the digest of a longer one (value-set.ts), so that a lookup does not depend on the length of
+  // the other values.
+  it('keys its maps and sets by numbers and short keys', () => {
+    const long = (name: string, index: number) =>
+      `${name}${'x'.repeat(20_000 - name.length - 1)}${index}`;
+    const classes = [0, 1, 2].map((index) => long('class', index));
+    const nodes = [0, 1, 2].map((index) => long('node', index));
+    const paths = [0, 1].map((index) => long('path', index));
+    const list = nodes
+      .map(
+        (node, index) =>
+          `ex:${node} rdf:first ex:M; rdf:rest ${nodes[index + 1] ? `ex:${nodes[index + 1]}` : 'rdf:nil'}.`,
+      )
+      .join(' ');
+    const { keys, result } = keysOf(() =>
+      shapeNodes(
+        triples(
+          `${classes.map((name) => `ex:${name} rdfs:subClassOf ex:B.`).join(' ')} ex:S sh:and ex:${nodes[0]}; sh:property ex:P. ex:P sh:path ex:${paths[0]}. ex:${paths[0]} sh:inversePath ex:${paths[1]}. ${list} ex:M sh:class ex:B.`,
+        ),
+      ),
+    );
+    expect(names(result)).toEqual([...classes, ...nodes, paths[0], 'M', 'P', 'S'].sort());
+    expect(longest(keys)).toBeLessThanOrEqual(VALUE_KEY_MAX_LENGTH);
   });
 });

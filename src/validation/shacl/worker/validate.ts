@@ -4,11 +4,13 @@ import {
   type CompiledConstraint,
   compareTerms,
   type EachValueConstraint,
+  type EngineReport,
   type EngineResult,
   type EngineShape,
   type EngineValidator,
   factory,
   identifyContexts,
+  type LogicalConstraint,
   type NodePtr,
   PathList,
   replaceStep,
@@ -249,6 +251,64 @@ export const EACH_VALUE_CONSTRAINTS: ValidatorOptions['validations'] = [
   [factory.namedNode(SH + 'lessThanOrEquals'), compileLessThanOrEquals],
 ];
 
+// sh:and, sh:or and sh:xone in place of the engine's, which joins the members of every list of the
+// parameter on a shape into one list: with two lists of sh:or, a node that conforms to a member of
+// either list conformed. In SHACL Core each list is a constraint of its own (§2.1.1), so the worker
+// runs the engine's check once for each list, in the order of the values (#301). The checks are
+// those of the engine (lib/validations/logical.js), with the same components, values, nested
+// results and order, so a shape with one list has the engine's report. Of sh:or they take the
+// engine's branch for details, which the worker always asks for: it validates every member, where
+// the engine stops at the first that conforms without them. Like the engine's checks, they define
+// only `generic` (see eachValue).
+function eachList(
+  name: string,
+  component: string,
+  conforms: (reports: readonly EngineReport[]) => boolean,
+): ValidatorOptions['validations'][number] {
+  const parameter = factory.namedNode(SH + name);
+  const constraintComponent = factory.namedNode(SH + component);
+  return [
+    parameter,
+    (shape): LogicalConstraint => {
+      const lists = Array.from(shape.ptr.out([parameter]), (list) =>
+        Array.from(list.list()!, (member) => shape.validator.shape(member)),
+      );
+      return {
+        generic: async (context) => {
+          for (const members of lists) {
+            const reports = await Promise.all(
+              members.map(
+                async (member) =>
+                  (
+                    await member.validate(
+                      context.create({ child: true, focusNode: context.valueOrNode }),
+                    )
+                  ).report,
+              ),
+            );
+            context.test(conforms(reports), constraintComponent, {
+              results: reports.flatMap((report) => report.results),
+              value: context.valueOrNode,
+            });
+          }
+        },
+      };
+    },
+  ];
+}
+/** The constraints that the worker runs for each list of their parameter, by the parameter. */
+export const EACH_LIST_CONSTRAINTS: ValidatorOptions['validations'] = [
+  eachList('and', 'AndConstraintComponent', (reports) =>
+    reports.every((report) => report.conforms),
+  ),
+  eachList('or', 'OrConstraintComponent', (reports) => reports.some((report) => report.conforms)),
+  eachList(
+    'xone',
+    'XoneConstraintComponent',
+    (reports) => reports.filter((report) => report.conforms).length === 1,
+  ),
+];
+
 // sh:pattern in place of the engine's, which tests the value of every term. The value of a blank
 // node, a node of the shapes' lists and paths, is its label, a hash of its IRI that no report
 // shows; in SHACL a blank node violates every pattern, as it does every sh:minLength and
@@ -337,6 +397,7 @@ export async function validate(
           [factory.namedNode(SH + 'in'), compileIn],
           [factory.namedNode(SH + 'languageIn'), compileLanguageIn],
           ...EACH_VALUE_CONSTRAINTS,
+          ...EACH_LIST_CONSTRAINTS,
         ],
       });
       cachedHash = hash;

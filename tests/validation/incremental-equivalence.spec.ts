@@ -1444,6 +1444,43 @@ describe('incremental validation is equivalent to full validation', () => {
     },
   );
 
+  // Two lists of sh:and, sh:or and sh:xone, each a constraint of its own (#301), on the value node
+  // ex:v, with a change of what the second list reads: for sh:and also of what the first reads, so
+  // that each list has a result.
+  const SECOND_LIST =
+    '([sh:property [sh:path ex:q; sh:minCount 1]] [sh:property [sh:path ex:s; sh:minCount 1]])';
+  it.each([
+    [
+      'sh:or',
+      `${A} [sh:path ex:p; sh:or ([sh:class ex:C] [sh:class ex:D]); sh:or ${SECOND_LIST}].`,
+      about('v', 'q'),
+      '',
+      1,
+    ],
+    [
+      'sh:xone',
+      `${A} [sh:path ex:p; sh:xone ([sh:class ex:C] [sh:class ex:D]); sh:xone ${SECOND_LIST}].`,
+      none,
+      'ex:v ex:s ex:x.',
+      1,
+    ],
+    [
+      'sh:and',
+      `${A} [sh:path ex:p; sh:and ([sh:class ex:C]); sh:and ([sh:property [sh:path ex:q; sh:minCount 1]])].`,
+      (t: CoreTriple) => about('v', 'a')(t) || about('v', 'q')(t),
+      '',
+      2,
+    ],
+  ] as const)(
+    'agrees on a change of what the second list of %s reads',
+    async (_name, shapes, deletes, insert, errors) => {
+      const data = 'ex:a a ex:A; ex:p ex:v. ex:v a ex:C; ex:q ex:w.';
+      const result = await expectSameErrors(shapes, data, deletes, insert);
+      expect(result.valid).toBe(false);
+      expect(result.errors).toHaveLength(errors);
+    },
+  );
+
   // shacl-engine validated a shape once for each focus node and value paths in a run, and where it
   // reached the shape there again, it replayed the results stored under the shape's own context:
   // without those of the shape's nested property shapes, and before the shape had them all when

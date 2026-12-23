@@ -133,7 +133,7 @@ export async function affectedFocusNodes(
             ),
           );
     }
-    focus.push(...frontier);
+    for (const node of frontier) focus.push(node);
   }
   return uniqueTerms(focus);
 }

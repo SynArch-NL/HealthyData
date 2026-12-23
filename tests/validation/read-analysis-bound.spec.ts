@@ -7,17 +7,20 @@ import type { CoreTriple } from '../../src/validation/shacl/core-dataset';
 import {
   analyzeShapes,
   isShapeChange,
+  READ_ANALYSIS_EXHAUSTED,
+  READ_ANALYSIS_MAX_WORK,
   type ReadPattern,
   readAnalysisBound,
 } from '../../src/validation/shacl/core-read-patterns';
 import { VALUE_KEY_MAX_LENGTH, ValueSet, valueDigest } from '../../src/validation/shacl/value-set';
 import { InMemoryOneDb } from '../onedb-triples/in-memory-onedb.helper';
+import { testConfig } from '../test-config.helper';
 import { keysOf, longest } from './map-keys.helper';
 
 // The read analysis of incremental validation runs on HD's main thread, outside the validation
 // worker and its time limit. It collects each shape once per node that it applies at, and gives up
-// above a bound on its work that grows with the shape triples, after which every write validates
-// in full (#77).
+// above a bound on its work that grows with the shape triples up to a maximum, after which every
+// write validates in full (#77, #310).
 
 const EX = 'https://read-analysis.test/';
 const SH = 'http://www.w3.org/ns/shacl#';
@@ -364,6 +367,116 @@ describe('the work that the read analysis counts', () => {
     givesUp(
       `${atNodes(400, 'sh:node ex:R')} ex:R sh:path [sh:alternativePath ()]; sh:and (${terms(400, () => 'ex:M')}). ex:M sh:class ex:B.`,
     );
+  });
+});
+
+// HD reads at most SHACL_MAX_DATA_TRIPLES shape triples, so a bound that grew with them without a
+// maximum grew with the setting (#310).
+describe('the maximum of the bound on the read analysis', () => {
+  it('is the bound at the default SHACL_MAX_DATA_TRIPLES, for any number of shape triples above it', () => {
+    const byDefault = testConfig().SHACL_MAX_DATA_TRIPLES;
+    // The largest setting that the configuration takes.
+    const largest = Number.MAX_SAFE_INTEGER;
+    expect(testConfig({ SHACL_MAX_DATA_TRIPLES: String(largest) }).SHACL_MAX_DATA_TRIPLES).toBe(
+      largest,
+    );
+    expect(() => testConfig({ SHACL_MAX_DATA_TRIPLES: '9007199254740992' })).toThrow(
+      /SHACL_MAX_DATA_TRIPLES/,
+    );
+
+    expect(READ_ANALYSIS_MAX_WORK).toBe(5_100_000);
+    expect(
+      [byDefault - 1, byDefault, byDefault + 1, 2_500_000, largest].map(readAnalysisBound),
+    ).toEqual([
+      READ_ANALYSIS_MAX_WORK - 20,
+      READ_ANALYSIS_MAX_WORK,
+      READ_ANALYSIS_MAX_WORK,
+      READ_ANALYSIS_MAX_WORK,
+      READ_ANALYSIS_MAX_WORK,
+    ]);
+    // The largest size of a Map or a Set.
+    expect(READ_ANALYSIS_MAX_WORK).toBeLessThan(2 ** 24);
+  });
+
+  // 5,000 alternative steps lead to 5,000 nodes, at each of which 5,000 nested shapes without
+  // triples apply: 25,000,000 shapes at nodes, which the analysis remembers in a set, at two units
+  // each. With a bound that grew with the shape triples, 2,500,000 of them gave a bound of
+  // 50,100,000 units: the set passed its largest size first, and the analysis ended with a
+  // RangeError instead of the fallback to a full validation.
+  it('gives up at its maximum where a bound that grew with the shape triples ended in a RangeError', () => {
+    const count = 5000;
+    const indexes = Array.from({ length: count }, (_, index) => index);
+    const grid = shapes(
+      `ex:P sh:path [sh:alternativePath (${indexes.map((i) => `ex:q${i}`).join(' ')})]; sh:node ${indexes.map((i) => `ex:M${i}`).join(', ')}.`,
+    );
+    // The other shape triples, such as those of an ontology, are triples of a subject that is no
+    // shape: the analysis numbers it and passes over them. The bound depends on their count, so one
+    // triple, repeated, stands for them.
+    const other: CoreTriple = {
+      id: '0',
+      subject: { type: 'iri', value: EX + 'C' },
+      predicate: { type: 'iri', value: RDFS + 'subClassOf' },
+      object: { type: 'iri', value: EX + 'B' },
+    };
+    const triples = grid.concat(new Array<CoreTriple>(2_500_000 - grid.length).fill(other));
+
+    const model = analyzeShapes(triples);
+    expect(model).toEqual({
+      incremental: false,
+      reason: bound(triples.length),
+      patterns: [],
+      shapeSubjects: expect.any(ValueSet),
+    });
+    expect(model.reason).toContain(` ${READ_ANALYSIS_MAX_WORK} `);
+  }, 30_000);
+
+  // The stack that a recursion of the analysis has depends on how far V8 has optimized it, so
+  // whether a chain of a few thousand nested shapes ends at the bound or at the stack differs from
+  // run to run. Either way the analysis gives up.
+  it('gives up on a chain of thousands of nested shapes at its maximum, at the bound or at the stack', () => {
+    const depth = 5000;
+    const chain = shapes(
+      `ex:S sh:targetClass ex:A; sh:node ex:N0. ${levels(depth, (i) => `ex:N${i} sh:node ex:N${i + 1}.`)} ex:N${depth} sh:class ex:B.`,
+    );
+    const other: CoreTriple = {
+      id: '0',
+      subject: { type: 'iri', value: EX + 'C' },
+      predicate: { type: 'iri', value: RDFS + 'subClassOf' },
+      object: { type: 'iri', value: EX + 'B' },
+    };
+    const triples = chain.concat(new Array<CoreTriple>(250_000 - chain.length).fill(other));
+    expect(readAnalysisBound(triples.length)).toBe(READ_ANALYSIS_MAX_WORK);
+    const model = analyzeShapes(triples);
+    expect(model).toMatchObject({ incremental: false, patterns: [] });
+    expect([bound(triples.length), READ_ANALYSIS_EXHAUSTED]).toContain(model.reason);
+  });
+
+  // The same failure, made certain: the set of the shapes collected refuses an entry, as a set at
+  // its largest size does, and the analysis gives up with its own reason.
+  it('gives up with its own reason when it runs out of the stack or of the size of a set', () => {
+    const add = Set.prototype.add;
+    for (const error of [
+      new RangeError('Maximum call stack size exceeded'),
+      new RangeError('Set maximum size exceeded'),
+    ]) {
+      const spy = vi.spyOn(Set.prototype, 'add').mockImplementation(function (
+        this: Set<unknown>,
+        value: unknown,
+      ) {
+        if (this.size >= 10) throw error;
+        return add.call(this, value);
+      });
+      try {
+        const model = analyzeShapes(
+          shapes(
+            `ex:S sh:targetClass ex:A; ${levels(30, (i) => `sh:property [sh:path ex:p${i}; sh:minCount 1];`)} sh:class ex:B.`,
+          ),
+        );
+        expect(model).toMatchObject({ incremental: false, reason: READ_ANALYSIS_EXHAUSTED });
+      } finally {
+        spy.mockRestore();
+      }
+    }
   });
 });
 

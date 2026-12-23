@@ -168,7 +168,8 @@ describe('the callers of the walk', () => {
     return factory.quad(term(t.subject), term(t.predicate), term(t.object));
   };
   /** The nodes a caller returns, every one of them, by their local names. */
-  const names = (found: Set<string>) => [...found].map((node) => local({ value: node })).sort();
+  const names = (found: Iterable<string>) =>
+    [...found].map((node) => local({ value: node })).sort();
   const refusal = (list: readonly CoreTriple[]) => {
     try {
       checkShapes(factory.dataset(list.map(toQuad)));

@@ -38,6 +38,7 @@ import {
   XSD_STRING,
 } from './shacl.constants';
 import { validationUnavailable } from './validation-errors';
+import { ValueSet } from './value-set';
 
 /** An RDF term; `language` is the lower-case tag of an `rdf:langString` literal. */
 export type CoreTerm = {
@@ -99,35 +100,39 @@ type Role = 'shape' | 'path' | 'list' | 'shape list' | 'path list';
  * refuses a store that holds them. IRIs only: the worker also counts a literal subject with a SHACL
  * parameter as a shape, which names no node of the store.
  */
-export function shapeNodes(structure: readonly CoreTriple[]): Set<string> {
-  const bySubject = new Map<string, CoreTriple[]>();
+export function shapeNodes(structure: readonly CoreTriple[]): ValueSet {
+  // Each node is a number, the subjects first, so that no key is longer than VALUE_KEY_MAX_LENGTH
+  // (value-set.ts).
+  const numbers = new ValueSet();
+  const bySubject: CoreTriple[][] = [];
   for (const triple of structure) {
     if (triple.subject.type !== 'iri') continue;
-    const list = bySubject.get(triple.subject.value);
-    if (list) list.push(triple);
-    else bySubject.set(triple.subject.value, [triple]);
+    (bySubject[numbers.add(triple.subject.value)] ??= []).push(triple);
   }
+  const triplesOf = (node: string) => bySubject[numbers.add(node)] ?? [];
   const objects = (node: string, predicate: string) =>
-    (bySubject.get(node) ?? [])
+    triplesOf(node)
       .filter((t) => t.predicate.value === predicate && t.object.type === 'iri')
       .map((t) => t.object.value);
 
-  const result = new Set<string>();
-  const walked = new Map<Role, Set<string>>();
+  const result = new ValueSet();
+  const walked = new Map<Role, Set<number>>();
   const work: Array<[Role, string]> = [];
   const add = (role: Role, node: string) => {
     const seen = walked.get(role) ?? walked.set(role, new Set()).get(role)!;
-    if (!seen.has(node)) {
-      seen.add(node);
+    const number = numbers.add(node);
+    if (!seen.has(number)) {
+      seen.add(number);
       work.push([role, node]);
     }
   };
   const graph: ListGraph<CoreTerm> = {
     objects: (node, predicate) =>
-      (bySubject.get(node.value) ?? [])
+      triplesOf(node.value)
         .filter((t) => t.predicate.value === predicate)
         .map((t) => t.object),
     isLiteral: (term) => term.type === 'literal',
+    key: (node) => numbers.add(node.value),
   };
   // The nodes the walk reaches, and its members as `member`, as the worker's shapeStructure takes a
   // list (rdf-list.ts).
@@ -170,7 +175,7 @@ export function shapeNodes(structure: readonly CoreTriple[]): Set<string> {
         add('path list', node);
         continue;
       }
-      const operator = (bySubject.get(node) ?? []).find(
+      const operator = triplesOf(node).find(
         (t) => PATH_OPERATORS.includes(t.predicate.value) && t.object.type === 'iri',
       );
       if (!operator) continue;
@@ -181,7 +186,7 @@ export function shapeNodes(structure: readonly CoreTriple[]): Set<string> {
       );
     } else {
       result.add(node);
-      for (const triple of bySubject.get(node) ?? []) {
+      for (const triple of triplesOf(node)) {
         if (triple.object.type !== 'iri') continue;
         const predicate = triple.predicate.value;
         if (SHAPE_REFERENCES.includes(predicate)) add('shape', triple.object.value);
@@ -279,8 +284,8 @@ export class CoreDatasetRepository {
         // time.
         const iriNodes = nodes.filter((node) => node.type === 'iri').map((node) => node.value);
         const stored = await this.storedIris(executor, [...predicates, ...iriNodes]);
-        const wantedPredicates = new Set(predicates),
-          wantedIris = new Set(iriNodes);
+        const wantedPredicates = new ValueSet(predicates),
+          wantedIris = new ValueSet(iriNodes);
         const predicateIds = stored
           .filter((iri) => wantedPredicates.has(iri.value))
           .map((iri) => iri.id);
@@ -462,7 +467,7 @@ export class CoreDatasetRepository {
     if (iris.length === 0) return [];
     const { rows } = await executor.query<{ id: string; value: string }>(
       'SELECT "v"."id"::text AS "id", "s"."value" FROM "valueList" AS "v" INNER JOIN "dtIri" AS "s" ON "s"."id" = "v"."valueId" WHERE "v"."dataTypeId" = $1 AND "s"."value" = ANY($2::text[])',
-      [this.iriDataTypeId, [...new Set(iris)]],
+      [this.iriDataTypeId, [...new ValueSet(iris)]],
     );
     return rows;
   }

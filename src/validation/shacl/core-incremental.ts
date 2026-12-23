@@ -1,19 +1,26 @@
 import type { CoreTerm, CoreTriple } from './core-dataset';
 import type { ReadModel } from './core-read-patterns';
 import { XSD_STRING } from './shacl.constants';
+import { VALUE_KEY_MAX_LENGTH, ValueSet, valueDigest } from './value-set';
 
 /**
  * The identity of an RDF term: its kind and value, and for a literal its language or else its
  * datatype (`xsd:string` when it names none, as the validation worker builds it). A literal and an
  * IRI of the same spelling are two nodes, and so are two literals that differ only in datatype.
+ * The key is the JSON of these when it has at most `VALUE_KEY_MAX_LENGTH` characters, and otherwise
+ * `#` and the SHA-256 digest of that JSON (value-set.ts), which no JSON array starts with: so a map
+ * of terms looks a term up in time in proportion to its length.
  */
 export function termKey(term: CoreTerm): string {
-  if (term.type === 'iri') return JSON.stringify(['iri', term.value]);
-  return JSON.stringify([
-    'literal',
-    term.value,
-    term.language ? '@' + term.language : (term.datatype ?? XSD_STRING),
-  ]);
+  const key =
+    term.type === 'iri'
+      ? JSON.stringify(['iri', term.value])
+      : JSON.stringify([
+          'literal',
+          term.value,
+          term.language ? '@' + term.language : (term.datatype ?? XSD_STRING),
+        ]);
+  return key.length <= VALUE_KEY_MAX_LENGTH ? key : '#' + valueDigest(key);
 }
 
 /** Whether a term is the IRI `iri`; a literal of that spelling is not. */
@@ -72,7 +79,7 @@ export function plannedReader(reader: GraphReader, change: DatasetChange): Graph
       ];
     },
     async triplesWithObjects(predicates, nodes) {
-      const wantedPredicates = new Set(predicates);
+      const wantedPredicates = new ValueSet(predicates);
       const wantedNodes = new Set(nodes.map(termKey));
       return [
         ...(await reader.triplesWithObjects(predicates, nodes)).filter(

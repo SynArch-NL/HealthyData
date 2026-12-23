@@ -319,6 +319,26 @@ export function identifyContexts(
   (Context as { prototype: { id: unknown } }).prototype.id = id;
 }
 
+// The engine's context, which records each result of a validation (`result`).
+const context = (Context as { prototype: object }).prototype;
+const ownResult = Object.getOwnPropertyDescriptor(context, 'result')?.value as unknown;
+if (typeof ownResult !== 'function')
+  throw new Error('shacl-engine has changed: its Context has no result method');
+const recordResult = ownResult as (this: object, ...args: unknown[]) => void;
+
+/**
+ * Calls `count` before the engine records each result (#302), and the engine's own
+ * `Context.prototype.result` after it. The engine makes every result there: of a constraint, and
+ * of a nested shape, which another result holds in its details, also one of a branch of `sh:or`
+ * that it drops when another branch conforms.
+ */
+export function countEachResult(count: () => void): void {
+  (context as { result: unknown }).result = function (this: object, ...args: unknown[]) {
+    count();
+    recordResult.apply(this, args);
+  };
+}
+
 /** The results of a run by the text of their context, which the engine keeps to replay them. */
 export interface ResultStore {
   has(id: string): boolean;

@@ -3,6 +3,7 @@ import { SHACL_NAMESPACE as SH, XSD_STRING } from '../shacl.constants';
 import {
   type CompiledConstraint,
   compareTerms,
+  countEachResult,
   type EachValueConstraint,
   type EngineResult,
   type EngineShape,
@@ -49,6 +50,26 @@ let visitsLeft = Infinity;
 validateEachVisit(() => {
   visitsLeft -= 1;
   if (visitsLeft < 0) throw new ShapeVisitLimit();
+});
+
+/**
+ * The worker's refusal of a validation that builds more results than the request allows (#302),
+ * nested results included.
+ */
+export class ResultLimit extends Error {
+  constructor() {
+    super('The validation built more results than its limit');
+  }
+}
+
+// The results that the current validation may still build. The engine builds every result of a
+// validation, and the worker holds them until its report keeps SHACL_MAX_REPORT_RESULTS of them, so
+// their number decides the worker's heap. As with the visits, every later result of a validation
+// over its bound fails too.
+let resultsLeft = Infinity;
+countEachResult(() => {
+  resultsLeft -= 1;
+  if (resultsLeft < 0) throw new ResultLimit();
 });
 
 // The validator of the shapes of the last validation, by a hash of their triples.
@@ -273,8 +294,9 @@ function compilePattern(shape: EngineShape): CompiledConstraint {
 
 /**
  * Validates `request` and sends the answer: the result, the refusal of the shapes
- * (`InvalidShapesGraph`), the end of a validation whose paths followed more edges or that visited
- * more shapes than its bound (`ValidationWorkLimit`), or any other error as an engine failure.
+ * (`InvalidShapesGraph`), the end of a validation whose paths followed more edges, that visited
+ * more shapes or that built more results than its bound (`ValidationWorkLimit`), or any other
+ * error as an engine failure.
  */
 export async function validate(
   {
@@ -287,12 +309,14 @@ export async function validate(
     maxResults,
     maxPathEdges,
     maxShapeVisits,
+    maxBuiltResults,
   }: WorkerRequest,
   send: (response: WorkerResponse) => void,
 ): Promise<void> {
   try {
     beginPaths(maxPathEdges);
     visitsLeft = maxShapeVisits;
+    resultsLeft = maxBuiltResults;
     const structuralNodes = shapeStructure([...triples, ...(explicitShapes || [])]);
     if (change) refuseTakeover(triples, structuralNodes, change);
     beginReport(structuralNodes);
@@ -356,12 +380,17 @@ export async function validate(
       const targets = (await shape.resolveTargets(targetContext)).terms.filter(counts);
       if (shape.deactivated || targets.length === 0) continue;
       appliedShapeIds.push(nameOf(shape.ptr.term));
+      // One at a time: a spread passes each result as an argument, and V8 refuses a call with more
+      // arguments than its stack holds.
       if (focusSet)
-        reportResults.push(
-          ...(await validator.validate({ dataset: data, terms: targets }, [shape.ptr])).results,
-        );
+        for (const result of (
+          await validator.validate({ dataset: data, terms: targets }, [shape.ptr])
+        ).results)
+          reportResults.push(result);
     }
-    if (!focusSet) reportResults.push(...(await validator.validate({ dataset: data })).results);
+    if (!focusSet)
+      for (const result of (await validator.validate({ dataset: data })).results)
+        reportResults.push(result);
     // For one subject (the resolved route), the report and its verdicts are those of that
     // subject.
     const relevant = subject
@@ -403,7 +432,9 @@ export async function validate(
         ? 'pathEdges'
         : error instanceof ShapeVisitLimit
           ? 'shapeVisits'
-          : undefined;
+          : error instanceof ResultLimit
+            ? 'results'
+            : undefined;
     send({
       error: limit
         ? { code: 'ValidationWorkLimit', message, limit }

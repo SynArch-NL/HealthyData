@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 import { SHACL_NAMESPACE as SH } from '../../src/validation/shacl/shacl.constants';
 import {
+  type CompiledConstraint,
   type ConstraintContext,
   compareTerms,
   type DatasetCore,
@@ -190,7 +191,7 @@ describe('the objects of shacl-engine', () => {
       validations: [
         [
           factory.namedNode(`${SH}pattern`),
-          (shape) => {
+          (shape): CompiledConstraint => {
             compiled.push(shape);
             return {
               generic: (context) => {

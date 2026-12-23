@@ -171,7 +171,10 @@ export interface ValidatorOptions {
   readonly factory: Factory;
   readonly details: boolean;
   /** Validations that replace the engine's own, by their parameter. */
-  readonly validations: readonly [Term, (shape: EngineShape) => CompiledConstraint][];
+  readonly validations: readonly [
+    Term,
+    (shape: EngineShape) => CompiledConstraint | EachValueConstraint,
+  ][];
 }
 
 /** The context of a constraint at a focus node, with the data that the focus node is in. */
@@ -202,10 +205,10 @@ export interface PropertyValuesContext extends FocusContext {
  * parameter (#78). The engine calls `node` at the focus node of a node shape, `property` with all
  * values of a property shape at once, and `generic` at each value or at the focus node.
  */
-export interface EachValueConstraint extends CompiledConstraint {
-  node(context: NodeOrValueContext): void;
-  property(context: PropertyValuesContext): void;
-  generic(context: NodeOrValueContext): void;
+export interface EachValueConstraint {
+  node?(context: NodeOrValueContext): void;
+  property?(context: PropertyValuesContext): void;
+  generic?(context: NodeOrValueContext): void;
 }
 
 export const Validator: new (dataset: Dataset, options: ValidatorOptions) => EngineValidator =

@@ -224,6 +224,21 @@ describe('the checks that HD runs for each value of a parameter', () => {
     },
   );
 
+  // Terms that differ only in their datatype or language are different values (review of #308).
+  it.each([
+    ['a datatype', 'ex:p 1; ex:q "1"'],
+    ['a language', 'ex:p "a"@en; ex:q "a"'],
+  ])(
+    "give the engine's results for sh:equals on a property shape with values that differ in %s",
+    async (_difference, data) => {
+      const turtle = `ex:S sh:targetClass ex:A; sh:property ex:P. ex:P sh:path ex:p; sh:equals ex:q.
+        ex:n a ex:A; ${data}.`;
+      const engine = (await engineResults(turtle, false)).map((r) => fieldsOf(r));
+      expect(engine).toHaveLength(2);
+      expect((await engineResults(turtle, true)).map((r) => fieldsOf(r))).toEqual(engine);
+    },
+  );
+
   // So that an update of the engine that evaluates each value shows: HD's checks can then go.
   it.each(CASES.map((each) => [titleOf(each), each.kind, each] as const))(
     'are needed: shacl-engine itself reads one value of %s on a %s shape',
@@ -278,6 +293,36 @@ describe('two values of a parameter that HD checks for each value, in a validati
       const ours = await service.validate(triples(shapesOf(each, each.values) + data));
       expect(ours.valid).toBe(split.valid);
       expect(sorted(ours.errors.map(withoutShape))).toEqual(sorted(split.errors.map(withoutShape)));
+    },
+  );
+  // The engine runs the branches of sh:or and sh:xone at the same time and keeps the results of a
+  // shape that two branches share (#102). A check of HD's own that adds an entry the engine's check
+  // does not have lets one branch take those results before the shared shape has them: the branch
+  // then conforms, and an invalid node passed sh:or (review of #308).
+  const SHARED = [
+    ['disjoint', 'node', 'sh:disjoint ex:q', 'ex:q ex:n'],
+    ['hasValue', 'node', 'sh:hasValue ex:other', ''],
+    ['equals', 'node', 'sh:equals ex:q', 'ex:q ex:m'],
+    ['lessThan', 'property', 'sh:path ex:p; sh:lessThan ex:q', 'ex:p 5; ex:q 3'],
+    ['lessThanOrEquals', 'property', 'sh:path ex:p; sh:lessThanOrEquals ex:q', 'ex:p 5; ex:q 3'],
+  ] as const;
+  it.each(
+    SHARED.flatMap(([name, kind, parameter, data]) =>
+      (['or', 'xone'] as const).map((logical) => [logical, name, kind, parameter, data] as const),
+    ),
+  )(
+    'reports sh:%s over two branches that share a shape with one value of sh:%s on a %s shape',
+    async (logical, _name, kind, parameter, data) => {
+      const link = kind === 'node' ? 'sh:node' : 'sh:property';
+      const shapes = `ex:S sh:targetClass ex:A; sh:${logical} (ex:B1 ex:B2).
+        ex:B1 ${link} ex:X. ex:B2 ${link} ex:X. ex:X ${parameter}.`;
+      const report = await service.validate(
+        triples(`${shapes} ex:n a ex:A${data ? `; ${data}` : ''}.`),
+      );
+      expect(report.valid).toBe(false);
+      expect(report.errors.map((error) => error.code)).toEqual([
+        logical === 'or' ? 'OrViolation' : 'XoneViolation',
+      ]);
     },
   );
 });

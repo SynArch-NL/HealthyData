@@ -55,7 +55,7 @@ The other deviations stay as the engine has them. The API layer lists them under
 - the prefix match of `sh:languageIn`;
 - the JavaScript dialect of `sh:pattern`.
 
-The refusals, the check of `sh:pattern` and the list end when shacl-engine follows SHACL Core there, the checks of `sh:in` and `sh:languageIn` when it no longer makes that text for each result, the replaced method when it no longer keeps whole terms, and the replaced step when grapoi takes linear time for repetition paths; a new decision then supersedes this one.
+The refusals, the check of `sh:pattern` and the list end when shacl-engine follows SHACL Core there, the checks of `sh:in` and `sh:languageIn` when it no longer makes that text for each result, the replaced method when it no longer keeps whole terms, the replaced step when grapoi takes linear time for repetition paths, and the checks of `sh:hasValue`, `sh:equals`, `sh:disjoint`, `sh:lessThan` and `sh:lessThanOrEquals` when it evaluates each value of them; a new decision then supersedes this one.
 
 `sh:qualifiedValueShapesDisjoint false` counts every qualified value, as without the parameter, so it no longer switches incremental validation off; `true` stays refused ([ADR 0004](adr-0004-refuse-disjoint-qualified-value-shapes.md)).
 

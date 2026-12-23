@@ -89,20 +89,27 @@ function compileLanguageIn(shape: EngineShape): CompiledConstraint {
 // and pair.js), with the same components, arguments, messages, values and order, so a shape with
 // one value has the engine's report. test(false, …) is the engine's violation(…); its debug
 // results, which it adds only with an option that the worker does not set, are left out.
-function eachValue(name: string, compile: (value: Term) => Partial<EachValueConstraint>) {
+// It defines only the entries that the engine's check defines. The engine awaits each entry that
+// a constraint has, and it runs the branches of sh:or, sh:xone, sh:and and the qualified shapes at
+// the same time, so an entry more would let a branch take the results of a shape that another
+// branch shares before that shape's check has recorded them (#102).
+function eachValue(name: string, compile: (value: Term) => EachValueConstraint) {
   return (shape: EngineShape): EachValueConstraint => {
     const constraints = shape.ptr.out([factory.namedNode(SH + name)]).terms.map(compile);
-    return {
-      node: (context) => {
+    const compiled: EachValueConstraint = {};
+    if (constraints.some((constraint) => constraint.node))
+      compiled.node = (context) => {
         for (const constraint of constraints) constraint.node?.(context);
-      },
-      property: (context) => {
+      };
+    if (constraints.some((constraint) => constraint.property))
+      compiled.property = (context) => {
         for (const constraint of constraints) constraint.property?.(context);
-      },
-      generic: (context) => {
+      };
+    if (constraints.some((constraint) => constraint.generic))
+      compiled.generic = (context) => {
         for (const constraint of constraints) constraint.generic?.(context);
-      },
-    };
+      };
+    return compiled;
   };
 }
 // Whether two terms are the same, as the engine's RDF/JS terms compare them (their equals).

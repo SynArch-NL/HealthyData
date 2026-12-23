@@ -233,7 +233,7 @@ jobs:
               uid: Number(/^Uid:\s+(\d+)/m.exec(hd("status"))[1]),
               production: hd("environ").split("\0").includes("NODE_ENV=production"),
               sources: existsSync("src"),
-              development: ["tsx", "vitest", "@typescript/native", "@biomejs/biome"].filter((name) =>
+              development: ["tsx", "vitest", "@typescript/native", "@biomejs/biome", "typescript", "@typescript/old"].filter((name) =>
                 existsSync(`node_modules/${name}`),
               ),
             };

@@ -2,6 +2,7 @@ import {
   ArgumentsHost,
   Controller,
   HttpCode,
+  HttpException,
   Logger,
   Post,
   ServiceUnavailableException,
@@ -212,6 +213,34 @@ describe('AllExceptionsFilter', () => {
     expect(warnSpy).toHaveBeenCalledWith(
       'Refused request 415 on POST /write: FST_ERR_CTP_INVALID_MEDIA_TYPE',
     );
+    expect(errorSpy).not.toHaveBeenCalled();
+  });
+
+  // NestJS 12's adapter maps a request that the client aborted to an HttpException with the
+  // error of the request as its cause (mapException); on NestJS 11 the error arrived as it was.
+  it('logs a request that the client aborted, which the adapter hands over as an HttpException', () => {
+    const warnSpy = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const errorSpy = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const aborted = Object.assign(new Error('aborted'), { code: 'ECONNRESET', statusCode: 400 });
+    const fastifyError = Object.assign(new Error('Body cannot be empty'), {
+      name: 'FastifyError',
+      code: 'FST_ERR_CTP_EMPTY_JSON_BODY',
+      statusCode: 400,
+    });
+    const { host } = createHttpHost('POST', '/write', '/write');
+
+    new AllExceptionsFilter().catch(new HttpException('aborted', 400, { cause: aborted }), host);
+    // A FastifyError is logged by logRefusedRequests, so the filter does not log it again; an
+    // HttpException that HD throws has no such cause.
+    new AllExceptionsFilter().catch(
+      new HttpException('Body cannot be empty', 400, { cause: fastifyError }),
+      host,
+    );
+    new AllExceptionsFilter().catch(new HttpException('Bad request', 400), host);
+
+    expect(warnSpy.mock.calls.map(([line]) => String(line))).toEqual([
+      'Refused request 400 on POST /write: ECONNRESET',
+    ]);
     expect(errorSpy).not.toHaveBeenCalled();
   });
 

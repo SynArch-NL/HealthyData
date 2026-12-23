@@ -28,10 +28,10 @@
   },
   "dependencies": {
     "@fastify/static": "^10.1.11",
-    "@nestjs/common": "^11.2.11",
-    "@nestjs/core": "^11.2.11",
-    "@nestjs/platform-fastify": "^11.2.11",
-    "@nestjs/swagger": "^11.4.8",
+    "@nestjs/common": "^12.7.6",
+    "@nestjs/core": "^12.7.6",
+    "@nestjs/platform-fastify": "^12.7.6",
+    "@nestjs/swagger": "^12.2.0",
     "@rdfjs/data-model": "2.1.2",
     "@rdfjs/dataset": "2.0.3",
     "@rdfjs/to-ntriples": "3.0.1",
@@ -50,7 +50,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",
-    "@nestjs/testing": "^11.2.11",
+    "@nestjs/testing": "^12.7.6",
     "@swc-node/register": "^1.12.1",
     "@swc/core": "1.16.2",
     "@types/n3": "1.26.6",

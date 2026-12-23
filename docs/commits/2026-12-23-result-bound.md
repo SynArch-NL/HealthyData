@@ -29,6 +29,8 @@ The two spreads into `push` that collect the results of the engine in the worker
 - `docs/api/api-layer.md`: the `503` in the table of errors, and the bound under "Limits of a validation", beside `SHACL_MAX_SHAPE_VISITS`, whose paragraph no longer says that shapes whose every visit keeps a result end only with the heap.
 - `docs/architecture/adr-0013-validate-each-visit-of-a-shape.md`: decision 5, the consequence on memory and the options, amended; its row in `docs/architecture/README.md`. ADR 0006: one sentence beside the visit bound, for the wrapper and the setting. AGENTS.md: `ValidationWorkLimit`.
 
+- After the merge of `main` with #313 (#300), `tests/source-rules.spec.ts` and the row of AGENTS.md on spreads into `push` no longer list the two of `worker/validate.ts`, which are gone; `src/` has none.
+
 ## Verification
 
 - **The default.** Results that the worker holds for stores of the shapes of `tests/validation/shape-visit-limit.spec.ts` (twelve classes) in which every resource violates five constraints, at 250,000 triples:

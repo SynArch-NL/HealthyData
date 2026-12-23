@@ -218,4 +218,67 @@ describe('the reads of incremental validation', () => {
     expect(await reads(500)).toEqual(few);
     expect(Math.max(...few)).toBeLessThanOrEqual(12);
   });
+
+  // A new resource two steps from its focus node, with all its properties: each changed triple is read
+  // by another pattern, and all of them lead back along the same steps.
+  it('take as many reads for a write of many properties of a node as for one', async () => {
+    const properties = Array.from({ length: 50 }, (_, index) => `l${index}`);
+    const shapes = model([
+      { steps: [], predicate: undefined, inverse: false },
+      ...properties.map((property) => ({
+        steps: [step('p'), step('q')],
+        predicate: `urn:example:${property}`,
+        inverse: false,
+      })),
+    ]);
+    const triple = (subject: string, predicate: string, object: CoreTerm): CoreTriple => ({
+      id: `${subject} ${predicate}`,
+      subject: iri(subject),
+      predicate: iri(predicate),
+      object,
+    });
+    const leaf = properties.map((property) => triple('leaf', property, literal('text')));
+    const dataset = [
+      triple('focus', 'p', iri('value')),
+      triple('value', 'q', iri('leaf')),
+      triple('focus 2', 'p', iri('value 2')),
+      triple('value 2', 'q', iri('leaf 2')),
+      ...leaf,
+    ];
+    const reads = async (inserted: CoreTriple[]) => {
+      const { reader, counted } = readerOf(dataset);
+      const focus = await affectedFocusNodes(shapes, { deleted: [], inserted }, reader);
+      return { focus: keys(focus), reads: counted.reads };
+    };
+    const one = await reads(leaf.slice(0, 1));
+    expect(one).toEqual({ focus: keys([iri('focus'), iri('leaf')]), reads: 2 });
+    expect(await reads(leaf)).toEqual(one);
+    // Properties of other nodes lead elsewhere, so they are walked back on their own.
+    expect(await reads([...leaf, triple('leaf 2', 'l0', literal('text'))])).toEqual({
+      focus: keys(['focus', 'leaf', 'focus 2', 'leaf 2'].map(iri)),
+      reads: 4,
+    });
+  });
+
+  it('go by trees that are made once for the shapes', async () => {
+    const patterns: ReadPattern[] = [
+      { steps: [], predicate: undefined, inverse: false },
+      { steps: [step('p')], predicate: 'urn:example:q', inverse: false },
+    ];
+    let passes = 0;
+    const shapes: ReadModel = {
+      ...model([]),
+      get patterns() {
+        passes += 1;
+        return patterns;
+      },
+    };
+    const inserted = [{ id: '1', subject: iri('a'), predicate: iri('q'), object: iri('b') }];
+    for (let write = 0; write < 3; write++) {
+      const { reader } = readerOf(inserted);
+      const focus = await affectedFocusNodes(shapes, { deleted: [], inserted }, reader);
+      await focusSubgraph(shapes, focus, reader);
+    }
+    expect(passes).toBe(1);
+  });
 });

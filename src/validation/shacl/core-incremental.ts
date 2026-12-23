@@ -124,43 +124,62 @@ function extend(tree: StepTree, { predicate, inverse }: PathStep): StepTree {
 }
 
 /**
- * Follows the tree from `nodes` as far as the dataset goes, with at most two reads after each
- * sequence of steps that reaches a node, whatever the number of steps that can follow. `reach` gets
- * the nodes that each sequence reaches, and the triples of its last step.
+ * What {@link follow} does with the nodes that a sequence of steps reaches: whether they are among
+ * those looked for, the nodes, and the triples of the last step.
+ */
+type Reach = (wanted: boolean, nodes: readonly CoreTerm[], triples: readonly CoreTriple[]) => void;
+
+/**
+ * Follows the trees from `nodes` as far as the dataset goes, with at most two reads after each
+ * sequence of steps that reaches a node, whatever the number of trees and of steps that can follow.
  */
 async function follow(
-  tree: StepTree,
+  trees: readonly StepTree[],
   nodes: readonly CoreTerm[],
   reader: GraphReader,
-  reach: (tree: StepTree, nodes: readonly CoreTerm[], triples: readonly CoreTriple[]) => void,
+  reach: Reach,
 ): Promise<void> {
-  const go = async (
-    steps: ReadonlyMap<string, StepTree>,
-    triples: readonly CoreTriple[],
-    end: 'subject' | 'object',
-  ) => {
-    for (const [predicate, read] of byPredicate(triples)) {
-      const next = steps.get(predicate);
-      if (next === undefined) continue;
-      const reached = uniqueTerms(read.map((triple) => triple[end]));
-      reach(next, reached, read);
+  for (const way of ['forward', 'inverse'] as const)
+    for (const { next, reached } of await stepOn(trees, way, nodes, reader, reach))
       await follow(next, reached, reader, reach);
-    }
-  };
-  if (tree.forward) await go(tree.forward, await reader.triplesOfSubjects(nodes), 'object');
-  if (tree.inverse)
-    await go(
-      tree.inverse,
-      await reader.triplesWithObjects([...tree.inverse.keys()], nodes),
-      'subject',
-    );
 }
 
-/** The triples by their predicate, an IRI. */
-function byPredicate(triples: readonly CoreTriple[]): Map<string, CoreTriple[]> {
+/** One read for the steps one way: the nodes that each step reaches, and what follows it. */
+async function stepOn(
+  trees: readonly StepTree[],
+  way: 'forward' | 'inverse',
+  nodes: readonly CoreTerm[],
+  reader: GraphReader,
+  reach: Reach,
+): Promise<Array<{ next: StepTree[]; reached: CoreTerm[] }>> {
+  const steps = trees.flatMap((tree) => tree[way] ?? []);
+  if (steps.length === 0) return [];
+  const predicates =
+    steps.length === 1 ? steps[0]! : new Set(steps.flatMap((step) => [...step.keys()]));
+  const read =
+    way === 'forward'
+      ? await reader.triplesOfSubjects(nodes)
+      : await reader.triplesWithObjects([...predicates.keys()], nodes);
+  return [...byPredicate(read, predicates)].map(([predicate, triples]) => {
+    const next = steps.flatMap((step) => step.get(predicate) ?? []);
+    const reached = uniqueTerms(
+      triples.map((triple) => (way === 'forward' ? triple.object : triple.subject)),
+    );
+    reach(isWanted(next), reached, triples);
+    return { next, reached };
+  });
+}
+
+const isWanted = (trees: readonly StepTree[]) => trees.some((tree) => tree.wanted);
+
+/** The triples by their predicate, for the predicates looked for. */
+function byPredicate(
+  triples: readonly CoreTriple[],
+  predicates: { has(predicate: string): boolean },
+): Map<string, CoreTriple[]> {
   const grouped = new Map<string, CoreTriple[]>();
   for (const triple of triples) {
-    if (triple.predicate.type !== 'iri') continue;
+    if (triple.predicate.type !== 'iri' || !predicates.has(triple.predicate.value)) continue;
     const same = grouped.get(triple.predicate.value);
     if (same) same.push(triple);
     else grouped.set(triple.predicate.value, [triple]);
@@ -234,18 +253,37 @@ export async function affectedFocusNodes(
   const changed = [...change.deleted, ...change.inserted];
   if (changed.length === 0) return [];
   const focus: CoreTerm[] = [];
-  const reach = (tree: StepTree, nodes: readonly CoreTerm[]) => {
-    if (tree.wanted) for (const node of nodes) focus.push(node);
+  const reach = (wanted: boolean, nodes: readonly CoreTerm[]) => {
+    if (wanted) for (const node of nodes) focus.push(node);
   };
   const { affected } = patternTrees(model);
-  for (const [predicate, triples] of [[ANY, changed] as const, ...byPredicate(changed)]) {
-    for (const end of ['subject', 'object'] as const) {
-      const tree = affected[end].get(predicate);
-      if (tree === undefined) continue;
+  // The predicates that are read at the same nodes, such as those of new resources with all their
+  // properties, share the walk back from there.
+  const starts = new Map<string, { nodes: CoreTerm[]; trees: StepTree[] }>();
+  const numbers = new Map<string, number>();
+  const numberOf = (node: CoreTerm) => {
+    const key = termKey(node);
+    const number = numbers.get(key) ?? numbers.size;
+    numbers.set(key, number);
+    return number;
+  };
+  for (const end of ['subject', 'object'] as const) {
+    const read = [...byPredicate(changed, affected[end])];
+    if (affected[end].has(ANY)) read.push([ANY, changed]);
+    for (const [predicate, triples] of read) {
       const nodes = uniqueTerms(triples.map((triple) => triple[end]));
-      reach(tree, nodes);
-      await follow(tree, nodes, reader, reach);
+      const key = nodes
+        .map(numberOf)
+        .sort((a, b) => a - b)
+        .join(' ');
+      const start = starts.get(key) ?? { nodes, trees: [] };
+      starts.set(key, start);
+      start.trees.push(affected[end].get(predicate)!);
     }
+  }
+  for (const { nodes, trees } of starts.values()) {
+    reach(isWanted(trees), nodes);
+    await follow(trees, nodes, reader, reach);
   }
   return uniqueTerms(focus);
 }
@@ -266,8 +304,8 @@ export async function focusSubgraph(
     for (const triple of read) triples.set(triple.id, triple);
   };
   if (focus.length > 0)
-    await follow(patternTrees(model).reads, focus, reader, (tree, reached, read) => {
-      if (tree.wanted) for (const node of reached) nodes.set(termKey(node), node);
+    await follow([patternTrees(model).reads], focus, reader, (wanted, reached, read) => {
+      if (wanted) for (const node of reached) nodes.set(termKey(node), node);
       add(read);
     });
   add(await reader.triplesOfSubjects([...nodes.values()]));

@@ -1443,4 +1443,152 @@ describe('incremental validation is equivalent to full validation', () => {
       expect(result.errors).toHaveLength(1);
     },
   );
+
+  // shacl-engine validated a shape once for each focus node and value paths in a run, and where it
+  // reached the shape there again, it replayed the results stored under the shape's own context:
+  // without those of the shape's nested property shapes, and before the shape had them all when
+  // the branches of sh:or, sh:xone and a qualified count shared it (#102). A full validation, one run
+  // over all shapes, so missed violations and made some, also where an incremental validation, which
+  // runs the shapes of each focus node on their own, did not (#76). The worker validates each visit of
+  // a shape. The cases of #102, of #76, of the report to the engine's maintainer ("upstream") and of
+  // the review of #308, with two controls: the stored data before and the end state, which the change
+  // between them reaches, and the errors that SHACL gives there, by focus node and component.
+  const N = 'ex:N sh:property [sh:path ex:s; sh:minCount 1]. ';
+  const N76 = 'ex:N sh:property [sh:path ex:p; sh:minCount 1]. ';
+  const OR_OF_N = 'sh:or (ex:N [sh:nodeKind sh:IRI])';
+  const FORM_3 =
+    'ex:Q sh:property ex:QP. ex:QP sh:path ex:s; sh:minCount 1. ex:H sh:targetClass ex:Hand; sh:property ex:Pa, ex:Pb. ' +
+    'ex:Pa sh:path ex:digit; sh:qualifiedValueShape ex:Q; sh:qualifiedMaxCount 9. ex:Pb sh:path ex:digit; sh:qualifiedValueShape ex:Q; sh:qualifiedMinCount 1.';
+  const REVIEW_308 =
+    'ex:S sh:targetClass ex:A; sh:or (ex:B1 ex:B2). ex:B1 sh:property ex:X. ex:B2 sh:property ex:X. ex:X sh:path ex:name; sh:minCount 1; sh:datatype xsd:string.';
+  const QUALIFIED_76 =
+    'ex:S a sh:NodeShape; sh:targetClass ex:A; sh:property [sh:path ex:p; sh:qualifiedValueShape [sh:property [sh:path ex:q; sh:minCount 1]]; sh:qualifiedMinCount 1].';
+  it.each([
+    [
+      'upstream 1a and #102 form 1: sh:or and sh:node of one shape in one shape',
+      `${N} ex:S a sh:NodeShape; sh:targetNode ex:a; ${OR_OF_N}; sh:node ex:N.`,
+      '',
+      'ex:a ex:p ex:b.',
+      ['a Node'],
+    ],
+    [
+      'upstream 1b: sh:node alone',
+      `${N} ex:S a sh:NodeShape; sh:targetNode ex:a; sh:node ex:N.`,
+      '',
+      'ex:a ex:p ex:b.',
+      ['a Node'],
+    ],
+    [
+      'upstream 2: sh:or and sh:node of one shape in two root shapes',
+      `${N} ex:S1 a sh:NodeShape; sh:targetNode ex:a; ${OR_OF_N}. ex:S2 a sh:NodeShape; sh:targetNode ex:a; sh:node ex:N.`,
+      '',
+      'ex:a ex:p ex:b.',
+      ['a Node'],
+    ],
+    [
+      'upstream 3: sh:or and sh:not of one shape in two root shapes',
+      `${N} ex:S1 a sh:NodeShape; sh:targetNode ex:a; ${OR_OF_N}. ex:S2 a sh:NodeShape; sh:targetNode ex:a; sh:not ex:N.`,
+      '',
+      'ex:a ex:p ex:b.',
+      [],
+    ],
+    [
+      'upstream 5: sh:xone of two shapes that share a shape',
+      'ex:M sh:property [sh:path ex:q; sh:maxCount 9]; sh:class ex:C. ex:X1 sh:node ex:M. ex:X2 sh:node ex:M. ex:S a sh:NodeShape; sh:targetNode ex:a; sh:xone (ex:X1 ex:X2).',
+      '',
+      'ex:a ex:p ex:b.',
+      ['a Xone'],
+    ],
+    [
+      '#102 form 1 with two property shapes on one path: sh:or and sh:node of one shape',
+      `${N} ex:S a sh:NodeShape; sh:targetNode ex:a; sh:property [sh:path ex:p; ${OR_OF_N}], [sh:path ex:p; sh:node ex:N].`,
+      '',
+      'ex:a ex:p ex:b.',
+      ['a Node'],
+    ],
+    [
+      '#102 form 3: one named qualified value shape on two sibling property shapes',
+      FORM_3,
+      '',
+      'ex:h a ex:Hand; ex:digit ex:d.',
+      ['h QualifiedMinCount'],
+    ],
+    [
+      '#76: two root shapes share a shape through sh:or and sh:node, and a deletion breaks it',
+      `${N76} ex:S1 a sh:NodeShape; sh:targetClass ex:A; ${OR_OF_N}. ex:S2 a sh:NodeShape; sh:targetClass ex:A; sh:node ex:N.`,
+      'ex:n a ex:A; ex:p ex:x.',
+      'ex:n a ex:A.',
+      ['n Node'],
+    ],
+    [
+      '#76: two root shapes share a shape through sh:or and sh:not',
+      `${N76} ex:S1 a sh:NodeShape; sh:targetClass ex:A; ${OR_OF_N}. ex:S2 a sh:NodeShape; sh:targetClass ex:A; sh:not ex:N.`,
+      '',
+      'ex:n a ex:A.',
+      [],
+    ],
+    [
+      '#76: two focus nodes of one shape share a qualified value',
+      QUALIFIED_76,
+      'ex:n1 a ex:A; ex:p ex:x, ex:x2. ex:x2 ex:q ex:y.',
+      'ex:n1 a ex:A; ex:p ex:x, ex:x2. ex:x2 ex:q ex:y. ex:n2 a ex:A; ex:p ex:x.',
+      ['n2 QualifiedMinCount'],
+    ],
+    [
+      'the review of #308: sh:or of two shapes that share a property shape',
+      REVIEW_308,
+      '',
+      'ex:n a ex:A; ex:name 1.',
+      ['n Or'],
+    ],
+    [
+      'a control: upstream 1a with data that conforms',
+      `${N} ex:S a sh:NodeShape; sh:targetNode ex:a; ${OR_OF_N}; sh:node ex:N.`,
+      '',
+      'ex:a ex:p ex:b; ex:s ex:c.',
+      [],
+    ],
+    [
+      'a control: the review of #308 with data that conforms',
+      REVIEW_308,
+      '',
+      'ex:n a ex:A; ex:name "x".',
+      [],
+    ],
+  ] as const)(
+    'gives the errors that SHACL gives where the engine replayed a shape: %s',
+    async (_case, shapesTurtle, beforeTurtle, afterTurtle, errors) => {
+      const shapes = parse(shapesTurtle, 1);
+      const before = parse(beforeTurtle, 1000);
+      const key = (t: CoreTriple) => JSON.stringify([t.subject, t.predicate, t.object]);
+      const kept = new Set(before.map(key));
+      const after = new Set(parse(afterTurtle, 1).map(key));
+      const change: DatasetChange = {
+        deleted: before.filter((t) => !after.has(key(t))),
+        inserted: parse(afterTurtle, 2000).filter((t) => !kept.has(key(t))),
+      };
+      const model = analyzeShapes(shapes);
+      expect(model.incremental).toBe(true);
+      expect([...change.deleted, ...change.inserted].some((t) => isShapeChange(t, model))).toBe(
+        false,
+      );
+      const validate = vi.spyOn(incremental, 'validate');
+      const result = await throughService([...shapes, ...before], change);
+      const subgraphs = validate.mock.calls.filter((call) => call[1]?.focus !== undefined).length;
+      validate.mockRestore();
+      const found = (each: ShapeValidationResult) =>
+        each.errors
+          .map(
+            (error) =>
+              `${error.focusNode!.slice(EX.length)} ${error.constraintComponent!.slice(SH.length, -'ConstraintComponent'.length)}`,
+          )
+          .sort();
+      expect(found(result.full)).toEqual(errors);
+      expect(result.full.valid).toBe(errors.length === 0);
+      expect(errorKeys(result.written)).toEqual(errorKeys(result.full));
+      expect(errorKeys(result.planned)).toEqual(errorKeys(result.full));
+      // The written change and the dry run validated incrementally, each its focus nodes alone.
+      expect(subgraphs).toBe(2);
+    },
+  );
 });

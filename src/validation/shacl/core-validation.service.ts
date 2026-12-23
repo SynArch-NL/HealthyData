@@ -485,12 +485,14 @@ export class CoreValidationService implements OnModuleDestroy {
               reject(new BadRequestException(response.error));
             else if (response.error.code === 'ValidationWorkLimit') {
               // The worker ended the validation itself, and goes on with the next.
+              const [limit, setting, value] =
+                response.error.limit === 'shapeVisits'
+                  ? ['shape visit', 'SHACL_MAX_SHAPE_VISITS', this.config.SHACL_MAX_SHAPE_VISITS]
+                  : ['path edge', 'SHACL_MAX_PATH_EDGES', this.config.SHACL_MAX_PATH_EDGES];
               this.logger.warn(
-                `SHACL validation exceeded its path edge limit of ${this.config.SHACL_MAX_PATH_EDGES} (SHACL_MAX_PATH_EDGES); the worker ended it`,
+                `SHACL validation exceeded its ${limit} limit of ${value} (${setting}); the worker ended it`,
               );
-              reject(
-                validationUnavailable('ValidationWorkLimit', 'SHACL path edge limit exceeded'),
-              );
+              reject(validationUnavailable('ValidationWorkLimit', `SHACL ${limit} limit exceeded`));
             } else reject(this.engineFailure(response.error.message));
           },
           // The process did not start or could not be stopped (an `error` event), or the validation
@@ -545,6 +547,7 @@ export class CoreValidationService implements OnModuleDestroy {
           focus,
           maxResults: this.config.SHACL_MAX_REPORT_RESULTS,
           maxPathEdges: this.config.SHACL_MAX_PATH_EDGES,
+          maxShapeVisits: this.config.SHACL_MAX_SHAPE_VISITS,
           ...(change ? { change } : {}),
         };
         worker.send(request, (error) => {

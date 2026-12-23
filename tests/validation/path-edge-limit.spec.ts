@@ -120,6 +120,7 @@ describe('the dataset of a pointer', () => {
           focus: undefined,
           maxResults: 1000,
           maxPathEdges: Number.MAX_SAFE_INTEGER,
+          maxShapeVisits: Number.MAX_SAFE_INTEGER,
         },
         (answer) => (response = answer),
       );

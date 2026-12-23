@@ -14,6 +14,7 @@ import {
   replaceStep,
   type Term,
   toNT,
+  validateEachVisit,
   Validator,
   type ValidatorOptions,
 } from './engine';
@@ -28,6 +29,27 @@ import { checkShapes, InvalidShapesGraph, refuseTakeover, shapeStructure } from 
 
 identifyContexts(contextId);
 replaceStep(takeStep);
+
+/**
+ * The worker's refusal of a validation that visits more shapes than the request allows (#102): a
+ * visit is a validation of a shape at a focus node or a value node.
+ */
+export class ShapeVisitLimit extends Error {
+  constructor() {
+    super('The validation visited more shapes than its limit');
+  }
+}
+
+// The visits of shapes that the current validation may still make. The engine validates a shape
+// wherever a validation reaches it (validateEachVisit), so their number grows with the routes from
+// the targets to each shape: it doubles with each level of shapes that reach the next level twice.
+// Once a validation is over its bound, every later visit of it fails as well, also one that the
+// engine has started beside the visit that failed.
+let visitsLeft = Infinity;
+validateEachVisit(() => {
+  visitsLeft -= 1;
+  if (visitsLeft < 0) throw new ShapeVisitLimit();
+});
 
 // The validator of the shapes of the last validation, by a hash of their triples.
 let cachedHash: string | undefined, cachedValidator: EngineValidator | undefined;
@@ -89,10 +111,10 @@ function compileLanguageIn(shape: EngineShape): CompiledConstraint {
 // and pair.js), with the same components, arguments, messages, values and order, so a shape with
 // one value has the engine's report. test(false, …) is the engine's violation(…); its debug
 // results, which it adds only with an option that the worker does not set, are left out.
-// It defines only the entries that the engine's check defines. The engine awaits each entry that
-// a constraint has, and it runs the branches of sh:or, sh:xone, sh:and and the qualified shapes at
-// the same time, so an entry more would let a branch take the results of a shape that another
-// branch shares before that shape's check has recorded them (#102).
+// It defines only the entries that the engine's check defines, so that the engine awaits the same
+// steps as for its own check: it runs the branches of sh:or, sh:xone, sh:and and the qualified
+// shapes at the same time. While the engine replayed the results of a shape that two branches
+// share, an entry more let a branch take them before the shape's check had recorded them (#102).
 function eachValue(name: string, compile: (value: Term) => EachValueConstraint) {
   return (shape: EngineShape): EachValueConstraint => {
     const constraints = shape.ptr.out([factory.namedNode(SH + name)]).terms.map(compile);
@@ -251,8 +273,8 @@ function compilePattern(shape: EngineShape): CompiledConstraint {
 
 /**
  * Validates `request` and sends the answer: the result, the refusal of the shapes
- * (`InvalidShapesGraph`), the end of a validation whose paths followed more edges than its bound
- * (`ValidationWorkLimit`), or any other error as an engine failure.
+ * (`InvalidShapesGraph`), the end of a validation whose paths followed more edges or that visited
+ * more shapes than its bound (`ValidationWorkLimit`), or any other error as an engine failure.
  */
 export async function validate(
   {
@@ -264,11 +286,13 @@ export async function validate(
     change,
     maxResults,
     maxPathEdges,
+    maxShapeVisits,
   }: WorkerRequest,
   send: (response: WorkerResponse) => void,
 ): Promise<void> {
   try {
     beginPaths(maxPathEdges);
+    visitsLeft = maxShapeVisits;
     const structuralNodes = shapeStructure([...triples, ...(explicitShapes || [])]);
     if (change) refuseTakeover(triples, structuralNodes, change);
     beginReport(structuralNodes);
@@ -373,16 +397,23 @@ export async function validate(
     cachedValidator = undefined;
     // Only the worker's own refusals pass their codes; anything else, a Node error code included,
     // is an engine failure.
+    const message = error instanceof Error ? error.message : String(error);
+    const limit =
+      error instanceof PathEdgeLimit
+        ? 'pathEdges'
+        : error instanceof ShapeVisitLimit
+          ? 'shapeVisits'
+          : undefined;
     send({
-      error: {
-        code:
-          error instanceof InvalidShapesGraph
-            ? 'InvalidShapesGraph'
-            : error instanceof PathEdgeLimit
-              ? 'ValidationWorkLimit'
-              : 'ValidationEngineFailure',
-        message: error instanceof Error ? error.message : String(error),
-      },
+      error: limit
+        ? { code: 'ValidationWorkLimit', message, limit }
+        : {
+            code:
+              error instanceof InvalidShapesGraph
+                ? 'InvalidShapesGraph'
+                : 'ValidationEngineFailure',
+            message,
+          },
     });
   } finally {
     endReport();

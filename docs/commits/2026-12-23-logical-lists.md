@@ -12,7 +12,7 @@ The owner chose that HD validates each list itself, as SHACL Core has it, and do
 
 Of `sh:or` the checks take the engine's branch for details, which the worker always asks for: every member is validated and its results are in the result. Without details the engine stops at the first member that conforms and keeps no nested results; the worker never runs that way. The lists of one parameter are validated one after the other; the members of one list at the same time, as the engine does.
 
-The read analysis of incremental validation already reads every list of a parameter (`listMembersOf` in `core-read-patterns.ts` walks each value), so it is unchanged. New cases in `incremental-equivalence.spec.ts` show that a change of what the second list reads gives the same errors in both modes, and fail when the analysis reads only the first list.
+The read analysis of incremental validation already reads every list of a parameter (`listMembersOf` in `core-read-patterns.ts` walks each value), so it is unchanged. New cases in `incremental-equivalence.spec.ts` show that a change of what the second list reads gives the same errors in both modes. Those of `sh:or` and `sh:xone` fail when the analysis reads only the first list; that of `sh:and` changes what the first list reads as well, so that each list has a result, and passes either way.
 
 A dataset that holds a shape with several lists of one of these parameters is judged anew by the next validated write: the engine's verdicts there were wrong both ways, so a dataset that was accepted can be refused, or one that was refused accepted. `POST /validation/dataset` shows it.
 
@@ -41,7 +41,13 @@ A dataset that holds a shape with several lists of one of these parameters is ju
 - `npm run check:format`, `npm run check:lint`, `npm run typecheck`, `npm run build`, `npm run check:build` and `npm run check:documents` pass.
 - `npm test` against a disposable PostgreSQL 16: 2,404 tests in 129 files pass.
 - `npm run check:mutations`: 16 of 16 mutations are rejected.
-- The independent review follows on the pull request.
+- **The independent review:** two reviewers (correctness, edge cases and security; tests and documentation). I checked each finding against the code.
+  - **One P3, fixed:** the Summary said that each new incremental case fails when the analysis reads only the first list; that of `sh:and` does not.
+  - **No other finding in the change.** A differential probe of 600 random seeds found no difference from the engine for one list, nor from one shape per list for several lists.
+  - **Seen and left, P3:**
+    - no test pins the order of the lists, which a report cannot show;
+    - outside the change, `incremental-validation.md` does not name these cases;
+    - outside the change, a long list of blank-node members keeps a path per member, as the engine does.
 
 ## Remarks
 

@@ -242,7 +242,7 @@ describe('the bound on the read analysis', () => {
 // length of the other values. It numbers only the values that it follows.
 describe('the keys of the read analysis', () => {
   const LENGTH = 20_000;
-  /** `count` values of LENGTH characters that begin with `start` and differ in their last four. */
+  /** `count` values of LENGTH characters, which begin with `start`. */
   const long = (count: number, start: string) =>
     Array.from(
       { length: count },
@@ -297,8 +297,8 @@ describe('the keys of the read analysis', () => {
     expect(model).toMatchObject({ incremental: true });
     expect([...model.shapeSubjects]).toEqual([...classes, EX + 'S']);
     expect(longest(keys)).toBeLessThanOrEqual(VALUE_KEY_MAX_LENGTH);
-    // A change to the triples of such a subject changes the shapes; one of an IRI of the same
-    // length that differs only in its last character does not.
+    // A change to the triples of such a subject changes the shapes, and one to those of another IRI
+    // does not.
     const change = (subject: string): CoreTriple => ({
       id: '0',
       subject: { type: 'iri', value: subject },

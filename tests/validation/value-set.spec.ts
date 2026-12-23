@@ -41,7 +41,7 @@ vi.mock('node:crypto', async (importOriginal) => {
 
 const EX = 'https://value-set.test/';
 const XSD = 'http://www.w3.org/2001/XMLSchema#';
-/** A value of 20,000 characters that ends with `index`. */
+/** A value of 20,000 characters for each `index`. */
 const long = (index: number) => `${EX}${'x'.repeat(20_000)}${index}`;
 
 describe('a set of values', () => {

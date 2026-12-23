@@ -424,9 +424,9 @@ describe('the keys of the read analysis', () => {
   });
 });
 
-// Each test below has a structure whose work only one part of the count takes above the bound:
-// without that part, the analysis would stay below it, and its time or memory would not be in
-// proportion to the units it counts.
+// Each structure below that gives up does so by one part of the count: without that part, the
+// analysis would stay below the bound, and its time or memory would not be in proportion to the
+// units it counts. The last three structures show which parts count once for a shape.
 describe('the work that the read analysis counts', () => {
   /** The Turtle of `count` terms. */
   const terms = (count: number, term: (index: number) => string) =>
@@ -472,9 +472,15 @@ describe('the work that the read analysis counts', () => {
     );
   });
 
-  // The parts above count once for each shape, and so do its triples, which on their own stay below a
-  // bound that has a share for each of them. The parts below count for each node that a shape applies
-  // at after the first.
+  // The triples of a shape count once, and the bound has a larger share for each of them, so on their
+  // own they stay below it. The rest of this structure takes 99% of its bound.
+  it('the triples of a shape', () => {
+    givesUp(
+      `${atNodes(160, `sh:property ${terms(500, (i) => `ex:P${i}`).replaceAll(' ', ', ')}`)} ${terms(500, (i) => `ex:P${i} sh:path ex:p${i}.`)} ex:S ex:note ${terms(10_000, String).replaceAll(' ', ', ')}.`,
+    );
+  });
+
+  // The parts below count for each node that a shape applies at after the first.
   it('the steps of each step sequence of a shape, at another node', () => {
     givesUp(
       `${atNodes(60, `sh:property ${terms(30, (i) => `ex:P${i}`).replaceAll(' ', ', ')}`)} ${terms(30, (i) => `ex:P${i} sh:path ex:sequence.`)} ex:sequence rdf:first ex:s0; rdf:rest (${terms(39, (i) => `ex:s${i + 1}`)}).`,
@@ -554,11 +560,11 @@ describe('the maximum of the bound on the read analysis', () => {
   });
 
   // 5,000 alternative steps lead to 5,000 nodes, at each of which 5,000 nested shapes without
-  // triples apply: 25,000,000 shapes at nodes, which the analysis remembers in a set, at two units
-  // each. With a bound that grew with the shape triples, 2,500,000 of them gave a bound of
-  // 50,100,000 units: the set passed its largest size first, and the analysis ended with a
-  // RangeError instead of the fallback to a full validation.
-  it('gives up at its maximum where a bound that grew with the shape triples ended in a RangeError', () => {
+  // triples apply: 25,000,000 shapes at nodes, of one unit each. A bound that grew with the shape
+  // triples would be 50,100,000 units for 2,500,000 of them, and the analysis would take the time
+  // and the memory of all of these. (Before #309 it remembered them in one set, which passed its
+  // largest size first: a RangeError instead of the fallback to a full validation, #310.)
+  it('gives up at its maximum where a bound that grew with the shape triples would not', () => {
     const count = 5000;
     const indexes = Array.from({ length: count }, (_, index) => index);
     const grid = shapes(

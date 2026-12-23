@@ -12,13 +12,13 @@ What a shape reads from the node that it applies at is the same at every node. N
   - `workOut` gives what a shape reads from its node (`ShapeReads`): whether it reads all triples of the node, the step sequences of its paths, whether it reads the `rdf:type` of its value nodes, the shapes that apply there, and its object targets. `collect` calls it the first time and applies the result at each node. A shape without a path has one step sequence, without steps, so both kinds of shape take the same route.
   - The first collection of a shape counts what every collection counted before: one unit, its triples, the shapes around it, its lists and its paths. At another node it counts one for each step sequence plus its steps and one for each object target, and at least one.
   - A recursive shape is found among the shapes that are being collected for the first time, instead of in a set that is copied for each shape. When the first collection of a shape has ended, it has reached every shape below it, so no later one can find a recursion there.
-  - The nodes that a shape is collected at are a set of numbers kept with the shape, and a prefix is found by its last step and then by the prefix before it, instead of both by a text made of two numbers. The steps of a read pattern are an array made at its length. A unit now buys more entries of these maps than before; without this, the largest structures took up to twice the memory at the same bound.
+  - The nodes that a shape is collected at are numbers kept with the shape, in a set from the second one on, and a prefix is found by its last step and then by the prefix before it, instead of both by a text made of two numbers. The steps of a read pattern are an array made at its length. A unit now buys more entries of these maps than before; without this, the largest structures took up to twice the memory at the same bound.
 - **`tests/validation/read-analysis-bound.spec.ts`:**
   - the two schemas of the issue are analysed, with 25,028 read patterns each;
   - a shape that applies at the focus node through a node shape, and then at other nodes through a property shape, reads the same from each: every kind of read is in it;
   - a recursion below a shape that is worked out already, at a node where it was not collected before, is a recursive shape;
   - a qualified value shape of a shape without a path reads nothing, as before;
-  - the count of the work: the triples, path operands and lists of a shape count once, however many nodes it applies at. These three structures gave up before. The paths and the lists have a new structure that only their part takes above the bound, and so do the parts that count at each node after the first: the steps of a sequence, a sequence without steps, an object target, and one unit at least;
+  - the count of the work: the path operands and lists of a shape count once, however many nodes it applies at, and so do its triples. These three structures gave up before. The paths and the lists have a new structure that only their part takes above the bound, and so do the parts that count at each node after the first: the steps of a sequence, a sequence without steps, an object target, and one unit at least;
   - the test of a set that refuses an entry has one shape at 30 nodes, since each shape has its own set.
 - **`docs/architecture/incremental-validation.md`:** "Bound on the analysis" says what counts once and what counts per node, what a schema that shares shapes takes, and at which depths nested property shapes now reach the bound. "Evidence" names the new tests.
 
@@ -29,7 +29,7 @@ What a shape reads from the node that it applies at is the same at every node. N
   - a temporary wrapper compared each analysis of the 23 unit suites that analyse shapes: 6,366 analyses of 6,020 different sets of shapes. All are the same but five, which exceeded the bound on `main` and are analysed now: the two schemas of the issue and the three structures whose triples, paths or lists now count once;
   - 61,000 random sets of shapes, with shared and nested shapes, every path operator, lists, recursive shapes, malformed and cyclic lists, unknown constructs, paths without bound and disjoint qualified shapes: every set below the bound of `main` gives the same model, 39,632 of them incremental, and every other one gives up for the same reason. None that is incremental takes more units than on `main`, and most take fewer. One exceeded the bound on `main` and is analysed now;
   - for the shapes that `main` gives up on at its bound and that are analysed now, the model is that of `main` with its bound lifted: the two schemas of the issue, that random set, and 97 of 300 random schemas of two to four levels of shared shapes. 186 of the 300 still give up. In a sample of 80, the read patterns alone took more than half of the bound in each of the 48 that still give up.
-- **The new tests fail without the change.** On `main`, the two schemas and the three structures that count once give up. Leaving out one part of the new code at a time fails the test of that part: the recursion check, each kind of read at another node, and each part of the count, except the triples of a shape: they count once, so on their own they cannot reach a bound that has a share for each triple.
+- **The new tests fail without the change.** On `main`, the two schemas and the three structures that count once give up. Leaving out one part of the new code at a time fails the test of that part: the recursion check, each kind of read at another node, and each part of the count. The triples of a shape count once, and on their own they cannot reach a bound that has a share for each of them, so their test has a structure that takes 99% of its bound without them.
 - **Time and memory**, for structures that reach the bound: the best of three runs in a fresh process, and the heap in use, after a garbage collection, when the analysis gives up.
 
   | Structure | Before | Now |
@@ -46,7 +46,15 @@ What a shape reads from the node that it applies at is the same at every node. N
   | At the maximum: a chain of 1,500 nested node shapes at each of up to 5,000 nodes | 0.2 s, 25 MB | 0.6 s, 135 MB |
 
   The longest time of the structures measured goes from 2.5 s to 1.5 s, and the most heap from 378 to 388 MB. A structure whose cost was mostly repeated triples or nesting now gets further before it gives up, and takes more than it did, within those maxima.
-- The independent review follows on the pull request.
+- **The independent review:** two reviewers (correctness and the cost on the main thread; tests and documentation). I checked each finding against the code.
+  - **No finding on the model.** 120,000 more random sets of shapes gave no difference from `main`.
+  - **One P2 that this change made reachable, fixed first in #319.** Incremental validation followed each read pattern on its own and read the same nodes again for each. Under the first schema, which this change lets validate incrementally, a write then took minutes. With #319 a write of one triple takes about 0.2 s under it, against 1.9 s for the full validation before.
+  - **Two P2s in the texts, fixed:** the depth at which nested property shapes reach the bound was that of shapes that share one path; and the story of the set that passed its largest size (#310) was told as if it still held.
+  - **Four P3s, fixed:**
+    - a shape kept a set and arrays of its own even when they were empty. One shape with 1.7 million `sh:node` values took 1,230 MB until it gave up, against 652 MB on `main`; it takes 757 MB now. After this, 28,000 random sets of shapes give the model of `main` again;
+    - the time and memory at the maximum in the document did not name the setting that they hold for;
+    - the count of a shape's triples has a test again;
+    - two comments in the tests.
 
 ## Remarks
 

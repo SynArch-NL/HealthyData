@@ -129,8 +129,10 @@ interface Value {
 
 /** What a shape reads from the node that it applies at: the same at every node. */
 interface ShapeReads {
-  /** The nodes that the analysis has collected it at, by their prefixes. */
-  readonly at: Set<number>;
+  /** The node that the analysis first collected it at, by its prefix. */
+  readonly first: number;
+  /** The other nodes that it has collected it at; most shapes have none. */
+  others: Set<number> | undefined;
   /** Whether it reads all triples of the node. */
   readonly node: boolean;
   /** The step sequences to its value nodes. A shape without a path has one, without steps. */
@@ -144,6 +146,11 @@ interface ShapeReads {
   /** The units of work of collecting it at each node after the first. */
   readonly units: number;
 }
+
+// Shared by the shapes that have none, so that a shape without any of these takes little memory.
+const NONE: readonly number[] = [];
+/** The one step sequence, without steps, of a shape without a path. */
+const NO_PATH: readonly (readonly number[])[] = [NONE];
 
 /**
  * Derives from the shape triples (the shapes, their lists and paths, and the `rdfs:subClassOf`
@@ -329,10 +336,12 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
   const listMembersOf = (shape: number, predicates: readonly number[]) =>
     predicates.flatMap((predicate) => terms(shape, predicate).flatMap((head) => list(head)));
 
+  const numbers = (values: readonly Value[]) => (values.length === 0 ? NONE : values.map(idOf));
+
   /** The shapes that are being collected for the first time, each nested in the one before. */
   const open = new Set<number>();
   /** Works out what a shape reads from the node that it applies at. */
-  const workOut = (shape: number): ShapeReads => {
+  const workOut = (shape: number, first: number): ShapeReads => {
     const constraints = triplesOf[shape] ?? [];
     // The shapes around it count so that a chain of nested shapes ends in the bound before it
     // exhausts the stack.
@@ -357,19 +366,20 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
     // path values of a property shape.
     const nested = [...objects(shape, NESTED_SHAPES), ...listMembersOf(shape, NESTED_LISTS)];
     const paths = objects(shape, PATHS);
-    const sequences = paths.length === 0 ? [[]] : paths.flatMap((path) => branches(path, false));
+    const sequences = paths.length === 0 ? NO_PATH : paths.flatMap((path) => branches(path, false));
     // Since shacl-engine 1.1.3 a qualified value shape, like the nested shapes, applies to the
     // values themselves (below a value node, 1.1.2 applied it to the value node of the enclosing
     // context). Without a path it applies nowhere.
     const valueShapes =
       paths.length === 0 ? nested : [...nested, ...objects(shape, QUALIFIED_SHAPES)];
-    const referrers = objects(shape, REFERRER_TARGETS).map(idOf);
+    const referrers = numbers(objects(shape, REFERRER_TARGETS));
     return {
-      at: new Set(),
+      first,
+      others: undefined,
       node,
       sequences,
       types: objects(shape, TYPE_READS).length > 0,
-      valueShapes: valueShapes.map(idOf),
+      valueShapes: numbers(valueShapes),
       referrers,
       units: Math.max(
         1,
@@ -389,13 +399,15 @@ export function analyzeShapes(shapeTriples: readonly CoreTriple[]): ReadModel {
     // What a shape reads at a node follows from the shape and the steps to the node alone, so a
     // shape reached again at the same node, along another route or by another parameter, adds
     // nothing. Without this, such a shape at every level doubles the work per level.
-    if (known?.at.has(prefix)) {
+    if (known && (known.first === prefix || known.others?.has(prefix))) {
       spend(0);
       return;
     }
-    if (known) spend(known.units - 1);
-    const reads = known ?? (worked[shape] = workOut(shape));
-    reads.at.add(prefix);
+    if (known) {
+      spend(known.units - 1);
+      (known.others ??= new Set()).add(prefix);
+    }
+    const reads = known ?? (worked[shape] = workOut(shape, prefix));
     if (!known) open.add(shape);
     if (reads.node) add(prefix, undefined, false);
     for (const steps of reads.sequences) {

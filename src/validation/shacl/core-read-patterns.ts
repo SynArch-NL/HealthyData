@@ -56,15 +56,27 @@ class Unbounded extends Error {}
 export const READ_ANALYSIS_BASE_WORK = 100_000;
 /** The units of work of {@link readAnalysisBound} for each shape triple. */
 export const READ_ANALYSIS_WORK_PER_TRIPLE = 20;
+/**
+ * The largest {@link readAnalysisBound} (#310): the bound for 250,000 shape triples, the default
+ * of `SHACL_MAX_DATA_TRIPLES`. Shapes of more triples get no larger bound, so that whatever the
+ * setting, the work that the analysis counts takes no more time and memory than at the default,
+ * and the maps and sets whose entries it counts stay below the largest size of a JavaScript `Map`
+ * or `Set` (2^24 entries).
+ */
+export const READ_ANALYSIS_MAX_WORK =
+  READ_ANALYSIS_BASE_WORK + READ_ANALYSIS_WORK_PER_TRIPLE * 250_000;
 
 /**
  * The bound on the work of {@link analyzeShapes} (#77), in units of work, for `shapeTriples` shape
  * triples: a base, and a share for each triple, so that larger shapes may take longer in proportion
- * to their size. Above it the analysis gives up, and the shapes validate in full. See
- * {@link analyzeShapes} for what a unit is.
+ * to their size, up to {@link READ_ANALYSIS_MAX_WORK}. Above it the analysis gives up, and the
+ * shapes validate in full. See {@link analyzeShapes} for what a unit is.
  */
 export function readAnalysisBound(shapeTriples: number): number {
-  return READ_ANALYSIS_BASE_WORK + READ_ANALYSIS_WORK_PER_TRIPLE * shapeTriples;
+  return Math.min(
+    READ_ANALYSIS_BASE_WORK + READ_ANALYSIS_WORK_PER_TRIPLE * shapeTriples,
+    READ_ANALYSIS_MAX_WORK,
+  );
 }
 
 /** The path operators that the analysis follows as a step: those the description reads as one. */

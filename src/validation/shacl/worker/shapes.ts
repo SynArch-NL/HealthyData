@@ -107,7 +107,17 @@ const SINGLE_VALUED = (
     'ignoredProperties',
     'deactivated',
     'severity',
+    'in',
+    'languageIn',
   ] satisfies ShaclCoreParameter[]
+).map((name) => SH + name);
+/**
+ * The parameters that SHACL Core allows more than once in a shape, as a conjunction, but that the
+ * engine reads as one value: with two, it fails on sh:hasValue and compares the others with the
+ * values of every predicate of the focus node (#78).
+ */
+const ENGINE_SINGLE_VALUED = (
+  ['hasValue', 'equals', 'disjoint', 'lessThan', 'lessThanOrEquals'] satisfies ShaclCoreParameter[]
 ).map((name) => SH + name);
 /** The parameters of a property shape alone. */
 const PROPERTY_ONLY = (
@@ -329,11 +339,15 @@ export function checkShapes(dataset: Dataset): { quads: Quad[] } {
     for (const predicate of new Set(
       qs.filter((q) => q.predicate.value.startsWith(SH)).map((q) => q.predicate.value),
     )) {
-      if (
-        SINGLE_VALUED.includes(predicate) &&
-        qs.filter((q) => q.predicate.value === predicate).length > 1
-      )
+      const values = qs.filter((q) => q.predicate.value === predicate).length;
+      if (SINGLE_VALUED.includes(predicate) && values > 1)
         fail('Multiple SHACL parameter values for ' + predicate);
+      if (ENGINE_SINGLE_VALUED.includes(predicate) && values > 1)
+        fail(
+          'Unsupported SHACL construct: more than one value of ' +
+            predicate +
+            ' in a shape, which the engine reads as one value',
+        );
     }
     // A type is an IRI: a literal that spells a SHACL class is data, as everywhere in this check.
     if (qs.some((q) => isType(q, SH_PROPERTY_SHAPE_URI)) && paths.length !== 1)

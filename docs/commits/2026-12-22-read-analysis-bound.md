@@ -52,4 +52,9 @@ Now the analysis collects each shape once per node that it applies at, and count
 - **The reason can change above the bound.** Shapes above the bound that also have another reason to give up, such as an unbounded path, may now name the bound instead, depending on which the analysis meets first. Both validate in full.
 - **Shapes that no longer validate incrementally.** Shapes above the bound used to be analysed, however long that took; now each write under them validates in full. Besides the structures of the issue, this holds for property shapes nested 80 levels deep, since each of them is also a root and is collected again at each depth, for a chain of 480 nested node shapes, and for a sequence path of many optional steps, whose step sequences double per step. A chain of thousands of nested shapes, on which the analysis failed with a `RangeError`, now gives up with the reason.
 - **Each full validation analyses the shapes again.** As before, the shapes that a full validation reads are analysed after it, also when they gave up before; for shapes above the bound that is work up to the bound.
+- **Left for later.** The last review found two costs that stay, each an issue:
+  - a nested schema whose node shapes share property shapes can need more than 20 units per triple and then validates in full ([#309](https://github.com/SynArch-NL/HealthyData/issues/309));
+  - the bound grows with `SHACL_MAX_DATA_TRIPLES` without a maximum ([#310](https://github.com/SynArch-NL/HealthyData/issues/310)).
+
+  It also found that the index of the shape triples by predicate costs about three times the reading on `main`, a few hundred milliseconds at the default limit; that stays as it is.
 - **The API contract.** The new reason appears in `GET /validation/capabilities` under `storedShapes.reason` and in the log line of a fallback. `docs/api/api-layer.md` now names it among the reasons; no field changes.

@@ -597,3 +597,63 @@ describe('the shape check compares rdf:type objects by term kind', () => {
     ).rejects.toMatchObject({ response: { code: 'InvalidShapesGraph' } });
   });
 });
+
+// Two values of a parameter that shacl-engine reads as one value (#78). SHACL Core allows sh:in and
+// sh:languageIn once in a shape, and the engine fails on a second value: HD refuses it. The engine
+// evaluates two values of sh:not as SHACL Core does, so they stay accepted. HD evaluates each value
+// of sh:hasValue, sh:equals, sh:disjoint, sh:lessThan and sh:lessThanOrEquals itself: see
+// each-value-constraints.spec.ts.
+describe('two values of a parameter that the engine reads as one value', () => {
+  const SH = 'http://www.w3.org/ns/shacl#';
+  const node = (constraints: string) =>
+    `ex:S a sh:NodeShape; sh:targetClass ex:A; ${constraints}. `;
+  const property = (constraints: string) =>
+    `ex:S a sh:NodeShape; sh:targetClass ex:A; sh:property ex:P. ex:P sh:path ex:p; ${constraints}. `;
+  const data = 'ex:n a ex:A; ex:p ex:x.';
+  const multiple = (name: string) => `Multiple SHACL parameter values for ${SH}${name}`;
+
+  it.each([
+    ['sh:in on a node shape', node('sh:in (ex:x); sh:in (ex:y)'), multiple('in')],
+    ['sh:in on a property shape', property('sh:in (ex:x), (ex:y)'), multiple('in')],
+    ['sh:languageIn on a node shape', node('sh:languageIn ("en"), ("nl")'), multiple('languageIn')],
+    [
+      'sh:languageIn on a property shape',
+      property('sh:languageIn ("en"), ("nl")'),
+      multiple('languageIn'),
+    ],
+  ])('refuses two values of %s, naming the parameter', async (_case, shapes, message) => {
+    await expect(service().validate(dataset(shapes + data))).rejects.toMatchObject({
+      status: 400,
+      response: { code: 'InvalidShapesGraph', message },
+    });
+  });
+
+  it.each([
+    ['sh:in', node('sh:in (ex:n ex:x)'), data],
+    ['sh:languageIn', property('sh:languageIn ("en" "nl")'), 'ex:n a ex:A; ex:p "x"@nl.'],
+  ])('accepts one value of %s', async (_case, shapes, nodes) => {
+    expect((await service().validate(dataset(shapes + nodes))).valid).toBe(true);
+  });
+
+  // Each value of sh:not is a constraint of its own: a node that has either shape violates, once for
+  // each shape it has.
+  const not = (shape: string) =>
+    `NotViolation Value does have shape <https://generic.test/${shape}>`;
+  it.each([
+    ['neither shape', 'ex:n a ex:A; ex:p ex:x.', []],
+    ['the first shape', 'ex:n a ex:A, ex:B.', [not('NotB')]],
+    ['the second shape', 'ex:n a ex:A, ex:C.', [not('NotC')]],
+    ['both shapes', 'ex:n a ex:A, ex:B, ex:C.', [not('NotB'), not('NotC')]],
+  ])(
+    'takes two values of sh:not as a conjunction: a node with %s',
+    async (_case, nodes, results) => {
+      const shapes =
+        node('sh:not ex:NotB, ex:NotC') + 'ex:NotB sh:class ex:B. ex:NotC sh:class ex:C. ';
+      const result = await service().validate(dataset(shapes + nodes));
+      expect(result.valid).toBe(results.length === 0);
+      expect(result.errors.map((error) => `${error.code} ${error.message}`).sort()).toEqual(
+        results,
+      );
+    },
+  );
+});

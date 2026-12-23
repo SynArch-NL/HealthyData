@@ -1381,4 +1381,66 @@ describe('incremental validation is equivalent to full validation', () => {
       }
     },
   );
+
+  // Two values of a parameter that the worker checks for each value (#78), with a change of what the
+  // second value reads; past the focus node, as in the samples, but for sh:hasValue.
+  const none = () => false;
+  it.each([
+    [
+      'sh:hasValue',
+      `${A} [sh:path ex:p; sh:hasValue ex:v, ex:w].`,
+      'ex:a a ex:A; ex:p ex:v, ex:w.',
+      (t: CoreTriple) => about('a', 'p')(t) && t.object.value === EX + 'w',
+      '',
+    ],
+    [
+      'sh:equals',
+      onValueNode('sh:property [sh:path ex:p; sh:equals ex:q, ex:s]'),
+      'ex:a a ex:A; ex:r ex:b. ex:b ex:p ex:v; ex:q ex:v; ex:s ex:v.',
+      about('b', 's'),
+      '',
+    ],
+    [
+      'sh:equals on a node shape',
+      onValueNode('sh:equals ex:q, ex:s'),
+      'ex:a a ex:A; ex:r ex:b. ex:b ex:q ex:b; ex:s ex:b.',
+      about('b', 's'),
+      '',
+    ],
+    [
+      'sh:disjoint',
+      onValueNode('sh:property [sh:path ex:p; sh:disjoint ex:q, ex:s]'),
+      'ex:a a ex:A; ex:r ex:b. ex:b ex:p ex:v; ex:q ex:w.',
+      none,
+      'ex:b ex:s ex:v.',
+    ],
+    [
+      'sh:disjoint on a node shape',
+      onValueNode('sh:disjoint ex:q, ex:s'),
+      'ex:a a ex:A; ex:r ex:b. ex:b ex:q ex:w; ex:t ex:b.',
+      none,
+      'ex:b ex:s ex:b.',
+    ],
+    [
+      'sh:lessThan',
+      onValueNode('sh:property [sh:path ex:p; sh:lessThan ex:q, ex:s]'),
+      'ex:a a ex:A; ex:r ex:b. ex:b ex:p 1; ex:q 2; ex:s 2.',
+      none,
+      'ex:b ex:s 0.',
+    ],
+    [
+      'sh:lessThanOrEquals',
+      onValueNode('sh:property [sh:path ex:p; sh:lessThanOrEquals ex:q, ex:s]'),
+      'ex:a a ex:A; ex:r ex:b. ex:b ex:p 1; ex:q 1; ex:s 1; ex:t ex:x.',
+      none,
+      'ex:b ex:s 0.',
+    ],
+  ])(
+    'agrees on a change of what the second value of %s reads',
+    async (_name, shapes, data, deletes, insert) => {
+      const result = await expectSameErrors(shapes, data, deletes, insert);
+      expect(result.valid).toBe(false);
+      expect(result.errors).toHaveLength(1);
+    },
+  );
 });

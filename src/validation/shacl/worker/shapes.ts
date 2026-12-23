@@ -107,6 +107,8 @@ const SINGLE_VALUED = (
     'ignoredProperties',
     'deactivated',
     'severity',
+    'in',
+    'languageIn',
   ] satisfies ShaclCoreParameter[]
 ).map((name) => SH + name);
 /** The parameters of a property shape alone. */

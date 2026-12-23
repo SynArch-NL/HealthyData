@@ -1450,7 +1450,7 @@ describe('incremental validation is equivalent to full validation', () => {
   // the branches of sh:or, sh:xone and a qualified count shared it (#102). A full validation, one run
   // over all shapes, so missed violations and made some, also where an incremental validation, which
   // runs the shapes of each focus node on their own, did not (#76). The worker validates each visit of
-  // a shape. The cases of #102, of #76, of the report to the engine's maintainer ("upstream") and of
+  // a shape. The cases of #102, of #76, that reproduce it on the engine alone ("engine") and of
   // the review of #308, with two controls: the stored data before and the end state, which the change
   // between them reaches, and the errors that SHACL gives there, by focus node and component.
   const N = 'ex:N sh:property [sh:path ex:s; sh:minCount 1]. ';
@@ -1465,35 +1465,35 @@ describe('incremental validation is equivalent to full validation', () => {
     'ex:S a sh:NodeShape; sh:targetClass ex:A; sh:property [sh:path ex:p; sh:qualifiedValueShape [sh:property [sh:path ex:q; sh:minCount 1]]; sh:qualifiedMinCount 1].';
   it.each([
     [
-      'upstream 1a and #102 form 1: sh:or and sh:node of one shape in one shape',
+      'engine form 1a and #102 form 1: sh:or and sh:node of one shape in one shape',
       `${N} ex:S a sh:NodeShape; sh:targetNode ex:a; ${OR_OF_N}; sh:node ex:N.`,
       '',
       'ex:a ex:p ex:b.',
       ['a Node'],
     ],
     [
-      'upstream 1b: sh:node alone',
+      'engine form 1b: sh:node alone',
       `${N} ex:S a sh:NodeShape; sh:targetNode ex:a; sh:node ex:N.`,
       '',
       'ex:a ex:p ex:b.',
       ['a Node'],
     ],
     [
-      'upstream 2: sh:or and sh:node of one shape in two root shapes',
+      'engine form 2: sh:or and sh:node of one shape in two root shapes',
       `${N} ex:S1 a sh:NodeShape; sh:targetNode ex:a; ${OR_OF_N}. ex:S2 a sh:NodeShape; sh:targetNode ex:a; sh:node ex:N.`,
       '',
       'ex:a ex:p ex:b.',
       ['a Node'],
     ],
     [
-      'upstream 3: sh:or and sh:not of one shape in two root shapes',
+      'engine form 3: sh:or and sh:not of one shape in two root shapes',
       `${N} ex:S1 a sh:NodeShape; sh:targetNode ex:a; ${OR_OF_N}. ex:S2 a sh:NodeShape; sh:targetNode ex:a; sh:not ex:N.`,
       '',
       'ex:a ex:p ex:b.',
       [],
     ],
     [
-      'upstream 5: sh:xone of two shapes that share a shape',
+      'engine form 5: sh:xone of two shapes that share a shape',
       'ex:M sh:property [sh:path ex:q; sh:maxCount 9]; sh:class ex:C. ex:X1 sh:node ex:M. ex:X2 sh:node ex:M. ex:S a sh:NodeShape; sh:targetNode ex:a; sh:xone (ex:X1 ex:X2).',
       '',
       'ex:a ex:p ex:b.',
@@ -1542,7 +1542,7 @@ describe('incremental validation is equivalent to full validation', () => {
       ['n Or'],
     ],
     [
-      'a control: upstream 1a with data that conforms',
+      'a control: engine form 1a with data that conforms',
       `${N} ex:S a sh:NodeShape; sh:targetNode ex:a; ${OR_OF_N}; sh:node ex:N.`,
       '',
       'ex:a ex:p ex:b; ex:s ex:c.',

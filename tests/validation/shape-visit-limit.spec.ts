@@ -144,11 +144,37 @@ describe('the bound on the visits of shapes in one validation', () => {
     );
   });
 
-  // The engine validates the members of sh:and, sh:or and sh:xone side by side: those that it
-  // started beside the visit that ended the validation fail at their next visit, and the worker goes
-  // on.
+  // The data makes routes too (#312): ex:DeptShape and its property shape are validated at each
+  // department once for each person that reaches the shared employer, so m persons and k
+  // departments take m·(4+2k) visits: ex:PersonShape, its property shape, ex:OrgShape and its
+  // property shape for each person, and two for each department and person.
+  it('counts the visits of nested shapes over a node that many focus nodes share, once for each', async () => {
+    const shapes = `ex:PersonShape sh:targetClass ex:Person; sh:property [sh:path ex:employer; sh:node ex:OrgShape].
+      ex:OrgShape sh:property [sh:path ex:department; sh:node ex:DeptShape].
+      ex:DeptShape sh:property [sh:path ex:name; sh:datatype <http://www.w3.org/2001/XMLSchema#string>; sh:maxCount 1].`;
+    const store = parse(
+      `${shapes} ${Array.from({ length: 10 }, (_, i) => `ex:person${i} a ex:Person; ex:employer ex:org.`).join(' ')} ` +
+        Array.from(
+          { length: 7 },
+          (_, i) => `ex:org ex:department ex:d${i}. ex:d${i} ex:name "d${i}".`,
+        ).join(' '),
+    );
+    await expect(service({ SHACL_MAX_SHAPE_VISITS: '180' }).validate(store)).resolves.toMatchObject(
+      {
+        valid: true,
+      },
+    );
+    await expect(service({ SHACL_MAX_SHAPE_VISITS: '179' }).validate(store)).rejects.toMatchObject(
+      WORK_LIMIT,
+    );
+  });
+
+  // Each target takes five visits under sh:and (ex:S, ex:N twice and its property shape twice) and
+  // four under sh:or and sh:xone (ex:S, ex:N, its property shape and ex:M). With a bound of 1,001,
+  // visit 1,001 is ex:S at the next target and visit 1,002 a member of the logical shape, so the
+  // validation ends inside a branch, which the engine validates beside the others; the worker goes on.
   it('ends a validation over the bound inside the branches of a logical shape, and keeps its worker', async () => {
-    const validator = service({ SHACL_MAX_SHAPE_VISITS: '1000' });
+    const validator = service({ SHACL_MAX_SHAPE_VISITS: '1001' });
     await validator.validate(parse('ex:Warm sh:targetNode ex:warm.'));
     const worker = workerOf(validator);
     for (const parameter of ['sh:and (ex:N ex:N)', 'sh:or (ex:N ex:M)', 'sh:xone (ex:N ex:M)'])

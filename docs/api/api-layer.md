@@ -575,11 +575,15 @@ shape there again, without the results of its nested property shapes. So the vis
 routes from the targets to a shape. They double with each level of shapes that reaches the next
 level twice, as two property shapes on one path that each nest the next level's pair, or
 `sh:and` of one shape twice, and they multiply with root shapes that share a nested shape at the same
-focus nodes. Above the bound the worker ends the validation with `503` `ValidationWorkLimit` ("SHACL
+focus nodes. The data makes routes too: the nested shapes of a node that many focus nodes reach
+through a nested shape are validated once for each of them, so two levels of `sh:node` over one node
+with k values, reached from m focus nodes, take about 2·m·k visits, and a write to that node
+validates all m again ([#312](https://github.com/SynArch-NL/HealthyData/issues/312)). Above the bound the worker ends the validation with `503` `ValidationWorkLimit` ("SHACL
 shape visit limit exceeded"), and HD logs a warning that names the setting. Stores of 250,000 triples
 under three sets of shapes in use took 1.15 to 1.53 visits per triple, and an incremental validation
 of a write of about 30 triples there about 60. The default allows four per triple at the default
-triple limit, so a larger `SHACL_MAX_DATA_TRIPLES` can need a larger bound; shapes whose visits
+triple limit, so a larger `SHACL_MAX_DATA_TRIPLES` can need a larger bound, and so can nested shapes
+over shared nodes, which can take hundreds of visits per triple; shapes whose visits
 double, and keep no results, end at the default after 8 to 13 seconds. The bound counts visits,
 not results or concurrent validations: shapes whose every visit keeps a result, such as a warning
 at each level of nested property shapes, and `sh:and` of one shape twice at each level, whose

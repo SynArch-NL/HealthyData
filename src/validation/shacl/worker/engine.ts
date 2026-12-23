@@ -361,6 +361,45 @@ export function identifyContexts(
   (Context as { prototype: { id: unknown } }).prototype.id = id;
 }
 
+// The engine's context, which records each result of a validation (`result`) and the verdict of
+// each constraint (`test`).
+const context = (Context as { prototype: object }).prototype;
+function ownMethod(name: string): (this: object, ...args: unknown[]) => void {
+  const method = Object.getOwnPropertyDescriptor(context, name)?.value as unknown;
+  if (typeof method !== 'function')
+    throw new Error(`shacl-engine has changed: its Context has no ${name} method`);
+  return method as (this: object, ...args: unknown[]) => void;
+}
+const recordResult = ownMethod('result');
+const recordVerdict = ownMethod('test');
+
+/**
+ * Calls `take` before the engine records each result (#302), and the engine's own
+ * `Context.prototype.result` after it. The engine makes every result there: of a constraint, and
+ * of a nested shape, which another result holds in its details.
+ *
+ * Calls `settle` before the engine's own `Context.prototype.test` with the verdict of a constraint
+ * and the results of the nested validations that the constraint hands to it (`sh:and`, `sh:or`,
+ * `sh:xone`, `sh:not`, `sh:node`, a qualified shape, and HD's own checks of each list). When the
+ * constraint holds, the engine drops them (without `debug`, the result of a constraint that holds
+ * is not made); when it does not, its result holds them.
+ */
+export function countEachResult(
+  take: () => void,
+  settle: (holds: boolean, results: readonly EngineResult[]) => void,
+): void {
+  (context as { result: unknown }).result = function (this: object, ...args: unknown[]) {
+    take();
+    recordResult.apply(this, args);
+  };
+  (context as { test: unknown }).test = function (this: object, ...args: unknown[]) {
+    const results = (args[2] as { results?: unknown } | undefined)?.results;
+    if (Array.isArray(results) && results.length > 0)
+      settle(args[0] === true, results as EngineResult[]);
+    recordVerdict.apply(this, args);
+  };
+}
+
 /** The results of a run by the text of their context, which the engine keeps to replay them. */
 export interface ResultStore {
   has(id: string): boolean;

@@ -164,15 +164,7 @@ describe('The rules for the code of src/', () => {
   // A list without a bound is added to an array with a loop: a spread into push passes each of its
   // elements as an argument, and V8 refuses a call with more than about 125,000 (#300).
   it('a list is spread into push only with a bound', () => {
-    expectOnly(spreadsIntoPush(source), {
-      known: {
-        // The worker's results: #302 changes how the worker collects them.
-        '#302': [
-          `${SHACL}/worker/validate.ts: ...(await validator.validate({ dataset: data })).results`,
-          `${SHACL}/worker/validate.ts: ...(await validator.validate({ dataset: data, terms: targets }, [shape`,
-        ],
-      },
-    });
+    expect(spreadsIntoPush(source)).toEqual([]);
   });
 
   // The lists above show that a check sees what src/ has today; these samples, that it keeps seeing each

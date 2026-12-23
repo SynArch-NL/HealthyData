@@ -510,7 +510,7 @@ The errors of the validation layer:
 | `400` | `InvalidShapesGraph` | | The shapes are malformed or use a refused construct. |
 | `503` | `ValidationTimeout` | `false` | The engine ran longer than `SHACL_MUTATION_TIMEOUT_MS` (`SHACL_AUDIT_TIMEOUT_MS` for the audit and the subject routes). |
 | `503` | `ValidationResourceLimit` | `false` | The dataset is above `SHACL_MAX_DATA_TRIPLES`, or the worker ran out of its heap (`SHACL_WORKER_MAX_OLD_GENERATION_MB`). |
-| `503` | `ValidationWorkLimit` | `false` | The steps of the validation's paths and targets followed more edges than `SHACL_MAX_PATH_EDGES` (default 2,000,000), or it visited more shapes than `SHACL_MAX_SHAPE_VISITS` (default 1,000,000), summed over its shapes and focus nodes ([Limits of a validation](#limits-of-a-validation)). The message is `SHACL path edge limit exceeded` or `SHACL shape visit limit exceeded`. |
+| `503` | `ValidationWorkLimit` | `false` | The steps of the validation's paths and targets followed more edges than `SHACL_MAX_PATH_EDGES` (default 2,000,000), it visited more shapes than `SHACL_MAX_SHAPE_VISITS` (default 1,000,000), or it held more results than `SHACL_MAX_HELD_RESULTS` (default 400,000), summed over its shapes and focus nodes ([Limits of a validation](#limits-of-a-validation)). The message is `SHACL path edge limit exceeded`, `SHACL shape visit limit exceeded` or `SHACL result limit exceeded`. |
 | `503` | `ValidationEngineFailure` | `false`; `true` when the worker was stopped from outside by a signal | The engine failed, or its worker ended during the validation (one that ends between two validations is replaced, with a warning in HD's log). The message is fixed (`SHACL validation engine failure`); the engine's own goes to HD's log. |
 
 None of the four `503` codes is retryable: the same request against the same data and shapes takes the same time, memory and work, and a request's time starts when the worker takes it, not while it waits for the worker. The exception is a worker stopped from outside by a signal, as at shutdown or by the system's out-of-memory killer, which another worker or instance can replace; a worker that crashes would crash again. The waits of the database layer (`DatabaseUnavailable`, `LockTimeout`) are retryable; see "Error handling".
@@ -585,11 +585,38 @@ of a write of about 30 triples there about 60. The default allows four per tripl
 triple limit, so a larger `SHACL_MAX_DATA_TRIPLES` can need a larger bound, and so can nested shapes
 over shared nodes, which can take hundreds of visits per triple; shapes whose visits
 double, and keep no results, end at the default after 8 to 13 seconds. The bound counts visits,
-not results or concurrent validations: shapes whose every visit keeps a result, such as a warning
-at each level of nested property shapes, and `sh:and` of one shape twice at each level, whose
-branches the engine validates at the same time, can still exhaust the worker's heap first, which
-ends with `503` `ValidationResourceLimit`. `GET /validation/capabilities` does not report it. With incremental
-validation an instance learns the shapes from a full validation that passes, as above.
+not concurrent validations: `sh:and` of one shape twice at each level, whose branches the engine
+validates at the same time, can still exhaust the worker's heap first, which ends with `503`
+`ValidationResourceLimit`. Shapes whose every visit keeps a result, such as a warning at each level
+of nested property shapes, end at `SHACL_MAX_HELD_RESULTS` (below). `GET /validation/capabilities` does
+not report it. With incremental validation an instance learns the shapes from a full validation
+that passes, as above.
+
+`SHACL_MAX_HELD_RESULTS` (default 400,000) bounds the results that one validation holds, in the
+same places: each result of a constraint and each result nested in the details of another, such as
+those of the shape of `sh:node` or of the members of `sh:or`, summed over its shapes and focus
+nodes. It is not the size of the report, which `SHACL_MAX_REPORT_RESULTS` sets. The engine builds
+the results of every member of `sh:and`, `sh:or`, `sh:xone` and `sh:not` and of every value of a
+qualified shape, and drops them when the constraint holds, as when another member of `sh:or`
+conforms: those are given back, so a store that conforms holds none. The worker holds the others
+until the report is made, 0.7 to 1.5 KiB each, the most for a result with a value, so validations
+of a million such results ran out of the default heap
+([#302](https://github.com/SynArch-NL/HealthyData/issues/302)). Above the bound the worker ends the
+validation with `503` `ValidationWorkLimit` ("SHACL result limit exceeded"), and HD logs a warning
+that names the setting; a validation under it gives the report it gave before. A store of 250,000
+triples in which every resource violated five constraints held 218,351 results, and the default
+allows 1.8 times that. At the default, 400,000 results of 1.5 KiB take about 590 MiB: a validation
+of a million such results over 50,100 triples ends at it after about 6 seconds, where without it
+the worker ran out of its heap after about 12. The bound does not reserve the heap that the data
+takes. Beside about 250,000 triples of resources with four literal values each, the default heap
+held 450,000 such results and not 500,000; beside 250,000 triples of one predicate that each have a
+subject of their own, the heaviest data above, it held 300,000 and not 350,000. So a store near the
+triple limit in which every triple gives results can still exhaust the heap before the bound, and
+answer `503` `ValidationResourceLimit` as it did without the bound; a lower bound or a larger
+`SHACL_WORKER_MAX_OLD_GENERATION_MB` ends it at the bound. A larger `SHACL_MAX_DATA_TRIPLES` can need a lower bound, and a larger
+bound a larger `SHACL_WORKER_MAX_OLD_GENERATION_MB`. `GET /validation/capabilities` does not report
+it. With incremental validation an instance learns the shapes from a full validation that passes,
+as above.
 
 ### Legacy JSON shape adapters
 

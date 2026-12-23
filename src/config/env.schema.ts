@@ -169,6 +169,17 @@ const envSchema = z
     // SHACL_MAX_DATA_TRIPLES, or nested shapes over shared nodes, can need a larger value. Shapes
     // whose visits double, and keep no results, end at it in 8 to 13 s.
     SHACL_MAX_SHAPE_VISITS: z.coerce.number().int().min(1).default(1000000),
+    // The most results that one validation holds (#302), those nested in another's details
+    // included, summed over its shapes and focus nodes; not the size of the report, which is
+    // SHACL_MAX_REPORT_RESULTS. Above it the validation ends with 503 ValidationWorkLimit. Results
+    // that the engine drops because their constraint holds (a member of sh:or while another
+    // conforms) are given back; the worker holds the others until the report is made, 0.7 to
+    // 1.5 KiB each. A store of 250,000 triples in which every resource violated five constraints
+    // held 218,351 results; the default allows 1.8 times that, and ends a validation of a million
+    // results over 50,100 triples within the default heap. It does not reserve the heap of the
+    // data: beside 250,000 triples the default heap held 300,000 to 450,000 results, by the data.
+    // A larger SHACL_MAX_DATA_TRIPLES can need a lower value, and a larger value a larger heap.
+    SHACL_MAX_HELD_RESULTS: z.coerce.number().int().min(1).default(400000),
     // Results in one validation report, nested details included; a report with more is cut and
     // marked truncated, violations kept before warnings.
     SHACL_MAX_REPORT_RESULTS: z.coerce.number().int().min(1).max(100000).default(1000),

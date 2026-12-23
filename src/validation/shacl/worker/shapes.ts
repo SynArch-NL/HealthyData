@@ -313,7 +313,7 @@ export function checkShapes(dataset: Dataset): { quads: Quad[] } {
           fail('ignoredProperties requires IRI list members');
         if (LOGICAL.has(q.predicate.value) && members.some((t) => t.termType === 'Literal'))
           fail('Logical shape list members must be resources');
-        if (LOGICAL.has(q.predicate.value)) refs.push(...members.map((t) => t.value));
+        if (LOGICAL.has(q.predicate.value)) for (const t of members) refs.push(t.value);
       }
       if (SHAPE_REFERENCES.includes(q.predicate.value)) {
         if (q.object.termType === 'Literal') fail('Shape references must be resources');

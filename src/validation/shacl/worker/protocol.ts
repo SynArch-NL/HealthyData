@@ -33,8 +33,16 @@ export interface WorkerRequest {
    * nodes (SHACL_MAX_PATH_EDGES); above it, the worker answers `ValidationWorkLimit`.
    */
   readonly maxPathEdges: number;
+  /**
+   * The most visits of shapes in the validation, each validation of a shape at a focus node or a
+   * value node (SHACL_MAX_SHAPE_VISITS); above it, the worker answers `ValidationWorkLimit`.
+   */
+  readonly maxShapeVisits: number;
   readonly change?: StructureChange;
 }
+
+/** A limit of the work of a validation: the edges of its paths, or the visits of its shapes. */
+export type WorkLimit = 'pathEdges' | 'shapeVisits';
 
 /** The answer to a validation: its result, or why it failed. */
 export type WorkerResponse =
@@ -44,5 +52,7 @@ export type WorkerResponse =
       readonly error: {
         readonly code: 'InvalidShapesGraph' | 'ValidationWorkLimit' | 'ValidationEngineFailure';
         readonly message: string;
+        /** Of `ValidationWorkLimit`: the limit that the validation went over. */
+        readonly limit?: WorkLimit;
       };
     };

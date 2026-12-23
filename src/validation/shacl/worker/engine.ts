@@ -5,6 +5,7 @@ import { Edge as GrapoiEdge, PathList as GrapoiPathList } from 'grapoi';
 import { Validator as ShaclValidator } from 'shacl-engine';
 import engineCompareTerms from 'shacl-engine/lib/compareTerms.js';
 import Context from 'shacl-engine/lib/Context.js';
+import Shape from 'shacl-engine/lib/Shape.js';
 
 // The engine and its RDF/JS packages, typed by what the validation worker reads of them. They ship
 // no types (untyped-modules.d.ts), so these interfaces are the worker's assumptions: the README of
@@ -316,4 +317,61 @@ export function identifyContexts(
   id: (this: EngineContext, options?: { readonly shape?: EngineShape }) => string,
 ): void {
   (Context as { prototype: { id: unknown } }).prototype.id = id;
+}
+
+/** The results of a run by the text of their context, which the engine keeps to replay them. */
+export interface ResultStore {
+  has(id: string): boolean;
+  get(id: string): Iterable<EngineResult> | undefined;
+  set(id: string, results: Set<EngineResult>): unknown;
+}
+
+/** The context in which the engine validates a shape at a focus node, by its store of results. */
+export interface VisitContext {
+  /** Shared by the contexts made from it; each result goes in (`Context.prototype.result`). */
+  results: ResultStore;
+}
+
+/** A shape of the engine, by what validates its constraints at a focus node (`ShapeValidator`). */
+export interface VisitedShape {
+  readonly shapeValidator: { validate(context: VisitContext): Promise<VisitContext> };
+}
+
+// The shape of the engine, which a validation enters by `validate` wherever it reaches the shape:
+// at a target, and from sh:node, sh:property, sh:qualifiedValueShape, sh:and, sh:or, sh:xone and
+// sh:not.
+const shape = (Shape as { prototype: object }).prototype;
+if (
+  typeof Object.getOwnPropertyDescriptor(shape, 'validate')?.value !== 'function' ||
+  !Object.getOwnPropertyDescriptor(shape, 'shapeValidator')?.get
+)
+  throw new Error(
+    'shacl-engine has changed: its Shape has no validate method or shapeValidator getter',
+  );
+
+/** A store of results that keeps none: once no validation is replayed, nothing reads it. */
+const noResults: ResultStore = { has: () => false, get: () => undefined, set: () => undefined };
+
+/**
+ * Replaces how the engine enters a shape (#102), so that it validates the shape wherever a
+ * validation reaches it, and calls `visit` before each. The engine's `Shape.prototype.validate`
+ * validates a shape once for each focus node and value paths in a run, and when it reaches the
+ * shape there again, replays the results that it stored under the shape's own context. Those leave
+ * out the results of the shape's nested property shapes, stored under theirs; and the engine marks
+ * the shape before its validation ends, while it validates the branches of sh:and, sh:or, sh:xone
+ * and a qualified count side by side. So a replay could miss a violation or make one. The contexts
+ * that the shape validates in get a store that keeps no results, as nothing replays them. The
+ * worker refuses recursive shapes, so a validation reaches a shape along finitely many routes; the
+ * number of its visits can still grow exponentially with the nesting of the shapes, which `visit`
+ * bounds.
+ */
+export function validateEachVisit(visit: () => void): void {
+  (shape as { validate: unknown }).validate = async function (
+    this: VisitedShape,
+    context: VisitContext,
+  ) {
+    visit();
+    context.results = noResults;
+    return this.shapeValidator.validate(context);
+  };
 }

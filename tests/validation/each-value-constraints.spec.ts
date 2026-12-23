@@ -295,10 +295,11 @@ describe('two values of a parameter that HD checks for each value, in a validati
       expect(sorted(ours.errors.map(withoutShape))).toEqual(sorted(split.errors.map(withoutShape)));
     },
   );
-  // The engine runs the branches of sh:or and sh:xone at the same time and keeps the results of a
-  // shape that two branches share (#102). A check of HD's own that adds an entry the engine's check
-  // does not have lets one branch take those results before the shared shape has them: the branch
-  // then conforms, and an invalid node passed sh:or (review of #308).
+  // The engine runs the branches of sh:or and sh:xone at the same time, and replayed the results of
+  // a shape that two branches share until the worker validated each visit (#102). A check of HD's
+  // own that added an entry the engine's check does not have let one branch take those results
+  // before the shared shape had them: the branch then conformed, and an invalid node passed sh:or
+  // (review of #308).
   const SHARED = [
     ['disjoint', 'node', 'sh:disjoint ex:q', 'ex:q ex:n'],
     ['hasValue', 'node', 'sh:hasValue ex:other', ''],

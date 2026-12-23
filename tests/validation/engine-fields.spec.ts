@@ -29,10 +29,13 @@ import {
   type PropertyValuesContext,
   type Ptr,
   type Quad,
+  type ResultStore,
   type StepPtr,
   type Term,
   toNT,
   Validator,
+  type VisitContext,
+  type VisitedShape,
 } from '../../src/validation/shacl/worker/engine';
 import { contextId } from '../../src/validation/shacl/worker/report';
 
@@ -126,6 +129,22 @@ const CONSTRAINT_CONTEXT = {
   valueOrNode: 'object',
   test: 'function',
 } as const satisfies Record<keyof ConstraintContext, Field>;
+// What the worker's validation of a shape at each visit reads of a shape and of its context, and
+// what the engine reads of the store that it gives the context (validateEachVisit, #102).
+const VISITED_SHAPE = {
+  shapeValidator: 'object',
+} as const satisfies Record<keyof VisitedShape, Field>;
+const SHAPE_VALIDATOR = {
+  validate: 'function',
+} as const satisfies Record<keyof VisitedShape['shapeValidator'], Field>;
+const VISIT_CONTEXT = {
+  results: 'object',
+} as const satisfies Record<keyof VisitContext, Field>;
+const RESULT_STORE = {
+  has: 'function',
+  get: 'function',
+  set: 'function',
+} as const satisfies Record<keyof ResultStore, Field>;
 
 function kindOf(value: unknown): string {
   if (Array.isArray(value)) return 'array';
@@ -253,6 +272,20 @@ describe('the objects of shacl-engine', () => {
     );
     expectFields('context', contexts, CONTEXT);
     expectFields('constraint context', constraintContexts, CONSTRAINT_CONTEXT);
+    const visited = shapes as unknown as VisitedShape[];
+    expectFields('visited shape', visited, VISITED_SHAPE);
+    expectFields(
+      'shape validator',
+      visited.map((shape) => shape.shapeValidator),
+      SHAPE_VALIDATOR,
+    );
+    const visitContexts = contexts as unknown as VisitContext[];
+    expectFields('visit context', visitContexts, VISIT_CONTEXT);
+    expectFields(
+      'result store',
+      visitContexts.map((context) => context.results),
+      RESULT_STORE,
+    );
     expectFields(
       // A literal, which has all four.
       'literal',

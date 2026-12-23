@@ -1,6 +1,7 @@
 import type { ChildProcess } from 'node:child_process';
+import { Logger } from '@nestjs/common';
 import { Parser, type Term as N3Term } from 'n3';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 
 import type { DatabaseService } from '../../src/infrastructure/db/database.service';
 import type { CoreDatasetRepository, CoreTriple } from '../../src/validation/shacl/core-dataset';
@@ -120,6 +121,7 @@ describe('the dataset of a pointer', () => {
           focus: undefined,
           maxResults: 1000,
           maxPathEdges: Number.MAX_SAFE_INTEGER,
+          maxShapeVisits: Number.MAX_SAFE_INTEGER,
         },
         (answer) => (response = answer),
       );
@@ -175,7 +177,12 @@ describe('the bound on the edges that the paths of one validation follow', () =>
       valid: true,
     });
     const worker = workerOf(validator);
+    const warn = vi.spyOn(Logger.prototype, 'warn');
     await expect(validator.validate([...shape, ...items(101)])).rejects.toMatchObject(WORK_LIMIT);
+    expect(warn).toHaveBeenCalledWith(
+      'SHACL validation exceeded its path edge limit of 100 (SHACL_MAX_PATH_EDGES); the worker ended it',
+    );
+    warn.mockRestore();
     // The worker ends the validation itself and goes on: the next starts from its own bound, and
     // compiles the shape again, as after any validation that ends with an error.
     await expect(validator.validate([...shape, ...items(96)])).rejects.toMatchObject(WORK_LIMIT);

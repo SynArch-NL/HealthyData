@@ -121,10 +121,10 @@ function markOf(step: PathStep, paths: readonly GraphPath[]): Term {
  *
  * The step makes a path for each path of the pointer, for a zero-or-more step, and for each node
  * that a walk reaches first: the path of the pointer it starts from, an edge of the mark from that
- * node to itself, and the edge that reached the node. The engine tells validations apart by the
- * paths of their value (`contextId` in report.ts), and replays the results of a validation it has
- * made only in part (#102). So these paths let two validations share one only where grapoi's paths
- * would too, and their length does not grow with the route.
+ * node to itself, and the edge that reached the node. So two validations share a path only where
+ * grapoi's paths would too, which mattered while the engine replayed the results of a validation by
+ * the paths of its value (#102), and the length of a path does not grow with the route: a result
+ * keeps the paths of its value, and the engine makes a text of them (`contextId` in report.ts).
  *
  * Every step counts the edges it follows against the bound of the validation (`beginPaths`): a
  * repetition step each edge of its walk, any other step each path it makes.

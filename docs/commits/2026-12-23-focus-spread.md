@@ -2,7 +2,7 @@
 
 ## Summary
 
-Issue [#300](https://github.com/SynArch-NL/HealthyData/issues/300). With `SHACL_INCREMENTAL_VALIDATION=true`, `affectedFocusNodes` (`src/validation/shacl/core-incremental.ts`) added the focus nodes of each read pattern with `focus.push(...frontier)`. A spread passes each element of the list as an argument of the call, and V8 refuses a call with more than about 125,000 arguments with `RangeError: Maximum call stack size exceeded`. A write whose change reached that many focus nodes, from its own triples or from a step over the stored data, answered `500` in incremental validation, where a full validation of the same write passed. The focus nodes are now added with a loop.
+Issue [#300](https://github.com/SynArch-NL/HealthyData/issues/300). With `SHACL_INCREMENTAL_VALIDATION=true`, `affectedFocusNodes` (`src/validation/shacl/core-incremental.ts`) added the focus nodes of each read pattern with `focus.push(...frontier)`. A spread passes each element of the list as an argument of the call, and V8 refuses a call with more than about 125,000 arguments, at Node's default stack size, with `RangeError: Maximum call stack size exceeded`. A write whose change reached that many focus nodes, from its own triples or from a step over the stored data, answered `500` in incremental validation, where a full validation of the same write passed. The focus nodes are now added with a loop.
 
 The other spreads into `push` in `src/` whose list has no bound below that limit are changed the same way, and `tests/source-rules.spec.ts` now lists the spreads into `push` in `src/`, so that a new one fails until it is listed with its bound.
 
@@ -20,7 +20,12 @@ The other spreads into `push` in `src/` whose list has no bound below that limit
 
 - Both tests of `tests/validation/affected-focus-nodes.spec.ts` fail on the base of this branch (`130ce51`) with `RangeError: Maximum call stack size exceeded` at the spread in `affectedFocusNodes`, and pass with the change.
 - With the four files of `src/` as on the base, the new rule of `tests/source-rules.spec.ts` fails with the four spreads as new violations; with the change it passes.
-- The independent review follows on the pull request.
+- **The independent review:** one reviewer for all lenses, as the change is small; I checked each finding against the code. No security finding.
+  - **One P2, fixed.** The row in AGENTS.md's Rules table did not name its known gap: the two spreads of `worker/validate.ts`, which stay until #302.
+  - **Two P3s:**
+    - "about 125,000 arguments" holds at Node's default stack size; the worker's larger stack allows about 499,000. The row and this note now say so.
+    - Issue #300 excluded the worker's spreads "that #293 changes", and #293 was closed. The exception moves to #302, as recorded there.
+  - **Seen and left:** `spreadsIntoPush` does not see `push.apply`, `push.call`, `a['push'](...)`, or spreads into `unshift`, `splice` or `Math.max`. None is in `src/`, and the issue asks for `push`.
 
 ## Remarks
 

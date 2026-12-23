@@ -244,4 +244,30 @@ describe('The validation routes report what does not conform', () => {
       ]);
     });
   });
+
+  // #206: list triples stored on the predicate that a path names do not make that path a list: the
+  // route refuses the path and names it.
+  it('POST /validation/subjects/:id refuses a path that carries stored list triples', async () => {
+    const [subject] = await store([
+      t(`${EX}s`, `${RDF}type`, iri(`${EX}T`)),
+      t(`${EX}status`, `${RDF}first`, iri(`${EX}a`)),
+      t(`${EX}status`, `${RDF}rest`, iri(`${RDF}nil`)),
+    ]);
+    const response = await app.inject({
+      method: 'POST',
+      url: `/validation/subjects/${subject!.subjectValueListId}`,
+      payload: {
+        shape: {
+          id: `${EX}shapes/S`,
+          targetClass: `${EX}T`,
+          properties: [{ path: `${EX}status`, minCount: 1 }],
+        },
+      },
+    });
+    expect(response.statusCode, response.body).toBe(400);
+    expect(response.json()).toMatchObject({
+      code: 'InvalidShapesGraph',
+      message: expect.stringContaining(`The path ${EX}status carries stored rdf:first`),
+    });
+  });
 });

@@ -58,3 +58,13 @@ Now the analysis collects each shape once per node that it applies at, and count
 
   It also found that the index of the shape triples by predicate costs about three times the reading on `main`, a few hundred milliseconds at the default limit; that stays as it is.
 - **The API contract.** The new reason appears in `GET /validation/capabilities` under `storedShapes.reason` and in the log line of a fallback. `docs/api/api-layer.md` now names it among the reasons; no field changes.
+
+## Merge of main
+
+`main` was merged into this branch after #264 (pull request #304), which changed `walkList` in `src/validation/shacl/rdf-list.ts` too.
+
+- **What conflicted:** the comment of `walkList` and the lines after its literal check. #264 checks for a literal before `rdf:nil`, so that only the IRI `rdf:nil` ends a list. This branch keys `walked` by `graph.key` when the graph has one.
+- **How it was resolved:** the walk keeps both. It checks for a literal first, then for the IRI `rdf:nil`, then keys the node by `graph.key`, or else by its value. The comment says both.
+- **Without a conflict, but adapted:** the tests that #264 added to `tests/validation/rdf-list.spec.ts` give the nodes of `shapeNodes` to a helper that took a `Set`. On this branch `shapeNodes` returns a `ValueSet`, which is iterable, so that helper takes an `Iterable<string>`, as the helper of the tests above it already does.
+- **Checks afterwards:** the full check, below. The tests of both sides pass: the literal spelled like `rdf:nil` in `tests/validation/rdf-list.spec.ts` and `tests/validation/shape-refusals.spec.ts`, and the key tests of `tests/validation/read-analysis-bound.spec.ts`.
+

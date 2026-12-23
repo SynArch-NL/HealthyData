@@ -107,15 +107,25 @@ describe('the walk of an RDF list', () => {
     });
   });
 
-  it('ends at a literal in place of a node, and at a literal that spells rdf:nil as at rdf:nil', () => {
+  it('ends at a literal in place of a node, also at a literal that spells rdf:nil', () => {
     expect(walk('ex:l1 rdf:first ex:a; rdf:rest "ex:l2".')).toMatchObject({
       nodes: ['l1'],
       end: { at: 'literal' },
       defect: { kind: 'literal', term: { type: 'literal', value: 'ex:l2' } },
     });
-    expect(
-      walk('ex:l1 rdf:first ex:a; rdf:rest "http://www.w3.org/1999/02/22-rdf-syntax-ns#nil".'),
-    ).toMatchObject({ nodes: ['l1'], end: { at: 'nil' }, defect: undefined });
+    // Only the IRI rdf:nil ends a list (#264).
+    const nil = { type: 'literal', value: RDF_NIL };
+    expect(walk(`ex:l1 rdf:first ex:a; rdf:rest "${RDF_NIL}".`)).toMatchObject({
+      nodes: ['l1'],
+      end: { at: 'literal', term: nil },
+      defect: { kind: 'literal', term: nil },
+      members: ['a'],
+    });
+    const head = walkList<CoreTerm>({ type: 'literal', value: RDF_NIL }, graphOf([]));
+    expect(head).toEqual({
+      nodes: [],
+      end: { at: 'literal', term: { type: 'literal', value: RDF_NIL } },
+    });
   });
 
   it('ends at a cycle, and reports the first malformed node before it', () => {
@@ -244,5 +254,67 @@ describe('the callers of the walk', () => {
     expect(names(shapeStructure(path))).toEqual(['l1']);
     expect(names(shapeNodes(path))).toEqual(['S', 'l1']);
     expect(analyzeShapes(path)).toMatchObject({ incremental: false, reason: 'malformed RDF list' });
+  });
+});
+
+describe('a list that ends in a literal spelled like rdf:nil', () => {
+  // Only the IRI rdf:nil ends a list: the engine does not take a literal of that spelling for it, so
+  // each caller of the walk treats the list as one that ends at a literal (#264).
+  const LIST = `ex:l1 rdf:first ex:A; rdf:rest ex:l2. ex:l2 rdf:first ex:B; rdf:rest "${RDF_NIL}".`;
+  const quad = (t: CoreTriple) => {
+    const term = (c: CoreTerm): Term =>
+      c.type === 'iri'
+        ? factory.namedNode(c.value)
+        : factory.literal(c.value, factory.namedNode(c.datatype!));
+    return factory.quad(term(t.subject), term(t.predicate), term(t.object));
+  };
+  const checked = (list: readonly CoreTriple[]) => () =>
+    checkShapes(factory.dataset(list.map(quad)));
+  const names = (found: Iterable<string>) =>
+    [...found].map((node) => local({ value: node })).sort();
+  const shapes = (parameter: string) =>
+    triples(`ex:S sh:targetNode ex:x; sh:${parameter} ex:l1. ${LIST}`);
+
+  it('is refused by the shape check of the worker as a malformed list', () => {
+    for (const parameter of ['in', 'or'])
+      expect(checked(shapes(parameter)), parameter).toThrow(
+        new Error(`Malformed RDF list at the literal ${RDF_NIL}`),
+      );
+  });
+
+  it('ends the read analysis as a malformed list, as a list of shapes and as a path', () => {
+    for (const parameter of ['or', 'path'])
+      expect(analyzeShapes(shapes(parameter)), parameter).toMatchObject({
+        incremental: false,
+        reason: 'malformed RDF list',
+      });
+    const alternative = triples(
+      `ex:S sh:targetNode ex:x; sh:path ex:p. ex:p sh:alternativePath ex:l1. ${LIST}`,
+    );
+    expect(analyzeShapes(alternative)).toMatchObject({
+      incremental: false,
+      reason: 'malformed RDF list',
+    });
+  });
+
+  it('ends the read analysis as a malformed list when the literal stands in for the whole list', () => {
+    const nil = `"${RDF_NIL}"`;
+    for (const shape of [
+      `ex:S sh:targetNode ex:x; sh:or ${nil}.`,
+      `ex:S sh:targetNode ex:x; sh:path ex:p. ex:p sh:alternativePath ${nil}.`,
+    ])
+      expect(analyzeShapes(triples(shape)), shape).toMatchObject({
+        incremental: false,
+        reason: 'malformed RDF list',
+      });
+  });
+
+  it('gives shapeNodes the nodes of the list up to the literal, as the structure of the worker', () => {
+    for (const parameter of ['in', 'or', 'path']) {
+      const all = shapes(parameter);
+      expect(names(shapeStructure(all)), parameter).toEqual(['l1', 'l2']);
+      const members = parameter === 'or' ? ['A', 'B'] : [];
+      expect(names(shapeNodes(all)), parameter).toEqual([...members, 'S', 'l1', 'l2'].sort());
+    }
   });
 });

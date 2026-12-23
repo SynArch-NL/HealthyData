@@ -96,7 +96,7 @@ export class ShapeRepository implements ShapeCatalog {
         executor,
       ))
         values.set(value.valueListId, value);
-      propertyTriples.push(...listTriples);
+      for (const triple of listTriples) propertyTriples.push(triple);
       for (const triple of listTriples)
         if (
           valueIri(values.get(triple.predicateValueListId)) === RDF_REST &&

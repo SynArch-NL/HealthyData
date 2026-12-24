@@ -47,7 +47,8 @@ What a shape reads from the node that it applies at is the same at every node. N
 
   The longest time of the structures measured goes from 2.5 s to 1.5 s, and the most heap from 378 to 388 MB. A structure whose cost was mostly repeated triples or nesting now gets further before it gives up, and takes more than it did, within those maxima.
 - **The independent review:** two reviewers (correctness and the cost on the main thread; tests and documentation). I checked each finding against the code.
-  - **No finding on the model.** 120,000 more random sets of shapes gave no difference from `main`.
+  - **After the fixes and the merge,** another reviewer tried to refute each finding below, and none was refuted; the fixes do what they say, and the merge lost nothing of either side. A security reviewer had no finding on the analysis.
+  - **No finding on the model.** 120,000 more random sets of shapes gave no difference from `main`, and 270,000 on the merge.
   - **One P2 that this change made reachable, fixed first in #319.** Incremental validation followed each read pattern on its own and read the same nodes again for each. Under the first schema, which this change lets validate incrementally, a write then took minutes. With #319 a write of one triple takes about 0.2 s under it, against 1.9 s for the full validation before.
   - **Two P2s in the texts, fixed:** the depth at which nested property shapes reach the bound was that of shapes that share one path; and the story of the set that passed its largest size (#310) was told as if it still held.
   - **Four P3s, fixed:**
@@ -56,7 +57,7 @@ What a shape reads from the node that it applies at is the same at every node. N
     - the count of a shape's triples has a test again;
     - two comments in the tests.
 
-- **The merge of `main`,** with #315 to #317, #320 and #321, had one conflict, in `docs/architecture/incremental-validation.md` under "Evidence": two neighbouring items, of which this branch changed the first and #320 the second. Each is kept as its branch changed it. No code conflicted. Checked on the merge: @@MERGE@@
+- **The merge of `main`,** with #315 to #317, #320 and #321, had one conflict, in `docs/architecture/incremental-validation.md` under "Evidence": two neighbouring items, of which this branch changed the first and #320 the second. Each is kept as its branch changed it. No code conflicted. On the merge every check passes, `npm test` with 2,457 tests in 133 files, and `npm run check:mutations` rejects 16 of 16. Under the first schema, through `POST /triples/batch`, a write of one triple takes 0.15 s against 1.9 s for the full validation before, and one of 10,000 triples 2.5 s against 4.4 s.
 
 ## Remarks
 

@@ -103,9 +103,6 @@ const SHAPES = [
   'ex:S32 a sh:NodeShape; sh:targetObjectsOf ex:r; sh:nodeKind sh:IRI.',
   'ex:S33 a sh:NodeShape; sh:targetObjectsOf ex:q; sh:maxInclusive 1.',
   'ex:S34 a sh:NodeShape; sh:targetNode "https://incremental.test/n1"; sh:property [sh:path [sh:inversePath ex:p]; sh:maxCount 1].',
-  // Target nodes that a change can leave without a triple (#74): one that needs none, one that needs one.
-  'ex:S35 a sh:NodeShape; sh:targetNode ex:n1; sh:property [sh:path ex:s; sh:maxCount 1].',
-  'ex:S36 a sh:NodeShape; sh:targetNode ex:n2; sh:property [sh:path ex:r; sh:minCount 1].',
 ];
 const NODES = ['n0', 'n1', 'n2', 'n3', 'n4', 'n5'].map((name) => EX + name);
 const CLASSES = ['A', 'B', 'C', 'D'].map((name) => EX + name);
@@ -1105,7 +1102,7 @@ describe('incremental validation is equivalent to full validation', () => {
       insert: 'ex:a a ex:A.',
       valid: false,
     },
-    // ex:a keeps a triple: one whose triples are all deleted is #74.
+    // ex:a keeps a triple; the cases of #74 above are of a node that keeps none.
     targetNode: {
       shapes: 'ex:S sh:targetNode ex:a; sh:property [sh:path ex:p; sh:minCount 1].',
       data: 'ex:a ex:p ex:x; ex:q ex:y.',

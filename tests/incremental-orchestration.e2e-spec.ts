@@ -253,6 +253,60 @@ describe('Incremental validation decides against the stored shapes', () => {
     expect((await app!.inject({ url: `/triples/${last}` })).statusCode).toBe(200);
   });
 
+  // An instance keeps every triple of a class with rdfs:subClassOf among its shapes, also those that
+  // decide no shape. The fingerprint leaves those out, so when another instance deletes one, the first
+  // keeps it: what it keeps is not the data of a target node that has lost its last triple (#74).
+  const inScheme = [
+    triple('S', RDF + 'type', iri(SH + 'NodeShape')),
+    triple('S', SH + 'targetNode', node('scheme')),
+    triple('S', SH + 'property', node('P')),
+    triple('P', SH + 'path', node('members')),
+    triple('members', SH + 'inversePath', node('inScheme')),
+    triple('D', RDFS + 'subClassOf', node('B')),
+  ];
+  it.each([
+    [
+      'refuses the deletion of the last member of a scheme that needs one',
+      [triple('P', SH + 'minCount', literal('1', XSD + 'integer'))],
+      [triple('D', 'inScheme', node('scheme'))],
+      [triple('d', 'inScheme', node('scheme'))],
+      400,
+    ],
+    [
+      'accepts the deletion of the last member of a scheme whose members need something',
+      [
+        triple('P', SH + 'node', node('Used')),
+        triple('Used', SH + 'property', node('Q')),
+        triple('Q', SH + 'path', node('users')),
+        triple('users', SH + 'inversePath', node('uses')),
+        triple('Q', SH + 'minCount', literal('1', XSD + 'integer')),
+      ],
+      [triple('D', 'inScheme', node('scheme')), triple('u', 'uses', node('D'))],
+      [triple('d', 'inScheme', node('scheme')), triple('u', 'uses', node('d'))],
+      200,
+    ],
+  ])(
+    '%s, after another instance deleted a member that is a class',
+    async (_name, constraint, ofClass, last, status) => {
+      const [first, second] = apps;
+      const created = await write(first!, [...inScheme, ...constraint, ...ofClass, ...last]);
+      expect(created.statusCode, created.body).toBe(201);
+      const ids: string[] = created
+        .json()
+        .items.map((item: { triple: { tripleId: string } }) => item.triple.tripleId);
+      const audit = (app: NestFastifyApplication) =>
+        app.inject({ method: 'POST', url: '/validation/dataset' });
+      for (const app of apps) expect((await audit(app)).json().valid).toBe(true);
+
+      const lasts = ids.slice(-last.length);
+      const deleted = await remove(second!, ids.slice(-last.length - ofClass.length, -last.length));
+      expect(deleted.statusCode, deleted.body).toBe(200);
+      const answer = await remove(first!, lasts);
+      expect(answer.statusCode, answer.body).toBe(status);
+      expect((await audit(second!)).json().valid).toBe(true);
+    },
+  );
+
   // The fingerprint of the stored shapes is their count and highest ID. A refused write leaves a state
   // that is never committed, and a later committed state can share its fingerprint: here one subclass
   // fewer, under the same highest ID. An instance keeps the shapes of a write only once it has

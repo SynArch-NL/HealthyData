@@ -46,7 +46,7 @@ describe('the ids in the path of a route', () => {
     });
 
   it.each(ROUTES)(
-    '%s %s answers 400 for an id that PostgreSQL would refuse, without asking it',
+    '%s %s answers 400 for a value that is no database id, without asking PostgreSQL',
     async (method, url, name) => {
       const query = vi.spyOn(db, 'query');
       const transaction = vi.spyOn(db, 'transaction');

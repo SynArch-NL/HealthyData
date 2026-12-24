@@ -1,8 +1,9 @@
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 
-import { ROUTE_ARGS_METADATA } from '@nestjs/common/constants';
+import { PATH_METADATA, ROUTE_ARGS_METADATA } from '@nestjs/common/constants';
 import { RouteParamtypes } from '@nestjs/common/enums/route-paramtypes.enum';
+import { MetadataScanner } from '@nestjs/core';
 import { defaultMetadataStorage } from 'class-transformer/cjs/storage';
 import { getMetadataStorage } from 'class-validator';
 import { describe, expect, it } from 'vitest';
@@ -130,22 +131,33 @@ describe('DTO validation metadata', () => {
   });
 
   it('checks every parameter of a path with DatabaseIdPipe', () => {
-    // The ids of a path are no DTO fields, so the ValidationPipe passes them as they are (#67).
-    const parameters = collectControllers(AppModule.forRoot()).flatMap((controller) =>
-      Object.getOwnPropertyNames(controller.prototype).flatMap((handler) => {
+    // The ids of a path are no DTO fields, so the ValidationPipe passes them as they are (#67). A
+    // parameter counts by the path of its route, however the handler reads it.
+    const scanner = new MetadataScanner();
+    const parameters = collectControllers(AppModule.forRoot()).flatMap((controller) => {
+      const prototype = controller.prototype as Record<string, () => unknown>;
+      return scanner.getAllMethodNames(prototype).flatMap((handler) => {
+        const paths = [controller, prototype[handler]!].flatMap(
+          (target) => (Reflect.getMetadata(PATH_METADATA, target) ?? []) as string | string[],
+        );
         const routeArguments = (Reflect.getMetadata(ROUTE_ARGS_METADATA, controller, handler) ??
           {}) as Record<string, { data?: string; pipes: unknown[] }>;
-        return Object.entries(routeArguments)
+        const checked = Object.entries(routeArguments)
           .filter(([key]) => key.startsWith(`${RouteParamtypes.PARAM}:`))
-          .map(([, { data, pipes }]) => ({ name: `${controller.name}.${handler} ${data}`, pipes }));
-      }),
-    );
+          .filter(([, { pipes }]) => pipes.includes(DatabaseIdPipe))
+          .map(([, { data }]) => data);
+        return paths
+          .flatMap((path) => [...path.matchAll(/:(\w+)/g)].map(([, name]) => name!))
+          .map((name) => ({
+            name: `${controller.name}.${handler} ${name}`,
+            checked: checked.includes(name),
+          }));
+      });
+    });
     expect(parameters.map(({ name }) => name)).toContain(
       'TriplesController.getTripleById tripleId',
     );
-    expect(
-      parameters.filter(({ pipes }) => !pipes.includes(DatabaseIdPipe)).map(({ name }) => name),
-    ).toEqual([]);
+    expect(parameters.filter(({ checked }) => !checked)).toEqual([]);
   });
 });
 

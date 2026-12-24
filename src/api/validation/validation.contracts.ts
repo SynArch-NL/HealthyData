@@ -546,7 +546,7 @@ export class StoredShapesResponseDto {
   @ApiProperty({
     enum: ['incremental', 'full', 'unknown'],
     description:
-      'As this instance last read the stored shapes. incremental: a write that does not touch the shapes validates only what it can affect. full: every write validates in full. unknown: this instance has not read the shapes since it started or since they last changed.',
+      'As this instance last read the stored shapes. incremental: a write that does not touch the shapes validates only what it can affect, unless that takes longer to read than a full validation or leads to a literal that cannot be looked up. full: every write validates in full. unknown: this instance has not read the shapes since it started or since they last changed.',
   })
   validation!: 'incremental' | 'full' | 'unknown';
 

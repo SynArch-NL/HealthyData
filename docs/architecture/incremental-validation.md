@@ -131,7 +131,7 @@ Random cases rarely build the structure that some reads need, so separate tests 
 
 ## Measured
 
-On a dataset of 147,201 triples (WebArchi models), both as a build:
+On a dataset of 147,201 triples (a consumer's models), both as a build:
 
 | Operation | without | with |
 | --- | ---: | ---: |

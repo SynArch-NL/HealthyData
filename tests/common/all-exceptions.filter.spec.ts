@@ -370,6 +370,13 @@ describe('AllExceptionsFilter', () => {
           `Refused request ${status} on POST /write: ${code}`,
         ]);
       }
+      // A route that does not exist has no pattern: the line names its path (#104).
+      warnSpy.mockClear();
+      const unmatched = { method: 'POST', url: '/nowhere?FAKE=1', headers: json } as const;
+      expect((await app.inject({ ...unmatched, payload: '' })).statusCode).toBe(400);
+      expect(warnSpy.mock.calls.map(([line]) => String(line))).toEqual([
+        'Refused request 400 on POST /nowhere: FST_ERR_CTP_EMPTY_JSON_BODY',
+      ]);
     } finally {
       await app.close();
     }

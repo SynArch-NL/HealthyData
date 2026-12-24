@@ -465,4 +465,13 @@ describe('the audit line of a write that fails before the guard', () => {
     );
     expect(requests()).toEqual([]);
   });
+
+  // The caller still gets its own path back (#104).
+  it('names a route that does not exist without the query string in the refusal', async () => {
+    const { refusals } = await start();
+    const refused = await post('/nowhere?subject=urn:patient:42', {}, '{}');
+    expect(refused.statusCode).toBe(401);
+    expect(refused.json().path).toBe('/nowhere?subject=urn:patient:42');
+    expect(refusals()).toEqual([expect.objectContaining({ route: '/nowhere', status: 401 })]);
+  });
 });

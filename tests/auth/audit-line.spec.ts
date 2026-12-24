@@ -54,4 +54,15 @@ describe('audit lines', () => {
     expect(auditRoute(matched)).toBe('/triples/:id');
     expect(auditRoute(unmatched)).toBe(`/${'a'.repeat(AUDIT_TEXT_MAX_LENGTH - 1)}…[truncated]`);
   });
+
+  it.each([
+    ['/nowhere?subject=urn:patient:42', '/nowhere'],
+    ['/nowhere?a=1?b=2#c', '/nowhere'],
+    ['/nowhere#urn:patient:42', '/nowhere'],
+    ['/nowhere%3Fa/b', '/nowhere%3Fa/b'],
+    ['?subject=urn:patient:42', ''],
+    [`/nowhere?${'a'.repeat(1000)}`, '/nowhere'],
+  ])('names the path of %s, which matches no route, without its query string', (url, path) => {
+    expect(auditRoute({ routeOptions: {}, url } as unknown as FastifyRequest)).toBe(path);
+  });
 });

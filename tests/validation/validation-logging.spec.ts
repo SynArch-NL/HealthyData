@@ -77,6 +77,41 @@ describe('the log of the validation layer', () => {
     expect(logged('debug', FALLBACK)).toEqual([unbounded]);
   });
 
+  // Shapes of nine levels, each with two properties that lead to the next, and a node that has all of
+  // them, at itself: 20 triples of data that lead along 1,022 ways. Reading along each takes longer than
+  // reading the store, so the write is validated in full, and as strictly (#319).
+  it('validates a write in full when what it can affect takes more reads than the whole store', async () => {
+    const { write, logged } = storeWithLog(true);
+    const levels = [...Array(9).keys()];
+    const both = levels.flatMap((level) => [`${level}a`, `${level}b`]);
+    await write([
+      t('N0', SH + 'targetClass', 'A'),
+      ...both.flatMap((name) => {
+        const level = Number(name[0]);
+        return [
+          t(`N${level}`, SH + 'property', `P${name}`),
+          t(`P${name}`, SH + 'path', `p${name}`),
+          level < 8
+            ? t(`P${name}`, SH + 'node', `N${level + 1}`)
+            : t(`P${name}`, SH + 'class', 'B'),
+        ];
+      }),
+    ]);
+    await write([
+      t('x', RDF_TYPE, 'A'),
+      t('x', RDF_TYPE, 'B'),
+      ...both.map((name) => t('x', `p${name}`, 'x')),
+    ]);
+    const costly =
+      'SHACL validation of a write falls back to a full validation: what the change can affect takes more reads than the whole dataset';
+    expect(logged('log', FALLBACK).at(-1)).toBe(costly);
+    await expect(write([t('x', 'p8a', 'no B')])).rejects.toMatchObject({ status: 400 });
+    expect(logged('debug', FALLBACK)).toEqual([costly]);
+    // A node that the shapes do not lead along so many ways is validated on its own.
+    await write([t('y', RDF_TYPE, 'A'), t('y', 'p0a', 'z')]);
+    expect(logged('debug', FALLBACK)).toEqual([costly]);
+  });
+
   // A class hierarchy decides what the shapes target, so a change of it validates in full. Its commit
   // changes the fingerprint that its dry run read: both name the change, not the fingerprint.
   it('logs the fallback of a transaction that touches the shapes once, for its dry run and its commit', async () => {

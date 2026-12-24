@@ -20,8 +20,10 @@ import {
 } from './core-dataset';
 import {
   affectedFocusNodes,
+  CostlyChange,
   focusSubgraph,
   plannedReader,
+  ReadBudget,
   UnreadableNode,
   type DatasetChange,
 } from './core-incremental';
@@ -232,11 +234,13 @@ export class CoreValidationService implements OnModuleDestroy {
       throw validationUnavailable('ValidationResourceLimit', 'SHACL dataset triple limit exceeded');
     const stored = this.datasets.reader(executor);
     const reader = planned ? plannedReader(stored, change) : stored;
+    const budget = new ReadBudget(count);
     let focus: CoreTerm[], subgraph: CoreTriple[];
     try {
-      focus = await affectedFocusNodes(shapes.model, change, reader);
-      subgraph = focus.length === 0 ? [] : await focusSubgraph(shapes.model, focus, reader);
+      focus = await affectedFocusNodes(shapes.model, change, reader, budget);
+      subgraph = focus.length === 0 ? [] : await focusSubgraph(shapes.model, focus, reader, budget);
     } catch (error) {
+      if (error instanceof CostlyChange) return fallback(COSTLY);
       // A literal that the store cannot be asked for: a full validation needs no lookup.
       if (!(error instanceof UnreadableNode)) throw error;
       return fallback(UNREADABLE);
@@ -700,6 +704,7 @@ export interface StoredShapesCapability {
 const NOT_KNOWN = 'the shapes are not known yet';
 const CHANGED = 'the stored shapes have changed since they were read';
 const UNREADABLE = 'a literal node cannot be looked up by its stored form';
+const COSTLY = 'what the change can affect takes more reads than the whole dataset';
 
 /**
  * Why a change is validated in full under the known shapes, or nothing when it need not be. A

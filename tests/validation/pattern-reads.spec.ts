@@ -3,10 +3,12 @@ import { describe, expect, it } from 'vitest';
 import type { CoreTerm, CoreTriple } from '../../src/validation/shacl/core-dataset';
 import {
   affectedFocusNodes,
+  CostlyChange,
   type DatasetChange,
   focusSubgraph,
   type GraphReader,
   isIri,
+  ReadBudget,
   termKey,
   uniqueTerms,
 } from '../../src/validation/shacl/core-incremental';
@@ -253,6 +255,16 @@ describe('the reads of incremental validation', () => {
     const one = await reads(leaf.slice(0, 1));
     expect(one).toEqual({ focus: keys([iri('focus'), iri('leaf')]), reads: 2 });
     expect(await reads(leaf)).toEqual(one);
+    // Two nodes, in another order for each property.
+    const text = literal('text');
+    expect(
+      await reads([
+        triple('leaf', 'l0', text),
+        triple('leaf 2', 'l0', text),
+        triple('leaf 2', 'l1', text),
+        triple('leaf', 'l1', text),
+      ]),
+    ).toEqual({ focus: keys(['focus', 'leaf', 'focus 2', 'leaf 2'].map(iri)), reads: 2 });
     // Properties of other nodes lead elsewhere, so they are walked back on their own.
     expect(await reads([...leaf, triple('leaf 2', 'l0', literal('text'))])).toEqual({
       focus: keys(['focus', 'leaf', 'focus 2', 'leaf 2'].map(iri)),
@@ -260,7 +272,156 @@ describe('the reads of incremental validation', () => {
     });
   });
 
-  it('go by trees that are made once for the shapes', async () => {
+  // The walk back from a triple goes to the objects of a node where the pattern steps to its subjects,
+  // and a triple that is read by its object starts at that object: one read each as well.
+  it('take one read back for all patterns that read the triples of the same nodes', async () => {
+    const properties = Array.from({ length: 50 }, (_, index) => `l${index}`);
+    const dataset: CoreTriple[] = [
+      { id: '1', subject: iri('leaf'), predicate: iri('of'), object: iri('focus') },
+      { id: '2', subject: iri('other'), predicate: iri('ref'), object: iri('leaf') },
+      ...properties.map((property, index) => ({
+        id: `l${index}`,
+        subject: iri('leaf'),
+        predicate: iri(property),
+        object: literal('text'),
+      })),
+    ];
+    const { reader, counted } = readerOf(dataset);
+    const focus = await affectedFocusNodes(
+      model([
+        ...properties.map((property) => ({
+          steps: [step('of', true)],
+          predicate: `urn:example:${property}`,
+          inverse: false,
+        })),
+        { steps: [step('of', true)], predicate: 'urn:example:ref', inverse: true },
+      ]),
+      { deleted: [], inserted: dataset.slice(1) },
+      reader,
+    );
+    expect(keys(focus)).toEqual(keys([iri('focus')]));
+    expect(counted.reads).toBe(1);
+  });
+
+  // The nodes that a walk starts from are told apart by their numbers, in the order of the change: the
+  // nodes 1 and 2 of one predicate are not the node 12 of another.
+  it('walk back from the changed nodes of each predicate', async () => {
+    const nodes = Array.from({ length: 13 }, (_, index) => iri(`node ${index}`));
+    const changed = (predicate: string, indexes: number[]): CoreTriple[] =>
+      indexes.map((index) => ({
+        id: `${predicate} ${index}`,
+        subject: nodes[index]!,
+        predicate: iri(predicate),
+        object: literal('text'),
+      }));
+    const dataset = nodes.map((node, index) => ({
+      id: String(index),
+      subject: iri(`focus ${index}`),
+      predicate: iri('p'),
+      object: node,
+    }));
+    const pattern = (predicate: string, to: string) => ({
+      steps: [step(to)],
+      predicate: `urn:example:${predicate}`,
+      inverse: false,
+    });
+    const focus = await affectedFocusNodes(
+      model([pattern('all', 'nowhere'), pattern('some', 'p'), pattern('last', 'p')]),
+      {
+        deleted: [],
+        inserted: [
+          ...changed('all', [...nodes.keys()]),
+          ...changed('some', [1, 2]),
+          ...changed('last', [12]),
+        ],
+      },
+      readerOf(dataset).reader,
+    );
+    expect(keys(focus)).toEqual(keys([1, 2, 12].map((index) => iri(`focus ${index}`))));
+  });
+
+  // A node that the patterns reach along several ways, and that a later step reads again.
+  it('read the triples of a node once for the subgraph', async () => {
+    const dataset = [
+      ['focus', 'p', 'shared'],
+      ['focus', 'q', 'shared'],
+      ['shared', 'p', 'focus'],
+      ['shared', 'q', 'end'],
+    ].map(([subject, predicate, object], index) => ({
+      id: String(index),
+      subject: iri(subject!),
+      predicate: iri(predicate!),
+      object: iri(object!),
+    }));
+    const { reader } = readerOf(dataset);
+    const read: string[] = [];
+    const subgraph = await focusSubgraph(
+      model(
+        ['p', 'q'].flatMap((first) =>
+          ['p', 'q'].map((second) => ({
+            steps: [step(first), step(second)],
+            predicate: undefined,
+            inverse: false,
+          })),
+        ),
+      ),
+      [iri('focus')],
+      {
+        ...reader,
+        async triplesOfSubjects(nodes) {
+          read.push(...nodes.map((node) => node.value));
+          return reader.triplesOfSubjects(nodes);
+        },
+      },
+    );
+    expect(ids(subgraph)).toEqual(ids(dataset));
+    expect(read.sort()).toEqual(['end', 'focus', 'shared'].map((name) => iri(name).value));
+  });
+
+  // Nine levels of two properties each, and a node that has them all, at itself: every sequence of
+  // steps leads to it.
+  it('end where they take more than those of a full validation', async () => {
+    const ways = (levels: number): PathStep[][] =>
+      levels === 0
+        ? [[]]
+        : ways(levels - 1).flatMap((steps) =>
+            ['a', 'b'].map((name) => [...steps, step(`${name}${levels}`)]),
+          );
+    const patterns = Array.from({ length: 9 }, (_, levels) => ways(levels))
+      .flat()
+      .flatMap((steps) =>
+        ['a', 'b'].map((name) => ({
+          steps,
+          predicate: step(`${name}${steps.length + 1}`).predicate,
+          inverse: false,
+        })),
+      );
+    expect(patterns).toHaveLength(1022);
+    const dataset = Array.from({ length: 9 }, (_, level) => ['a', 'b'].map((n) => n + (level + 1)))
+      .flat()
+      .map((predicate, index) => ({
+        id: String(index),
+        subject: iri('x'),
+        predicate: iri(predicate),
+        object: iri('x'),
+      }));
+    const shapes = model(patterns);
+    const change = { deleted: [], inserted: dataset.slice(-1) };
+    const { reader, counted } = readerOf(dataset);
+    const focus = () => affectedFocusNodes(shapes, change, reader, new ReadBudget(dataset.length));
+    await expect(focus()).rejects.toBeInstanceOf(CostlyChange);
+    // 10,036 triples of work, of which a read takes 50 and what it gives.
+    expect(counted.reads).toBeLessThan(200);
+    // The walk forwards reads the node once, and goes along its triples again for each way.
+    const small = () => focusSubgraph(shapes, [iri('x')], reader, new ReadBudget(-4_900));
+    await expect(small()).rejects.toBeInstanceOf(CostlyChange);
+    // A larger store leaves more: a full validation of it takes longer than these reads.
+    await expect(
+      affectedFocusNodes(shapes, change, reader, new ReadBudget(10_000)),
+    ).resolves.toEqual([iri('x')]);
+  });
+
+  it('go by places that are made once for the shapes', async () => {
     const patterns: ReadPattern[] = [
       { steps: [], predicate: undefined, inverse: false },
       { steps: [step('p')], predicate: 'urn:example:q', inverse: false },

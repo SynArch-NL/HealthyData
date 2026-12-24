@@ -12,10 +12,13 @@ import {
 } from '../../src/validation/shacl/core-dataset';
 import {
   type GraphReader,
+  affectedFocusNodes,
+  focusSubgraph,
   plannedReader,
   termKey,
   uniqueTerms,
 } from '../../src/validation/shacl/core-incremental';
+import type { ReadModel } from '../../src/validation/shacl/core-read-patterns';
 import { XSD_STRING } from '../../src/validation/shacl/shacl.constants';
 import { VALUE_KEY_MAX_LENGTH, ValueSet } from '../../src/validation/shacl/value-set';
 import { keysOf, keysOfAsync, longest } from './map-keys.helper';
@@ -147,6 +150,28 @@ describe('the readers of incremental validation', () => {
       await reader.triplesWithObjects([predicate], nodes.slice(0, 10)),
     ]);
     expect(result).toEqual([inserted.slice(0, 10), [...inserted.slice(0, 9), inserted.at(-1)]]);
+    expect(longest(keys)).toBeLessThanOrEqual(VALUE_KEY_MAX_LENGTH);
+  });
+
+  it('follow the read patterns by short keys', async () => {
+    const steps = nodes.map((node) => ({ predicate: node.value, inverse: false }));
+    const model: ReadModel = {
+      incremental: true,
+      patterns: steps.flatMap((step) =>
+        [false, true].map((inverse) => ({ steps: [step], predicate, inverse })),
+      ),
+      shapeSubjects: new ValueSet(),
+    };
+    const stored = nodes.map(triple);
+    const reader = plannedReader(
+      { triplesOfSubjects: async () => [], triplesWithObjects: async () => [] },
+      { deleted: [], inserted: stored },
+    );
+    const { keys } = await keysOfAsync(async () => {
+      await affectedFocusNodes(model, { deleted: [], inserted: stored }, reader);
+      await focusSubgraph(model, nodes, reader);
+    });
+    expect(keys.length).toBeGreaterThan(0);
     expect(longest(keys)).toBeLessThanOrEqual(VALUE_KEY_MAX_LENGTH);
   });
 

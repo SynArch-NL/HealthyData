@@ -139,7 +139,7 @@ const CONSTRAINT_CONTEXT = {
   test: 'function',
 } as const satisfies Record<keyof ConstraintContext, Field>;
 // What the worker's validation of a shape at each visit reads of a shape and of its context, and
-// what the engine reads of the store that it gives the context (validateEachVisit, #102).
+// what the engine reads of the store that it gives the context (validateEachVisit, #102, #312).
 const VISITED_SHAPE = {
   shapeValidator: 'object',
 } as const satisfies Record<keyof VisitedShape, Field>;
@@ -147,6 +147,8 @@ const SHAPE_VALIDATOR = {
   validate: 'function',
 } as const satisfies Record<keyof VisitedShape['shapeValidator'], Field>;
 const VISIT_CONTEXT = {
+  focusNode: 'object',
+  report: 'object',
   results: 'object',
 } as const satisfies Record<keyof VisitContext, Field>;
 const RESULT_STORE = {

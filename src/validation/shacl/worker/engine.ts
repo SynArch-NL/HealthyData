@@ -407,8 +407,12 @@ export interface ResultStore {
   set(id: string, results: Set<EngineResult>): unknown;
 }
 
-/** The context in which the engine validates a shape at a focus node, by its store of results. */
-export interface VisitContext {
+/**
+ * The context in which the engine validates a shape at a focus node: the node, the report that the
+ * results of the shape go to, and its store of results.
+ */
+export interface VisitContext extends ReportContext {
+  readonly focusNode: NodePtr;
   /** Shared by the contexts made from it; each result goes in (`Context.prototype.result`). */
   results: ResultStore;
 }
@@ -416,6 +420,12 @@ export interface VisitContext {
 /** A shape of the engine, by what validates its constraints at a focus node (`ShapeValidator`). */
 export interface VisitedShape {
   readonly shapeValidator: { validate(context: VisitContext): Promise<VisitContext> };
+}
+
+/** The shapes that a validation knows to conform at a node (#312). */
+export interface ConformingShapes {
+  has(shape: VisitedShape, node: Term): boolean;
+  add(shape: VisitedShape, node: Term): void;
 }
 
 // The shape of the engine, which a validation enters by `validate` wherever it reaches the shape:
@@ -435,24 +445,38 @@ const noResults: ResultStore = { has: () => false, get: () => undefined, set: ()
 
 /**
  * Replaces how the engine enters a shape (#102), so that it validates the shape wherever a
- * validation reaches it, and calls `visit` before each. The engine's `Shape.prototype.validate`
- * validates a shape once for each focus node and value paths in a run, and when it reaches the
- * shape there again, replays the results that it stored under the shape's own context. Those leave
- * out the results of the shape's nested property shapes, stored under theirs; and the engine marks
- * the shape before its validation ends, while it validates the branches of sh:and, sh:or, sh:xone
- * and a qualified count side by side. So a replay could miss a violation or make one. The contexts
- * that the shape validates in get a store that keeps no results, as nothing replays them. The
- * worker refuses recursive shapes, so a validation reaches a shape along finitely many routes; the
- * number of its visits can still grow exponentially with the nesting of the shapes, which `visit`
- * bounds.
+ * validation reaches it, unless `conforming` has it at that node, and calls `visit` before each
+ * validation. The engine's `Shape.prototype.validate` validates a shape once for each focus node
+ * and value paths in a run, and when it reaches the shape there again, replays the results that it
+ * stored under the shape's own context. Those leave out the results of the shape's nested property
+ * shapes, stored under theirs; and the engine marks the shape before its validation ends, while it
+ * validates the branches of sh:and, sh:or, sh:xone and a qualified count side by side. So a replay
+ * could miss a violation or make one. The contexts that the shape validates in get a store that
+ * keeps no results, as nothing replays them.
+ *
+ * When a visit adds no result to the report of its context, not even a warning, the shape conforms
+ * at the node, and `conforming` gets the two (#312). What a shape gives at a node does not depend
+ * on the route there: the `value` of the context is unset or the node itself. So a visit that
+ * starts after it would add nothing either, and is left out. Visits that share a report run one
+ * after another; each of those that the engine runs side by side has a report of its own.
+ *
+ * The worker refuses recursive shapes, so a validation reaches a shape along finitely many routes.
+ * The number of its visits can still grow exponentially with the nesting of shapes that fail, that
+ * branches side by side reach, or that meet at a literal, which `visit` bounds.
  */
-export function validateEachVisit(visit: () => void): void {
+export function validateEachVisit(visit: () => void, conforming: ConformingShapes): void {
   (shape as { validate: unknown }).validate = async function (
     this: VisitedShape,
     context: VisitContext,
   ) {
+    const { term } = context.focusNode,
+      { results } = context.report;
+    if (conforming.has(this, term)) return context;
     visit();
     context.results = noResults;
-    return this.shapeValidator.validate(context);
+    const before = results.length;
+    await this.shapeValidator.validate(context);
+    if (results.length === before) conforming.add(this, term);
+    return context;
   };
 }

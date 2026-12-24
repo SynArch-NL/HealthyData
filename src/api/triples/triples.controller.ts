@@ -51,6 +51,7 @@ import {
   INVALID_ON_BEHALF_OF,
   WRITE_UNAVAILABLE,
 } from '../error-responses';
+import { DatabaseIdPipe } from '../database-id.pipe';
 
 @ApiTags('triples')
 @Controller('triples')
@@ -154,11 +155,13 @@ export class TriplesController {
   @ApiParam({ name: 'tripleId', description: 'Exact Triple.id record.' })
   @ApiOkResponse({ type: TripleResponseDto })
   @ApiErrorResponses({
-    400: `The request has ${INVALID_ON_BEHALF_OF}.`,
+    400: `A tripleId that is not a positive database id, or ${INVALID_ON_BEHALF_OF}.`,
     404: 'Triple not found (message `Triple <id> was not found`).',
     503: DATABASE_UNAVAILABLE,
   })
-  async getTripleById(@Param('tripleId') tripleId: string): Promise<TripleResponseDto> {
+  async getTripleById(
+    @Param('tripleId', DatabaseIdPipe) tripleId: string,
+  ): Promise<TripleResponseDto> {
     const triple = await this.tripleService.getExpandedTripleById(tripleId);
 
     return toTripleResponseDto(triple);
@@ -174,11 +177,11 @@ export class TriplesController {
   @ApiParam({ name: 'subjectValueListId', description: 'Exact valueList.id of the subject.' })
   @ApiOkResponse({ type: TripleCollectionResponseDto })
   @ApiErrorResponses({
-    400: `An invalid cursor or includeMetadata, an unknown query field, or ${INVALID_ON_BEHALF_OF}.`,
+    400: `A subjectValueListId that is not a positive database id, an invalid cursor or includeMetadata, an unknown query field, or ${INVALID_ON_BEHALF_OF}.`,
     503: DATABASE_UNAVAILABLE,
   })
   async getTriplesBySubject(
-    @Param('subjectValueListId') subjectValueListId: string,
+    @Param('subjectValueListId', DatabaseIdPipe) subjectValueListId: string,
     @Query() query: ExpandedTripleRetrievalQueryDto,
   ): Promise<TripleCollectionResponseDto> {
     const page = toSubjectTriplePage(query, this.config.TRIPLE_SUBJECT_PAGE_SIZE);
@@ -198,12 +201,12 @@ export class TriplesController {
   @ApiParam({ name: 'predicateValueListId', description: 'Exact valueList.id of the predicate.' })
   @ApiOkResponse({ type: TripleCollectionResponseDto })
   @ApiErrorResponses({
-    400: `An invalid cursor or includeMetadata, an unknown query field, or ${INVALID_ON_BEHALF_OF}.`,
+    400: `A subjectValueListId or predicateValueListId that is not a positive database id, an invalid cursor or includeMetadata, an unknown query field, or ${INVALID_ON_BEHALF_OF}.`,
     503: DATABASE_UNAVAILABLE,
   })
   async getTriplesBySubjectAndPredicate(
-    @Param('subjectValueListId') subjectValueListId: string,
-    @Param('predicateValueListId') predicateValueListId: string,
+    @Param('subjectValueListId', DatabaseIdPipe) subjectValueListId: string,
+    @Param('predicateValueListId', DatabaseIdPipe) predicateValueListId: string,
     @Query() query: ExpandedTripleRetrievalQueryDto,
   ): Promise<TripleCollectionResponseDto> {
     const page = toSubjectTriplePage(query, this.config.TRIPLE_SUBJECT_PAGE_SIZE);

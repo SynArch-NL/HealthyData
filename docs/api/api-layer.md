@@ -846,7 +846,7 @@ Consequences for clients:
 - invalid input is returned early as `400 Bad Request`, with a message that names the field:
   - a required component of a triple (`subject`, `predicate`, `object`, and the nested parts of a batch, a transaction, a subject search or a legacy shape) that is missing, or is not an object (an array included);
   - a `value` that is not a string, a number or a boolean;
-  - an id in the query (`tripleId`, `subjectId`, `predicateId`, `objectId`), a `cursor` or a `deleteTripleIds` entry that is not a positive integer written in digits without a leading zero, within PostgreSQL's `bigint` (at most 9223372036854775807).
+  - an id in the path of a route or in the query (`tripleId`, `subjectId`, `predicateId`, `objectId`), a `cursor` or a `deleteTripleIds` entry that is not a positive integer written in digits without a leading zero, within PostgreSQL's `bigint` (at most 9223372036854775807).
 
   These refuse the whole request, a best-effort batch too. An array where an object belongs is refused before the pipe, with its path (`items.0 must be an object`), and so is a body that is itself an array (`Request body must be an object`). A body with an array above its maximum gets the refusal of that maximum first, whatever its items, unless it has more JSON values, or objects and arrays, than its route takes, which is refused before ([Limits of a request](#limits-of-a-request)).
 

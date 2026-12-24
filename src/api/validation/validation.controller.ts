@@ -36,6 +36,7 @@ import {
   INVALID_ON_BEHALF_OF,
   VALIDATION_UNAVAILABLE,
 } from '../error-responses';
+import { DatabaseIdPipe } from '../database-id.pipe';
 import { APP_CONFIG } from '../../config/config.constants';
 import type { AppConfig } from '../../config/env.schema';
 import { toShapeDefinition } from './validation.request-mapper';
@@ -110,13 +111,13 @@ export class ValidationController {
   @ApiParam({ name: 'subjectValueListId', description: 'Exact valueList.id of the subject.' })
   @ApiOkResponse({ type: ShapeValidationResponseDto })
   @ApiErrorResponses({
-    400: `Invalid shape definition, input that the legacy JSON shape format does not support, or ${INVALID_ON_BEHALF_OF}.`,
+    400: `A subjectValueListId that is not a positive database id, an invalid shape definition, input that the legacy JSON shape format does not support, or ${INVALID_ON_BEHALF_OF}.`,
     404: SUBJECT_NOT_FOUND,
     ...BODY_REFUSALS,
     503: VALIDATION_UNAVAILABLE,
   })
   async validateSubjectAgainstShape(
-    @Param('subjectValueListId') subjectValueListId: string,
+    @Param('subjectValueListId', DatabaseIdPipe) subjectValueListId: string,
     @Body() body: ValidateSubjectAgainstShapeDto,
   ): Promise<ShapeValidationResponseDto> {
     const result = await this.subjectShapeValidationService.validateSubjectAgainstShape(
@@ -141,13 +142,13 @@ export class ValidationController {
   @ApiParam({ name: 'subjectValueListId', description: 'Exact valueList.id of the subject.' })
   @ApiOkResponse({ type: ShapeValidationResponseDto })
   @ApiErrorResponses({
-    400: `The stored shapes are malformed or use a refused construct (code InvalidShapesGraph), the request body is not valid JSON, or the request has ${INVALID_ON_BEHALF_OF}.`,
+    400: `A subjectValueListId that is not a positive database id, stored shapes that are malformed or use a refused construct (code InvalidShapesGraph), a request body that is not valid JSON, or ${INVALID_ON_BEHALF_OF}.`,
     404: SUBJECT_NOT_FOUND,
     ...BODY_REFUSALS,
     503: VALIDATION_UNAVAILABLE,
   })
   async validateSubjectAgainstResolvedShapes(
-    @Param('subjectValueListId') subjectValueListId: string,
+    @Param('subjectValueListId', DatabaseIdPipe) subjectValueListId: string,
   ): Promise<ShapeValidationResponseDto> {
     const result =
       await this.subjectShapeValidationService.validateSubjectAgainstResolvedShapes(
@@ -167,12 +168,12 @@ export class ValidationController {
   @ApiParam({ name: 'subjectValueListId', description: 'Exact valueList.id of the subject.' })
   @ApiOkResponse({ type: ResolvedShapeCollectionResponseDto })
   @ApiErrorResponses({
-    400: `An invalid includeGraph, an unknown query field, or ${INVALID_ON_BEHALF_OF}.`,
+    400: `A subjectValueListId that is not a positive database id, an invalid includeGraph, an unknown query field, or ${INVALID_ON_BEHALF_OF}.`,
     404: SUBJECT_NOT_FOUND,
     503: `With includeGraph=true, more shape triples are stored than SHACL_MAX_DATA_TRIPLES (code ValidationResourceLimit, retryable false). ${DATABASE_UNAVAILABLE}`,
   })
   async getResolvedShapesForSubject(
-    @Param('subjectValueListId') subjectValueListId: string,
+    @Param('subjectValueListId', DatabaseIdPipe) subjectValueListId: string,
     @Query() query: ResolvedShapeQueryDto,
     @Req() request: FastifyRequest,
   ): Promise<ResolvedShapeCollectionResponseDto> {

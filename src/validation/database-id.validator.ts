@@ -14,6 +14,10 @@ export function isDatabaseId(value: unknown): value is string {
   );
 }
 
+/** The answer to a value that is not a {@link isDatabaseId}, by the name of its field. */
+export const databaseIdMessage = (name: string): string =>
+  `${name} must be a positive database id, at most ${DATABASE_ID_MAX}`;
+
 /**
  * A query id, cursor or delete id that PostgreSQL accepts as a `bigint`: anything else answers 400
  * here, not a SQLSTATE 22P02 or 22003 from the database. With `{ each: true }` for an array.
@@ -25,8 +29,7 @@ export function IsDatabaseId(validationOptions?: ValidationOptions): PropertyDec
       target: target.constructor,
       propertyName: String(propertyName),
       options: {
-        message: (args: ValidationArguments) =>
-          `${args.property} must be a positive database id, at most ${DATABASE_ID_MAX}`,
+        message: (args: ValidationArguments) => databaseIdMessage(args.property),
         ...validationOptions,
       },
       validator: { validate: (value: unknown) => isDatabaseId(value) },

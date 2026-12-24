@@ -181,9 +181,10 @@ describe('the readers of incremental validation', () => {
     expect(longest(keys)).toBeLessThanOrEqual(VALUE_KEY_MAX_LENGTH);
   });
 
-  // Six levels of two properties each, and a node that has them all, at itself, with a long literal: a
-  // walk comes along its triples at each of 127 places, and works out each key once.
-  it('work out the key of a long value once, at however many places it is read', async () => {
+  // Six levels of two properties each, and a node that has them all, at itself, with long literals and
+  // a long predicate that no shape has: a walk comes along its triples at each of 63 places, and looks
+  // each of these values up once.
+  it('look a long value up once, at however many places it is read', async () => {
     const names = [1, 2, 3, 4, 5, 6].flatMap((level) => [`a${level}`, `b${level}`]);
     const ways = (levels: number): string[][] =>
       levels === 0
@@ -209,6 +210,12 @@ describe('the readers of incremental validation', () => {
         object,
       })),
     );
+    stored.push({
+      id: 'no shape',
+      subject: node,
+      predicate: { type: 'iri' as const, value: long(100) },
+      object: { type: 'literal' as const, value: 'short' },
+    });
     const before = digests.made;
     const subgraph = await focusSubgraph(
       model,
@@ -217,7 +224,8 @@ describe('the readers of incremental validation', () => {
       UNBOUNDED,
     );
     expect(subgraph).toHaveLength(stored.length);
-    expect(digests.made - before).toBeLessThanOrEqual(stored.length + 1);
+    // One for each term: the node, the literals and the predicate.
+    expect(digests.made - before).toBeLessThanOrEqual(1 + names.length + 1);
   });
 
   it('key the stored dataset by short keys, and look each IRI up once', async () => {

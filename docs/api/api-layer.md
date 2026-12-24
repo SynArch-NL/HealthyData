@@ -401,7 +401,7 @@ domain content. Install a complete shape set in one atomic batch.
 Single writes and both batch modes validate the complete resulting graph,
 including indirectly affected resources. With `SHACL_INCREMENTAL_VALIDATION=true` a
 write validates only the focus nodes whose verdict the write can change, together with
-everything their validation reads; a write that touches the shapes still validates in full
+everything their validation reads; a write that touches the shapes still validates in full, and so does one whose part of the data takes longer to read than a full validation
 (see [Incremental SHACL validation](../architecture/incremental-validation.md)). It is off by default. All-or-nothing commits everything or nothing;
 best-effort judges each individual write as its own transaction.
 A PostgreSQL transaction lock serializes these writes, with a limit on the wait

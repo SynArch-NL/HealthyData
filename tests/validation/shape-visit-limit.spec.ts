@@ -192,6 +192,46 @@ describe('the bound on the visits of shapes in one validation', () => {
     }
   });
 
+  // Shapes nested by sh:property write to one report, so a shape conforms when it adds nothing to it,
+  // whatever it has already: here the result of ex:S, before 21 levels of pairs that conform.
+  it('leaves out a visit of a shape that conforms after a result of another in the same report', async () => {
+    const triples = [
+      ...parse('ex:S sh:targetNode ex:x; sh:nodeKind sh:Literal.'),
+      ...pairs(20, true),
+    ];
+    const bounded = (most: number) =>
+      service({ SHACL_MAX_SHAPE_VISITS: String(most) }).validate(triples);
+    await expect(bounded(1 + 2 * 21)).resolves.toMatchObject({
+      valid: false,
+      errors: [{ code: 'NodeKindMismatch' }],
+    });
+    await expect(bounded(2 * 21)).rejects.toMatchObject(WORK_LIMIT);
+  });
+
+  // Pairs of node shapes that each nest the next pair, and conform. Only a node with an IRI is
+  // remembered, so at a literal each route takes its own visit.
+  it('counts the visits of a shape that conforms at a literal once for each route', async () => {
+    const nested = (target: string, kind: string) =>
+      parse(
+        [0, 1, 2]
+          .flatMap((level) => ['a', 'b'].map((name) => [level, name] as const))
+          .map(
+            ([level, name]) =>
+              `ex:N${level}${name} sh:nodeKind ${kind}${level < 2 ? `; sh:node ex:N${level + 1}a, ex:N${level + 1}b` : ''}. `,
+          )
+          .join('') + `ex:S sh:targetNode ${target}; sh:node ex:N0a, ex:N0b.`,
+      );
+    for (const [target, kind, visits] of [
+      ['ex:x', 'sh:IRI', 1 + 3 * 2],
+      ['"x"', 'sh:Literal', 1 + 2 + 4 + 8],
+    ] as const) {
+      const bounded = (most: number) =>
+        service({ SHACL_MAX_SHAPE_VISITS: String(most) }).validate(nested(target, kind));
+      await expect(bounded(visits), target).resolves.toMatchObject({ valid: true });
+      await expect(bounded(visits - 1), target).rejects.toMatchObject(WORK_LIMIT);
+    }
+  });
+
   // Each target takes five visits under sh:and (ex:S, ex:N twice and its property shape twice) and
   // four under sh:or and sh:xone (ex:S, ex:N, its property shape and ex:M). With a bound of 1,001,
   // visit 1,001 is ex:S at the next target and visit 1,002 a member of the logical shape, so the

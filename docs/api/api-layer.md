@@ -578,18 +578,19 @@ does not validate the shape there again
 that is left out does not count. So nested shapes over a node that many focus nodes share cost
 little while the data conforms: with two levels of `sh:node`, 2,000 focus nodes that share a node
 with 250 values take about 4,500 visits, in about 0.6 seconds. The visits still grow with the routes
-from the targets to a shape in two cases:
+from the targets to a shape in three cases:
 
 - **The shape fails there.** It is validated again for each route, with the shapes below it that
   fail: when f of the 250 values fail, about 2,000·(4 + 2·f) visits. When nearly everything below a
   shared node fails, the validation ends at this bound or at `SHACL_MAX_HELD_RESULTS`, and so does a
   write to that node, which validates every focus node that shares it.
 - **The visits run side by side.** The engine validates the members of `sh:and`, `sh:or` and
-  `sh:xone`, and the values of a `sh:qualifiedValueShape` at one focus node, at the same time. They
-  reach the shapes that they share before one of them has found that these conform, so each
-  validates them.
+  `sh:xone`, and the values of a `sh:qualifiedValueShape` at one focus node, at the same time. Those
+  that reach a shape that they share before one of them has found that it conforms each validate it.
+- **The node is a literal.** HD remembers only nodes with an IRI, so a shape that conforms at a
+  literal is validated there again for each route.
 
-In both cases the visits double with each level of shapes that reaches the next level twice, as two
+In these cases the visits double with each level of shapes that reaches the next level twice, as two
 shapes that fail and each nest the next level's pair, or `sh:and` of one shape twice, and they
 multiply with the root shapes that share their focus nodes. Above the bound the worker ends the
 validation with `503` `ValidationWorkLimit` ("SHACL shape visit limit exceeded"), and HD logs a
@@ -598,7 +599,7 @@ warning that names the setting. Stores of 250,000 triples under three sets of sh
 about 60, both measured while HD left out no visit. The default allows four per triple at the default
 triple limit, so a larger `SHACL_MAX_DATA_TRIPLES` can need a larger bound, and so can nested shapes
 that fail over shared nodes, which can take hundreds of visits per triple; shapes whose visits
-double, and keep no results, end at the default after 3 to 13 seconds. The bound counts visits,
+double, and keep no results, end at the default within about 13 seconds. The bound counts visits,
 not concurrent validations: `sh:and` of one shape twice at each level, whose branches the engine
 validates at the same time, can still exhaust the worker's heap first, which ends with `503`
 `ValidationResourceLimit`. Shapes whose every visit keeps a result, such as a warning at each level

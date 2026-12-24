@@ -461,8 +461,8 @@ const noResults: ResultStore = { has: () => false, get: () => undefined, set: ()
  * after another; each of those that the engine runs side by side has a report of its own.
  *
  * The worker refuses recursive shapes, so a validation reaches a shape along finitely many routes.
- * The number of its visits can still grow exponentially with the nesting of shapes that fail, or
- * that branches side by side reach, which `visit` bounds.
+ * The number of its visits can still grow exponentially with the nesting of shapes that fail, that
+ * branches side by side reach, or that meet at a literal, which `visit` bounds.
  */
 export function validateEachVisit(visit: () => void, conforming: ConformingShapes): void {
   (shape as { validate: unknown }).validate = async function (

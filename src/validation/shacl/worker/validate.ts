@@ -64,8 +64,9 @@ export const conforming: ConformingShapes = {
 
 // The visits of shapes that the current validation may still make. The engine validates a shape
 // wherever a validation reaches it, unless it is known to conform there (validateEachVisit), so
-// their number grows with the routes from the targets to each shape that fails, or that branches
-// side by side reach: it doubles with each level of such shapes that reach the next level twice.
+// their number grows with the routes from the targets to each shape that fails, that branches side
+// by side reach, or that applies at a literal: it doubles with each level of such shapes that reach
+// the next level twice.
 // Once a validation is over its bound, every later visit of it fails as well, also one that the
 // engine has started beside the visit that failed.
 let visitsLeft = Infinity;
@@ -574,7 +575,8 @@ export async function validate(
           },
     });
   } finally {
-    // They take no memory while the worker waits, or reads the data of the next validation.
+    // So that they take no memory while the worker waits, or reads the data of the next validation.
+    // Branches that still run after a bound ended the validation can add a few, until it starts.
     conformingNodes.clear();
     endReport();
   }

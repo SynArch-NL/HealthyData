@@ -27,7 +27,7 @@ Within one validation the worker now remembers at which nodes a shape conforms, 
   - Results only go into a report in `Context.prototype.result`, and nothing takes them out, so a report whose length did not change got none.
   - A nested shape is entered from `sh:property`, `sh:node`, `sh:not` and the lists with the value node as focus node, and with a context whose value is unset or that node; a qualified shape sets both to the value. A target is entered without a value. So what a shape gives depends on the shape and the node.
   - The engine awaits the constraints of a shape, its property shapes and its targets one after the other. What it runs side by side, the members of the lists and the values of a qualified shape, gets a report for each.
-  - Leaving visits out changes when the values of a qualified shape end, and so the order in which the engine collects their results. The report sorts them, and results that the order does not tell apart are the same.
+  - Leaving visits out changes when the values of a qualified shape end, and so the order in which the engine collects their results. The report sorts them. Results that the sort does not tell apart, such as those of two values of `sh:hasValue` on one shape, come from the same visit, which gives them in a fixed sequence.
 - **The differential test** passes, and passed once over 77,000 more cases than it runs. Two thirds of its cases leave visits out.
 - **What a client sees**, through `CoreValidationService` at the default bounds, with the time and the worker's peak RSS:
 
@@ -45,7 +45,7 @@ Within one validation the worker now remembers at which nodes a shape conforms, 
   | --- | --- | --- |
   | every resource violates five constraints (`result-limit.spec.ts`) | 7.9 s, 920 MiB | 7.8 s, 898 MiB |
   | every resource conforms (`shape-visit-limit.spec.ts`) | 6.9 s, 661 MiB | 7.0 s, 685 MiB |
-  | 125,000 resources that conform to a shape with seven property shapes, 875,000 visits remembered | 7.8 s, 910 MiB | 8.2 s, 926 MiB |
+  | 125,000 resources that conform to a shape with seven property shapes, about 1,000,000 visits, all remembered | 7.8 s, 910 MiB | 8.2 s, 926 MiB |
 
 - **The tests fail without their change:**
   - with a worker that remembers nothing, the four tests of `shape-visit-limit.spec.ts` that count visits or run the example fail;
@@ -53,10 +53,15 @@ Within one validation the worker now remembers at which nodes a shape conforms, 
   - when it remembers a shape that only warned, when it knows a literal by the IRI that it spells, when it forgets which shape conformed, or when it keeps its memory for the next validation, the differential test fails;
   - when a visit that is left out counts, the counts fail.
 - `npm run check:format`, `npm run check:lint`, `npm run typecheck`, `npm run build`, `npm run check:build`, `npm run check:documents` and `npm test` (132 files, 2,426 tests, `tests/validation/incremental-equivalence.spec.ts` with the reproductions of #102 and #76 among them) pass.
-- The independent review follows on the pull request.
+- **The independent review:** three reviewers (correctness and edge cases; tests and documentation; security), and a fourth who tried to refute each finding.
+  - **No verdict or report differs** from those of `main`, in 433,800 more random cases with explicit shapes, literals and list nodes as focus nodes, messages, subclasses and small bounds. Where the two differ, `main` ended at a bound and this answers, with the one exception below.
+  - **Nine P3s stood, in whole or in part.** Fixed: the documents named two of the three cases in which visits still grow (not that of a literal); they gave different times for shapes whose visits double; a count of visits, a comment and two sentences here were not exact; and no test had a shape that is remembered after its report has results.
+  - **Two stay:**
+    - Visits that are left out can make the branches of a qualified shape run in step, so that they hold their dropped results at the same moment. Uneven data spread these on `main`. A validation can then end at `SHACL_MAX_HELD_RESULTS` that did not before, but at the default that needs 400,000 such results at one focus node.
+    - Visits that are left out count to no limit, as the owner chose. 1,300 persons and 100 departments that fail, under 400 property shapes, give their report after 17 seconds, where `main` ended at the bound after 4. The time limit still holds.
 
 ## Remarks
 
 - **What stays.** A shape that fails at a shared node is validated again for each focus node that reaches it, so a store in which nearly everything below a shared node fails still ends at a bound.
-- **Visits side by side do not know of each other.** The engine validates the members of `sh:and`, `sh:or` and `sh:xone`, and the values of a qualified shape at one focus node, at the same time. A company whose qualified shape reaches 100 employees who share an employer with 20 departments takes 4,402 visits with and without the memory, where the same shape under `sh:node` now takes 244. Sharing them would need the later visits to wait for the first, which the owner's choice leaves out.
-- **Literals are not remembered.** Few triples lead on from a literal, so visits do not multiply below one, and a store has many. A shape is validated at a shared literal each time.
+- **Visits side by side know of each other only what has ended.** The engine validates the members of `sh:and`, `sh:or` and `sh:xone`, and the values of a qualified shape at one focus node, at the same time. A company whose qualified shape reaches 100 employees who share an employer with 20 departments takes 4,402 visits with and without the memory, where the same shape under `sh:node` now takes 244. Sharing them would need the later visits to wait for the first, which the owner's choice leaves out.
+- **Literals are not remembered.** Few triples lead on from a literal, so the data does not multiply visits below one, and a store has many. A shape is validated at a shared literal each time, and shapes that reach each other twice at every level at one literal double their visits, also when they conform: twenty levels end at the bound.

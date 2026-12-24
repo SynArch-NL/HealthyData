@@ -163,13 +163,13 @@ const envSchema = z
     // with 503 ValidationWorkLimit, before its time limit. The worker validates a shape wherever a
     // validation reaches it, but leaves out, and does not count, a visit at a node where it has
     // found that the shape conforms (#312). So the visits grow with the routes from the targets to
-    // each shape that fails, or that branches side by side reach: they double with each level of
-    // such shapes that reach the next level twice, and a shape that fails at a node that many focus
-    // nodes share is validated there for each of them. Stores of 250,000 triples under three sets
-    // of shapes in use took 1.15 to 1.53 visits per triple; the default allows four per triple at
-    // the default triple limit, so a larger SHACL_MAX_DATA_TRIPLES, or nested shapes that fail over
-    // shared nodes, can need a larger value. Shapes whose visits double, and keep no results, end
-    // at it in 3 to 13 s.
+    // each shape that fails, that branches side by side reach, or that applies at a literal: they
+    // double with each level of such shapes that reach the next level twice, and a shape that fails
+    // at a node that many focus nodes share is validated there for each of them. Stores of 250,000
+    // triples under three sets of shapes in use took 1.15 to 1.53 visits per triple; the default
+    // allows four per triple at the default triple limit, so a larger SHACL_MAX_DATA_TRIPLES, or
+    // nested shapes that fail over shared nodes, can need a larger value. Shapes whose visits
+    // double, and keep no results, end at it within about 13 s.
     SHACL_MAX_SHAPE_VISITS: z.coerce.number().int().min(1).default(1000000),
     // The most results that one validation holds (#302), those nested in another's details
     // included, summed over its shapes and focus nodes; not the size of the report, which is

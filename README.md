@@ -1,8 +1,8 @@
-# HealthyData OneDB API
+# Trilibre
 
-This project provides a generic backend API on top of a OneDB-based EHR concept, with PostgreSQL as the database and without extending the storage model beyond the OneDB schema and what [ADR 0002](./docs/architecture/adr-0002-one-table-per-rdf-term-kind.md) allows.
+An open, generic triple store and API on PostgreSQL. It provides a generic backend API on top of the OneDB schema, without extending the storage model beyond the OneDB schema and what [ADR 0002](./docs/architecture/adr-0002-one-table-per-rdf-term-kind.md) allows.
 
-HealthyData is called HD in its documents and its code. It stores RDF-like triples with typed values in OneDB, the PostgreSQL schema of [`sql/OneDB Postgres.sql`](./sql/OneDB%20Postgres.sql), and validates every write with SHACL Core. The [glossary](./docs/api/api-layer.md#glossary) defines the names that the documents use.
+The name is triple + libre: data set free from the application that wrote it. Until December 2026 the project was called HealthyData; its short name in the documents, the code and the settings is still HD. It stores RDF-like triples with typed values in OneDB, the PostgreSQL schema of [`sql/OneDB Postgres.sql`](./sql/OneDB%20Postgres.sql), and validates every write with SHACL Core. The [glossary](./docs/api/api-layer.md#glossary) defines the names that the documents use.
 
 ## Documents
 
@@ -353,4 +353,4 @@ The tests do not load `.env`: `DB_*` come from the shell or from the defaults in
 
 Copyright (C) 2026 SynArch
 
-HealthyData is free software, licensed under the GNU Affero General Public License, version 3 only (`AGPL-3.0-only`); the text is in [`LICENSE`](./LICENSE). Whoever offers a modified version to users over a network has to offer them its source. The decision is [ADR 0007](docs/architecture/adr-0007-agpl-3-0-only.md).
+Trilibre is free software, licensed under the GNU Affero General Public License, version 3 only (`AGPL-3.0-only`); the text is in [`LICENSE`](./LICENSE). Whoever offers a modified version to users over a network has to offer them its source. The decision is [ADR 0007](docs/architecture/adr-0007-agpl-3-0-only.md).

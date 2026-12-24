@@ -48,10 +48,10 @@ export function configureHttpApp(
       SwaggerModule.createDocument(
         app,
         new DocumentBuilder()
-          .setTitle('HealthyData OneDB Core API')
+          .setTitle('Trilibre API')
           .setDescription(
             [
-              'Generic OneDB core API on top of the existing PostgreSQL schema.',
+              'An open, generic triple store and API on PostgreSQL.',
               'Persistent storage stays within the OneDB schema: triples and their typed values.',
               'There are deliberately no domain-specific endpoint families: the core API treats triples semantically neutrally.',
               "Every operation except /health and this document requires a client credential (a bearer secret or a TLS client certificate) with the scope the operation names; HD serves HTTPS with the certificate of its environment's CA.",

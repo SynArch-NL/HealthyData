@@ -1,4 +1,4 @@
--- OneDB PostgreSQL schema for the generic HealthyData API.
+-- OneDB PostgreSQL schema for the generic API of Trilibre (HD).
 -- Notes:
 -- - Table names remain quoted and case-sensitive.
 -- - Persistent storage is limited to dataTypes, valueList, Triples, the dt* value tables and the

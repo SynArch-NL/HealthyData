@@ -1,7 +1,8 @@
 -- OneDB PostgreSQL schema for the generic HealthyData API.
 -- Notes:
 -- - Table names remain quoted and case-sensitive.
--- - Persistent storage is limited to dataTypes, dt* tables, valueList and Triples.
+-- - Persistent storage is limited to dataTypes, valueList, Triples, the dt* value tables and the
+--   lookup tables of the qualified ones, literalDatatypes and languageTags (ADR 0002).
 -- - Datatype table names in this PostgreSQL variant follow the requested XSD-oriented naming.
 -- - Run inside a transaction to keep the schema consistent on error.
 -- - Applied again to existing databases, on every start of a stack: each statement leaves what is

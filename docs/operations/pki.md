@@ -421,7 +421,7 @@ Client ids are added to both lists as clients get certificates. HD's development
 
 ## Appendix: volumes from before the current layout
 
-One-time steps for a data volume or a CA volume that was created before a change of the layout above. A step leaves this appendix once no volume from before its date is in use, as a conversion leaves the schema file once every database in use has had it (a decision in the [index](../architecture/README.md)); the known consumers confirm it in the pinned issue [#241](https://github.com/SynArch-NL/HealthyData/issues/241).
+One-time steps for a data volume or a CA volume that was created before a change of the layout above. A step leaves this appendix once no volume from before its date is in use, as a conversion leaves the schema file once every database in use has had it (a decision in the [index](../architecture/README.md)); the known consumers confirm it in the pinned issue [#241](https://github.com/SynArch-NL/Trilibre/issues/241).
 
 - **A data volume from before client certificates (23 October 2026) or from before the database roles (27 October 2026).** Every one in use has been moved; this document at commit `ae4abce` has the steps. Such a volume first needs the conversion of [ADR 0002](../architecture/adr-0002-one-table-per-rdf-term-kind.md), rule 4, without which the schema step refuses it.
 - **A data volume from before 27 October 2026** may still have the bootstrap superuser's password of the compose file of its day, `change-me`. Replace it from the secret as in "Database roles", "The bootstrap superuser's password on an existing volume".

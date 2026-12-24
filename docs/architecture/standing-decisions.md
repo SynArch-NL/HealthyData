@@ -6,7 +6,7 @@ Decisions that are in force but were taken without a record of their own: in pas
 
 Every validated write through the API, every dry run, every audit (`POST /validation/dataset`) and every legacy subject validation takes one PostgreSQL advisory lock, `pg_advisory_xact_lock(184702, 1)` (`validationLock` in `src/validation/shacl/core-dataset.ts`), before it writes and before the reads its validation relies on, and holds it until its transaction ends. SQL outside the API that writes must take the same lock (API layer, ["Validation API"](../api/api-layer.md#validation-api); [Erasing a stored value](../operations/erasing-values.md#4-erase-the-value)). The lock came with the first SHACL Core validation, on 2026-10-05.
 
-Why: a write is validated against the dataset it leaves behind. Two writes that each conform alone can violate a shape together, and without the lock both could commit ([commit note](../commits/2026-11-25-validation-lock-guard.md), [#133](https://github.com/SynArch-NL/HealthyData/issues/133)).
+Why: a write is validated against the dataset it leaves behind. Two writes that each conform alone can violate a shape together, and without the lock both could commit ([commit note](../commits/2026-11-25-validation-lock-guard.md), [#133](https://github.com/SynArch-NL/Trilibre/issues/133)).
 
 What it costs: there is one lock per database, so the validated writes of every HD instance on that database run one at a time, each holding the lock for its whole transaction, its validation included, and an audit holds them back for its whole validation (API layer, ["Limits on waiting"](../api/api-layer.md#limits-on-waiting)). No record weighs this cost against another way to keep concurrent writes from violating the shapes together.
 
@@ -18,7 +18,7 @@ Why: recorded for four of them. `lodash` and `rdf-validation` pin the versions t
 
 ## HD is built as CommonJS
 
-`package.json` has no `"type": "module"`, and `tsc` compiles `src/` to CommonJS modules (`module` `node20` in `tsconfig.json`), as it has since the first version on 2026-04-13 (then with `module` `commonjs`). With `node20` a CommonJS module may import an ESM-only package, which Node 22 loads through `require` ([commit note](../commits/2026-11-18-typescript-7.md)). The validation worker imports the ESM-only `shacl-engine` the same way; until 2026-12-20 its code was an inline string, so that its imports stayed native ESM imports, and since #141 it is typed code of its own (AGENTS.md, ["SHACL validation"](../../AGENTS.md#shacl-validation-srcvalidationshacl)). NestJS 12 and `@nestjs/swagger` 12 are published as ESM only, and since [#156](https://github.com/SynArch-NL/HealthyData/issues/156) the build and `npm run dev` load them the same way, without a change to the build ([commit note](../commits/2026-12-23-nestjs-12.md)); under Vitest, SWC emits ES modules, which import them natively. Node loads an ES module through `require` only when neither it nor a module it imports uses top-level `await`: a release of such a package that used it would stop HD at startup (`ERR_REQUIRE_ASYNC_MODULE`). Of the checks, `npm run check:build`, `npm run smoke:tls` and the case of `tests/dto-validation-metadata.spec.ts` that runs under the runner of `npm run dev` would fail; the other tests would not.
+`package.json` has no `"type": "module"`, and `tsc` compiles `src/` to CommonJS modules (`module` `node20` in `tsconfig.json`), as it has since the first version on 2026-04-13 (then with `module` `commonjs`). With `node20` a CommonJS module may import an ESM-only package, which Node 22 loads through `require` ([commit note](../commits/2026-11-18-typescript-7.md)). The validation worker imports the ESM-only `shacl-engine` the same way; until 2026-12-20 its code was an inline string, so that its imports stayed native ESM imports, and since #141 it is typed code of its own (AGENTS.md, ["SHACL validation"](../../AGENTS.md#shacl-validation-srcvalidationshacl)). NestJS 12 and `@nestjs/swagger` 12 are published as ESM only, and since [#156](https://github.com/SynArch-NL/Trilibre/issues/156) the build and `npm run dev` load them the same way, without a change to the build ([commit note](../commits/2026-12-23-nestjs-12.md)); under Vitest, SWC emits ES modules, which import them natively. Node loads an ES module through `require` only when neither it nor a module it imports uses top-level `await`: a release of such a package that used it would stop HD at startup (`ERR_REQUIRE_ASYNC_MODULE`). Of the checks, `npm run check:build`, `npm run smoke:tls` and the case of `tests/dto-validation-metadata.spec.ts` that runs under the runner of `npm run dev` would fail; the other tests would not.
 
 Why HD is built as CommonJS was not recorded.
 
@@ -54,7 +54,7 @@ HD answers every failed authentication with the same `401` and counts no failure
 
 ## HD listens on every interface by default
 
-`HOST`, the address HD listens on, defaults to `0.0.0.0`, every IPv4 interface (`src/config/env.schema.ts`); the development settings in `.env.example` set `127.0.0.1`. The owner decided on 2026-12-18 that this default stays ([#149](https://github.com/SynArch-NL/HealthyData/issues/149)): a container needs it, and TLS and authentication are on by default. `TLS_MODE` defaults to `required`, and HD does not start without a client in `AUTH_CLIENTS` unless `AUTH_DISABLED=true`; in production HD refuses `TLS_MODE=off` and `AUTH_DISABLED=true`.
+`HOST`, the address HD listens on, defaults to `0.0.0.0`, every IPv4 interface (`src/config/env.schema.ts`); the development settings in `.env.example` set `127.0.0.1`. The owner decided on 2026-12-18 that this default stays ([#149](https://github.com/SynArch-NL/Trilibre/issues/149)): a container needs it, and TLS and authentication are on by default. `TLS_MODE` defaults to `required`, and HD does not start without a client in `AUTH_CLIENTS` unless `AUTH_DISABLED=true`; in production HD refuses `TLS_MODE=off` and `AUTH_DISABLED=true`.
 
 ## Versions of GitHub Actions and container images
 
@@ -64,13 +64,13 @@ For ShellCheck the workflow records the reason: a pinned image is the same on ev
 
 ## The indexes of `Triples` stay for the paged subject reads
 
-`Triples` keeps its indexes of `sql/OneDB Postgres.sql` for the paged reads of one subject (`GET /triples/subjects/:subjectValueListId` and its predicate route, which read `"subjectId" = $1 AND "id" > $2 ORDER BY "id" LIMIT $3`, the predicate route with `"predicateId"` as well, since [#151](https://github.com/SynArch-NL/HealthyData/issues/151)):
+`Triples` keeps its indexes of `sql/OneDB Postgres.sql` for the paged reads of one subject (`GET /triples/subjects/:subjectValueListId` and its predicate route, which read `"subjectId" = $1 AND "id" > $2 ORDER BY "id" LIMIT $3`, the predicate route with `"predicateId"` as well, since [#151](https://github.com/SynArch-NL/Trilibre/issues/151)):
 - no index on `("subjectId", "id")` is added;
 - `idx_triples_subjectid` stays, although `uq_triples_subject_predicate_object` begins with `subjectId` too.
 
-The owner decided this on 2026-12-19 ([#250](https://github.com/SynArch-NL/HealthyData/issues/250)). The question in that issue, whether an index is a persistent structure in the sense of ADR 0002, was not needed for it and was not decided.
+The owner decided this on 2026-12-19 ([#250](https://github.com/SynArch-NL/Trilibre/issues/250)). The question in that issue, whether an index is a persistent structure in the sense of ADR 0002, was not needed for it and was not decided.
 
-Why: the measurement on [#250](https://github.com/SynArch-NL/HealthyData/issues/250) compared the three index sets on synthetic stores of 250,000 and 1,000,000 triples, on PostgreSQL 16.
+Why: the measurement on [#250](https://github.com/SynArch-NL/Trilibre/issues/250) compared the three index sets on synthetic stores of 250,000 and 1,000,000 triples, on PostgreSQL 16.
 - **An index on `("subjectId", "id")` in place of `idx_triples_subjectid`.** In the store of a million triples, it speeds up the slowest pages:
   - the first page of a large subject written late, and the last page of one written early: from about 50 ms to 0.2–1.5 ms;
   - the first page of a subject of 50,000 triples spread over the store: from 15 to 1.5 ms;
@@ -91,7 +91,7 @@ What it costs: in a store of a million triples, such a page takes tens of millis
 - the mapper of a JSON shape's `in` values;
 - the status of the audit line (`resolveStatusCode`), which records what the response has.
 
-Chosen in [#143](https://github.com/SynArch-NL/HealthyData/issues/143), which asked for a recorded choice on Nest's exceptions in the domain.
+Chosen in [#143](https://github.com/SynArch-NL/Trilibre/issues/143), which asked for a recorded choice on Nest's exceptions in the domain.
 
 Why:
 - A domain free of Nest can be used where Nest is not loaded, such as the validation worker, which imports the RDF and XSD namespaces from it.

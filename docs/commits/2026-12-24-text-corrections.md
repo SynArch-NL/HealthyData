@@ -12,10 +12,10 @@ Three texts said less or more than they should. No behaviour changes.
 
 ## Verification
 
-- `npm run check:format`, `npm run check:lint`, `npm run typecheck`, `npm run build`, `npm run check:build` and `npm run check:documents` pass; `npm test` against a disposable PostgreSQL 16: TESTS.
+- `npm run check:format`, `npm run check:lint`, `npm run typecheck`, `npm run build`, `npm run check:build` and `npm run check:documents` pass; `npm test` against a disposable PostgreSQL 16: 2,485 tests passed, 134 files.
 - A search for the names of the known consumers finds none outside `docs/commits/`.
-- OPENAPI
+- The OpenAPI document, compared with that of `main`, differs in the one description and in no schema, field or status.
 
 ## Remarks
 
-- REVIEW
+- **The independent review:** three reviewers (correctness; security and privacy; tests and documentation), without a finding on these changes. They compared the description with the code and `docs/api/api-layer.md`, and the header with the tables that the file creates.

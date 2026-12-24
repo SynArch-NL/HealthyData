@@ -4,6 +4,8 @@
 
 Work is tracked in GitHub issues, and every pull request has one; the rules are in `AGENTS.md`, "Work and decisions". Decisions are indexed in [docs/architecture/README.md](docs/architecture/README.md).
 
+An application that uses HD and needs something from it files a request: an issue from the template "Request from a consumer". `AGENTS.md`, "Requests from consumers", says what happens with it.
+
 ## Commit notes
 
 Every pull request with code comes with a short Markdown summary of its change in the repository: one note, also when it has several commits.

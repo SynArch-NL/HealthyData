@@ -20,8 +20,8 @@ The subgraph that such a write validates is empty, and shacl-engine skips every 
 - Seven of the nine new cases, and the test of the issue's steps against the database, fail without the change. The other two are shapes that no deletion violates. The two cases with a second instance fail with the first version of this change.
 - **The independent review:** three reviewers (correctness and edge cases; security; tests and documentation), and a fourth who tried to refute each finding and judged the fixes before they were made.
   - **One P2, fixed.** The first version validated against the graph of the shapes that the instance keeps. With them it keeps every triple of a class with `rdfs:subClassOf`, and the fingerprint leaves out those that decide no shape, so another instance can have deleted one. An inverse path then read a triple that was gone, which accepted an invalid write or refused a valid one. Two reviewers found it apart from each other.
-  - **Three P3s, fixed:** two shapes in the random test that never gave the case they were added for, a count and a list in the document, and a comment.
-  - **No other difference** from a full validation, in some 19,700 random changes that delete everything about target nodes, of which 16,800 gave an empty subgraph.
+  - **Two P3s, fixed:** two shapes in the random test that never gave the case they were added for, and texts: a count and a list in the document, and a comment.
+  - **No difference** from a full validation in a random test of this review, over changes that delete everything about target nodes: 9,433 changes with this version, of which 6,470 gave an empty subgraph and 184 of those a violation.
 
 ## Remarks
 

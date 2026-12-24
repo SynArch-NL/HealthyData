@@ -401,7 +401,7 @@ domain content. Install a complete shape set in one atomic batch.
 Single writes and both batch modes validate the complete resulting graph,
 including indirectly affected resources. With `SHACL_INCREMENTAL_VALIDATION=true` a
 write validates only the focus nodes whose verdict the write can change, together with
-everything their validation reads; a write that touches the shapes still validates in full
+everything their validation reads; a write that touches the shapes still validates in full, and so does one whose part of the data takes longer to read than a full validation
 (see [Incremental SHACL validation](../architecture/incremental-validation.md)). It is off by default. All-or-nothing commits everything or nothing;
 best-effort judges each individual write as its own transaction.
 A PostgreSQL transaction lock serializes these writes, with a limit on the wait
@@ -417,7 +417,7 @@ The validation routes are:
 
 | Field | Meaning |
 | --- | --- |
-| `validation` | `incremental`: a write that does not touch the shapes validates only what it can affect. `full`: every write validates in full, because incremental validation is off, the shapes read without bound, or the analysis of what they read exceeds its bound ([Incremental SHACL validation](../architecture/incremental-validation.md#read-patterns-srcvalidationshaclcore-read-patternsts)). `unknown`: this instance has not read the stored shapes since it started or since they last changed, as another instance can change them; it stays so until the next full validation of a write that commits, or a dry run or an audit, reads them. |
+| `validation` | `incremental`: a write that does not touch the shapes validates only what it can affect, unless that takes longer to read than a full validation or leads to a literal that cannot be looked up ([Incremental SHACL validation](../architecture/incremental-validation.md#when-to-validate-in-full-after-all)). `full`: every write validates in full, because incremental validation is off, the shapes read without bound, or the analysis of what they read exceeds its bound ([Incremental SHACL validation](../architecture/incremental-validation.md#read-patterns-srcvalidationshaclcore-read-patternsts)). `unknown`: this instance has not read the stored shapes since it started or since they last changed, as another instance can change them; it stays so until the next full validation of a write that commits, or a dry run or an audit, reads them. |
 | `reason` | Present unless `validation` is `incremental`: why not, such as `incremental validation is off`, `a path of unbounded length`, `a recursive shape`, `the read analysis exceeds its bound of 160000 units of work`, `the shapes are not known yet` or `the stored shapes have changed since they were read`. A text for people; its wording may change. |
 
 Each HD instance answers for itself: an instance keeps the shapes that its last full validation found, with a fingerprint of the stored shapes ([Incremental SHACL validation](../architecture/incremental-validation.md#when-to-validate-in-full-after-all)).

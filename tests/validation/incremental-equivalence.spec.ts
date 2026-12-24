@@ -12,6 +12,7 @@ import {
   termKey,
   type DatasetChange,
   type GraphReader,
+  ReadBudget,
 } from '../../src/validation/shacl/core-incremental';
 import { analyzeShapes, isShapeChange } from '../../src/validation/shacl/core-read-patterns';
 import {
@@ -23,6 +24,9 @@ import { CoreValidationService } from '../../src/validation/shacl/core-validatio
 import { ValidationFailedException } from '../../src/validation/shacl/validation.exception';
 import type { ShapeValidationResult } from '../../src/validation/shacl/validation.types';
 import { testConfig } from '../test-config.helper';
+
+/** Reads that nothing ends. */
+const UNBOUNDED = new ReadBudget(Infinity);
 
 const prefixes =
   '@prefix ex: <https://incremental.test/>. @prefix sh: <http://www.w3.org/ns/shacl#>. @prefix xsd: <http://www.w3.org/2001/XMLSchema#>. @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>. @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>. ';
@@ -584,9 +588,15 @@ describe('incremental validation is equivalent to full validation', () => {
       model,
       { deleted: [data[3]!], inserted: [fact('5', 'model', 'name', 'new', true)] },
       reader,
+      UNBOUNDED,
     );
     expect(rename.map((node) => node.value)).toEqual([EX + 'model']);
-    const retype = await affectedFocusNodes(model, { deleted: [data[0]!], inserted: [] }, reader);
+    const retype = await affectedFocusNodes(
+      model,
+      { deleted: [data[0]!], inserted: [] },
+      reader,
+      UNBOUNDED,
+    );
     expect(retype.map((node) => node.value).sort()).toEqual(
       [EX + 'e1', EX + 'e2', EX + 'model'].sort(),
     );
@@ -620,12 +630,14 @@ describe('incremental validation is equivalent to full validation', () => {
         model,
         { deleted: [data[3]!], inserted: [fact('5', 'user', 'name', 'new', true)] },
         reader,
+        UNBOUNDED,
       );
       expect(rename.map((node) => node.value)).toEqual([EX + 'user']);
       const retype = await affectedFocusNodes(
         model,
         { deleted: [data[0]!], inserted: [fact('6', 'user', RDF_TYPE, 'Person')] },
         reader,
+        UNBOUNDED,
       );
       expect(retype.map((node) => node.value).sort()).toEqual(
         [EX + 'r1', EX + 'r2', EX + 'user'].sort(),
@@ -650,6 +662,7 @@ describe('incremental validation is equivalent to full validation', () => {
       model,
       { deleted: [], inserted: [fact('3', 'user', 'blocks', 'r1')] },
       memoryReader([...shapes, ...data]),
+      UNBOUNDED,
     );
     expect(change.map((node) => node.value).sort()).toEqual([EX + 'r1', EX + 'user'].sort());
   });
@@ -1017,6 +1030,7 @@ describe('incremental validation is equivalent to full validation', () => {
       model,
       change,
       memoryReader([...shapes, fact('1', 'a', 'email', 'x')]),
+      UNBOUNDED,
     );
     expect(focus).toEqual(
       expect.arrayContaining([

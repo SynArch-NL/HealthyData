@@ -270,10 +270,10 @@ describe('the reads of incremental validation', () => {
         triple('leaf', 'l1', text),
       ]),
     ).toEqual({ focus: keys(['focus', 'leaf', 'focus 2', 'leaf 2'].map(iri)), reads: 2 });
-    // Properties of other nodes lead elsewhere, so they are walked back on their own.
+    // A property of one more node starts a walk of its own, along what the other one has read.
     expect(await reads([...leaf, triple('leaf 2', 'l0', literal('text'))])).toEqual({
       focus: keys(['focus', 'leaf', 'focus 2', 'leaf 2'].map(iri)),
-      reads: 4,
+      reads: 2,
     });
   });
 
@@ -386,47 +386,73 @@ describe('the reads of incremental validation', () => {
     expect(read.sort()).toEqual(['end', 'focus', 'shared'].map((name) => iri(name).value));
   });
 
-  // Nine levels of two properties each, and a node that has them all, at itself: every sequence of
-  // steps leads to it.
+  // Nine levels of two properties each, and data in which every sequence of the first eight leads to x
+  // from another node, so that each needs a read of its own.
   it('end where they take more than those of a full validation', async () => {
-    const ways = (levels: number): PathStep[][] =>
+    const ways = (levels: number): string[][] =>
       levels === 0
         ? [[]]
-        : ways(levels - 1).flatMap((steps) =>
-            ['a', 'b'].map((name) => [...steps, step(`${name}${levels}`)]),
-          );
-    const patterns = Array.from({ length: 9 }, (_, levels) => ways(levels))
-      .flat()
-      .flatMap((steps) =>
+        : ways(levels - 1).flatMap((way) => ['a', 'b'].map((name) => [...way, name + levels]));
+    const shapes = model(
+      [...Array(9).keys()].flatMap(ways).flatMap((way) =>
         ['a', 'b'].map((name) => ({
-          steps,
-          predicate: step(`${name}${steps.length + 1}`).predicate,
+          steps: way.map((each) => step(each)),
+          predicate: step(name + (way.length + 1)).predicate,
           inverse: false,
         })),
-      );
-    expect(patterns).toHaveLength(1022);
-    const dataset = Array.from({ length: 9 }, (_, level) => ['a', 'b'].map((n) => n + (level + 1)))
-      .flat()
-      .map((predicate, index) => ({
-        id: String(index),
-        subject: iri('x'),
-        predicate: iri(predicate),
-        object: iri('x'),
-      }));
-    const shapes = model(patterns);
-    const change = { deleted: [], inserted: dataset.slice(-1) };
-    const { reader, counted } = readerOf(dataset);
-    const focus = () => affectedFocusNodes(shapes, change, reader, new ReadBudget(dataset.length));
-    await expect(focus()).rejects.toBeInstanceOf(CostlyChange);
-    // 10,018 triples of work, of which a read takes 150.
-    expect(counted.reads).toBeLessThan(70);
-    // The walk forwards reads the node once, and goes along its triples again for each way.
-    const small = () => focusSubgraph(shapes, [iri('x')], reader, new ReadBudget(-9_000));
-    await expect(small()).rejects.toBeInstanceOf(CostlyChange);
+      ),
+    );
+    expect(shapes.patterns).toHaveLength(1022);
+    // The node before x along the last steps of a way.
+    const before = (way: string[]) => iri(way.length === 0 ? 'x' : way.join(' '));
+    const dataset = [...Array(8).keys()].flatMap((skipped) => {
+      const ends = new Set(ways(8).map((way) => way.slice(skipped).join(' ')));
+      return [...ends].map((end) => {
+        const [first, ...rest] = end.split(' ');
+        return { id: end, subject: iri(end), predicate: iri(first!), object: before(rest) };
+      });
+    });
+    expect(dataset).toHaveLength(510);
+    const inserted = [{ id: 'new', subject: iri('x'), predicate: iri('a9'), object: iri('y') }];
+    const affected = (triples: number) => {
+      const { reader, counted } = readerOf([...dataset, ...inserted]);
+      const change = { deleted: [], inserted };
+      return {
+        counted,
+        focus: affectedFocusNodes(shapes, change, reader, new ReadBudget(triples)),
+      };
+    };
+    const costly = affected(dataset.length);
+    await expect(costly.focus).rejects.toBeInstanceOf(CostlyChange);
+    // 10,510 triples of work, of which a read takes 150.
+    expect(costly.counted.reads).toBeLessThanOrEqual(71);
     // A larger store leaves more: a full validation of it takes longer than these reads.
-    await expect(
-      affectedFocusNodes(shapes, change, reader, new ReadBudget(40_000)),
-    ).resolves.toEqual([iri('x')]);
+    await expect(affected(40_000).focus).resolves.toHaveLength(256);
+  });
+
+  // A node that has every property of those levels, at itself, is read once, but the walk goes along
+  // its triples again for each sequence of steps.
+  it('count the triples that a walk goes along without a read', async () => {
+    const names = [...Array(9).keys()].flatMap((level) => [`a${level}`, `b${level}`]);
+    const dataset = names.map((name) => ({
+      id: name,
+      subject: iri('x'),
+      predicate: iri(name),
+      object: iri('x'),
+    }));
+    const steps = (levels: number): PathStep[][] =>
+      levels === 0
+        ? [[]]
+        : steps(levels - 1).flatMap((way) =>
+            [`a${levels}`, `b${levels}`].map((name) => [...way, step(name)]),
+          );
+    const shapes = model(
+      steps(8).map((way) => ({ steps: way, predicate: undefined, inverse: false })),
+    );
+    const { reader, counted } = readerOf(dataset);
+    const subgraph = focusSubgraph(shapes, [iri('x')], reader, new ReadBudget(-9_000));
+    await expect(subgraph).rejects.toBeInstanceOf(CostlyChange);
+    expect(counted.reads).toBe(1);
   });
 
   // A pattern that reads the triples that point at a node, beside one that goes on along them, as
@@ -459,6 +485,40 @@ describe('the reads of incremental validation', () => {
     expect(backwards).toBe(1);
   });
 
+  // Six inverse steps, and a node that points at itself: the walk comes to it at each of them, and asks
+  // for the triples of a, b, a, b, a and c that point at it.
+  it('read the triples that point at a node once, at however many places they are asked for', async () => {
+    const dataset = ['a', 'b', 'c'].map((name) => ({
+      id: name,
+      subject: iri('x'),
+      predicate: iri(name),
+      object: iri('x'),
+    }));
+    const { reader } = readerOf(dataset);
+    const asked: string[] = [];
+    const patterns = [
+      {
+        steps: ['a', 'b', 'a', 'b', 'a', 'c'].map((name) => step(name, true)),
+        predicate: 'urn:example:label',
+        inverse: false,
+      },
+    ];
+    const subgraph = await focusSubgraph(
+      model(patterns),
+      [iri('x')],
+      {
+        ...reader,
+        triplesWithObjects(predicates, nodes) {
+          asked.push(...predicates);
+          return reader.triplesWithObjects(predicates, nodes);
+        },
+      },
+      UNBOUNDED,
+    );
+    expect(ids(subgraph)).toEqual(['a', 'b', 'c']);
+    expect(asked).toEqual(['a', 'b', 'c'].map((name) => step(name).predicate));
+  });
+
   it('take more of the budget for long values', async () => {
     const read = (characters: number) => {
       const { reader } = readerOf([
@@ -474,6 +534,29 @@ describe('the reads of incremental validation', () => {
     };
     await expect(read(10_000)).resolves.toHaveLength(1);
     await expect(read(1_000_000)).rejects.toBeInstanceOf(CostlyChange);
+  });
+
+  // Two reads, of the triples that point at the nodes and of those of the nodes, take 300 of 350.
+  it('count what a read asks for, also when it gives nothing', async () => {
+    const ask = (nodes: number, predicates: number, characters = 1) =>
+      focusSubgraph(
+        model(
+          Array.from({ length: predicates }, (_, index) => ({
+            steps: [step(`p${index}`, true)],
+            predicate: undefined,
+            inverse: false,
+          })),
+        ),
+        Array.from({ length: nodes }, (_, index) => iri('n'.repeat(characters) + index)),
+        readerOf([]).reader,
+        new ReadBudget(-9_650),
+      );
+    await expect(ask(10, 10)).resolves.toEqual([]);
+    // Each predicate is looked up at each node, which 9,900 times takes a third of the budget,
+    await expect(ask(99, 100)).rejects.toBeInstanceOf(CostlyChange);
+    // but not where that would take longer than to read again.
+    await expect(ask(200, 100)).resolves.toEqual([]);
+    await expect(ask(1, 1, 1_000_000)).rejects.toBeInstanceOf(CostlyChange);
   });
 
   // A dry run reads the planned triples with the stored ones, and there can be very many.

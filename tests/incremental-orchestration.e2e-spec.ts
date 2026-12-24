@@ -227,6 +227,32 @@ describe('Incremental validation decides against the stored shapes', () => {
     });
   };
 
+  // The target node keeps no triple, so the validation reads none (#74).
+  it('refuses to delete the last triple of a target node whose shape asks for one', async () => {
+    const [app] = apps;
+    const shape = [
+      triple('S', RDF + 'type', iri(SH + 'NodeShape')),
+      triple('S', SH + 'targetNode', node('t')),
+      triple('S', SH + 'property', node('P')),
+      triple('P', SH + 'path', node('p')),
+      triple('P', SH + 'minCount', literal('1', XSD + 'integer')),
+    ];
+    const created = await write(app!, [...shape, triple('t', 'p', node('x'))]);
+    expect(created.statusCode, created.body).toBe(201);
+    const last = created.json().items.at(-1).triple.tripleId as string;
+    const planned = await app!.inject({
+      method: 'POST',
+      url: '/triples/transaction',
+      payload: { deleteTripleIds: [last], insert: [], dryRun: true },
+    });
+    const violation = { code: 'MinCountViolation', focusNode: base + 't' };
+    expect(planned.json().validation).toMatchObject({ valid: false, errors: [violation] });
+    const refused = await remove(app!, [last]);
+    expect(refused.statusCode, refused.body).toBe(400);
+    expect(refused.json().errors).toEqual([expect.objectContaining(violation)]);
+    expect((await app!.inject({ url: `/triples/${last}` })).statusCode).toBe(200);
+  });
+
   // The fingerprint of the stored shapes is their count and highest ID. A refused write leaves a state
   // that is never committed, and a later committed state can share its fingerprint: here one subclass
   // fewer, under the same highest ID. An instance keeps the shapes of a write only once it has

@@ -457,7 +457,11 @@ export async function validate(
           : factory.literal(t.value, factory.namedNode(t.datatype || XSD_STRING));
     const quad = (t: CoreTriple) =>
       factory.quad(term(t.subject), term(t.predicate), term(t.object));
-    const data = factory.dataset(triples.map(quad));
+    // The data of an incremental validation can be empty, when a change deletes the last triple of
+    // a target node. The engine skips every shape on an empty graph (ShapeValidator), also one that
+    // asks for a triple (#74). The stored dataset is not empty then: it has the shapes at least.
+    const graph = focus && triples.length === 0 ? (explicitShapes ?? []) : triples;
+    const data = factory.dataset(graph.map(quad));
     const source = explicitShapes ? factory.dataset(explicitShapes.map(quad)) : data;
     const shapes = checkShapes(source);
     // A hash per triple first: the shapes as one text can be too long for the process.

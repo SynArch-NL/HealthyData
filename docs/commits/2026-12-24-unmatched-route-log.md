@@ -16,8 +16,9 @@ The `path` in the answer to the caller is unchanged: it is the caller's own URL.
 
 - `npm run check:format`, `npm run check:lint`, `npm run typecheck`, `npm run build`, `npm run check:build` and `npm run check:documents` pass; `npm test` against a disposable PostgreSQL 16: 2,452 tests passed, 133 files.
 - The new tests fail without the change.
-- The independent review follows on the pull request.
+- **The independent review:** three reviewers (correctness and edge cases; security; tests and documentation), without a finding on this change. Among other things they sent some 600 requests over a socket, with every kind of request target and with bodies that Fastify refuses, and no log or audit line named a query string or a fragment.
 
 ## Remarks
 
 - A path itself can carry a value as well, such as `/triples/urn:patient:42/unknown`. It stays in the line: without it the line would not say what was asked for, and the issue keeps it.
+- Seen and left, on `main` too: a target in absolute form that matches no route is logged with its authority, also when that has credentials (`http://user:secret@host/…`). Clients send that form to a proxy, not to HD.

@@ -450,6 +450,52 @@ describe('incremental validation is equivalent to full validation', () => {
     expect(subgraphs).toBe(0);
   });
 
+  // A target node stays a target when a change deletes the last triple that its validation reads. The
+  // engine skips every shape on an empty data graph, so nothing was validated then (#74).
+  it.each([
+    ['sh:minCount', 'sh:property [sh:path ex:p; sh:minCount 1]', 'MinCountConstraintComponent'],
+    ['sh:hasValue', 'sh:property [sh:path ex:p; sh:hasValue ex:x]', 'HasValueConstraintComponent'],
+    ['sh:class', 'sh:class ex:C', 'ClassConstraintComponent'],
+    [
+      'an inverse path',
+      'sh:property [sh:path [sh:inversePath ex:q]; sh:minCount 1]',
+      'MinCountConstraintComponent',
+    ],
+    [
+      'a nested shape',
+      'sh:node [sh:property [sh:path ex:p; sh:minCount 1]]',
+      'NodeConstraintComponent',
+    ],
+    [
+      'a qualified count',
+      'sh:property [sh:path ex:p; sh:qualifiedValueShape [sh:nodeKind sh:IRI]; sh:qualifiedMinCount 1]',
+      'QualifiedMinCountConstraintComponent',
+    ],
+    ['sh:maxCount', 'sh:property [sh:path ex:p; sh:maxCount 1]', undefined],
+    ['sh:not', 'sh:not [sh:property [sh:path ex:r; sh:minCount 1]]', undefined],
+  ])(
+    'agrees when a target node loses its last triple, for %s',
+    async (_name, constraint, component) => {
+      const result = await expectSameErrors(
+        `ex:S a sh:NodeShape; sh:targetNode ex:t; ${constraint}.`,
+        'ex:t ex:p ex:x. ex:t a ex:C. ex:u ex:q ex:t.',
+        () => true,
+      );
+      expect(result.errors.map((error) => error.constraintComponent)).toEqual(
+        component ? [SH + component] : [],
+      );
+    },
+  );
+
+  it('agrees when a literal target node loses the last triple that points at it', async () => {
+    const result = await expectSameErrors(
+      'ex:S a sh:NodeShape; sh:targetNode "t"; sh:property [sh:path [sh:inversePath ex:p]; sh:minCount 1].',
+      'ex:u ex:p "t".',
+      () => true,
+    );
+    expect(result.errors).toHaveLength(1);
+  });
+
   // A dry run that falls back to a full validation validates the stored dataset without the triples it
   // deletes, as its commit will.
   it('validates a dry run with a deletion in full when the shapes read without bound', async () => {
@@ -1056,7 +1102,7 @@ describe('incremental validation is equivalent to full validation', () => {
       insert: 'ex:a a ex:A.',
       valid: false,
     },
-    // ex:a keeps a triple: one whose triples are all deleted is #74.
+    // ex:a keeps a triple; the cases of #74 above are of a node that keeps none.
     targetNode: {
       shapes: 'ex:S sh:targetNode ex:a; sh:property [sh:path ex:p; sh:minCount 1].',
       data: 'ex:a ex:p ex:x; ex:q ex:y.',

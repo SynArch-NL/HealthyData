@@ -457,7 +457,17 @@ export async function validate(
           : factory.literal(t.value, factory.namedNode(t.datatype || XSD_STRING));
     const quad = (t: CoreTriple) =>
       factory.quad(term(t.subject), term(t.predicate), term(t.object));
-    const data = factory.dataset(triples.map(quad));
+    const quads = triples.map(quad);
+    // The data of an incremental validation is empty when the dataset has nothing that its focus
+    // nodes read, as when a change deletes the last triple of a target node. The engine skips every
+    // shape on an empty graph (ShapeValidator), also one that asks for a triple (#74). So the graph
+    // gets a triple that says nothing: its subject and object are a blank node, which no focus node
+    // is and no path from one comes to.
+    if (focus && quads.length === 0) {
+      const none = factory.blankNode('none');
+      quads.push(factory.quad(none, factory.namedNode('urn:healthydata:onedb:meta:none'), none));
+    }
+    const data = factory.dataset(quads);
     const source = explicitShapes ? factory.dataset(explicitShapes.map(quad)) : data;
     const shapes = checkShapes(source);
     // A hash per triple first: the shapes as one text can be too long for the process.

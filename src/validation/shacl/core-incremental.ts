@@ -28,11 +28,24 @@ export function isIri(term: CoreTerm, iri: string): boolean {
   return term.type === 'iri' && term.value === iri;
 }
 
+/**
+ * {@link termKey}, worked out once for each term object. A walk over the dataset comes along the
+ * same terms at many places, and the key of a long value takes time in proportion to its length.
+ */
+function termKeys(): (term: CoreTerm) => string {
+  const keys = new Map<CoreTerm, string>();
+  return (term) => {
+    let key = keys.get(term);
+    if (key === undefined) keys.set(term, (key = termKey(term)));
+    return key;
+  };
+}
+
 /** The terms without repeats, by {@link termKey}, in the order of their first occurrence. */
-export function uniqueTerms(terms: Iterable<CoreTerm>): CoreTerm[] {
+export function uniqueTerms(terms: Iterable<CoreTerm>, keyOf = termKey): CoreTerm[] {
   const byKey = new Map<string, CoreTerm>();
   for (const term of terms) {
-    const key = termKey(term);
+    const key = keyOf(term);
     if (!byKey.has(key)) byKey.set(key, term);
   }
   return [...byKey.values()];
@@ -66,30 +79,30 @@ export interface DatasetChange {
 
 /**
  * The dataset after a planned change: the stored triples without the deleted ones, plus the
- * inserted ones.
+ * inserted ones, which it finds by their subject and by their object.
  */
 export function plannedReader(reader: GraphReader, change: DatasetChange): GraphReader {
   const deleted = new Set(change.deleted.map((triple) => triple.id));
+  const kept = (triples: readonly CoreTriple[]) =>
+    triples.filter((triple) => !deleted.has(triple.id));
+  const bySubject = new Map<string, CoreTriple[]>();
+  const byObject = new Map<string, CoreTriple[]>();
+  for (const triple of change.inserted) {
+    append(bySubject, termKey(triple.subject), triple);
+    append(byObject, termKey(triple.object), triple);
+  }
+  const inserted = (index: ReadonlyMap<string, CoreTriple[]>, nodes: readonly CoreTerm[]) =>
+    [...new Set(nodes.map(termKey))].flatMap((key) => index.get(key) ?? []);
   return {
     async triplesOfSubjects(nodes) {
-      const wanted = new Set(nodes.map(termKey));
-      return [
-        ...(await reader.triplesOfSubjects(nodes)).filter((triple) => !deleted.has(triple.id)),
-        ...change.inserted.filter((triple) => wanted.has(termKey(triple.subject))),
-      ];
+      return [...kept(await reader.triplesOfSubjects(nodes)), ...inserted(bySubject, nodes)];
     },
     async triplesWithObjects(predicates, nodes) {
-      const wantedPredicates = new ValueSet(predicates);
-      const wantedNodes = new Set(nodes.map(termKey));
+      const wanted = new ValueSet(predicates);
       return [
-        ...(await reader.triplesWithObjects(predicates, nodes)).filter(
-          (triple) => !deleted.has(triple.id),
-        ),
-        ...change.inserted.filter(
-          (triple) =>
-            triple.predicate.type === 'iri' &&
-            wantedPredicates.has(triple.predicate.value) &&
-            wantedNodes.has(termKey(triple.object)),
+        ...kept(await reader.triplesWithObjects(predicates, nodes)),
+        ...inserted(byObject, nodes).filter(
+          ({ predicate }) => predicate.type === 'iri' && wanted.has(predicate.value),
         ),
       ];
     },
@@ -111,6 +124,12 @@ interface Place {
   toObjects: Map<number, Place> | undefined;
   /** The places one step further, by the predicate of a step to the subjects that point at it. */
   toSubjects: Map<number, Place> | undefined;
+  /**
+   * Whether a pattern passes here or ends here. The last read of a pattern that reads the triples
+   * that point at a node has a place too, which that pattern does not come to: it reads only the
+   * triples that lead there.
+   */
+  passed: boolean;
 }
 
 const newPlace = (from: Place | undefined, predicate: number, inverse: boolean): Place => ({
@@ -119,6 +138,7 @@ const newPlace = (from: Place | undefined, predicate: number, inverse: boolean):
   inverse,
   toObjects: undefined,
   toSubjects: undefined,
+  passed: false,
 });
 
 /** The place one step after `place`, made when it is not there. */
@@ -145,8 +165,6 @@ interface PatternPlaces {
    * node there as subject, `object` those that have it as object.
    */
   readonly reads: Record<'subject' | 'object', Map<number, Place[]>>;
-  /** The predicates that a pattern reads backwards at a place, for the places with such a read. */
-  readonly backwards: Map<Place, number[]>;
 }
 
 /** Stands for the number of a predicate in a pattern that reads every one of them. */
@@ -158,11 +176,11 @@ function patternPlaces(model: ReadModel): PatternPlaces {
   const known = placesByModel.get(model);
   if (known !== undefined) return known;
   const focus = newPlace(undefined, ANY, false);
+  focus.passed = true;
   const places: PatternPlaces = {
     predicates: new ValueSet(),
     focus,
     reads: { subject: new Map(), object: new Map() },
-    backwards: new Map(),
   };
   // The analysis makes one object for each step, however many patterns take it.
   const numbers = new Map<PathStep, number>();
@@ -173,10 +191,13 @@ function patternPlaces(model: ReadModel): PatternPlaces {
   };
   for (const { steps, predicate, inverse } of model.patterns) {
     let place = focus;
-    for (const step of steps) place = placeAfter(place, numberOf(step), step.inverse);
+    for (const step of steps) {
+      place = placeAfter(place, numberOf(step), step.inverse);
+      place.passed = true;
+    }
     const read = predicate === undefined ? ANY : places.predicates.add(predicate);
     append(places.reads[inverse ? 'object' : 'subject'], read, place);
-    if (inverse && read !== ANY) append(places.backwards, place, read);
+    if (inverse && read !== ANY) placeAfter(place, read, true);
   }
   placesByModel.set(model, places);
   return places;
@@ -195,34 +216,40 @@ interface Ways<At> {
 }
 
 /**
- * The work that reading for an incremental validation may take, in triples (#319). The reads follow
- * the shapes and the data, and a few triples can lead along very many of the ways that nested
- * shapes read. So they end where they take more than those of a full validation, which then takes
- * their place. A read of the store counts as {@link READ_WORK} triples and those that it gives. The
- * triples that a walk goes along count a quarter: when their node was read before, they take no
- * read.
+ * The work that reading for an incremental validation may take, in the triples that a full
+ * validation takes as long for (#319). The reads follow the shapes and the data, and a few triples
+ * can lead along very many of the ways that nested shapes read. So they end where they take longer
+ * than the full validation of the store, which then takes their place: together at most about twice
+ * as long as that one.
  */
 export class ReadBudget {
   private left: number;
-  /** For a store of `triples`: twice what a full validation reads, and more for a small store. */
+  /** For a store of `triples`, and some more for a small one, whose reads take little time. */
   constructor(triples: number) {
-    this.left = 2 * triples + 10_000;
+    this.left = triples + 10_000;
   }
   spend(work: number): void {
     this.left -= work;
     if (this.left < 0) throw new CostlyChange();
   }
 }
-/** A change that takes more reads than a full validation: it is validated in full. */
+/** A change that takes longer to read than a full validation: it is validated in full. */
 export class CostlyChange extends Error {}
-/** A read takes about as long as a full validation takes for this number of triples. */
-const READ_WORK = 50;
+/** The work of one read of the store, whatever it gives. */
+const READ_WORK = 150;
+/** The work of a triple that a read gives, or that a walk goes along, which needs no new read. */
+const TRIPLE_WORK = 1 / 4;
+/** The characters of a value that a read gives that take the work of one more such triple. */
+const CHARACTERS = 1000;
 
 /** `reader`, whose reads are paid from `budget`. */
 function paidReader(reader: GraphReader, budget: ReadBudget): GraphReader {
   const paid = async (read: Promise<CoreTriple[]>) => {
     const triples = await read;
-    budget.spend(READ_WORK + triples.length);
+    let characters = 0;
+    for (const { subject, object } of triples)
+      characters += subject.value.length + object.value.length;
+    budget.spend(READ_WORK + (triples.length + characters / CHARACTERS) * TRIPLE_WORK);
     return triples;
   };
   return {
@@ -231,15 +258,18 @@ function paidReader(reader: GraphReader, budget: ReadBudget): GraphReader {
   };
 }
 
-/** What a walk goes by: the numbers of the predicates, the reader and what it may spend. */
+/** What a walk goes by: the numbers of the predicates, the keys of the terms, and its reads. */
 interface Walk<At> {
   readonly predicates: ValueSet;
+  readonly keyOf: (term: CoreTerm) => string;
   readonly reader: GraphReader;
   readonly budget: ReadBudget;
   /** Where the patterns go on from `at`. */
   waysFrom(at: At): Ways<At>;
   /** Gets the nodes that each sequence of steps reaches. */
-  reach(at: At, nodes: readonly CoreTerm[]): void | Promise<void>;
+  reach(at: At, nodes: readonly CoreTerm[]): void;
+  /** Gets the triples of each step to the subjects that point at a node. */
+  backwards?(triples: readonly CoreTriple[]): void;
 }
 
 /**
@@ -248,7 +278,7 @@ interface Walk<At> {
  */
 async function walk<At>(by: Walk<At>, at: At, nodes: readonly CoreTerm[]): Promise<void> {
   if (nodes.length === 0) return;
-  await by.reach(at, nodes);
+  by.reach(at, nodes);
   const { toObjects, toSubjects } = by.waysFrom(at);
   // Only the nodes are kept while the walk goes on, not the triples that led there.
   const next: Array<Array<[At, CoreTerm[]]>> = [];
@@ -257,6 +287,7 @@ async function walk<At>(by: Walk<At>, at: At, nodes: readonly CoreTerm[]): Promi
   if (toSubjects.size > 0) {
     const predicates = iris(by.predicates, toSubjects.keys());
     const triples = await by.reader.triplesWithObjects(predicates, nodes);
+    by.backwards?.(triples);
     next.push(lead(by, toSubjects, triples, 'subject'));
   }
   for (const led of next) for (const [then, there] of led) await walk(by, then, there);
@@ -264,15 +295,18 @@ async function walk<At>(by: Walk<At>, at: At, nodes: readonly CoreTerm[]): Promi
 
 /** Where the triples lead, by their predicates: the nodes at their `end`. */
 function lead<At>(
-  { predicates, budget }: Walk<At>,
+  { predicates, keyOf, budget }: Walk<At>,
   ways: ReadonlyMap<number, At>,
   triples: readonly CoreTriple[],
   end: 'subject' | 'object',
 ): Array<[At, CoreTerm[]]> {
-  budget.spend(triples.length / 4);
+  budget.spend(triples.length * TRIPLE_WORK);
   return [...byPredicate(triples, predicates, ways)].map(([predicate, read]) => [
     ways.get(predicate)!,
-    uniqueTerms(read.map((triple) => triple[end])),
+    uniqueTerms(
+      read.map((triple) => triple[end]),
+      keyOf,
+    ),
   ]);
 }
 
@@ -317,17 +351,17 @@ function byPredicate(
 }
 
 /** A reader that reads the triples of a node once, and keeps them. */
-function readingOnce(reader: GraphReader): GraphReader {
+function readingOnce(reader: GraphReader, keyOf: (term: CoreTerm) => string): GraphReader {
   const known = new Map<string, CoreTriple[]>();
   return {
     ...reader,
     async triplesOfSubjects(nodes) {
-      const keys = nodes.map(termKey);
+      const keys = nodes.map(keyOf);
       const unread = nodes.filter((_, index) => !known.has(keys[index]!));
-      for (const node of unread) known.set(termKey(node), []);
+      for (const node of unread) known.set(keyOf(node), []);
       if (unread.length > 0)
         for (const triple of await reader.triplesOfSubjects(unread))
-          known.get(termKey(triple.subject))?.push(triple);
+          known.get(keyOf(triple.subject))?.push(triple);
       return keys.flatMap((key) => known.get(key) ?? []);
     },
   };
@@ -345,16 +379,17 @@ export async function affectedFocusNodes(
   model: ReadModel,
   change: DatasetChange,
   reader: GraphReader,
-  budget = new ReadBudget(Infinity),
+  budget: ReadBudget,
 ): Promise<CoreTerm[]> {
   const changed = [...change.deleted, ...change.inserted];
   const { predicates, focus: start, reads } = patternPlaces(model);
   // The predicates that are read at the same nodes, such as those of new resources with all their
   // properties, share the walk back from there.
+  const keyOf = termKeys();
   const starts = new Map<string, { nodes: CoreTerm[]; places: Set<Place> }>();
   const numbers = new Map<string, number>();
   const numberOf = (node: CoreTerm) => {
-    const key = termKey(node);
+    const key = keyOf(node);
     const number = numbers.get(key) ?? numbers.size;
     numbers.set(key, number);
     return number;
@@ -363,7 +398,10 @@ export async function affectedFocusNodes(
     const read = [...byPredicate(changed, predicates, reads[end])];
     if (reads[end].has(ANY)) read.push([ANY, changed]);
     for (const [predicate, triples] of read) {
-      const nodes = uniqueTerms(triples.map((triple) => triple[end]));
+      const nodes = uniqueTerms(
+        triples.map((triple) => triple[end]),
+        keyOf,
+      );
       const key = nodes
         .map(numberOf)
         .sort((a, b) => a - b)
@@ -376,6 +414,7 @@ export async function affectedFocusNodes(
   const focus: CoreTerm[] = [];
   const back: Walk<ReadonlySet<Place>> = {
     predicates,
+    keyOf,
     reader: paidReader(reader, budget),
     budget,
     waysFrom: waysBack,
@@ -384,7 +423,7 @@ export async function affectedFocusNodes(
     },
   };
   for (const { nodes, places } of starts.values()) await walk(back, places, nodes);
-  return uniqueTerms(focus);
+  return uniqueTerms(focus, keyOf);
 }
 
 /**
@@ -396,10 +435,11 @@ export async function focusSubgraph(
   model: ReadModel,
   focus: readonly CoreTerm[],
   reader: GraphReader,
-  budget = new ReadBudget(Infinity),
+  budget: ReadBudget,
 ): Promise<CoreTriple[]> {
-  const { predicates, focus: start, backwards } = patternPlaces(model);
-  const once = readingOnce(paidReader(reader, budget));
+  const { predicates, focus: start } = patternPlaces(model);
+  const keyOf = termKeys();
+  const once = readingOnce(paidReader(reader, budget), keyOf);
   const nodes = new Map<string, CoreTerm>();
   const triples = new Map<string, CoreTriple>();
   const add = (read: readonly CoreTriple[]) => {
@@ -407,14 +447,14 @@ export async function focusSubgraph(
   };
   const on: Walk<Place> = {
     predicates,
+    keyOf,
     reader: once,
     budget,
     waysFrom: waysOn,
-    async reach(place, reached) {
-      for (const node of reached) nodes.set(termKey(node), node);
-      const read = backwards.get(place);
-      if (read) add(await once.triplesWithObjects(iris(predicates, read), reached));
+    reach(place, reached) {
+      if (place.passed) for (const node of reached) nodes.set(keyOf(node), node);
     },
+    backwards: add,
   };
   await walk(on, start, focus);
   add(await once.triplesOfSubjects([...nodes.values()]));

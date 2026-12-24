@@ -202,8 +202,9 @@ export class CoreValidationService implements OnModuleDestroy {
    * Incremental validation (core-incremental.ts). It relies on the stored dataset conforming before
    * the change, which every validated write keeps. It falls back to a full validation when the
    * shapes are not known yet, changed since they were read, are changed by this change, or can
-   * read without bound (`fullValidationReason`), and when a literal node has no stored form to look
-   * it up by. A full validation gives the shapes it found, for the caller to keep.
+   * read without bound (`fullValidationReason`), when a literal node has no stored form to look it
+   * up by, and when what the change can affect takes longer to read than a full validation
+   * (`ReadBudget`). A full validation gives the shapes it found, for the caller to keep.
    */
   private async validateChange(
     executor: QueryExecutor,
@@ -691,7 +692,8 @@ interface Verdict {
  */
 export interface StoredShapesCapability {
   /**
-   * `incremental`: a write that does not touch the shapes validates only what it can affect.
+   * `incremental`: a write that does not touch the shapes validates only what it can affect, unless
+   * reading that falls back (`validateChange`).
    * `full`: every write validates in full. `unknown`: this process has not read the shapes since
    * it started or since they last changed, until the next full validation of a write that commits,
    * or a dry run or an audit, reads them.
@@ -704,7 +706,7 @@ export interface StoredShapesCapability {
 const NOT_KNOWN = 'the shapes are not known yet';
 const CHANGED = 'the stored shapes have changed since they were read';
 const UNREADABLE = 'a literal node cannot be looked up by its stored form';
-const COSTLY = 'what the change can affect takes more reads than the whole dataset';
+const COSTLY = 'what the change can affect takes longer to read than a full validation';
 
 /**
  * Why a change is validated in full under the known shapes, or nothing when it need not be. A

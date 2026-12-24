@@ -1,9 +1,16 @@
 import { describe, expect, it } from 'vitest';
 
 import type { CoreTerm, CoreTriple } from '../../src/validation/shacl/core-dataset';
-import { affectedFocusNodes, type GraphReader } from '../../src/validation/shacl/core-incremental';
+import {
+  affectedFocusNodes,
+  type GraphReader,
+  ReadBudget,
+} from '../../src/validation/shacl/core-incremental';
 import type { PathStep, ReadModel } from '../../src/validation/shacl/core-read-patterns';
 import { ValueSet } from '../../src/validation/shacl/value-set';
+
+/** Reads that nothing ends. */
+const UNBOUNDED = new ReadBudget(Infinity);
 
 // More focus nodes than a call of a function takes arguments: V8 refuses one with more than about
 // 125,000, so spreading the nodes into a call fails (#300).
@@ -31,7 +38,7 @@ describe('the focus nodes that a change can affect', () => {
   it('are collected when the change itself gives more than a call takes arguments', async () => {
     const inserted = nodes.map((node, index) => triple(index, node, P, iri('urn:example:o')));
     await expect(
-      affectedFocusNodes(model([]), { deleted: [], inserted }, nothingStored),
+      affectedFocusNodes(model([]), { deleted: [], inserted }, nothingStored, UNBOUNDED),
     ).resolves.toEqual(nodes);
   });
 
@@ -44,6 +51,7 @@ describe('the focus nodes that a change can affect', () => {
         model([{ predicate: Q, inverse: false }]),
         { deleted: [], inserted: [triple(0, changed, P, iri('urn:example:o'))] },
         reader,
+        UNBOUNDED,
       ),
     ).resolves.toEqual(nodes);
   });

@@ -8,6 +8,7 @@ import {
   focusSubgraph,
   type GraphReader,
   isIri,
+  plannedReader,
   ReadBudget,
   termKey,
   uniqueTerms,
@@ -18,6 +19,9 @@ import type {
   ReadPattern,
 } from '../../src/validation/shacl/core-read-patterns';
 import { ValueSet } from '../../src/validation/shacl/value-set';
+
+/** Reads that nothing ends. */
+const UNBOUNDED = new ReadBudget(Infinity);
 
 // Incremental validation reads the dataset by the read patterns of the shapes. Nested shapes have
 // thousands of them, most of which begin with the same steps; following each on its own read the
@@ -149,12 +153,12 @@ describe('the reads of incremental validation', () => {
       };
       const { reader } = readerOf(dataset);
       const shapes = model(patterns);
-      const focus = await affectedFocusNodes(shapes, change, reader);
+      const focus = await affectedFocusNodes(shapes, change, reader, UNBOUNDED);
       expect(keys(focus), `round ${round}`).toEqual(
         keys(byDefinition.focus(patterns, change, dataset)),
       );
       expect(focus, `round ${round}`).toHaveLength(keys(focus).length);
-      const subgraph = await focusSubgraph(shapes, focus, reader);
+      const subgraph = await focusSubgraph(shapes, focus, reader, UNBOUNDED);
       const expected = byDefinition.subgraph(patterns, focus, dataset);
       expect(ids(subgraph), `round ${round}`).toEqual(ids(expected));
 
@@ -209,9 +213,10 @@ describe('the reads of incremental validation', () => {
           shapes,
           { deleted: [], inserted: [inserted] },
           reader,
+          UNBOUNDED,
         );
         expect(keys(focus)).toContain(termKey(iri('focus')));
-        expect(await focusSubgraph(shapes, focus, reader)).toHaveLength(4);
+        expect(await focusSubgraph(shapes, focus, reader, UNBOUNDED)).toHaveLength(4);
         counts.push(counted.reads - before);
       }
       return counts;
@@ -249,7 +254,7 @@ describe('the reads of incremental validation', () => {
     ];
     const reads = async (inserted: CoreTriple[]) => {
       const { reader, counted } = readerOf(dataset);
-      const focus = await affectedFocusNodes(shapes, { deleted: [], inserted }, reader);
+      const focus = await affectedFocusNodes(shapes, { deleted: [], inserted }, reader, UNBOUNDED);
       return { focus: keys(focus), reads: counted.reads };
     };
     const one = await reads(leaf.slice(0, 1));
@@ -298,6 +303,7 @@ describe('the reads of incremental validation', () => {
       ]),
       { deleted: [], inserted: dataset.slice(1) },
       reader,
+      UNBOUNDED,
     );
     expect(keys(focus)).toEqual(keys([iri('focus')]));
     expect(counted.reads).toBe(1);
@@ -336,6 +342,7 @@ describe('the reads of incremental validation', () => {
         ],
       },
       readerOf(dataset).reader,
+      UNBOUNDED,
     );
     expect(keys(focus)).toEqual(keys([1, 2, 12].map((index) => iri(`focus ${index}`))));
   });
@@ -373,6 +380,7 @@ describe('the reads of incremental validation', () => {
           return reader.triplesOfSubjects(nodes);
         },
       },
+      UNBOUNDED,
     );
     expect(ids(subgraph)).toEqual(ids(dataset));
     expect(read.sort()).toEqual(['end', 'focus', 'shared'].map((name) => iri(name).value));
@@ -410,15 +418,89 @@ describe('the reads of incremental validation', () => {
     const { reader, counted } = readerOf(dataset);
     const focus = () => affectedFocusNodes(shapes, change, reader, new ReadBudget(dataset.length));
     await expect(focus()).rejects.toBeInstanceOf(CostlyChange);
-    // 10,036 triples of work, of which a read takes 50 and what it gives.
-    expect(counted.reads).toBeLessThan(200);
+    // 10,018 triples of work, of which a read takes 150.
+    expect(counted.reads).toBeLessThan(70);
     // The walk forwards reads the node once, and goes along its triples again for each way.
-    const small = () => focusSubgraph(shapes, [iri('x')], reader, new ReadBudget(-4_900));
+    const small = () => focusSubgraph(shapes, [iri('x')], reader, new ReadBudget(-9_000));
     await expect(small()).rejects.toBeInstanceOf(CostlyChange);
     // A larger store leaves more: a full validation of it takes longer than these reads.
     await expect(
-      affectedFocusNodes(shapes, change, reader, new ReadBudget(10_000)),
+      affectedFocusNodes(shapes, change, reader, new ReadBudget(40_000)),
     ).resolves.toEqual([iri('x')]);
+  });
+
+  // A pattern that reads the triples that point at a node, beside one that goes on along them, as
+  // sh:path [sh:inversePath ex:member] with sh:class gives.
+  it('read the triples that point at a node once for the subgraph', async () => {
+    const dataset = ['a', 'b', 'c'].map((name) => ({
+      id: name,
+      subject: iri(name),
+      predicate: iri('member'),
+      object: iri('focus'),
+    }));
+    const { reader } = readerOf(dataset);
+    let backwards = 0;
+    const subgraph = await focusSubgraph(
+      model([
+        { steps: [], predicate: 'urn:example:member', inverse: true },
+        { steps: [step('member', true)], predicate: 'urn:example:type', inverse: false },
+      ]),
+      [iri('focus')],
+      {
+        ...reader,
+        triplesWithObjects(predicates, nodes) {
+          backwards += 1;
+          return reader.triplesWithObjects(predicates, nodes);
+        },
+      },
+      UNBOUNDED,
+    );
+    expect(ids(subgraph)).toEqual(['a', 'b', 'c']);
+    expect(backwards).toBe(1);
+  });
+
+  it('take more of the budget for long values', async () => {
+    const read = (characters: number) => {
+      const { reader } = readerOf([
+        {
+          id: '1',
+          subject: iri('focus'),
+          predicate: iri('p'),
+          object: { type: 'literal', value: 'x'.repeat(characters) },
+        },
+      ]);
+      const patterns = [{ steps: [], predicate: undefined, inverse: false }];
+      return focusSubgraph(model(patterns), [iri('focus')], reader, new ReadBudget(-9_800));
+    };
+    await expect(read(10_000)).resolves.toHaveLength(1);
+    await expect(read(1_000_000)).rejects.toBeInstanceOf(CostlyChange);
+  });
+
+  // A dry run reads the planned triples with the stored ones, and there can be very many.
+  it('find the inserted triples of a dry run without going through all of them at each read', async () => {
+    let looked = 0;
+    const inserted = Array.from({ length: 1_000 }, (_, index) => ({
+      id: String(index),
+      get subject() {
+        looked += 1;
+        return iri(`s${index}`);
+      },
+      predicate: iri('p'),
+      get object() {
+        looked += 1;
+        return iri(`o${index}`);
+      },
+    }));
+    const planned = plannedReader(readerOf([]).reader, { deleted: [], inserted });
+    const made = looked;
+    for (let index = 0; index < 10; index++) {
+      expect(await planned.triplesOfSubjects([iri(`s${index}`)])).toEqual([inserted[index]]);
+      expect(await planned.triplesWithObjects([step('p').predicate], [iri(`o${index}`)])).toEqual([
+        inserted[index],
+      ]);
+    }
+    // The comparisons look at the triples that were found.
+    expect(looked - made).toBeLessThan(200);
   });
 
   it('go by places that are made once for the shapes', async () => {
@@ -437,8 +519,8 @@ describe('the reads of incremental validation', () => {
     const inserted = [{ id: '1', subject: iri('a'), predicate: iri('q'), object: iri('b') }];
     for (let write = 0; write < 3; write++) {
       const { reader } = readerOf(inserted);
-      const focus = await affectedFocusNodes(shapes, { deleted: [], inserted }, reader);
-      await focusSubgraph(shapes, focus, reader);
+      const focus = await affectedFocusNodes(shapes, { deleted: [], inserted }, reader, UNBOUNDED);
+      await focusSubgraph(shapes, focus, reader, UNBOUNDED);
     }
     expect(passes).toBe(1);
   });

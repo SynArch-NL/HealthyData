@@ -77,6 +77,51 @@ describe('the log of the validation layer', () => {
     expect(logged('debug', FALLBACK)).toEqual([unbounded]);
   });
 
+  // Shapes of eight levels, each with two properties that lead to the next, and data in which every way
+  // along the first seven leads to ex:x, from another node: 254 triples, and the walk back from ex:x
+  // needs a read for each way. That takes longer than a full validation of this store, so the write is validated in
+  // full, and as strictly (#319).
+  it('validates a write in full when what it can affect takes longer to read than a full validation', async () => {
+    const { write, logged } = storeWithLog(true);
+    const levels = [...Array(8).keys()];
+    const both = levels.flatMap((level) => [`${level}a`, `${level}b`]);
+    await write([
+      t('N0', SH + 'targetClass', 'A'),
+      ...both.flatMap((name) => {
+        const level = Number(name[0]);
+        return [
+          t(`N${level}`, SH + 'property', `P${name}`),
+          t(`P${name}`, SH + 'path', `p${name}`),
+          level < 7
+            ? t(`P${name}`, SH + 'node', `N${level + 1}`)
+            : t(`P${name}`, SH + 'class', 'B'),
+        ];
+      }),
+    ]);
+    // The ways to ex:x, by their last letters: the node ex:xab has the property p5a, to ex:xb.
+    const ways = (length: number): string[] =>
+      length === 0 ? [''] : ways(length - 1).flatMap((way) => [`a${way}`, `b${way}`]);
+    await write([
+      t('xaaaaaaa', RDF_TYPE, 'A'),
+      ...[1, 2, 3, 4, 5, 6, 7]
+        .flatMap(ways)
+        .map((way) => t(`x${way}`, `p${7 - way.length}${way[0]}`, `x${way.slice(1)}`)),
+    ]);
+    const costly =
+      'SHACL validation of a write falls back to a full validation: what the change can affect takes longer to read than a full validation';
+    expect(logged('log', FALLBACK).at(-1)).toBe(costly);
+    const invalid = () => write([t('x', 'p7a', 'no B')]);
+    await expect(invalid()).rejects.toMatchObject({ status: 400 });
+    expect(logged('debug', FALLBACK)).toEqual([costly]);
+    // A node that the shapes do not lead along so many ways is validated on its own.
+    await write([t('y', RDF_TYPE, 'A'), t('y', 'p0a', 'z')]);
+    expect(logged('debug', FALLBACK)).toEqual([costly]);
+    // So is the first one in a larger store, whose full validation takes longer than these reads.
+    await write(Array.from({ length: 15_000 }, (_, index) => t(`other${index}`, 'note', 'n')));
+    await expect(invalid()).rejects.toMatchObject({ status: 400 });
+    expect(logged('debug', FALLBACK)).toEqual([costly]);
+  });
+
   // A class hierarchy decides what the shapes target, so a change of it validates in full. Its commit
   // changes the fingerprint that its dry run read: both name the change, not the fingerprint.
   it('logs the fallback of a transaction that touches the shapes once, for its dry run and its commit', async () => {

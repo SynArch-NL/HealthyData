@@ -3,12 +3,16 @@ import { SHACL_NAMESPACE as SH, XSD_STRING } from '../shacl.constants';
 import {
   type CompiledConstraint,
   compareTerms,
+  type ConformingShapes,
+  countEachResult,
   type EachValueConstraint,
+  type EngineReport,
   type EngineResult,
   type EngineShape,
   type EngineValidator,
   factory,
   identifyContexts,
+  type LogicalConstraint,
   type NodePtr,
   PathList,
   replaceStep,
@@ -17,6 +21,7 @@ import {
   validateEachVisit,
   Validator,
   type ValidatorOptions,
+  type VisitedShape,
 } from './engine';
 import { beginPaths, PathEdgeLimit, takeStep } from './paths';
 import type { WorkerRequest, WorkerResponse } from './protocol';
@@ -40,16 +45,98 @@ export class ShapeVisitLimit extends Error {
   }
 }
 
+// The nodes at which the current validation found that a shape conforms (#312), by their IRIs. It
+// keeps no results, so a shape that fails at a node is validated there again. Nor does it keep a
+// literal: the visits multiply below a node that many others reach, and few triples lead on from a
+// literal, so a key for each would cost memory and save little.
+const conformingNodes = new Map<VisitedShape, Set<string>>();
+/** The shapes that the current validation knows to conform at a node, none when it starts. */
+export const conforming: ConformingShapes = {
+  has: (shape, { termType, value }) =>
+    termType === 'NamedNode' && conformingNodes.get(shape)?.has(value) === true,
+  add: (shape, { termType, value }) => {
+    if (termType !== 'NamedNode') return;
+    const nodes = conformingNodes.get(shape);
+    if (nodes) nodes.add(value);
+    else conformingNodes.set(shape, new Set([value]));
+  },
+};
+
 // The visits of shapes that the current validation may still make. The engine validates a shape
-// wherever a validation reaches it (validateEachVisit), so their number grows with the routes from
-// the targets to each shape: it doubles with each level of shapes that reach the next level twice.
+// wherever a validation reaches it, unless it is known to conform there (validateEachVisit), so
+// their number grows with the routes from the targets to each shape that fails, that branches side
+// by side reach, or that applies at a literal: it doubles with each level of such shapes that reach
+// the next level twice.
 // Once a validation is over its bound, every later visit of it fails as well, also one that the
 // engine has started beside the visit that failed.
 let visitsLeft = Infinity;
 validateEachVisit(() => {
   visitsLeft -= 1;
   if (visitsLeft < 0) throw new ShapeVisitLimit();
-});
+}, conforming);
+
+/**
+ * The worker's refusal of a validation that holds more results than the request allows (#302),
+ * nested results included.
+ */
+export class ResultLimit extends Error {
+  constructor() {
+    super('The validation held more results than its limit');
+  }
+}
+
+// The results that the current validation may still hold. The engine builds the results of a
+// validation, and the worker holds them until its report keeps SHACL_MAX_REPORT_RESULTS of them, so
+// their number decides the worker's heap. A result that the engine drops, because the constraint
+// whose nested validation built it holds, is given back with the results it holds. As with the
+// visits, every later result of a validation over its bound fails too.
+let resultsLeft = Infinity;
+// The results that a verdict has kept, and those given back. A qualified shape hands the same
+// results to its sh:qualifiedMaxCount and its sh:qualifiedMinCount: they are kept when either does
+// not hold, whichever comes first, and a result held by two others is given back once.
+let kept = new WeakSet<EngineResult>(),
+  givenBack = new WeakSet<EngineResult>();
+function takeResults(count: number): void {
+  resultsLeft -= count;
+  if (resultsLeft < 0) throw new ResultLimit();
+}
+countEachResult(
+  () => takeResults(1),
+  (holds, results) => {
+    for (const result of results) {
+      if (holds) {
+        if (!kept.has(result)) resultsLeft += giveBack(result);
+      } else {
+        if (givenBack.has(result)) takeResults(takeBack(result));
+        kept.add(result);
+      }
+    }
+  },
+);
+
+/** Gives back `result` and the results it holds, at any depth, that are not given back yet. */
+function giveBack(result: EngineResult): number {
+  let count = 0;
+  const pending = [result];
+  for (let next = pending.pop(); next; next = pending.pop()) {
+    if (givenBack.has(next)) continue;
+    givenBack.add(next);
+    count += 1;
+    for (const nested of next.results) pending.push(nested);
+  }
+  return count;
+}
+
+/** Takes back the given-back results among `result` and the results it holds, at any depth. */
+function takeBack(result: EngineResult): number {
+  let count = 0;
+  const pending = [result];
+  for (let next = pending.pop(); next; next = pending.pop()) {
+    if (givenBack.delete(next)) count += 1;
+    for (const nested of next.results) pending.push(nested);
+  }
+  return count;
+}
 
 // The validator of the shapes of the last validation, by a hash of their triples.
 let cachedHash: string | undefined, cachedValidator: EngineValidator | undefined;
@@ -249,6 +336,64 @@ export const EACH_VALUE_CONSTRAINTS: ValidatorOptions['validations'] = [
   [factory.namedNode(SH + 'lessThanOrEquals'), compileLessThanOrEquals],
 ];
 
+// sh:and, sh:or and sh:xone in place of the engine's, which joins the members of every list of the
+// parameter on a shape into one list: with two lists of sh:or, a node that conforms to a member of
+// either list conformed. In SHACL Core each list is a constraint of its own (§2.1.1), so the worker
+// runs the engine's check once for each list, in the order of the values (#301). The checks are
+// those of the engine (lib/validations/logical.js), with the same components, values, nested
+// results and order, so a shape with one list has the engine's report. Of sh:or they take the
+// engine's branch for details, which the worker always asks for: it validates every member, where
+// the engine stops at the first that conforms without them. Like the engine's checks, they define
+// only `generic` (see eachValue).
+function eachList(
+  name: string,
+  component: string,
+  conforms: (reports: readonly EngineReport[]) => boolean,
+): ValidatorOptions['validations'][number] {
+  const parameter = factory.namedNode(SH + name);
+  const constraintComponent = factory.namedNode(SH + component);
+  return [
+    parameter,
+    (shape): LogicalConstraint => {
+      const lists = Array.from(shape.ptr.out([parameter]), (list) =>
+        Array.from(list.list()!, (member) => shape.validator.shape(member)),
+      );
+      return {
+        generic: async (context) => {
+          for (const members of lists) {
+            const reports = await Promise.all(
+              members.map(
+                async (member) =>
+                  (
+                    await member.validate(
+                      context.create({ child: true, focusNode: context.valueOrNode }),
+                    )
+                  ).report,
+              ),
+            );
+            context.test(conforms(reports), constraintComponent, {
+              results: reports.flatMap((report) => report.results),
+              value: context.valueOrNode,
+            });
+          }
+        },
+      };
+    },
+  ];
+}
+/** The constraints that the worker runs for each list of their parameter, by the parameter. */
+export const EACH_LIST_CONSTRAINTS: ValidatorOptions['validations'] = [
+  eachList('and', 'AndConstraintComponent', (reports) =>
+    reports.every((report) => report.conforms),
+  ),
+  eachList('or', 'OrConstraintComponent', (reports) => reports.some((report) => report.conforms)),
+  eachList(
+    'xone',
+    'XoneConstraintComponent',
+    (reports) => reports.filter((report) => report.conforms).length === 1,
+  ),
+];
+
 // sh:pattern in place of the engine's, which tests the value of every term. The value of a blank
 // node, a node of the shapes' lists and paths, is its label, a hash of its IRI that no report
 // shows; in SHACL a blank node violates every pattern, as it does every sh:minLength and
@@ -273,8 +418,9 @@ function compilePattern(shape: EngineShape): CompiledConstraint {
 
 /**
  * Validates `request` and sends the answer: the result, the refusal of the shapes
- * (`InvalidShapesGraph`), the end of a validation whose paths followed more edges or that visited
- * more shapes than its bound (`ValidationWorkLimit`), or any other error as an engine failure.
+ * (`InvalidShapesGraph`), the end of a validation whose paths followed more edges, that visited
+ * more shapes or that held more results than its bound (`ValidationWorkLimit`), or any other
+ * error as an engine failure.
  */
 export async function validate(
   {
@@ -287,12 +433,17 @@ export async function validate(
     maxResults,
     maxPathEdges,
     maxShapeVisits,
+    maxHeldResults,
   }: WorkerRequest,
   send: (response: WorkerResponse) => void,
 ): Promise<void> {
   try {
     beginPaths(maxPathEdges);
     visitsLeft = maxShapeVisits;
+    conformingNodes.clear();
+    resultsLeft = maxHeldResults;
+    kept = new WeakSet();
+    givenBack = new WeakSet();
     const structuralNodes = shapeStructure([...triples, ...(explicitShapes || [])]);
     if (change) refuseTakeover(triples, structuralNodes, change);
     beginReport(structuralNodes);
@@ -337,6 +488,7 @@ export async function validate(
           [factory.namedNode(SH + 'in'), compileIn],
           [factory.namedNode(SH + 'languageIn'), compileLanguageIn],
           ...EACH_VALUE_CONSTRAINTS,
+          ...EACH_LIST_CONSTRAINTS,
         ],
       });
       cachedHash = hash;
@@ -356,12 +508,17 @@ export async function validate(
       const targets = (await shape.resolveTargets(targetContext)).terms.filter(counts);
       if (shape.deactivated || targets.length === 0) continue;
       appliedShapeIds.push(nameOf(shape.ptr.term));
+      // One at a time: a spread passes each result as an argument, and V8 refuses a call with more
+      // arguments than its stack holds.
       if (focusSet)
-        reportResults.push(
-          ...(await validator.validate({ dataset: data, terms: targets }, [shape.ptr])).results,
-        );
+        for (const result of (
+          await validator.validate({ dataset: data, terms: targets }, [shape.ptr])
+        ).results)
+          reportResults.push(result);
     }
-    if (!focusSet) reportResults.push(...(await validator.validate({ dataset: data })).results);
+    if (!focusSet)
+      for (const result of (await validator.validate({ dataset: data })).results)
+        reportResults.push(result);
     // For one subject (the resolved route), the report and its verdicts are those of that
     // subject.
     const relevant = subject
@@ -403,7 +560,9 @@ export async function validate(
         ? 'pathEdges'
         : error instanceof ShapeVisitLimit
           ? 'shapeVisits'
-          : undefined;
+          : error instanceof ResultLimit
+            ? 'results'
+            : undefined;
     send({
       error: limit
         ? { code: 'ValidationWorkLimit', message, limit }
@@ -416,6 +575,9 @@ export async function validate(
           },
     });
   } finally {
+    // So that they take no memory while the worker waits, or reads the data of the next validation.
+    // Branches that still run after a bound ended the validation can add a few, until it starts.
+    conformingNodes.clear();
     endReport();
   }
 }

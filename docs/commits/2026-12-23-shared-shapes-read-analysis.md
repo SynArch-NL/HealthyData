@@ -56,6 +56,8 @@ What a shape reads from the node that it applies at is the same at every node. N
     - the count of a shape's triples has a test again;
     - two comments in the tests.
 
+- **The merge of `main`,** with #315 to #317, #320 and #321, had one conflict, in `docs/architecture/incremental-validation.md` under "Evidence": two neighbouring items, of which this branch changed the first and #320 the second. Each is kept as its branch changed it. No code conflicted. Checked on the merge: @@MERGE@@
+
 ## Remarks
 
 - **The margin of the two schemas is about 10%.** They take 91% and 89% of their bound. What is left is the read patterns themselves, and one or two units for each shape at each node: three or four shared shapes apply at each of the 1,000 nodes, and read the same there. A schema in which many more shapes with the same reads apply at each node can still exceed the bound. Bounding by what the analysis produces, which the issue also allows, was not needed for the criteria and is left out.

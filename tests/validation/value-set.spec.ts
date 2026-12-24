@@ -12,22 +12,30 @@ import {
 } from '../../src/validation/shacl/core-dataset';
 import {
   type GraphReader,
+  affectedFocusNodes,
+  focusSubgraph,
   plannedReader,
   termKey,
   uniqueTerms,
+  ReadBudget,
 } from '../../src/validation/shacl/core-incremental';
+import type { ReadModel } from '../../src/validation/shacl/core-read-patterns';
 import { XSD_STRING } from '../../src/validation/shacl/shacl.constants';
 import { VALUE_KEY_MAX_LENGTH, ValueSet } from '../../src/validation/shacl/value-set';
 import { keysOf, keysOfAsync, longest } from './map-keys.helper';
 
+/** Reads that nothing ends. */
+const UNBOUNDED = new ReadBudget(Infinity);
+
 // While `digests.same` is set, every string has one digest, so that the strings under a digest
 // must be told apart by themselves.
-const digests = vi.hoisted(() => ({ same: false }));
+const digests = vi.hoisted(() => ({ same: false, made: 0 }));
 vi.mock('node:crypto', async (importOriginal) => {
   const crypto = await importOriginal<typeof import('node:crypto')>();
   return {
     ...crypto,
     createHash: (algorithm: string) => {
+      digests.made += 1;
       if (!digests.same) return crypto.createHash(algorithm);
       const empty = crypto.createHash(algorithm);
       const same = {
@@ -146,8 +154,78 @@ describe('the readers of incremental validation', () => {
       await reader.triplesOfSubjects(nodes.slice(0, 10)),
       await reader.triplesWithObjects([predicate], nodes.slice(0, 10)),
     ]);
-    expect(result).toEqual([inserted.slice(0, 10), [...inserted.slice(0, 9), inserted.at(-1)]]);
+    // In the order of the nodes that were asked for.
+    expect(result).toEqual([inserted.slice(0, 10), [inserted.at(-1), ...inserted.slice(0, 9)]]);
     expect(longest(keys)).toBeLessThanOrEqual(VALUE_KEY_MAX_LENGTH);
+  });
+
+  it('follow the read patterns by short keys', async () => {
+    const steps = nodes.map((node) => ({ predicate: node.value, inverse: false }));
+    const model: ReadModel = {
+      incremental: true,
+      patterns: steps.flatMap((step) =>
+        [false, true].map((inverse) => ({ steps: [step], predicate, inverse })),
+      ),
+      shapeSubjects: new ValueSet(),
+    };
+    const stored = nodes.map(triple);
+    const reader = plannedReader(
+      { triplesOfSubjects: async () => [], triplesWithObjects: async () => [] },
+      { deleted: [], inserted: stored },
+    );
+    const { keys } = await keysOfAsync(async () => {
+      await affectedFocusNodes(model, { deleted: [], inserted: stored }, reader, UNBOUNDED);
+      await focusSubgraph(model, nodes, reader, UNBOUNDED);
+    });
+    expect(keys.length).toBeGreaterThan(0);
+    expect(longest(keys)).toBeLessThanOrEqual(VALUE_KEY_MAX_LENGTH);
+  });
+
+  // Six levels of two properties each, and a node that has them all, at itself, with long literals and
+  // a long predicate that no shape has: a walk comes along its triples at each of 63 places, and looks
+  // each of these values up once.
+  it('look a long value up once, at however many places it is read', async () => {
+    const names = [1, 2, 3, 4, 5, 6].flatMap((level) => [`a${level}`, `b${level}`]);
+    const ways = (levels: number): string[][] =>
+      levels === 0
+        ? [[]]
+        : ways(levels - 1).flatMap((way) => ['a', 'b'].map((name) => [...way, name + levels]));
+    const model: ReadModel = {
+      incremental: true,
+      patterns: [
+        ...ways(6).map((way) => ({
+          steps: way.map((name) => ({ predicate: EX + name, inverse: false })),
+          predicate: undefined,
+          inverse: false,
+        })),
+      ],
+      shapeSubjects: new ValueSet(),
+    };
+    const node: CoreTerm = { type: 'iri', value: long(0) };
+    const stored = names.flatMap((name, index) =>
+      [node, { type: 'literal' as const, value: long(index + 1) }].map((object, at) => ({
+        id: `${name} ${at}`,
+        subject: node,
+        predicate: { type: 'iri' as const, value: EX + name },
+        object,
+      })),
+    );
+    stored.push({
+      id: 'no shape',
+      subject: node,
+      predicate: { type: 'iri' as const, value: long(100) },
+      object: { type: 'literal' as const, value: 'short' },
+    });
+    const before = digests.made;
+    const subgraph = await focusSubgraph(
+      model,
+      [node],
+      { triplesOfSubjects: async () => stored, triplesWithObjects: async () => [] },
+      UNBOUNDED,
+    );
+    expect(subgraph).toHaveLength(stored.length);
+    // One for each term: the node, the literals and the predicate.
+    expect(digests.made - before).toBeLessThanOrEqual(1 + names.length + 1);
   });
 
   it('key the stored dataset by short keys, and look each IRI up once', async () => {

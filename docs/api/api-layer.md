@@ -401,7 +401,7 @@ domain content. Install a complete shape set in one atomic batch.
 Single writes and both batch modes validate the complete resulting graph,
 including indirectly affected resources. With `SHACL_INCREMENTAL_VALIDATION=true` a
 write validates only the focus nodes whose verdict the write can change, together with
-everything their validation reads; a write that touches the shapes still validates in full
+everything their validation reads; a write that touches the shapes still validates in full, and so does one whose part of the data takes longer to read than a full validation
 (see [Incremental SHACL validation](../architecture/incremental-validation.md)). It is off by default. All-or-nothing commits everything or nothing;
 best-effort judges each individual write as its own transaction.
 A PostgreSQL transaction lock serializes these writes, with a limit on the wait
@@ -417,7 +417,7 @@ The validation routes are:
 
 | Field | Meaning |
 | --- | --- |
-| `validation` | `incremental`: a write that does not touch the shapes validates only what it can affect. `full`: every write validates in full, because incremental validation is off, the shapes read without bound, or the analysis of what they read exceeds its bound ([Incremental SHACL validation](../architecture/incremental-validation.md#read-patterns-srcvalidationshaclcore-read-patternsts)). `unknown`: this instance has not read the stored shapes since it started or since they last changed, as another instance can change them; it stays so until the next full validation of a write that commits, or a dry run or an audit, reads them. |
+| `validation` | `incremental`: a write that does not touch the shapes validates only what it can affect, unless that takes longer to read than a full validation or leads to a literal that cannot be looked up ([Incremental SHACL validation](../architecture/incremental-validation.md#when-to-validate-in-full-after-all)). `full`: every write validates in full, because incremental validation is off, the shapes read without bound, or the analysis of what they read exceeds its bound ([Incremental SHACL validation](../architecture/incremental-validation.md#read-patterns-srcvalidationshaclcore-read-patternsts)). `unknown`: this instance has not read the stored shapes since it started or since they last changed, as another instance can change them; it stays so until the next full validation of a write that commits, or a dry run or an audit, reads them. |
 | `reason` | Present unless `validation` is `incremental`: why not, such as `incremental validation is off`, `a path of unbounded length`, `a recursive shape`, `the read analysis exceeds its bound of 160000 units of work`, `the shapes are not known yet` or `the stored shapes have changed since they were read`. A text for people; its wording may change. |
 
 Each HD instance answers for itself: an instance keeps the shapes that its last full validation found, with a fingerprint of the stored shapes ([Incremental SHACL validation](../architecture/incremental-validation.md#when-to-validate-in-full-after-all)).
@@ -431,7 +431,7 @@ Shapes are ordinary triples in the same store as the data, written through the s
 - `sh:in`, `sh:and`, `sh:or`, `sh:xone`, `sh:languageIn`, `sh:ignoredProperties` and sequence and alternative paths take an RDF list: an `rdf:first`/`rdf:rest` chain that ends in the IRI `rdf:nil`. A list that ends in a literal, also one spelled like `rdf:nil`, and a value of `sh:in` that is not a list are rejected with `InvalidShapesGraph`.
 - A property path is one step, or a sequence of two or more steps. A step is a predicate; `sh:inversePath`, `sh:zeroOrOnePath`, `sh:zeroOrMorePath` or `sh:oneOrMorePath` around a predicate; or `sh:alternativePath` of predicates. For example `(ex:id [sh:inversePath ex:id])` and `([sh:alternativePath (ex:p ex:q)] ex:r)` are supported. The engine reads the operand of an operator as a predicate, so a path that nests operators finds no or too few values, and a constraint on it would not be checked. HD refuses such a path with `InvalidShapesGraph`: an operator around another operator (`[sh:inversePath [sh:alternativePath (ex:p ex:q)]]`), an alternative with a member that is not a predicate, an operator around a sequence, a sequence inside a sequence (write it as one sequence instead), and `rdf:nil` (`()`) as the whole path, which the engine reads as an empty sequence ([ADR 0006](../architecture/adr-0006-deviations-from-shacl-core.md), [#116](https://github.com/SynArch-NL/HealthyData/issues/116)). HD evaluates `sh:zeroOrMorePath` and `sh:oneOrMorePath` itself: it evaluates a repetition path from a focus node in time linear in the nodes and edges it reaches from there, and evaluates it again for each focus node of the shape ([#194](https://github.com/SynArch-NL/HealthyData/issues/194)); `SHACL_MAX_PATH_EDGES` bounds the sum ([Limits of a validation](#limits-of-a-validation)).
 - Counts and lengths (`sh:minCount`, `sh:maxCount`, `sh:minLength`, `sh:maxLength`, `sh:qualifiedMinCount`, `sh:qualifiedMaxCount`) are `xsd:integer` literals, `sh:pattern` and `sh:flags` are `xsd:string`, and `sh:closed`, `sh:deactivated`, `sh:uniqueLang` and `sh:qualifiedValueShapesDisjoint` are `xsd:boolean`. `sh:class`, `sh:datatype`, `sh:nodeKind`, `sh:targetClass`, `sh:targetSubjectsOf` and `sh:targetObjectsOf` take an IRI.
-- A shape has at most one value of `sh:in` and `sh:languageIn`, as SHACL Core has it, and of the parameters that take a single value, such as `sh:datatype`, `sh:minCount` and `sh:pattern`. A second value is refused with `InvalidShapesGraph`, which names the parameter ([#78](https://github.com/SynArch-NL/HealthyData/issues/78)). Several values of `sh:class`, `sh:node`, `sh:not`, `sh:property`, `sh:hasValue`, `sh:equals`, `sh:disjoint`, `sh:lessThan` and `sh:lessThanOrEquals` are each a constraint of their own, as in SHACL Core. HD evaluates each value of the last five itself, with the engine's check of one value: the engine reads one value of each, so it failed on two values of `sh:hasValue` and compared the others with the values of every predicate of the focus node ([ADR 0006](../architecture/adr-0006-deviations-from-shacl-core.md)).
+- A shape has at most one value of `sh:in` and `sh:languageIn`, as SHACL Core has it, and of the parameters that take a single value, such as `sh:datatype`, `sh:minCount` and `sh:pattern`. A second value is refused with `InvalidShapesGraph`, which names the parameter ([#78](https://github.com/SynArch-NL/HealthyData/issues/78)). Several values of `sh:class`, `sh:node`, `sh:not`, `sh:property`, `sh:and`, `sh:or`, `sh:xone`, `sh:hasValue`, `sh:equals`, `sh:disjoint`, `sh:lessThan` and `sh:lessThanOrEquals` are each a constraint of their own, as in SHACL Core. HD evaluates each value of the last five itself, with the engine's check of one value: the engine reads one value of each, so it failed on two values of `sh:hasValue` and compared the others with the values of every predicate of the focus node ([ADR 0006](../architecture/adr-0006-deviations-from-shacl-core.md)). HD also validates each list of `sh:and`, `sh:or` and `sh:xone` itself, with the engine's check of one list: the engine joined the members of all lists of one parameter into one list, so that two lists of `sh:or` accepted a node that conforms to a member of either ([#301](https://github.com/SynArch-NL/HealthyData/issues/301)).
 - `rdfs:subClassOf` triples in the store count for `sh:targetClass` and `sh:class`, as SHACL Core defines.
 - Literal values in shapes (`sh:in`, `sh:hasValue`, the range constraints) must match how OneDB stores values; OneDB normalizes some lexical forms, for example `xsd:dateTime` to UTC.
 - The members of `sh:languageIn` are `xsd:string` literals in lower case (`"nl"`, `"en-us"`): HD stores language tags in lower case, so an upper-case member is refused with `InvalidShapesGraph`. So is the wildcard `"*"`, which the engine would match against no tag at all; to allow any language, leave `sh:languageIn` out. `sh:message`, `sh:name` and `sh:description` may be language-tagged; a validation report joins all messages of a result with `; `, whatever their language.
@@ -510,7 +510,7 @@ The errors of the validation layer:
 | `400` | `InvalidShapesGraph` | | The shapes are malformed or use a refused construct. |
 | `503` | `ValidationTimeout` | `false` | The engine ran longer than `SHACL_MUTATION_TIMEOUT_MS` (`SHACL_AUDIT_TIMEOUT_MS` for the audit and the subject routes). |
 | `503` | `ValidationResourceLimit` | `false` | The dataset is above `SHACL_MAX_DATA_TRIPLES`, or the worker ran out of its heap (`SHACL_WORKER_MAX_OLD_GENERATION_MB`). |
-| `503` | `ValidationWorkLimit` | `false` | The steps of the validation's paths and targets followed more edges than `SHACL_MAX_PATH_EDGES` (default 2,000,000), or it visited more shapes than `SHACL_MAX_SHAPE_VISITS` (default 1,000,000), summed over its shapes and focus nodes ([Limits of a validation](#limits-of-a-validation)). The message is `SHACL path edge limit exceeded` or `SHACL shape visit limit exceeded`. |
+| `503` | `ValidationWorkLimit` | `false` | The steps of the validation's paths and targets followed more edges than `SHACL_MAX_PATH_EDGES` (default 2,000,000), it visited more shapes than `SHACL_MAX_SHAPE_VISITS` (default 1,000,000), or it held more results than `SHACL_MAX_HELD_RESULTS` (default 400,000), summed over its shapes and focus nodes ([Limits of a validation](#limits-of-a-validation)). The message is `SHACL path edge limit exceeded`, `SHACL shape visit limit exceeded` or `SHACL result limit exceeded`. |
 | `503` | `ValidationEngineFailure` | `false`; `true` when the worker was stopped from outside by a signal | The engine failed, or its worker ended during the validation (one that ends between two validations is replaced, with a warning in HD's log). The message is fixed (`SHACL validation engine failure`); the engine's own goes to HD's log. |
 
 None of the four `503` codes is retryable: the same request against the same data and shapes takes the same time, memory and work, and a request's time starts when the worker takes it, not while it waits for the worker. The exception is a worker stopped from outside by a signal, as at shutdown or by the system's out-of-memory killer, which another worker or instance can replace; a worker that crashes would crash again. The waits of the database layer (`DatabaseUnavailable`, `LockTimeout`) are retryable; see "Error handling".
@@ -571,25 +571,67 @@ same places: each validation of a shape at a focus node, at a target or at a val
 leads to, summed over its shapes and focus nodes. HD validates a shape wherever a validation reaches
 it, with the outcome SHACL Core gives ([#102](https://github.com/SynArch-NL/HealthyData/issues/102)):
 the engine validated a shape once at a focus node and replayed its results where it reached the
-shape there again, without the results of its nested property shapes. So the visits grow with the
-routes from the targets to a shape. They double with each level of shapes that reaches the next
-level twice, as two property shapes on one path that each nest the next level's pair, or
-`sh:and` of one shape twice, and they multiply with root shapes that share a nested shape at the same
-focus nodes. The data makes routes too: the nested shapes of a node that many focus nodes reach
-through a nested shape are validated once for each of them, so two levels of `sh:node` over one node
-with k values, reached from m focus nodes, take about 2·m·k visits, and a write to that node
-validates all m again ([#312](https://github.com/SynArch-NL/HealthyData/issues/312)). Above the bound the worker ends the validation with `503` `ValidationWorkLimit` ("SHACL
-shape visit limit exceeded"), and HD logs a warning that names the setting. Stores of 250,000 triples
-under three sets of shapes in use took 1.15 to 1.53 visits per triple, and an incremental validation
-of a write of about 30 triples there about 60. The default allows four per triple at the default
+shape there again, without the results of its nested property shapes. There is one exception: when
+the validation has found that a shape conforms at a node with an IRI, without a warning either, it
+does not validate the shape there again
+([#312](https://github.com/SynArch-NL/HealthyData/issues/312)). That changes no report, and a visit
+that is left out does not count. So nested shapes over a node that many focus nodes share cost
+little while the data conforms: with two levels of `sh:node`, 2,000 focus nodes that share a node
+with 250 values take about 4,500 visits, in about 0.6 seconds. The visits still grow with the routes
+from the targets to a shape in three cases:
+
+- **The shape fails there.** It is validated again for each route, with the shapes below it that
+  fail: when f of the 250 values fail, about 2,000·(4 + 2·f) visits. When nearly everything below a
+  shared node fails, the validation ends at this bound or at `SHACL_MAX_HELD_RESULTS`, and so does a
+  write to that node, which validates every focus node that shares it.
+- **The visits run side by side.** The engine validates the members of `sh:and`, `sh:or` and
+  `sh:xone`, and the values of a `sh:qualifiedValueShape` at one focus node, at the same time. Those
+  that reach a shape that they share before one of them has found that it conforms each validate it.
+- **The node is a literal.** HD remembers only nodes with an IRI, so a shape that conforms at a
+  literal is validated there again for each route.
+
+In these cases the visits double with each level of shapes that reaches the next level twice, as two
+shapes that fail and each nest the next level's pair, or `sh:and` of one shape twice, and they
+multiply with the root shapes that share their focus nodes. Above the bound the worker ends the
+validation with `503` `ValidationWorkLimit` ("SHACL shape visit limit exceeded"), and HD logs a
+warning that names the setting. Stores of 250,000 triples under three sets of shapes in use took
+1.15 to 1.53 visits per triple, and an incremental validation of a write of about 30 triples there
+about 60, both measured while HD left out no visit. The default allows four per triple at the default
 triple limit, so a larger `SHACL_MAX_DATA_TRIPLES` can need a larger bound, and so can nested shapes
-over shared nodes, which can take hundreds of visits per triple; shapes whose visits
-double, and keep no results, end at the default after 8 to 13 seconds. The bound counts visits,
-not results or concurrent validations: shapes whose every visit keeps a result, such as a warning
-at each level of nested property shapes, and `sh:and` of one shape twice at each level, whose
-branches the engine validates at the same time, can still exhaust the worker's heap first, which
-ends with `503` `ValidationResourceLimit`. `GET /validation/capabilities` does not report it. With incremental
-validation an instance learns the shapes from a full validation that passes, as above.
+that fail over shared nodes, which can take hundreds of visits per triple; shapes whose visits
+double, and keep no results, end at the default within about 13 seconds. The bound counts visits,
+not concurrent validations: `sh:and` of one shape twice at each level, whose branches the engine
+validates at the same time, can still exhaust the worker's heap first, which ends with `503`
+`ValidationResourceLimit`. Shapes whose every visit keeps a result, such as a warning at each level
+of nested property shapes, end at `SHACL_MAX_HELD_RESULTS` (below). `GET /validation/capabilities` does
+not report it. With incremental validation an instance learns the shapes from a full validation
+that passes, as above.
+
+`SHACL_MAX_HELD_RESULTS` (default 400,000) bounds the results that one validation holds, in the
+same places: each result of a constraint and each result nested in the details of another, such as
+those of the shape of `sh:node` or of the members of `sh:or`, summed over its shapes and focus
+nodes. It is not the size of the report, which `SHACL_MAX_REPORT_RESULTS` sets. The engine builds
+the results of every member of `sh:and`, `sh:or`, `sh:xone` and `sh:not` and of every value of a
+qualified shape, and drops them when the constraint holds, as when another member of `sh:or`
+conforms: those are given back, so a store that conforms holds none. The worker holds the others
+until the report is made, 0.7 to 1.5 KiB each, the most for a result with a value, so validations
+of a million such results ran out of the default heap
+([#302](https://github.com/SynArch-NL/HealthyData/issues/302)). Above the bound the worker ends the
+validation with `503` `ValidationWorkLimit` ("SHACL result limit exceeded"), and HD logs a warning
+that names the setting; a validation under it gives the report it gave before. A store of 250,000
+triples in which every resource violated five constraints held 218,351 results, and the default
+allows 1.8 times that. At the default, 400,000 results of 1.5 KiB take about 590 MiB: a validation
+of a million such results over 50,100 triples ends at it after about 6 seconds, where without it
+the worker ran out of its heap after about 12. The bound does not reserve the heap that the data
+takes. Beside about 250,000 triples of resources with four literal values each, the default heap
+held 450,000 such results and not 500,000; beside 250,000 triples of one predicate that each have a
+subject of their own, the heaviest data above, it held 300,000 and not 350,000. So a store near the
+triple limit in which every triple gives results can still exhaust the heap before the bound, and
+answer `503` `ValidationResourceLimit` as it did without the bound; a lower bound or a larger
+`SHACL_WORKER_MAX_OLD_GENERATION_MB` ends it at the bound. A larger `SHACL_MAX_DATA_TRIPLES` can need a lower bound, and a larger
+bound a larger `SHACL_WORKER_MAX_OLD_GENERATION_MB`. `GET /validation/capabilities` does not report
+it. With incremental validation an instance learns the shapes from a full validation that passes,
+as above.
 
 ### Legacy JSON shape adapters
 

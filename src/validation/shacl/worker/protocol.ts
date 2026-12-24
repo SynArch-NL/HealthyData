@@ -27,6 +27,7 @@ export interface WorkerRequest {
   readonly inspect: boolean;
   /** The focus nodes of an incremental validation, which validates these alone. */
   readonly focus: readonly CoreTerm[] | undefined;
+  /** The most results of the report (SHACL_MAX_REPORT_RESULTS), nested details included. */
   readonly maxResults: number;
   /**
    * The most edges that the paths of the validation follow, summed over its shapes and focus
@@ -38,11 +39,20 @@ export interface WorkerRequest {
    * value node (SHACL_MAX_SHAPE_VISITS); above it, the worker answers `ValidationWorkLimit`.
    */
   readonly maxShapeVisits: number;
+  /**
+   * The most results that the validation holds, nested results included (SHACL_MAX_HELD_RESULTS):
+   * those that the engine makes, less those that it drops because their constraint holds. Above it,
+   * the worker answers `ValidationWorkLimit`. Not `maxResults`, which cuts the report.
+   */
+  readonly maxHeldResults: number;
   readonly change?: StructureChange;
 }
 
-/** A limit of the work of a validation: the edges of its paths, or the visits of its shapes. */
-export type WorkLimit = 'pathEdges' | 'shapeVisits';
+/**
+ * A limit of the work of a validation: the edges of its paths, the visits of its shapes, or the
+ * results it builds.
+ */
+export type WorkLimit = 'pathEdges' | 'shapeVisits' | 'results';
 
 /** The answer to a validation: its result, or why it failed. */
 export type WorkerResponse =

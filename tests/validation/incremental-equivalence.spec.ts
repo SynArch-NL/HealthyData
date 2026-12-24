@@ -12,6 +12,7 @@ import {
   termKey,
   type DatasetChange,
   type GraphReader,
+  ReadBudget,
 } from '../../src/validation/shacl/core-incremental';
 import { analyzeShapes, isShapeChange } from '../../src/validation/shacl/core-read-patterns';
 import {
@@ -23,6 +24,9 @@ import { CoreValidationService } from '../../src/validation/shacl/core-validatio
 import { ValidationFailedException } from '../../src/validation/shacl/validation.exception';
 import type { ShapeValidationResult } from '../../src/validation/shacl/validation.types';
 import { testConfig } from '../test-config.helper';
+
+/** Reads that nothing ends. */
+const UNBOUNDED = new ReadBudget(Infinity);
 
 const prefixes =
   '@prefix ex: <https://incremental.test/>. @prefix sh: <http://www.w3.org/ns/shacl#>. @prefix xsd: <http://www.w3.org/2001/XMLSchema#>. @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>. @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>. ';
@@ -584,9 +588,15 @@ describe('incremental validation is equivalent to full validation', () => {
       model,
       { deleted: [data[3]!], inserted: [fact('5', 'model', 'name', 'new', true)] },
       reader,
+      UNBOUNDED,
     );
     expect(rename.map((node) => node.value)).toEqual([EX + 'model']);
-    const retype = await affectedFocusNodes(model, { deleted: [data[0]!], inserted: [] }, reader);
+    const retype = await affectedFocusNodes(
+      model,
+      { deleted: [data[0]!], inserted: [] },
+      reader,
+      UNBOUNDED,
+    );
     expect(retype.map((node) => node.value).sort()).toEqual(
       [EX + 'e1', EX + 'e2', EX + 'model'].sort(),
     );
@@ -620,12 +630,14 @@ describe('incremental validation is equivalent to full validation', () => {
         model,
         { deleted: [data[3]!], inserted: [fact('5', 'user', 'name', 'new', true)] },
         reader,
+        UNBOUNDED,
       );
       expect(rename.map((node) => node.value)).toEqual([EX + 'user']);
       const retype = await affectedFocusNodes(
         model,
         { deleted: [data[0]!], inserted: [fact('6', 'user', RDF_TYPE, 'Person')] },
         reader,
+        UNBOUNDED,
       );
       expect(retype.map((node) => node.value).sort()).toEqual(
         [EX + 'r1', EX + 'r2', EX + 'user'].sort(),
@@ -650,6 +662,7 @@ describe('incremental validation is equivalent to full validation', () => {
       model,
       { deleted: [], inserted: [fact('3', 'user', 'blocks', 'r1')] },
       memoryReader([...shapes, ...data]),
+      UNBOUNDED,
     );
     expect(change.map((node) => node.value).sort()).toEqual([EX + 'r1', EX + 'user'].sort());
   });
@@ -1017,6 +1030,7 @@ describe('incremental validation is equivalent to full validation', () => {
       model,
       change,
       memoryReader([...shapes, fact('1', 'a', 'email', 'x')]),
+      UNBOUNDED,
     );
     expect(focus).toEqual(
       expect.arrayContaining([
@@ -1441,6 +1455,43 @@ describe('incremental validation is equivalent to full validation', () => {
       const result = await expectSameErrors(shapes, data, deletes, insert);
       expect(result.valid).toBe(false);
       expect(result.errors).toHaveLength(1);
+    },
+  );
+
+  // Two lists of sh:and, sh:or and sh:xone, each a constraint of its own (#301), on the value node
+  // ex:v, with a change of what the second list reads: for sh:and also of what the first reads, so
+  // that each list has a result.
+  const SECOND_LIST =
+    '([sh:property [sh:path ex:q; sh:minCount 1]] [sh:property [sh:path ex:s; sh:minCount 1]])';
+  it.each([
+    [
+      'sh:or',
+      `${A} [sh:path ex:p; sh:or ([sh:class ex:C] [sh:class ex:D]); sh:or ${SECOND_LIST}].`,
+      about('v', 'q'),
+      '',
+      1,
+    ],
+    [
+      'sh:xone',
+      `${A} [sh:path ex:p; sh:xone ([sh:class ex:C] [sh:class ex:D]); sh:xone ${SECOND_LIST}].`,
+      none,
+      'ex:v ex:s ex:x.',
+      1,
+    ],
+    [
+      'sh:and',
+      `${A} [sh:path ex:p; sh:and ([sh:class ex:C]); sh:and ([sh:property [sh:path ex:q; sh:minCount 1]])].`,
+      (t: CoreTriple) => about('v', 'a')(t) || about('v', 'q')(t),
+      '',
+      2,
+    ],
+  ] as const)(
+    'agrees on a change of what the second list of %s reads',
+    async (_name, shapes, deletes, insert, errors) => {
+      const data = 'ex:a a ex:A; ex:p ex:v. ex:v a ex:C; ex:q ex:w.';
+      const result = await expectSameErrors(shapes, data, deletes, insert);
+      expect(result.valid).toBe(false);
+      expect(result.errors).toHaveLength(errors);
     },
   );
 

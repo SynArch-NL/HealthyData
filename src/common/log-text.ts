@@ -79,10 +79,11 @@ export function stackForLog(
 
 /**
  * The route of a log line: the matched pattern, which carries no data values, or the bounded path
- * of a request that matches none.
+ * of a request that matches none. The path ends where the router ends it, at a `?` or a `#`: what
+ * follows can carry data values as well (#104).
  */
 export function routeForLog(request: FastifyRequest): string {
-  return request.routeOptions?.url ?? boundedText(request.url);
+  return request.routeOptions?.url ?? boundedText(request.url.split(/[?#]/, 1)[0] ?? '');
 }
 
 /**

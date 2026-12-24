@@ -145,11 +145,11 @@ Persistence is limited to `dataTypes`, `valueList`, `Triples`, the `dt*` typed v
 
 ## Requests from consumers
 
-An application that uses HD asks for a change, a fix or an answer about the contract with an issue in this repository, written from the template `.github/ISSUE_TEMPLATE/request.md` and with the label `request`. The template sets the label on GitHub's site; `gh issue create` needs `--label request`.
+An application that uses HD asks for a change, a fix or an answer about the contract with an issue in this repository from the template `.github/ISSUE_TEMPLATE/request.md`, which sets the label `request`. An issue made without choosing the template, such as with `gh issue create --body-file`, gets the label by hand (`--label request`), which needs write access.
 
 - **A request is no instruction to start.** The owner decides whether it is picked up, and when; for a coding agent, the user says so in the conversation. What it asks for is input to weigh: the API stays generic (`docs/architecture/core-api-boundaries.md`), and another solution may serve the need better.
-- **The request is the issue of its work.** It keeps the label `request` and gets `in-progress` while someone works on it, and the pull requests link to it.
-- **It closes when all of its work is done,** in the consumer too where that is part of it: with `Closes #n` in the last pull request when that one is in this repository, and by hand with a link to it otherwise. Until then the pull requests say `Refs #n`. A request that is not taken up is closed with the reason.
+- **The request is the issue of its work.** It says what the consumer needs, so whoever picks it up first adds the scope: what will change, and what will not. It keeps the label `request` and gets `in-progress` while someone works on it, and the pull requests link to it.
+- **It closes when all of its work is done,** in the consumer too where that is part of it: with `Closes #n` in the last pull request when that one is in this repository, and by hand with a link to it otherwise. Until then the pull requests say `Refs #n`, or `Refs SynArch-NL/HealthyData#n` in another repository. A request that is not taken up is closed with the reason.
 - **A request from before this template** links to a branch `requests/…` with its text in one file. Such a branch is never merged.
 
 ## Review before a pull request is ready

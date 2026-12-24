@@ -10,7 +10,8 @@ For an application that uses HD ("Requests from consumers" in AGENTS.md says wha
 
 This issue is public. Write in English. Use synthetic data only, and leave out secrets, tokens,
 personal data and details of an environment, such as names of machines and users, addresses and ports.
-A security weakness does not belong here: report it in private, under "Security", "Report a vulnerability".
+A security weakness does not belong here: report it in private, with "Report a vulnerability" on the
+security page of this repository.
 -->
 
 - **Kind:** bug | feature | contract question | documentation

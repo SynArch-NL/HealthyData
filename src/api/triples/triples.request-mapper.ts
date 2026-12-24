@@ -22,7 +22,7 @@ import {
 } from '../../infrastructure/onedb-triples/triple.types';
 import { parseLegacyComponent, parseTripleBodyComponent } from './triple-rdf-term';
 import { assertStorableText } from './triple-rdf-term-parser';
-import { DATABASE_ID_MAX, isDatabaseId } from '../../validation/database-id.validator';
+import { databaseIdMessage, isDatabaseId } from '../../validation/database-id.validator';
 import { booleanFromQueryText } from '../../validation/query-boolean.transform';
 import {
   CreateTripleBatchDto,
@@ -91,9 +91,7 @@ export function toTripleFilterInput(
   const cursor = resolveCursor(dto.cursor);
   for (const name of ['tripleId', 'subjectId', 'predicateId', 'objectId'] as const) {
     if (dto[name] !== undefined && !isDatabaseId(dto[name])) {
-      throw new BadRequestException(
-        `${name} must be a positive database id, at most ${DATABASE_ID_MAX}`,
-      );
+      throw new BadRequestException(databaseIdMessage(name));
     }
   }
 
@@ -252,9 +250,7 @@ function resolveCursor(value: string | undefined): string | undefined {
   }
 
   if (!isDatabaseId(value)) {
-    throw new BadRequestException(
-      `cursor must be a positive database id, at most ${DATABASE_ID_MAX}`,
-    );
+    throw new BadRequestException(databaseIdMessage('cursor'));
   }
 
   return value;

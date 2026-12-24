@@ -143,6 +143,15 @@ Persistence is limited to `dataTypes`, `valueList`, `Triples`, the `dt*` typed v
 - Write documentation, commit notes and OpenAPI descriptions in English.
 - Commit messages use Conventional Commits (`feat:`, `fix:`, `perf:`, `docs:`). Per `CONTRIBUTING.md`, a pull request with code includes a Markdown note `docs/commits/YYYY-MM-DD-<topic>.md` with the sections Summary, Changes included, Verification and Remarks. Update `docs/api/api-layer.md`, the one place of the API contract, when API behavior changes, and the README when a setting or the setup changes.
 
+## Requests from consumers
+
+An application that uses HD asks for a change, a fix or an answer about the contract with an issue in this repository, written from the template `.github/ISSUE_TEMPLATE/request.md` and with the label `request`. The template sets the label on GitHub's site; `gh issue create` needs `--label request`.
+
+- **A request is no instruction to start.** The owner decides whether it is picked up, and when; for a coding agent, the user says so in the conversation. What it asks for is input to weigh: the API stays generic (`docs/architecture/core-api-boundaries.md`), and another solution may serve the need better.
+- **The request is the issue of its work.** It keeps the label `request` and gets `in-progress` while someone works on it, and the pull requests link to it.
+- **It closes when all of its work is done,** in the consumer too where that is part of it: with `Closes #n` in the last pull request when that one is in this repository, and by hand with a link to it otherwise. Until then the pull requests say `Refs #n`. A request that is not taken up is closed with the reason.
+- **A request from before this template** links to a branch `requests/…` with its text in one file. Such a branch is never merged.
+
 ## Review before a pull request is ready
 
 - A pull request with code gets an independent review before it is marked ready or put forward for merging, also when it is small and also when a background agent built it. Reviewer agents each take one lens: correctness and edge cases, security, tests and documentation. A second agent then tries to refute every finding before anything is changed for it.

@@ -1,6 +1,6 @@
 # API Layer Description
 
-This document describes the public API layer of the HealthyData OneDB Core API. It is the one place of the API contract: the routes and the scope each one requires, the input and response conventions, the write, batch and transaction behaviour, validation and its reports, the error codes and statuses, the limits a client meets, and authentication as a client sees it. It is intended as a technical starting point for other projects that want to connect to this backend or reuse the same setup.
+This document describes the public API layer of Trilibre (HD). It is the one place of the API contract: the routes and the scope each one requires, the input and response conventions, the write, batch and transaction behaviour, validation and its reports, the error codes and statuses, the limits a client meets, and authentication as a client sees it. It is intended as a technical starting point for other projects that want to connect to this backend or reuse the same setup.
 
 For the position of the core API within the overall architecture, [docs/architecture/core-api-boundaries.md](../architecture/core-api-boundaries.md) remains authoritative. This document zooms in on the HTTP layer, the contracts, the request flow and the integration agreements for consuming software. The [glossary](#glossary) at its end defines the names that the documents use.
 
@@ -933,7 +933,7 @@ The names that the documents of this repository use, where one could be misread.
 
 | Name | Meaning |
 | --- | --- |
-| HD | HealthyData: this API, and a process that serves it. "An HD instance" is one such process; several may serve one database. |
+| HD | Trilibre, called HealthyData until December 2026: this API, and a process that serves it. "An HD instance" is one such process; several may serve one database. |
 | OneDB | The PostgreSQL schema that HD stores its data in, `sql/OneDB Postgres.sql`: the typed value tables (`dt*`) with their lookup tables, `valueList`, `Triples` and the datatype catalog `dataTypes` ([core-api-boundaries.md](../architecture/core-api-boundaries.md#onedb-schema-objects-in-use) lists them). HD takes the schema as given, "the existing OneDB schema", and adds a table only as [ADR 0002](../architecture/adr-0002-one-table-per-rdf-term-kind.md) allows. |
 | core | The core API is HD itself: the generic layer of triples, typed values and validation, below the applications that give the triples a meaning ([core-api-boundaries.md](../architecture/core-api-boundaries.md)). SHACL Core is another thing: the part of SHACL without SPARQL that HD validates with. |
 | client | A service that calls HD, with an entry in `AUTH_CLIENTS`: an id, its scopes, and the hash of a secret or the subject of a client certificate. HD authenticates clients, not people; the person a client acts for is the end user of `x-on-behalf-of`. |

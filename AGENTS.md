@@ -4,7 +4,7 @@ Instructions for coding agents (Claude Code, Codex) working in this repository. 
 
 ## What this is
 
-A generic NestJS + Fastify API over a fixed PostgreSQL "OneDB" schema that stores RDF-like triples with typed values and validates each write with SHACL Core. For depth, read `docs/architecture/core-api-boundaries.md` (scope rules), `docs/api/api-layer.md` (HTTP contracts, authentication and request flow), `docs/architecture/incremental-validation.md`, `docs/architecture/adr-0002-one-table-per-rdf-term-kind.md` (why each RDF term kind has its own table) and `docs/architecture/adr-0001-authentication-and-authorization.md` (who authenticates whom; the plan is in `authentication-implementation-plan.md`, the CA and certificates in `docs/operations/pki.md`). All decisions are indexed in `docs/architecture/README.md`.
+Trilibre, called HD in the documents and the code (after its earlier name, HealthyData): a generic NestJS + Fastify API over a fixed PostgreSQL "OneDB" schema that stores RDF-like triples with typed values and validates each write with SHACL Core. For depth, read `docs/architecture/core-api-boundaries.md` (scope rules), `docs/api/api-layer.md` (HTTP contracts, authentication and request flow), `docs/architecture/incremental-validation.md`, `docs/architecture/adr-0002-one-table-per-rdf-term-kind.md` (why each RDF term kind has its own table) and `docs/architecture/adr-0001-authentication-and-authorization.md` (who authenticates whom; the plan is in `authentication-implementation-plan.md`, the CA and certificates in `docs/operations/pki.md`). All decisions are indexed in `docs/architecture/README.md`.
 
 ## Rules
 
